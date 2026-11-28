@@ -39,6 +39,15 @@ CHAINS=$HOME/.config/factory/chains.json
 # Unset or empty leaves that folder as it is. The personal Mac needs none.
 # RUN_EXTENSIONS=$HOME/.pi/agent/extensions/my-extension.ts
 
+# Extra pi packages the Factory's pi folder loads, as a space-separated list of sources the
+# way pi install takes them. The core's pi folder loads only what it ships; a Mac whose Runs
+# need a package the Factory does not depend on names it here, and install.sh installs each
+# into that folder alone, never into ~/.pi/agent. Unset or empty adds nothing. This example
+# is the personal Mac's, whose Runs keep the soft delete they loaded before the Factory
+# stopped installing it: its archives are in ~/.local/share/soft-delete/ (fac-iaw.1,
+# fac-iaw.3).
+RUN_PACKAGES=git:github.com/bradley-mankoff/pi-soft-delete
+
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
 # not a Chain. It is used only when OUTER_LAYER is factoryclaw. install writes the model
 # into OpenClaw's own catalog when it knows that model's route, which today is the one

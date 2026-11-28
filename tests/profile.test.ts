@@ -442,6 +442,9 @@ test("the one shipped Profile names the personal Mac's choices", () => {
 		assert.equal(value("CHAINS"), join(mac.home, ".config", "factory", "chains.json"));
 		assert.equal(value("PM_MODEL"), "chain/pm");
 		assert.equal(value("BOARD_PORT"), "3917");
+
+		// And it keeps his Runs on the soft delete the Factory no longer installs (fac-iaw.3).
+		assert.equal(value("RUN_PACKAGES"), "git:github.com/bradley-mankoff/pi-soft-delete");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

@@ -10,7 +10,7 @@
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
 # edits are in ~/.config/factory. Tools whose home is shared with other uses (OpenClaw,
-# herdr, launchd, ~/.agents/skills, ~/.pi/agent) get only the Factory's own files.
+# launchd, ~/.agents/skills, ~/.pi/agent) get only the Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
@@ -58,9 +58,10 @@ read_profile() {
 	export ARCHON_HOME
 }
 
-# The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1). $1 is the
-# pi folder to install into and the rest are the packages, so the Human's folder and a Run's
-# differ only in that list.
+# The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
+# name after that repo's owner. $1 is the pi folder to install into and the rest are the
+# packages, so the Human's folder and a Run's differ only in that list. A Mac's extra
+# packages, which the Factory does not depend on, come from the Profile's RUN_PACKAGES.
 pi_packages() {
 	agent_dir=$1
 	shift
@@ -141,17 +142,14 @@ WRAPPER
 	mkdir -p "$HOME/.pi/agent/extensions"
 	# The pi extensions are packages in repos of their own, so the Factory depends on them
 	# instead of holding them (fac-qpv.8.1): Beads, Bead links, Chains and the bash timeout for
-	# Project Managers and the Human's own sessions, and pi-herdr-ding, which sounds a herdr
-	# pane's settled turn and whose hold a Project Manager's pane uses (fac-o2r.1). pi-soft-delete
-	# copies what a shell command is about to destroy and then lets the command run, so nothing
-	# is refused but nothing is lost for good either (fac-iaw.1). pi install
-	# records each in his pi folder's settings.json and fetches it from its repo. Notices is the
+	# Project Managers and the Human's own sessions. pi install records each in his pi folder's
+	# settings.json and fetches it from its repo. The ding and soft delete are his own packages,
+	# not the Factory's, so install leaves them where they are (fac-iaw.3). Notices is the
 	# exception: its package watched the Notice file with the platform's change notification,
 	# which went silent and lost three Notices in one pane (fac-8xl), so project-manager/
 	# notices.ts reads the file on a timer instead and the Factory holds it like its other
-	# three extensions. The ding stays out of the Factory's pi folder: a Run node has no screen,
-	# and the package plays nothing there.
-	pi_packages "$HOME/.pi/agent" pi-beads pi-links pi-chains pi-bash-timeout pi-herdr-ding pi-soft-delete
+	# three extensions.
+	pi_packages "$HOME/.pi/agent" pi-beads pi-links pi-chains pi-bash-timeout
 	# Both pi folders read the Chains file the Profile names: pi-chains looks for
 	# <agent dir>/chains.json, so a link there points at the one file a person edits.
 	ln -sfn "$CHAINS" "$HOME/.pi/agent/chains.json"
@@ -199,16 +197,26 @@ WRAPPER
 	# The Factory's pi folder. Both files are merged, not copied: pi adds its own
 	# settings as it runs, and project setup adds each project's repo to trust.json.
 	mkdir -p "$pi_dir"
-	# The Chains, Flows, bash timeout and soft delete, so an AI node of a Run registers a model
-	# per role (fac-qpv.1.1), is sent back before it stops short (fac-qpv.3.1), a command that
-	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9), and a command
-	# that would destroy work leaves a copy behind before it runs (fac-iaw.1). pi install
+	# The Chains, Flows and bash timeout, so an AI node of a Run registers a model per role
+	# (fac-qpv.1.1), is sent back before it stops short (fac-qpv.3.1), and a command that
+	# never returns cannot hold a Run open past Archon's idle timeout (fac-rh9). pi install
 	# records them in this folder's settings.json, and every session here loads them.
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
-	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout pi-soft-delete
+	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pi_dir/trust.json" "$src/pi-agent/trust.json"
 	merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
+	# RUN_PACKAGES lists sources as pi install takes them, such as
+	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
+	# (fac-iaw.3). Unset or empty installs none. They go in after the merge above, because pi
+	# records each in settings.json and the merge would otherwise replace that list with the
+	# Factory's own; a Mac that drops a source from its Profile stops loading it at the next
+	# install.
+	run_packages=${RUN_PACKAGES-}
+	for package in $run_packages; do
+		PI_CODING_AGENT_DIR="$pi_dir" pi install "$package" >/dev/null
+	done
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship: the work Mac's
 	# Chains reach GPT through two ChatGPT logins, registered by an extension that names work
 	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files;
@@ -253,7 +261,6 @@ WRAPPER
 	if [ "$OUTER_LAYER" = factoryclaw ]; then
 		install_factoryclaw
 	fi
-	herdr_settings
 	herdr_job
 	board_job
 	# The Factory map, a page of every Factory path, built from map/paths.txt; it names
@@ -422,56 +429,6 @@ login_job() {
 # Homebrew's on an Intel Mac, then the standard ones launchd's bare PATH leaves out. One
 # copy, so no job's PATH can drift from another's.
 standard_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-
-# herdr's own pi sound and its pop-ups off, so the only thing a pi turn's ending sounds
-# like is pi-herdr-ding, which install puts in the Human's pi folder (fac-o2r.1). Its
-# [ui.sound.agents] table takes pi's sound alone, so every other agent keeps herdr's; its
-# [ui.toast] table has no per-agent key, so turning delivery off removes the pop-up of every
-# kind of agent, which the Human accepted (Q3, Q6). herdr's check marks for unseen idle
-# panes are untouched. Only those two keys are written: every other line of the file is the
-# person's, and a key already set to the value wanted is left as the line it is, so a second
-# install writes nothing. A file herdr has never made (a Mac that installed the Factory
-# before starting herdr) is created with the two tables, and a Mac with no herdr command
-# gets no file, because nothing there would read it.
-herdr_settings() {
-	command -v herdr >/dev/null 2>&1 || return 0
-	python3 - "$HOME/.config/herdr/config.toml" <<'EOF'
-import os, sys
-
-path = sys.argv[1]
-lines = open(path).read().splitlines() if os.path.exists(path) else []
-
-
-def set_setting(lines, table, key, value):
-    """Sets key = "value" inside [table], adding the table at the end when it is missing,
-    and leaves every other line where it is."""
-    wanted = f'{key} = "{value}"'
-    header = f"[{table}]"
-    start = next((i for i, line in enumerate(lines) if line.strip() == header), None)
-    if start is None:
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines += [header, wanted]
-        return lines
-    # A table ends at the next table header, whether [key] or [[array of tables]].
-    end = next((j for j in range(start + 1, len(lines)) if lines[j].lstrip().startswith("[")), len(lines))
-    for j in range(start + 1, end):
-        stripped = lines[j].strip()
-        if not stripped.startswith("#") and stripped.split("=", 1)[0].strip() == key:
-            lines[j] = wanted
-            return lines
-    lines.insert(end, wanted)
-    return lines
-
-
-lines = set_setting(lines, "ui.sound.agents", "pi", "off")
-lines = set_setting(lines, "ui.toast", "delivery", "off")
-new = "\n".join(lines) + "\n"
-if not os.path.exists(path) or open(path).read() != new:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(new)
-EOF
-}
 
 # The herdr server where Project Managers run, as its own launchd job started at login.
 # It runs the default server, the one the Human's own terminals attach to, so he and
