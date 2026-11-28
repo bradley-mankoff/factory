@@ -93,9 +93,17 @@ test("the work and task prompts carry the closing-account rule word for word, so
 /** The paragraph every node prompt carries so its agent puts work down before it destroys anything. */
 const putWorkDown = (prompt: string): string => lineMatching(prompt, "Put work down so cleanup is ordinary");
 
+/** The conditional pi-soft-delete paragraph a document carries in "Putting work down". */
+const softDelete = (text: string): string => lineMatching(text, /^When this Mac's pi loads pi-soft-delete/);
+
 test("every Run node prompt carries the same put-work-down conventions", () => {
 	const copies = [buildPrompts.work, buildPrompts.review_spec, buildPrompts.review_standards, taskPrompts.task].map(putWorkDown);
 	assert.equal(new Set(copies).size, 1, `one paragraph in every prompt:\n${copies.join("\n\n")}`);
+});
+
+test("the Run node prompts carry the same conditional pi-soft-delete paragraph as the instructions", () => {
+	const copies = [buildPrompts.work, buildPrompts.review_spec, buildPrompts.review_standards, taskPrompts.task].map(softDelete);
+	assert.equal(new Set([...copies, softDelete(part("## Putting work down"))]).size, 1, `one paragraph everywhere:\n${copies.join("\n\n")}`);
 });
 
 /** The conventions a put-work-down paragraph states, whichever document carries the copy. */
@@ -518,13 +526,15 @@ test("the Project Manager's instructions say where scratch and throwaway repos g
 	assert.match(settings, /`FACTORY_CHECK`/);
 });
 
-test("the Project Manager's instructions name soft delete's archive root, one folder per command", () => {
-	const archives = lineMatching(part("## Putting work down"), "~/.local/share/soft-delete/");
+test("the Project Manager's instructions say where soft delete's archives go when this Mac's pi loads it", () => {
+	const archives = softDelete(part("## Putting work down"));
+	assert.match(archives, /its archives are in `~\/\.local\/share\/soft-delete\/`/i);
 	assert.match(archives, /Nothing is refused/);
 	assert.match(archives, /one folder per command/);
 });
 
 test("the Project Manager restores an archive by reading its note.md and following its restore steps", () => {
-	const restores = lineMatching(part("## Putting work down"), "read that `note.md`");
+	const restores = softDelete(part("## Putting work down"));
+	assert.match(restores, /read that `note\.md`/);
 	assert.match(restores, /follow its restore steps/);
 });
