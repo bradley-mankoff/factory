@@ -1,5 +1,5 @@
 ## Source repo
-> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on seven pi packages from repos of their own, github.com/bradley-mankoff/pi-beads, pi-links, pi-chains, pi-flows, pi-bash-timeout, pi-herdr-ding and pi-soft-delete, which `pi install` puts in the pi folders; its four pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts and project-manager/ding-hold.ts, are loaded only by a Project Manager (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-o2r.1, fac-iaw.1). pi-soft-delete keeps what a destructive shell command would throw away in ~/.local/share/soft-delete/ (fac-iaw.1).
+> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own, github.com/bradley-mankoff/pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its four pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts and project-manager/ding-hold.ts, are loaded only by a Project Manager (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-o2r.1, fac-iaw.1). pi-soft-delete, the Human's own package, keeps what a destructive shell command would throw away in ~/.local/share/soft-delete/ where a Mac's pi loads it (fac-iaw.1, fac-iaw.3).
 ~/Developer/personal_code/factory  — The Factory's source, git, github.com/bradley-mankoff/factory  [source]
   2026-10-16-factory-stack.md  — The spec, the source of truth
   AGENTS.md  — Rules for working on the Factory
@@ -32,11 +32,10 @@
     tell-pm.test.ts  — tell-pm: one dated line in the pane's Notice file, named by the pane the Run's message names first, with nothing typed into any pane (fac-qpv.2.1)
     finish.test.ts  — bin/finish against a temporary home and a Run's artifacts: landed, held, no-commits, failed-checks and failed-node endings leave the Notice the Workflows left before, and a research Run keeps its own shape; a landed, withheld or research Run's Notice ends with the branch whose worktree is removed (fac-3fy, fac-2jm)
     worktrees.test.ts  — bin/worktrees against scratch repos, a bare remote and a stand-in Archon on PATH: a squash landing into the Run's recorded base reads DEAD with its removal command, an unlanded branch and uncommitted work read REVIEW with none, ignored files are printed and never counted, the main, locked, detached, prunable, bare and other Runs' base branches read LANE, a running Run reads KEEP and a paused one reads KEEP waiting on the Human's gate or attention answer, and a failed one names abandon, a conflict still reads landed through the patch-id, unpushed commits add --force, the text and JSON reports agree, a folder that is not a repo exits 0, and the repo's objects are left as they were (fac-2jm)
-    install-packages.test.ts  — install with a temporary HOME and a stand-in pi: each package goes into the pi folder that needs it, soft delete among them in both, and a Run's merged settings list the bash timeout and soft delete, both pi folders link chains.json to the Profile's Chains, and install repairs nothing an earlier install left (fac-qpv.8.1, fac-iaw.1)
+    install-packages.test.ts  — install with a temporary HOME and a stand-in pi: each Factory package goes into the pi folder that needs it, pi-herdr-ding and pi-soft-delete into neither unless the Profile's RUN_PACKAGES names one, the example Profile's RUN_PACKAGES puts pi-soft-delete in the Run pi folder alone, a Run's merged settings keep the bash timeout and the Profile's extra packages, both pi folders link chains.json to the Profile's Chains, and install repairs nothing an earlier install left (fac-qpv.8.1, fac-iaw.1, fac-iaw.3)
     install-run-extensions.test.ts  — install with a temporary HOME: an extension the Profile's RUN_EXTENSIONS names is linked into the Factory's pi folder, a link there to a path dropped from the list is removed, and an unset or empty key leaves the folder as it is (fac-pbg)
     install-status-bar.test.ts  — install on a temporary Mac that already has the status bar app and its login job: the binary, the app's Info.plist and the job plist are left as they were, and install builds and signs no app (fac-2na)
     install-herdr-job.test.ts  — install on a temporary Mac: the launchd job factory.herdr it writes runs herdr's default server with no session named, and the PATH in that job finds glow, so herdr-sidebar draws Markdown (fac-0se, fac-6l8)
-    install-herdr-settings.test.ts  — install on a temporary Mac that already has herdr and a settings file of its own: [ui.sound.agents] pi = "off" and [ui.toast] delivery = "off" are written into it, every other line stays where it was, a Mac that has herdr but no settings file gets one with the two settings, and a second install leaves the file as the first did (fac-o2r.1)
     install-factoryclaw.test.ts  — install with a temporary HOME: FactoryClaw's allowlist holds exactly the four commands its AGENTS.md names, with no Claude usage check among them; no claude-usage helper is installed; its instructions say nothing about Claude (fac-vse), find a running Project Manager by its pane's label and pi agent in herdr pane list before opening a pane, and name no herdr session (fac-6l8, fac-2gy); a plugin reload that fails warns and leaves every project set up (fac-hdc)
     install-archon-wrapper.test.ts  — install on a temporary Mac whose ~/.local/bin/archon links to an earlier Factory's wrapper: the file it pointed at is unchanged, the link resolves to the wrapper install keeps in its own root, FactoryClaw's archon allowlist names that resolved path, and the wrapper starts a fresh Run under the worktree shape from the Project Manager's branch while an adopting Run, a caller's --base and any other shell pass through unchanged (fac-lw9, fac-02k)
     install-versions.test.ts  — install on a temporary Mac standing at the previous Archon release: the binary it ends with reports the pinned release and the provider receipt names the same release, while a Mac already on the pinned set downloads nothing (fac-aan)
@@ -125,13 +124,13 @@
       report-state/
   openclaw-plugins/workshop-catch/  — OpenClaw plugin: archives FactoryClaw's learned skills and files each as a Bead
   pi-agent/  — Source of the Factory's pi folder, for Runs
-    settings.json  — The packages every Run loads: pi-claude-bridge 0.9.3, pi-chains, pi-flows, pi-bash-timeout and pi-soft-delete; default thinking
+    settings.json  — The packages every Run loads: pi-claude-bridge 0.9.3, pi-chains, pi-flows and pi-bash-timeout, plus each source the Profile's RUN_PACKAGES names; default thinking
     trust.json
     claude-bridge.json
     README.md
     agents/scout.md  — The Scout: on the Scout Chain, chain/scout, for the subagent tool; copied to the Factory's pi folder, linked into yours
   demo/trim-idle  — Cuts idle stretches out of demo videos
-  config/profile  — The one shipped example Profile, the personal Mac's: pull-request landing, no protected targets, FactoryClaw and Telegram with CONNECTORS=factoryclaw, one Project Manager per project, the commit identity its projects commit as, the Chains file, no extra pi extensions for the Factory's pi folder, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7)
+  config/profile  — The one shipped example Profile, the personal Mac's: pull-request landing, no protected targets, FactoryClaw and Telegram with CONNECTORS=factoryclaw, one Project Manager per project, the commit identity its projects commit as, the Chains file, no extra pi extensions for the Factory's pi folder, RUN_PACKAGES naming the Human's own pi-soft-delete for the Factory's pi folder, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7)
   config/chains.json  — Default Chains (the personal Mac's): Opus at medium then Muse Spark at xhigh for chain/pm and chain/spec-review, DeepSeek at max for chain/work and chain/scout; copied to the Chains file the Profile names when missing (fac-qpv.1.1, fac-qpv.1.4, fac-qpv.6.3)
   map/  — This map
     paths.txt  — The tree: one path a line, indented under its parent, a note after " — ", tags in brackets
@@ -161,14 +160,14 @@
   map.html  — The Factory map, built by map/render from map/paths.txt
   archon/  — Archon's home; see "Archon and the Workflow library"
   pi-agent/  — The Factory's pi folder for Runs (PI_CODING_AGENT_DIR)
-    settings.json  — Merged from the repo; lists pi-claude-bridge, pi-chains, pi-flows, pi-bash-timeout and pi-soft-delete, and pi adds its own keys
+    settings.json  — Merged from the repo; lists pi-claude-bridge, pi-chains, pi-flows and pi-bash-timeout, pi adds its own keys, and the Profile's RUN_PACKAGES packages follow the merge
     trust.json  — Trusted folders: the three projects and Archon's workspaces
     claude-bridge.json
     extensions/  — A link to each extension file the Profile's RUN_EXTENSIONS names, and empty when it names none (fac-pbg, fac-qpv.8.1)
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so every Run node runs on its Chain (fac-qpv.8.1)
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
     npm/node_modules/pi-claude-bridge  — v0.9.3, the Factory's own copy; Run nodes load it through settings.json
-    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows, pi-bash-timeout and pi-soft-delete packages, installed with pi install (fac-qpv.8.1, fac-rh9, fac-iaw.1)
+    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows and pi-bash-timeout packages, installed with pi install, and any package source the Profile's RUN_PACKAGES names (fac-qpv.8.1, fac-rh9, fac-iaw.3)
     auth.json  — Link to ~/.pi/agent/auth.json, so one login serves both  [secret]
     sessions/  — Run sessions  [runtime]
     models-store.json  — Written by pi  [runtime]
@@ -176,7 +175,7 @@
 ## Settings
 > What a person edits. install.sh never overwrites it.
 ~/.config/factory
-  profile  — This Mac's Profile: the landing, protected targets, outer layer, workspace shape, the board's port, the commit identity, Chains file, extra pi extensions the Factory's pi folder loads, DEMOS_URL and DEMOS_SERVE for a gate's video link, Archon home, Workflow library, the Project Manager's Chain and FactoryClaw's model and level; shipped from config/profile when missing, never overwritten, read by install.sh, bin/board, project-manager/start and the pi-chains package (fac-qpv.6.3, fac-qpv.7.3, fac-qpv.8.1)
+  profile  — This Mac's Profile: the landing, protected targets, outer layer, workspace shape, the board's port, the commit identity, Chains file, extra pi extensions the Factory's pi folder loads, the extra pi packages it installs for Runs, DEMOS_URL and DEMOS_SERVE for a gate's video link, Archon home, Workflow library, the Project Manager's Chain and FactoryClaw's model and level; shipped from config/profile when missing, never overwritten, read by install.sh, bin/board, project-manager/start and the pi-chains package (fac-qpv.6.3, fac-qpv.7.3, fac-qpv.8.1)
   chains.json  — The Chains: each role's ordered models and thinking levels, the one place a model is changed; copied from the repo to the path the Profile names when missing, never overwritten
   projects  — The Factory's project repos, one a line; a plain install.sh sets each up again and registers each with the board
   factory.env  — The settings file the Profile replaced, read by nothing: PM_MODEL, FACTORYCLAW_MODEL and FACTORYCLAW_THINKING live in the Profile now (fac-qpv.6.3)
@@ -184,7 +183,7 @@
 ## State
 > What the tools write as they run, outside the folders they install into.
 ~/.local/state/pi-chains  — pi-chains' own folder, created on first use: accounts.json marks each account used up and when it resets, which every agent on the Mac reads, and pi-chains writes it only when an account is marked used up, so its absence is expected (fac-qpv.1.2, fac-qpv.8.1)  [runtime]
-~/.local/share/soft-delete/  — pi-soft-delete's archives, one folder per destructive command named for its date, time and rule id, holding the copies under files/ or the commits as a git bundle under bundles/ and a note.md with the command, the folder it ran in, the session file and the restore steps; a folder older than the keep-days, a week unless a Mac sets another, is purged on the next write and at session start (fac-iaw.1)  [runtime]
+~/.local/share/soft-delete/  — pi-soft-delete's archives, one folder per destructive command named for its date, time and rule id, holding the copies under files/ or the commits as a git bundle under bundles/ and a note.md with the command, the folder it ran in, the session file and the restore steps; a folder older than the keep-days, a week unless a Mac sets another, is purged on the next write and at session start; pi-soft-delete is the Human's own package, which the Factory core does not install and a Profile's RUN_PACKAGES can give a Run (fac-iaw.1, fac-iaw.3)  [runtime]
 
 ## Archon and the Workflow library
 > Archon 0.14.0 runs Workflows on pi. Its home is the Profile's ARCHON_HOME, wherever that Mac's Profile names it, and holds the Workflow library: the core group that install writes from this repo, and the person's own groups beside it.
@@ -234,11 +233,11 @@
 ## pi
 > Your personal pi folder, where Project Managers run. Runs use the Factory's own pi folder instead (Installed Factory files).
 ~/.pi/agent  — Your personal pi
-  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, and the Factory's pi-beads, pi-links, pi-chains, pi-bash-timeout, pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1)
+  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, the Factory's pi-beads, pi-links, pi-chains and pi-bash-timeout, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   mcp.json  — MCP servers: gitnexus
   auth.json  — pi logins; the Factory's pi folder links here  [secret]
   npm/node_modules/pi-claude-bridge  — v0.9.3: Claude through your Claude Code login, for your own sessions
-  git/github.com/bradley-mankoff/  — The pi-beads, pi-links, pi-chains, pi-bash-timeout, pi-herdr-ding and pi-soft-delete packages, installed with pi install (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1)
+  git/github.com/bradley-mankoff/  — The pi-beads, pi-links, pi-chains and pi-bash-timeout packages the Factory installs, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   extensions/  — herdr-agent-state.ts, file-links.ts, quote-clipboard.ts
     hide-tool-calls.ts  — Your own extension: tool calls drawn as nothing; not part of the Factory
     subagent  — Link to pi's sample subagent extension; Project Managers send Scouts with it  [installed]
@@ -275,7 +274,7 @@
 ~/Library/LaunchAgents/com.bradley-mankoff.archon-bar.plist  — Opens ArchonBar at login and starts it again if it dies; the app's own install.sh loads it again only when the app or job changed, since launchd pins a loaded job to the binary it saw (fac-s6f)
 ~/Library/LaunchAgents/ai.openclaw.gateway.plist  — The OpenClaw gateway; restart with launchctl kickstart -k
 ~/.config/herdr/  — herdr's config and state
-  config.toml  — herdr's settings; install writes [ui.sound.agents] pi = "off" and [ui.toast] delivery = "off" here, so herdr's own pi sound and every pop-up are off and pi-herdr-ding is the only turn sound, while the check marks stay and every other line is left as it is (fac-o2r.1)
+  config.toml  — herdr's settings, which the Factory does not write: the Human's own pi-herdr-ding plays the turn sound, and herdr's own sound and pop-ups are his to choose (fac-o2r.1, fac-iaw.3)
   plugins.json  — The plugins herdr registers: click-open and herdr-sidebar  [runtime]
   plugins/  — Each installed plugin's config and its GitHub-installed copy  [runtime]
   herdr.sock, herdr-server.log, session.json, session-snapshots/  — The default server: its socket and log, the layout it saves and its snapshots, where the Project Managers' panes live  [runtime]

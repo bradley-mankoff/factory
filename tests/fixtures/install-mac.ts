@@ -209,9 +209,24 @@ esac`,
 
 	stub(
 		join(bin, "pi"),
-		`printf '%s\\t%s\\n' "\${PI_CODING_AGENT_DIR-}" "$*" >> "$PI_LOG"
-case "$1" in --version) printf "1.3.0\\n" ;; esac
-exit 0`,
+		`const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
+if (args[0] === "--version") process.stdout.write("1.3.0\\n");
+// pi install records the source in the agent folder's settings.json, as pi does, so a test
+// reads the list a session there loads and not only the call install made.
+if (args[0] === "install") {
+	const dir = process.env.PI_CODING_AGENT_DIR;
+	const file = path.join(dir, "settings.json");
+	const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+	const packages = settings.packages ?? [];
+	if (!packages.includes(args[1])) packages.push(args[1]);
+	settings.packages = packages;
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
+}`,
+		"/usr/bin/env node",
 	);
 	stub(join(bin, "npm"), 'printf "%s\\n" "$HOME/.npm-root"');
 	// OpenClaw, as far as install can tell: each call is logged, `config set` writes the
@@ -364,6 +379,8 @@ exit 0`,
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	delete env.ARCHON_HOME;
 	delete env.LIBRARY;
+	delete env.RUN_EXTENSIONS;
+	delete env.RUN_PACKAGES;
 
 	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
 
