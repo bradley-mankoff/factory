@@ -58,15 +58,22 @@ read_profile() {
 	export ARCHON_HOME
 }
 
+# One pi package source into one pi folder, quietly: pi records the source in that folder's
+# settings.json and fetches it from its repo.
+pi_install() {
+	PI_CODING_AGENT_DIR=$1 pi install "$2" >/dev/null
+}
+
 # The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
 # name after that repo's owner. $1 is the pi folder to install into and the rest are the
 # packages, so the Human's folder and a Run's differ only in that list. A Mac's extra
-# packages, which the Factory does not depend on, come from the Profile's RUN_PACKAGES.
+# packages, which the Factory does not depend on, come from the Profile's RUN_PACKAGES,
+# whose sources are whole and so take no owner's prefix.
 pi_packages() {
 	agent_dir=$1
 	shift
 	for package in "$@"; do
-		PI_CODING_AGENT_DIR=$agent_dir pi install "git:github.com/bradley-mankoff/$package" >/dev/null
+		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
 	done
 }
 
@@ -213,9 +220,8 @@ WRAPPER
 	# records each in settings.json and the merge would otherwise replace that list with the
 	# Factory's own; a Mac that drops a source from its Profile stops loading it at the next
 	# install.
-	run_packages=${RUN_PACKAGES-}
-	for package in $run_packages; do
-		PI_CODING_AGENT_DIR="$pi_dir" pi install "$package" >/dev/null
+	for package in ${RUN_PACKAGES-}; do
+		pi_install "$pi_dir" "$package"
 	done
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship: the work Mac's
 	# Chains reach GPT through two ChatGPT logins, registered by an extension that names work

@@ -28,6 +28,12 @@ const piCalls = (log: string): { folder: string; command: string }[] =>
 /** The Run pi folder, which every Run node reads. */
 const runPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pi-agent");
 
+/** The pi commands install ran for one folder, in the order pi received them. */
+const commandsFor = (log: string, folder: string): string[] =>
+	piCalls(log)
+		.filter((call) => call.folder === folder)
+		.map((call) => call.command);
+
 /** The settings a pi folder loads, as pi wrote and install merged them. */
 const settings = (folder: string): { packages: string[] } =>
 	JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
@@ -38,12 +44,10 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const calls = piCalls(logOf(mac.logs.pi));
-		const forFolder = (folder: string) =>
-			calls.filter((call) => call.folder === folder).map((call) => call.command);
+		const log = logOf(mac.logs.pi);
 		// The Human's own pi gets the four packages Project Managers and his sessions use:
 		// Beads, Bead links, Chains and the bash timeout.
-		assert.deepEqual(forFolder(join(mac.home, ".pi", "agent")), [
+		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), [
 			"install git:github.com/bradley-mankoff/pi-beads",
 			"install git:github.com/bradley-mankoff/pi-links",
 			"install git:github.com/bradley-mankoff/pi-chains",
@@ -51,7 +55,7 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 		]);
 		// The Factory's pi folder, which every Run node reads, gets the Chains, Flows and bash
 		// timeout. pi-herdr-ding and pi-soft-delete are not here: they are the Human's own.
-		assert.deepEqual(forFolder(runPiFolder(mac.home)), [
+		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -76,7 +80,7 @@ test("a Mac whose Profile names no extra packages gets neither pi-herdr-ding nor
 	}
 });
 
-test("the shipped example's RUN_PACKAGES keeps pi-soft-delete in the personal Mac's Runs alone", () => {
+test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the personal Mac's Run pi folder", () => {
 	// The example is the personal Mac's Profile, and its Runs kept soft delete after the
 	// Factory stopped installing it (fac-iaw.1, fac-iaw.3).
 	const mac = makeMac();
@@ -84,16 +88,13 @@ test("the shipped example's RUN_PACKAGES keeps pi-soft-delete in the personal Ma
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const calls = piCalls(logOf(mac.logs.pi));
-		assert.deepEqual(
-			calls.filter((call) => call.folder === runPiFolder(mac.home) && /pi-soft-delete/.test(call.command)).map((call) => call.command),
-			["install git:github.com/bradley-mankoff/pi-soft-delete"],
-			"the Run pi folder installs the source the example names",
+		const softDelete = commandsFor(logOf(mac.logs.pi), runPiFolder(mac.home)).filter((command) =>
+			command.includes("pi-soft-delete"),
 		);
 		assert.deepEqual(
-			calls.filter((call) => call.folder === join(mac.home, ".pi", "agent") && /pi-herdr-ding|pi-soft-delete/.test(call.command)),
-			[],
-			"neither package goes into the Human's own pi folder on the personal Mac",
+			softDelete,
+			["install git:github.com/bradley-mankoff/pi-soft-delete"],
+			"the Run pi folder installs the source the example names, once",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -110,9 +111,9 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const calls = piCalls(logOf(mac.logs.pi));
+		const log = logOf(mac.logs.pi);
 		assert.deepEqual(
-			calls.filter((call) => call.folder === runPiFolder(mac.home)).map((call) => call.command),
+			commandsFor(log, runPiFolder(mac.home)),
 			[
 				"install git:github.com/bradley-mankoff/pi-chains",
 				"install git:github.com/bradley-mankoff/pi-flows",
@@ -123,7 +124,7 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 			"each source the Profile names goes into the Run pi folder after the Factory's own",
 		);
 		assert.deepEqual(
-			calls.filter((call) => call.folder !== runPiFolder(mac.home) && /pi-soft-delete|pi-extra/.test(call.command)),
+			piCalls(log).filter((call) => call.folder !== runPiFolder(mac.home) && /pi-soft-delete|pi-extra/.test(call.command)),
 			[],
 			"no other pi folder gets the Profile's extra packages, the Human's own included",
 		);

@@ -233,11 +233,11 @@
 ## pi
 > Your personal pi folder, where Project Managers run. Runs use the Factory's own pi folder instead (Installed Factory files).
 ~/.pi/agent  — Your personal pi
-  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, the Factory's pi-beads, pi-links, pi-chains and pi-bash-timeout, and his own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
+  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, the Factory's pi-beads, pi-links, pi-chains and pi-bash-timeout, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   mcp.json  — MCP servers: gitnexus
   auth.json  — pi logins; the Factory's pi folder links here  [secret]
   npm/node_modules/pi-claude-bridge  — v0.9.3: Claude through your Claude Code login, for your own sessions
-  git/github.com/bradley-mankoff/  — The pi-beads, pi-links, pi-chains and pi-bash-timeout packages the Factory installs, and his own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
+  git/github.com/bradley-mankoff/  — The pi-beads, pi-links, pi-chains and pi-bash-timeout packages the Factory installs, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   extensions/  — herdr-agent-state.ts, file-links.ts, quote-clipboard.ts
     hide-tool-calls.ts  — Your own extension: tool calls drawn as nothing; not part of the Factory
     subagent  — Link to pi's sample subagent extension; Project Managers send Scouts with it  [installed]
