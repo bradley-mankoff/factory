@@ -28,6 +28,9 @@ const workflowPrompts = (workflow: string): Record<string, string> => {
 	return JSON.parse(result.stdout) as Record<string, string>;
 };
 
+/** One core Workflow's YAML, where its nodes name the prompt they read and when they run. */
+const workflowYaml = (name: string): string => readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
+
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
 const linesMatching = (text: string, pattern: RegExp | string): string[] => {
 	const matches = (each: string) => (typeof pattern === "string" ? each.includes(pattern) : pattern.test(each));
@@ -53,11 +56,15 @@ const taskPrompts = workflowPrompts("factory-task");
 const moduleDesign = guide(moduleGuide);
 const testDesign = guide(testGuide);
 
-test("both build Workflows still load the spec and standards review prompts", () => {
-	for (const workflow of ["factory-build", "factory-build-gated"]) {
-		const prompts = workflowPrompts(workflow);
-		assert.ok(prompts.review_spec, `${workflow} loads the spec review prompt`);
-		assert.ok(prompts.review_standards, `${workflow} loads the standards review prompt`);
+test("both build Workflows load the spec and standards review prompts", () => {
+	// bin/node-prompts prints every prompt beside the Workflow whatever its nodes read, so
+	// the Workflow's own YAML is what says it loads one: a dropped review node leaves the
+	// prompt file in place and removes its name here.
+	for (const name of ["factory-build", "factory-build-gated"]) {
+		const yaml = workflowYaml(name);
+		for (const prompt of ["review_spec", "review_standards"]) {
+			assert.ok(yaml.includes(`$prompts.output.${prompt}`), `${name} reads ${prompt}.md`);
+		}
 	}
 });
 
@@ -447,7 +454,7 @@ test("the map lists both guides under prompts/", () => {
 
 test("both build Workflows gate the standards review on the spec review's approval", () => {
 	for (const name of ["factory-build", "factory-build-gated"]) {
-		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
+		const yaml = workflowYaml(name);
 		const standards = yaml.split(/\n(?=  - id: )/).find((node) => node.startsWith("  - id: standards\n"));
 		assert.ok(standards, `${name} has a standards node`);
 		assert.match(standards, /when: "\$spec\.output\.approved == true"/, `${name}'s standards node runs only on the spec review's approval`);

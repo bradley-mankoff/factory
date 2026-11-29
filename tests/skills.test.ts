@@ -38,15 +38,11 @@ const namedFactoryFiles = (text: string): string[] =>
 
 /** Whether a folder holds an entry of that name. lstat does not follow a link, so a link
  * whose target is gone still counts: that is what an earlier install's code-review link
- * becomes once the skill leaves the repo, and the install must remove the entry itself. */
-const holdsEntry = (folder: string, name: string): boolean => {
-	try {
-		lstatSync(join(folder, name));
-		return true;
-	} catch {
-		return false;
-	}
-};
+ * becomes once the skill leaves the repo, and the install must remove the entry itself.
+ * throwIfNoEntry keeps every other error, such as an unreadable folder, from reading as
+ * an absent entry. */
+const holdsEntry = (folder: string, name: string): boolean =>
+	lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
 
 /** The first line of a skill that contains the text, so a rule is checked where it is stated. */
 const lineContaining = (text: string, needle: string): string => {
