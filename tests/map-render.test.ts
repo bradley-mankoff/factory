@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -54,4 +54,52 @@ test("map/render checks a tagged path alone, wherever its tag sits", () => {
 	// The tag is not part of the path: the path reported is the folder alone, joined to the
 	// fixture root it sits under.
 	assert.deepEqual(reported, [`${join(dir, missingName)}/`]);
+});
+
+/**
+ * Builds the map from this repo, whose scripts/size sits beside map/, and reads the core
+ * view render embedded in the page. The page is the seam: the view a person sees, not the
+ * count behind it.
+ */
+const coreView = (): {
+	total: number;
+	areas: { lines: number; files: { path: string; lines: number }[] }[];
+} => {
+	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
+	const page = join(dir, "map.html");
+	execFileSync("python3", [join(root, "map", "render"), page], { cwd: root });
+	const match = /<script type="application\/json" id="core-data">([\s\S]*?)<\/script>/.exec(
+		readFileSync(page, "utf8"),
+	);
+	assert.ok(match, "the page carries the core view");
+	return JSON.parse(match[1]);
+};
+
+// scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
+// the total, which names no file and so is dropped: what remains is the expected listing.
+const counted = (): string[] => {
+	const lines = execFileSync("python3", [join(root, "scripts", "size"), "--by-file"], {
+		encoding: "utf8",
+	})
+		.trim()
+		.split("\n");
+	lines.pop();
+	return lines;
+};
+
+test("map/render's core view lists exactly the files scripts/size counts, with their lines", () => {
+	const listed = coreView().areas.flatMap((area) =>
+		area.files.map((file) => `${file.lines}\t${file.path}`),
+	);
+	assert.deepEqual(listed.sort(), counted().sort());
+});
+
+test("map/render's core view area totals sum to the total scripts/size prints", () => {
+	const core = coreView();
+	const total = Number(
+		execFileSync("python3", [join(root, "scripts", "size")], { encoding: "utf8" }).trim(),
+	);
+	const areaTotal = core.areas.reduce((sum, area) => sum + area.lines, 0);
+	assert.equal(core.total, total);
+	assert.equal(areaTotal, total);
 });

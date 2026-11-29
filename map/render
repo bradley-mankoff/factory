@@ -6,7 +6,9 @@
 The output defaults to ~/.local/share/factory/map.html, a plain page any browser opens
 offline, so the map does not depend on where it was first drawn (a Claude artifact,
 2026-10-21). paths.txt stays the source because it reads as a tree in any editor and
-its diffs show what moved.
+its diffs show what moved. The page also carries the core view: scripts/size's count of
+the Factory core, grouped by the area install puts each file in, so the picture and the
+count cannot disagree.
 
 paths.txt: `## <area>` starts an area and `> <note>` describes it. Every other line is
 a path, indented two spaces per level under its parent, then optionally `  — <note>`
@@ -21,6 +23,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 
 here = pathlib.Path(__file__).resolve().parent
@@ -59,6 +62,26 @@ for line in (here / "paths.txt").read_text().splitlines():
     stack.append((depth, node, full))
 
 out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "~/.local/share/factory/map.html").expanduser()
-page = (here / "page.html").read_text().replace("__DATA__", json.dumps(areas, ensure_ascii=False))
+# The core view comes from scripts/size, run beside paths.txt, so the page lists exactly
+# the files the counter counts. A source folder without the counter still draws the path
+# tree, with no core view.
+core = None
+size = here.parent / "scripts" / "size"
+if size.exists():
+    counted = subprocess.run(
+        [sys.executable, str(size), str(here.parent), "--json"], capture_output=True, text=True
+    )
+    if counted.returncode == 0:
+        core = json.loads(counted.stdout)
+    else:
+        print(f"no core view: scripts/size failed: {counted.stderr.strip()}", file=sys.stderr)
+else:
+    print(f"no core view: no scripts/size beside {here}", file=sys.stderr)
+page = (
+    (here / "page.html")
+    .read_text()
+    .replace("__DATA__", json.dumps(areas, ensure_ascii=False))
+    .replace("__CORE__", json.dumps(core, ensure_ascii=False))
+)
 out.write_text(page)
 print(f"wrote {out}")
