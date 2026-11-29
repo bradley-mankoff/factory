@@ -1,0 +1,18 @@
+{
+  "packages": [
+    "npm:pi-claude-bridge@0.9.3",
+    "git:github.com/bradley-mankoff/pi-chains",
+    "git:github.com/bradley-mankoff/pi-flows",
+    "git:github.com/bradley-mankoff/pi-bash-timeout",
+    "git:github.com/bradley-mankoff/pi-beads",
+    "git:github.com/bradley-mankoff/pi-links"
+  ],
+  "defaultThinkingLevel": "high",
+  "modelThinkingLevels": {
+    "claude-bridge/claude-opus-5-5": "high",
+    "opencode-go/deepseek-v4.1-flash": "max",
+    "opencode-go/muse-spark-1.3-contributor": "xhigh",
+    "claude-bridge/claude-haiku-5-5": "high"
+  },
+  "hideThinkingBlock": true
+}

@@ -144,19 +144,30 @@ test("no engineering skill names Pocock's own setup: no issue tracker, setup com
 	for (const name of skillNames) assert.doesNotMatch(installedSkill(name), forbidden, `${name} names none of it`);
 });
 
-test("install links each engineering skill into ~/.agents/skills, pointing at the Factory's copy", () => {
-	for (const name of skillNames) {
-		const link = join(mac.home, ".agents", "skills", name);
-		assert.ok(lstatSync(link).isSymbolicLink(), `~/.agents/skills/${name} is a link`);
+/** The Managers' pi folder, which pi reads skills from when a Project Manager starts. */
+const managerPiFolder = join(mac.home, ".local", "share", "factory", "pm-agent");
+
+test("install links each Factory skill into the Manager's pi folder, pointing at the Factory's copy", () => {
+	for (const name of readdirSync(join(repoRoot, "skills"), { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map(({ name }) => name)) {
+		const link = join(managerPiFolder, "skills", name);
+		assert.ok(lstatSync(link).isSymbolicLink(), `${name} is a link in the Manager's pi folder`);
 		assert.equal(
 			realpathSync(link),
 			realpathSync(join(mac.home, ".local", "share", "factory", "skills", name)),
-			`~/.agents/skills/${name} points at the installed skill`,
+			`${name} points at the Factory's installed skill`,
 		);
 	}
 });
 
-test("install skips an engineering skill that is already a raw copy, and names the command that removes it", () => {
+test("install links no Factory skill into the person's shared skills folder", () => {
+	for (const name of skillNames) {
+		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
+	}
+});
+
+test("install leaves a raw copy of a Factory skill in the person's shared skills folder alone", () => {
 	const raw = makeMac({ profile: squashProfile });
 	try {
 		const copy = join(raw.home, ".agents", "skills", "tdd", "SKILL.md");
@@ -164,11 +175,11 @@ test("install skips an engineering skill that is already a raw copy, and names t
 		writeFileSync(copy, "# the raw copy\n");
 		const result = raw.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stderr, /skipped tdd: ~\/\.agents\/skills\/tdd is another copy; remove it with: npx skills remove -g tdd -y/);
 		assert.equal(readFileSync(copy, "utf8"), "# the raw copy\n", "the raw copy is left as it is");
+		assert.doesNotMatch(result.stderr, /skipped tdd/, "install neither replaces nor complains about it");
 		assert.ok(
-			lstatSync(join(raw.home, ".agents", "skills", "codebase-design")).isSymbolicLink(),
-			"the other engineering skills are linked",
+			lstatSync(join(raw.home, ".local", "share", "factory", "pm-agent", "skills", "tdd")).isSymbolicLink(),
+			"the Manager reads the Factory's skill from its own folder",
 		);
 	} finally {
 		rmSync(dirname(raw.home), { recursive: true, force: true });
