@@ -53,6 +53,14 @@ const taskPrompts = workflowPrompts("factory-task");
 const moduleDesign = guide(moduleGuide);
 const testDesign = guide(testGuide);
 
+test("both build Workflows still load the spec and standards review prompts", () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		const prompts = workflowPrompts(workflow);
+		assert.ok(prompts.review_spec, `${workflow} loads the spec review prompt`);
+		assert.ok(prompts.review_standards, `${workflow} loads the standards review prompt`);
+	}
+});
+
 /** A prompt's closing-account paragraph, the line the closing-account check sends an agent back to fix. */
 const closingAccount = (prompt: string): string => lineMatching(prompt, /^\*\*End with a closing account/);
 
