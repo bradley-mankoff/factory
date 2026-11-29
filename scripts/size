@@ -1,26 +1,115 @@
 #!/usr/bin/env python3
-"""Counts the Factory's policy lines: Factory-specific code, skills, docs and AGENTS.md
-files, not their comments, docstrings or blank lines (the Human, 2026-11-09).
+"""Counts the Factory core's lines: what makes the Factory run on a Mac.
 
-Usage: scripts/size [root] [--by-file]
+The rule is the Human's, 2026-11-29: the count covers only lines that are not core
+pi, core Archon, core Beads, core herdr or any other tool the Factory uses, and that
+the Factory needs in order to work. So it counts what scripts/install.sh copies or
+links into place, and what those files run, minus comments, docstrings and blank
+lines. Material internal to building, debugging, maintaining and shipping the
+Factory never ships to someone who pulls it, so it never counts: the spec,
+AGENTS.md, the READMEs other than workflows/factory/README.md (which a Project
+Manager reads to pick a Workflow), the Makefile, .gitignore, docs/, map/,
+scripts/size and scripts/check. Neither do reference/ (copied evidence), tests/
+(left out so the count never argues against writing a test), .beads/ (the
+database) and the Beads integration files bd init wrote (.agents/).
 
-It counts the same files the old wc pipeline did: tracked files plus untracked files git
-does not ignore, leaving out reference/ (copied evidence), tests/ (so the count never
-argues against writing a test), .beads/ (the database) and the Beads integration files bd
-init wrote (.agents/). Herdr plugins, pi extensions and Hammerspoon/Lua/Ghostty setup are
-not in this repo; core pi, core Archon and core Beads live outside it too. What the count
-skips depends on the file: everything but Markdown loses blank lines and full-line #
-comments; Python loses its docstrings too, found through its syntax tree, so a # heading
-in Markdown still counts; JS and TS lose // lines and /* */ blocks as well. A line with
-code plus a trailing comment still counts. With --by-file it prints each file's count.
+Only a path under one of the areas below counts, whether git tracks it or not:
+untracked files git does not ignore count, so new work counts before it is
+committed. What the count skips inside a file depends on its kind: everything but
+Markdown loses blank lines and full-line # comments; Python loses its docstrings
+too, found through its syntax tree, so a # heading in Markdown still counts; JS
+and TS lose // lines and /* */ blocks as well. A line with code plus a trailing
+comment still counts.
+
+Usage: scripts/size [root] [--by-file | --json]
+
+Without either flag it prints the total. --by-file prints each counted file and
+its lines. --json prints the same count grouped by the area install puts it in,
+which map/render draws as the core view of the Factory map.
 """
 import ast
+import json
 import os
 import subprocess
 import sys
 
-SKIP_DIRS = ("reference/", "tests/", ".beads/", ".agents/")
+# The core, by the area install puts it in: (title, where it goes, its paths). A path
+# ending in "/" is a folder, any other is one file. The README in workflows/factory/
+# counts because a Project Manager reads it to pick a Workflow; every other README is
+# a maintainer's and counts nowhere.
+AREAS = (
+    (
+        "The install",
+        "scripts/install.sh runs on the Mac, and scripts/install-workflows copies the "
+        "core Workflows into the Workflow library",
+        ("scripts/install.sh", "scripts/install-workflows"),
+    ),
+    (
+        "The Profile's defaults",
+        "config/profile is shipped when a Mac has none, and config/chains.json when the "
+        "Profile's Chains file is missing",
+        ("config/",),
+    ),
+    (
+        "The words",
+        "GLOSSARY.md is copied into the Factory root and read into every Project "
+        "Manager's instructions",
+        ("GLOSSARY.md",),
+    ),
+    (
+        "The helpers",
+        "bin/ is copied into the Factory root, and bin/factory is linked into ~/.local/bin",
+        ("bin/",),
+    ),
+    (
+        "The Project Manager",
+        "project-manager/ is copied into the Factory root, and its pm command is linked "
+        "into ~/.local/bin",
+        ("project-manager/",),
+    ),
+    (
+        "The node prompts",
+        "prompts/ is copied into the Factory root, and bin/node-prompts reads it into "
+        "every Run",
+        ("prompts/",),
+    ),
+    (
+        "The skills",
+        "skills/ is copied into the Factory root and linked into ~/.agents/skills",
+        ("skills/",),
+    ),
+    (
+        "The core Workflows",
+        "workflows/factory/ is copied into the Workflow library's factory/ group; its "
+        "README is what a Project Manager reads to pick a Workflow",
+        ("workflows/",),
+    ),
+    (
+        "The pi setup",
+        "pi-agent/'s settings are merged into both pi folders, and its scout is copied "
+        "into the Factory's pi folder and linked into the Human's",
+        ("pi-agent/",),
+    ),
+    (
+        "The demo recording",
+        "demo/trim-idle is copied into the Factory's demo folder for the record-demo skill",
+        ("demo/trim-idle",),
+    ),
+    (
+        "FactoryClaw",
+        "factoryclaw/ is copied into OpenClaw's FactoryClaw workspace, until the claws "
+        "retire (fac-38p)",
+        ("factoryclaw/",),
+    ),
+    (
+        "FactoryClaw's plugin",
+        "openclaw-plugins/ is copied into the Factory root and installed into OpenClaw, "
+        "until the claws retire (fac-38p)",
+        ("openclaw-plugins/",),
+    ),
+)
 C_LIKE = (".js", ".mjs", ".cjs", ".ts")
+KEPT_README = "workflows/factory/README.md"
 
 
 def repo_files(root):
@@ -35,11 +124,20 @@ def repo_files(root):
         if not raw:
             continue
         path = raw.decode("utf-8", "replace")
-        if path.startswith(SKIP_DIRS):
-            continue
         if path not in seen:
             seen.append(path)
     return seen
+
+
+def area_of(path):
+    """The index into AREAS of the area that ships the path, or None if none does."""
+    if path != KEPT_README and os.path.basename(path).upper().startswith("README"):
+        return None
+    for index, (_, _, paths) in enumerate(AREAS):
+        for prefix in paths:
+            if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
+                return index
+    return None
 
 
 def docstring_spans(tree):
@@ -111,19 +209,36 @@ def count_file(root, path):
     return sum(1 for raw in lines if raw.strip() and not raw.strip().startswith("#"))
 
 
+def core_report(counts):
+    """The count grouped into AREAS, each file keeping its lines, as map/render reads it."""
+    areas = [{"title": title, "where": where, "lines": 0, "files": []} for title, where, _ in AREAS]
+    for path, lines in counts:
+        area = areas[area_of(path)]
+        area["files"].append({"path": path, "lines": lines})
+        area["lines"] += lines
+    return {"total": sum(lines for _, lines in counts), "areas": areas}
+
+
 def main(argv):
-    by_file = "--by-file" in argv
-    rest = [arg for arg in argv if arg != "--by-file"]
-    if len(rest) > 2:
-        sys.exit("usage: scripts/size [root] [--by-file]")
-    root = rest[1] if len(rest) == 2 else subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    ).stdout.strip()
-    counts = [(path, count_file(root, path)) for path in repo_files(root)]
-    if by_file:
+    flags = [arg for arg in argv[1:] if arg in ("--by-file", "--json")]
+    rest = [arg for arg in argv[1:] if arg not in ("--by-file", "--json")]
+    if len(flags) > 1 or len(rest) > 1:
+        sys.exit("usage: scripts/size [root] [--by-file | --json]")
+    if rest:
+        root = rest[0]
+    else:
+        root = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
+        ).stdout.strip()
+    counts = [(path, count_file(root, path)) for path in repo_files(root) if area_of(path) is not None]
+    if "--json" in flags:
+        print(json.dumps(core_report(counts), ensure_ascii=False))
+    elif "--by-file" in flags:
         for path, count in counts:
             print(f"{count}\t{path}")
-    print(sum(count for _, count in counts))
+        print(sum(count for _, count in counts))
+    else:
+        print(sum(count for _, count in counts))
 
 
 if __name__ == "__main__":
