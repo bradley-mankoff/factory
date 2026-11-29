@@ -80,7 +80,7 @@ test("install removes the code-review link an earlier install left in ~/.agents/
 	}
 });
 
-test("install leaves a person's own code-review copy alone, as for every skill the Factory does not ship", () => {
+test("install leaves a person's own code-review copy alone", () => {
 	const own = makeMac({ profile: squashProfile });
 	try {
 		const copy = join(own.home, ".agents", "skills", "code-review", "SKILL.md");
