@@ -24,8 +24,9 @@ comment still counts.
 Usage: scripts/size [root] [--by-file | --json]
 
 Without either flag it prints the total. --by-file prints each counted file and
-its lines. --json prints the same count grouped by the area install puts it in,
-which map/render draws as the core view of the Factory map.
+its lines, grouped by area, then the total. --json prints the same count grouped
+by the area install puts it in, which map/render draws as the core view of the
+Factory map.
 """
 import ast
 import json
@@ -209,14 +210,28 @@ def count_file(root, path):
     return sum(1 for raw in lines if raw.strip() and not raw.strip().startswith("#"))
 
 
-def core_report(counts):
-    """The count grouped into AREAS, each file keeping its lines, as map/render reads it."""
-    areas = [{"title": title, "where": where, "lines": 0, "files": []} for title, where, _ in AREAS]
-    for path, lines in counts:
-        area = areas[area_of(path)]
-        area["files"].append({"path": path, "lines": lines})
-        area["lines"] += lines
-    return {"total": sum(lines for _, lines in counts), "areas": areas}
+def core_files(root):
+    """The core grouped into AREAS: each area's (path, lines), in git's order."""
+    grouped = [[] for _ in AREAS]
+    for path in repo_files(root):
+        area = area_of(path)
+        if area is not None:
+            grouped[area].append((path, count_file(root, path)))
+    return grouped
+
+
+def core_report(grouped):
+    """The grouped count, as --json prints it and map/render draws it: one total over AREAS."""
+    areas = [
+        {
+            "title": title,
+            "where": where,
+            "lines": sum(lines for _, lines in files),
+            "files": [{"path": path, "lines": lines} for path, lines in files],
+        }
+        for (title, where, _), files in zip(AREAS, grouped)
+    ]
+    return {"total": sum(area["lines"] for area in areas), "areas": areas}
 
 
 def main(argv):
@@ -230,15 +245,16 @@ def main(argv):
         root = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
         ).stdout.strip()
-    counts = [(path, count_file(root, path)) for path in repo_files(root) if area_of(path) is not None]
+    grouped = core_files(root)
+    report = core_report(grouped)
     if "--json" in flags:
-        print(json.dumps(core_report(counts), ensure_ascii=False))
-    elif "--by-file" in flags:
-        for path, count in counts:
-            print(f"{count}\t{path}")
-        print(sum(count for _, count in counts))
-    else:
-        print(sum(count for _, count in counts))
+        print(json.dumps(report, ensure_ascii=False))
+        return
+    if "--by-file" in flags:
+        for files in grouped:
+            for path, lines in files:
+                print(f"{lines}\t{path}")
+    print(report["total"])
 
 
 if __name__ == "__main__":

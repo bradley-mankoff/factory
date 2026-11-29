@@ -63,7 +63,7 @@ test("map/render checks a tagged path alone, wherever its tag sits", () => {
  */
 const coreView = (): {
 	total: number;
-	areas: { title: string; where: string; lines: number; files: { path: string; lines: number }[] }[];
+	areas: { lines: number; files: { path: string; lines: number }[] }[];
 } => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
 	const page = join(dir, "map.html");
@@ -75,23 +75,23 @@ const coreView = (): {
 	return JSON.parse(match[1]);
 };
 
+// scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
+// the total, which names no file and so is dropped: what remains is the expected listing.
+const counted = (): string[] => {
+	const lines = execFileSync("python3", [join(root, "scripts", "size"), "--by-file"], {
+		encoding: "utf8",
+	})
+		.trim()
+		.split("\n");
+	lines.pop();
+	return lines;
+};
+
 test("map/render's core view lists exactly the files scripts/size counts, with their lines", () => {
-	const core = coreView();
-	const counted = new Map<string, number>(
-		execFileSync("python3", [join(root, "scripts", "size"), "--by-file"], { encoding: "utf8" })
-			.split("\n")
-			.map((line) => line.split("\t"))
-			.filter(([count, file]) => count !== undefined && file !== undefined)
-			.map(([count, file]) => [file, Number(count)]),
+	const listed = coreView().areas.flatMap((area) =>
+		area.files.map((file) => `${file.lines}\t${file.path}`),
 	);
-	const listed = new Map<string, number>();
-	for (const area of core.areas) {
-		for (const file of area.files) {
-			assert.equal(listed.has(file.path), false, `${file.path} is listed once`);
-			listed.set(file.path, file.lines);
-		}
-	}
-	assert.deepEqual(Object.fromEntries(listed), Object.fromEntries(counted));
+	assert.deepEqual(listed.sort(), counted().sort());
 });
 
 test("map/render's core view area totals sum to the total scripts/size prints", () => {

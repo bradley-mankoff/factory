@@ -25,6 +25,19 @@ const fixtureRepo = (files: Record<string, string>): string => {
 const run = (root: string, ...flags: string[]): string =>
 	execFileSync("python3", [size, root, ...flags], { encoding: "utf-8" }).trim();
 
+// scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
+// the total, which names no file and so is dropped.
+const countedByFile = (root: string): Record<string, number> => {
+	const lines = run(root, "--by-file").split("\n");
+	lines.pop();
+	return Object.fromEntries(
+		lines.map((line) => {
+			const [count, file] = line.split("\t");
+			return [file, Number(count)];
+		}),
+	);
+};
+
 // The comment stripping is one behaviour, so its fixtures sit in the helpers area, which
 // the keep rule counts: the seam is the count a person reads, never an internal function.
 const counted: Record<string, string> = {
@@ -106,13 +119,7 @@ test("scripts/size counts what install copies or links into place, and only that
 		".beads/a-record": "a Bead\n",
 		".agents/skills/beads/SKILL.md": "Beads from pi\n",
 	});
-	const byFile = Object.fromEntries(
-		run(root, "--by-file")
-			.split("\n")
-			.map((line) => line.split("\t"))
-			.filter(([count, file]) => count !== undefined && file !== undefined)
-			.map(([count, file]) => [file, Number(count)]),
-	);
+	const byFile = countedByFile(root);
 	assert.deepEqual(byFile, {
 		"GLOSSARY.md": 1,
 		"workflows/factory/README.md": 1,

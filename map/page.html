@@ -123,10 +123,10 @@ if (CORE) {
     d.append(el("p", "note", area.where));
     const k = el("div", "kids");
     for (const file of area.files) {
-      const row = el("div", "row leaf");
-      row.append(el("span", "path", file.path));
-      row.append(el("span", "lines", String(file.lines)));
-      k.append(row);
+      const fileRow = el("div", "row leaf");
+      fileRow.append(el("span", "path", file.path));
+      fileRow.append(el("span", "lines", String(file.lines)));
+      k.append(fileRow);
     }
     d.append(k); coreTree.append(d);
   }
