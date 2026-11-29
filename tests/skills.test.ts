@@ -36,6 +36,18 @@ const namedFactoryFiles = (text: string): string[] =>
 		join(mac.home, path.slice("~/".length)),
 	);
 
+/** Whether a folder holds an entry of that name. lstat does not follow a link, so a link
+ * whose target is gone still counts: that is what an earlier install's code-review link
+ * becomes once the skill leaves the repo, and the install must remove the entry itself. */
+const holdsEntry = (folder: string, name: string): boolean => {
+	try {
+		lstatSync(join(folder, name));
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 /** The first line of a skill that contains the text, so a rule is checked where it is stated. */
 const lineContaining = (text: string, needle: string): string => {
 	const line = text.split("\n").find((each) => each.includes(needle));
@@ -52,8 +64,8 @@ test("each engineering skill names only files that install puts in place", () =>
 });
 
 test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
-	assert.equal(existsSync(join(mac.home, ".agents", "skills", "code-review")), false, "~/.agents/skills holds no code-review entry");
-	assert.equal(existsSync(join(mac.home, ".local", "share", "factory", "skills", "code-review")), false, "the installed Factory holds no code-review skill");
+	assert.equal(holdsEntry(join(mac.home, ".agents", "skills"), "code-review"), false, "~/.agents/skills holds no code-review entry");
+	assert.equal(holdsEntry(join(mac.home, ".local", "share", "factory", "skills"), "code-review"), false, "the installed Factory holds no code-review skill");
 });
 
 test("install removes the code-review link an earlier install left in ~/.agents/skills", () => {
@@ -63,9 +75,10 @@ test("install removes the code-review link an earlier install left in ~/.agents/
 		mkdirSync(installed, { recursive: true });
 		writeFileSync(join(installed, "SKILL.md"), "---\nname: code-review\n---\n");
 		symlinkSync(installed, join(old.home, ".agents", "skills", "code-review"));
+		assert.equal(holdsEntry(join(old.home, ".agents", "skills"), "code-review"), true, "the earlier install's link is in place before install runs");
 		const result = old.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.equal(existsSync(join(old.home, ".agents", "skills", "code-review")), false, "the retired skill's link is gone");
+		assert.equal(holdsEntry(join(old.home, ".agents", "skills"), "code-review"), false, "the retired skill's link is gone");
 	} finally {
 		rmSync(dirname(old.home), { recursive: true, force: true });
 	}
