@@ -140,6 +140,7 @@ test("a running Run with nothing waiting is quiet", () => {
 	const result = machine.run();
 
 	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout, "", "quiet says nothing");
 });
 
 test("an open Ask is not quiet", () => {
@@ -224,7 +225,7 @@ test("a failed read of the running Runs is not quiet", () => {
 	assert.match(result.stderr, /could not read project's running Runs/);
 });
 
-test("an archon answer that is not its list is not quiet", () => {
+test("an attention answer that is not its list is not quiet", () => {
 	// An answer the check cannot read is no answer: it may not be mistaken for "nothing
 	// waits", so the pane plays rather than being held on a shape the check did not expect.
 	const machine = makeMachine({ attentionAnswer: "[]\n", runs: RUNNING_RUN });
