@@ -108,7 +108,8 @@ FACTORY_DEMOS = os.path.join(os.path.expanduser("~"), ".local", "share", "factor
 USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] [--failures] "
-    "| factory quiet --project <repo>"
+    "| factory quiet --project <repo> "
+    "| factory sessions [--source manager|run] [--json]"
 )
 # The prefix each field of an Ask's comment starts with, apart from the first line, which
 # names the kind. One map writes the comment and reads it back, so the two cannot drift.
@@ -866,6 +867,11 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "sessions":
+        # The store's own command holds the schema and the query, so the timeline a person
+        # reads and the one the extensions write are one file; this verb only gives it the
+        # name `factory sessions` (fac-0r6.5).
+        sys.exit(subprocess.run([os.path.join(BIN, "activity"), "timeline", *rest]).returncode)
     else:
         sys.exit(f"factory: no verb '{verb}'\n{USAGE}")
 

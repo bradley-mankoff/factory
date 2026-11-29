@@ -14,6 +14,9 @@
  *
  * REPLY_TEST_FAIL: a file that makes each reply an error the session does not retry, the way
  * a provider that rejects the request ends a turn without the model answering anything.
+ *
+ * REPLY_TEST_COST: the dollar cost one reply reports, so a test that records spend has a
+ * known number to look for. Unset or empty reports nothing, as before.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -29,6 +32,7 @@ const api = "reply-test";
 const log = process.env.REPLY_TEST_LOG ?? "/dev/null";
 const hold = process.env.REPLY_TEST_HOLD;
 const fail = process.env.REPLY_TEST_FAIL;
+const cost = Number(process.env.REPLY_TEST_COST ?? 0);
 
 /** Waits for the hold file to go, so a turn stays open while a test watches it; false when
  * the session aborted the request instead. */
@@ -63,7 +67,7 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 		cacheRead: 0,
 		cacheWrite: 0,
 		totalTokens: 2,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
 	},
 	stopReason: "stop",
 	timestamp: Date.now(),

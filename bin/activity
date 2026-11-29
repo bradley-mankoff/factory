@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""The Factory's session activity store (fac-0r6.5).
+
+Two tables with their own columns, because a Manager session and a Run are different
+kinds of thing and track different things: `manager_sessions` holds one row per turn a
+Project Manager takes, and `runs` holds one row per AI node session of a Run, naming the
+Run, its Workflow, its Bead and its node. The extension that writes them is
+project-manager/activity.ts, loaded in a Project Manager's session and in every Run node;
+the write is a script call, never a model call.
+
+`activity timeline` reads both tables in time order, one line or one JSON object a row,
+with `--source manager|run` leaving the other table out. It opens a store that exists
+read-only and creates nothing, so a Mac with no store answers an empty list and debugging
+never changes what it is looking at. `factory sessions` is the command a person runs and
+passes its arguments here; the writers are for the extension and take positional fields.
+
+    activity manager-turn <at> <pane> <project> <turn> <model> <tokens> <cost>
+    activity run <at> <run> <node> <workflow> <bead> <model> <outcome> <cost>
+    activity timeline [--source manager|run] [--json]
+"""
+import json
+import os
+import sqlite3
+import sys
+
+# The Factory's one root holds the store, beside the Notices and the demo videos, so an
+# install, a backup or a wipe of that folder takes it and leaves a person's own pi alone.
+DB = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "activity.db")
+
+# Nothing here is nullable on purpose: a writer that cannot name a field leaves it empty
+# rather than making every reader for it ask first.
+SCHEMA = """CREATE TABLE IF NOT EXISTS manager_sessions (id INTEGER PRIMARY KEY, at TEXT NOT NULL, pane TEXT NOT NULL, project TEXT NOT NULL, turn INTEGER NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL, cost_usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, run TEXT NOT NULL, node TEXT NOT NULL, workflow TEXT NOT NULL, bead TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL, cost_usd REAL NOT NULL);"""
+
+# Each table's name, its writer's columns, and the timeline's shape: a row's time and
+# source first, then each table's own columns, with NULL where the other's field has no
+# meaning. One shape lets both tables be listed and read as one list.
+TABLES = {
+    "manager": ("manager_sessions", ("at", "pane", "project", "turn", "model", "tokens", "cost_usd"), "at, 'manager', pane, project, turn, model, tokens, cost_usd, NULL, NULL, NULL, NULL, NULL"),
+    "run": ("runs", ("at", "run", "node", "workflow", "bead", "model", "outcome", "cost_usd"), "at, 'run', NULL, NULL, NULL, model, NULL, cost_usd, run, node, workflow, bead, outcome"),
+}
+KEYS = ("at", "source", "pane", "project", "turn", "model", "tokens", "cost", "run", "node", "workflow", "bead", "outcome")
+
+
+def append(kind, fields):
+    """Appends one row, making the store on the first write.
+
+    Several panes and Run nodes write into the one file, so a writer waits up to five
+    seconds for another's short transaction rather than dropping what it came to record.
+    The two writers differ only in their columns, so their numeric fields are made numbers
+    here rather than being stored as the strings a command line passes.
+    """
+    table, names, _ = TABLES[kind]
+    values = [fields[0], fields[1], fields[2], int(fields[3]), fields[4], int(fields[5]), float(fields[6])] if kind == "manager" else [*fields[:7], float(fields[7])]
+    os.makedirs(os.path.dirname(DB), exist_ok=True)
+    db = sqlite3.connect(DB, timeout=5)
+    try:
+        db.executescript(SCHEMA)
+        db.execute(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})", values)
+        db.commit()
+    finally:
+        db.close()
+
+
+def main(argv):
+    verb, rest = (argv[0], argv[1:]) if argv else ("", [])
+    kind = "manager" if verb == "manager-turn" else verb
+    if kind in TABLES:
+        append(kind, rest)
+        return
+    if verb != "timeline":
+        sys.exit("usage: activity manager-turn ... | activity run ... | activity timeline [--source manager|run] [--json]")
+    source = rest[rest.index("--source") + 1] if "--source" in rest[:-1] else None
+    if source not in (None, *TABLES) or set(rest) - {"--json", "--source", source}:
+        sys.exit("activity: bad argument or source; name manager or run")
+    if not os.path.exists(DB):
+        records = []
+    else:
+        db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        try:
+            sql = " UNION ALL ".join(f"SELECT {TABLES[name][2]} FROM {TABLES[name][0]}" for name in TABLES if source in (None, name))
+            records = [dict(zip(KEYS, row)) for row in db.execute(sql + " ORDER BY at")]
+        finally:
+            db.close()
+    if "--json" in rest:
+        print(json.dumps(records, indent=2))
+        return
+    for row in records:
+        if row["source"] == "manager":
+            print(f'{row["at"]}  manager  {row["pane"]}  {row["project"]}  turn {row["turn"]}  {row["model"]}  {row["tokens"]} tokens  ${row["cost"]:.4f}')
+        else:
+            print(f'{row["at"]}  run  {row["run"]}  {row["workflow"]}  {row["bead"]}  {row["node"]}  {row["model"]}  {row["outcome"]}  ${row["cost"]:.4f}')
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
