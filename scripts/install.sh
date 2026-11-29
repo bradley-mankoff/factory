@@ -155,7 +155,7 @@ WRAPPER
 	# exception: its package watched the Notice file with the platform's change notification,
 	# which went silent and lost three Notices in one pane (fac-8xl), so project-manager/
 	# notices.ts reads the file on a timer instead and the Factory holds it like its other
-	# three extensions.
+	# two extensions.
 	pi_packages "$HOME/.pi/agent" pi-beads pi-links pi-chains pi-bash-timeout
 	# Both pi folders read the Chains file the Profile names: pi-chains looks for
 	# <agent dir>/chains.json, so a link there points at the one file a person edits.
