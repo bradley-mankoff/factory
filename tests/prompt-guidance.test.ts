@@ -56,18 +56,6 @@ const taskPrompts = workflowPrompts("factory-task");
 const moduleDesign = guide(moduleGuide);
 const testDesign = guide(testGuide);
 
-test("both build Workflows load the spec and standards review prompts", () => {
-	// bin/node-prompts prints every prompt beside the Workflow whatever its nodes read, so
-	// the Workflow's own YAML is what says it loads one: a dropped review node leaves the
-	// prompt file in place and removes its name here.
-	for (const name of ["factory-build", "factory-build-gated"]) {
-		const yaml = workflowYaml(name);
-		for (const prompt of ["review_spec", "review_standards"]) {
-			assert.ok(yaml.includes(`$prompts.output.${prompt}`), `${name} reads ${prompt}.md`);
-		}
-	}
-});
-
 /** A prompt's closing-account paragraph, the line the closing-account check sends an agent back to fix. */
 const closingAccount = (prompt: string): string => lineMatching(prompt, /^\*\*End with a closing account/);
 
@@ -449,6 +437,18 @@ test("the map lists both guides under prompts/", () => {
 			block.some((line) => new RegExp(`^      ${name.replace(".", "\\.")}\\s+—`).test(line)),
 			`the map lists ${name}`,
 		);
+	}
+});
+
+test("both build Workflows load the spec and standards review prompts", () => {
+	// bin/node-prompts prints every prompt beside the Workflow whatever its nodes read, so
+	// the Workflow's own YAML is what says it loads one: a dropped review node leaves the
+	// prompt file in place and removes its name here.
+	for (const name of ["factory-build", "factory-build-gated"]) {
+		const yaml = workflowYaml(name);
+		for (const prompt of ["review_spec", "review_standards"]) {
+			assert.ok(yaml.includes(`$prompts.output.${prompt}`), `${name} reads ${prompt}.md`);
+		}
 	}
 });
 
