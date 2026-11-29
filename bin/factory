@@ -13,6 +13,7 @@ reads it from there instead of from a label.
     factory ask <bead id> <kind> <question>                        put an Ask on a Bead
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>] [--failures]  list the Mac's Asks
+    factory quiet --project <repo>                                 is a Run moving, nobody waiting?
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer and when it was asked: the open Asks,
@@ -63,7 +64,17 @@ lists it. A project whose .archon/.env names no FACTORY_PM_AGENT still records t
 because the answer in state is what the Project Manager's status check finds, and reports
 the Notice it could not leave.
 
-Everything here is mechanical: a comment, a label and a list, with no model call.
+`factory quiet --project <repo>` answers by exit status the one question a surface asks
+without asking the Human: is a Run of this project still moving while nothing waits on him?
+It exits 0 only when three quick script reads, never a model call, all answer completely and
+say so: the project's Beads carry no `waiting-on-human` label, which is how `factory asks`
+finds its Asks on Beads; Archon's attention queue holds no paused Run of it, a Human gate
+among the waits it adds; and Archon lists a Run of it as running. Every other answer prints
+why on stderr and exits nonzero, a failed or incomplete read included, because a check that
+cannot see the state must treat the Human as needed rather than stay silent on a guess.
+
+Everything here is mechanical: a comment, a label, a list and a yes-or-no answer, with no
+model call.
 """
 import json
 import os
@@ -96,7 +107,8 @@ PROFILE = os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
 FACTORY_DEMOS = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "demos")
 USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
-    "| factory asks [--json] [--open] [--project <repo>] [--failures]"
+    "| factory asks [--json] [--open] [--project <repo>] [--failures] "
+    "| factory quiet --project <repo>"
 )
 # The prefix each field of an Ask's comment starts with, apart from the first line, which
 # names the kind. One map writes the comment and reads it back, so the two cannot drift.
@@ -652,6 +664,76 @@ def asks(argv):
         print(f"  How to answer: {ask['how_to_answer']}")
 
 
+def open_ask_beads(repo):
+    """The project's Beads still labelled waiting-on-human, or None when bd could not answer.
+
+    The label is the Ask's state: `factory ask` writes the comment first and the label
+    second, and `factory answer` swaps the label for answered, so a Bead carries it exactly
+    while its Ask waits. `factory asks` reads the comment for the Ask's fields; the quiet
+    check needs only whether one waits, so it reads the label and no comment, and a Bead
+    whose comment can no longer be read still counts as a wait rather than as nothing.
+    """
+    listed = bd_json("-C", repo, "list", "--label", LABEL, "--json", "--limit", "0")
+    return listed if isinstance(listed, list) else None
+
+
+def quiet_state(repo):
+    """The reason this project is not quiet, or None when a Run is moving and nobody waits.
+
+    Three quick script reads, never a model call: the project's Beads carrying
+    waiting-on-human; Archon's attention queue, which holds a Human gate and every other
+    wait that pauses a Run; and Archon's running Runs. The answer is quiet only when all
+    three answered completely, no Ask and no paused Run waits, and a Run is moving. A read
+    that fails or answers with something other than its list is not quiet either: a check
+    that cannot see the state must act as if the Human is needed, because a signal missed
+    can leave him away from a pane that needs him, while a signal too many only costs a
+    moment.
+    """
+    project = project_name(repo)
+    asks = open_ask_beads(repo)
+    if asks is None:
+        return f"could not read {project}'s open Asks"
+    if asks:
+        return f"an Ask waits on the Human in {project}"
+    queue = archon_json(repo, "workflow", "attention", "--json")
+    items = queue.get("items") if isinstance(queue, dict) else None
+    if not isinstance(items, list):
+        return f"could not read {project}'s attention queue"
+    if items:
+        return f"a Run of {project} waits in Archon's attention queue"
+    moving = archon_json(repo, "workflow", "runs", "--status", "running", "--json")
+    runs = moving.get("runs") if isinstance(moving, dict) else None
+    if not isinstance(runs, list):
+        return f"could not read {project}'s running Runs"
+    if not runs:
+        return f"no Run of {project} is running"
+    return None
+
+
+def quiet(argv):
+    """Answers by exit status whether a surface may stay silent, and says why otherwise.
+
+    It takes the project folder as --project and resolves it the way every other path in
+    this command is resolved. A quiet Factory is exit 0 and no output, the one thing a
+    caller such as a pane's hold command reads; every other answer, a wait or a read that
+    could not answer, prints its reason on stderr and exits nonzero.
+    """
+    project = None
+    while argv:
+        if argv[0] == "--project":
+            if len(argv) < 2:
+                sys.exit(f"factory: --project needs the repo to ask about\n{USAGE}")
+            project = argv[1]
+            argv = argv[2:]
+        else:
+            sys.exit(f"factory: quiet does not take '{argv[0]}'\n{USAGE}")
+    if project is None:
+        sys.exit(f"factory: quiet needs --project <repo>\n{USAGE}")
+    reason = quiet_state(os.path.realpath(os.path.expanduser(project)))
+    if reason:
+        sys.exit(f"factory: not quiet: {reason}")
+
+
 def answer_comment(text):
     """The Human's answer as the Bead records it, dated, for every kind of Ask."""
     return f"The Human's answer, {datetime.now().strftime('%Y-%m-%d %H:%M')}: {text}"
@@ -772,6 +854,8 @@ def main(argv):
         answer(rest)
     elif verb == "asks":
         asks(rest)
+    elif verb == "quiet":
+        quiet(rest)
     else:
         sys.exit(f"factory: no verb '{verb}'\n{USAGE}")
 
