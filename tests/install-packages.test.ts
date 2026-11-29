@@ -1,17 +1,19 @@
 /**
- * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1); its own
- * pi extensions are the four a Project Manager loads, which install copies with the rest of
- * project-manager/, and the recorder among those four, which install also copies into the Run
- * pi folder, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's pi-herdr-ding
- * and pi-soft-delete are his own packages, which install leaves where they are, and a
- * Profile's RUN_PACKAGES is how a Mac's Runs load a package beyond the Factory's (fac-iaw.3).
- * The seam is installation:
- * scripts/install.sh runs with a temporary HOME and stand-ins at the system's edges, `pi`
- * among them, and the test reads back the calls pi recorded and the files install leaves on
- * that Mac. Nothing here looks inside install.sh.
+/**
+ * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1), and on
+ * the extensions it holds: a Project Manager runs in the Factory's own pi folder,
+ * ~/.local/share/factory/pm-agent, and a Run in the Run folder beside it, each loading only
+ * the packages and extensions its role needs (fac-0r6.1). The four Manager extensions are
+ * copied with the rest of project-manager/, and the recorder among them is copied into the
+ * Run pi folder too, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's
+ * pi-herdr-ding and pi-soft-delete are his own packages, which install leaves where they
+ * are; a Profile's PM_PACKAGES or RUN_PACKAGES adds a package to its own folder alone
+ * (fac-iaw.3). The seam is installation: scripts/install.sh runs with a temporary HOME and
+ * stand-ins at the system's edges, `pi` among them, and the test reads back the calls pi
+ * recorded and the files install leaves on that Mac. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -33,6 +35,9 @@ const piCalls = (log: string): { folder: string; command: string }[] =>
 /** The Run pi folder, which every Run node reads. */
 const runPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pi-agent");
 
+/** The Managers' pi folder, which every Project Manager reads. */
+const managerPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pm-agent");
+
 /** The pi commands install ran for one folder, in the order pi received them. */
 const commandsFor = (log: string, folder: string): string[] =>
 	piCalls(log)
@@ -43,6 +48,14 @@ const commandsFor = (log: string, folder: string): string[] =>
 const settings = (folder: string): { packages: string[] } =>
 	JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
 
+/** Every path under a folder, so a test says a whole tree is untouched, not just its top. */
+const tree = (folder: string): string[] =>
+	existsSync(folder)
+		? readdirSync(folder, { recursive: true, encoding: "utf8" })
+			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
+			.sort()
+		: [];
+
 test("a Mac whose Profile names no extra packages installs each Factory package into the pi folder that needs it", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
@@ -50,36 +63,131 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const log = logOf(mac.logs.pi);
-		// The Human's own pi gets the four packages Project Managers and his sessions use:
-		// Beads, Bead links, Chains and the bash timeout.
-		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), [
+		// The Manager's folder gets the Needed group: the Chains, Flows checks, bash
+		// timeout, Beads context and the Bead links its replies carry, on the bridge the
+		// Chains reach Claude through.
+		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), [
+			"install npm:pi-claude-bridge@0.9.3",
+			"install git:github.com/bradley-mankoff/pi-chains",
+			"install git:github.com/bradley-mankoff/pi-flows",
+			"install git:github.com/bradley-mankoff/pi-bash-timeout",
 			"install git:github.com/bradley-mankoff/pi-beads",
 			"install git:github.com/bradley-mankoff/pi-links",
-			"install git:github.com/bradley-mankoff/pi-chains",
-			"install git:github.com/bradley-mankoff/pi-bash-timeout",
 		]);
-		// The Factory's pi folder, which every Run node reads, gets the Chains, Flows and bash
-		// timeout. pi-herdr-ding and pi-soft-delete are not here: they are the Human's own.
+		// The Run folder gets the Chains, Flows checks and bash timeout its nodes need.
 		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
+		]);
+		// The person's own pi folder is not the Factory's to write.
+		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () => {
+	// The person's pi and shared skills folder stay exactly as they were; the Factory's
+	// skills live in the Factory's own folders (fac-0r6.1).
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const piFolder = join(mac.home, ".pi", "agent");
+		const skillsFolder = join(mac.home, ".agents", "skills");
+		mkdirSync(join(piFolder, "extensions"), { recursive: true });
+		writeFileSync(join(piFolder, "settings.json"), '{"theme":"plain-test"}\n');
+		writeFileSync(join(piFolder, "extensions", "hide-tool-calls.ts"), "// the person's own extension\n");
+		writeFileSync(join(piFolder, "auth.json"), '{"opencode-go": {"type": "oauth"}}\n');
+		mkdirSync(join(skillsFolder, "tdd"), { recursive: true });
+		writeFileSync(join(skillsFolder, "tdd", "SKILL.md"), "# the person's own copy\n");
+		mkdirSync(join(skillsFolder, "domain-modeling"), { recursive: true });
+		writeFileSync(join(skillsFolder, "domain-modeling", "SKILL.md"), "# Matt Pocock's skill\n");
+		const piBefore = tree(piFolder);
+		const skillsBefore = tree(skillsFolder);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(tree(piFolder), piBefore, "~/.pi/agent is left exactly as it was");
+		assert.deepEqual(tree(skillsFolder), skillsBefore, "~/.agents/skills is left exactly as it was");
+		assert.ok(!existsSync(join(skillsFolder, "codebase-design")), "the Factory links no skill into the shared folder");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the Manager pi folder loads the Needed packages in the settings pi reads", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, [
+			"npm:pi-claude-bridge@0.9.3",
+			"git:github.com/bradley-mankoff/pi-chains",
+			"git:github.com/bradley-mankoff/pi-flows",
+			"git:github.com/bradley-mankoff/pi-bash-timeout",
+			"git:github.com/bradley-mankoff/pi-beads",
+			"git:github.com/bradley-mankoff/pi-links",
 		]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-test("a Mac whose Profile names no extra packages gets neither pi-herdr-ding nor pi-soft-delete", () => {
-	// The Human's own pi and pi setup carry those two packages; the Factory neither needs them
-	// for a third party to run it nor should put them anywhere (fac-iaw.3).
+test("a personal extension in the person's pi folder is not in the folder a Manager loads", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const personal = join(mac.home, ".pi", "agent", "extensions", "hide-tool-calls.ts");
+		mkdirSync(dirname(personal), { recursive: true });
+		writeFileSync(personal, "// the person's own extension\n");
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
+			["blocked-mark.ts", "ding-hold.ts", "herdr-agent-state.ts", "notices.ts", "status-check.ts", "subagent"],
+			"only the extensions install puts there load for a Manager",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the Manager folder holds the four extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const packages = piCalls(logOf(mac.logs.pi)).filter((call) => /pi-herdr-ding|pi-soft-delete/.test(call.command));
-		assert.deepEqual(packages, [], "the two packages are installed by the Mac's own setup, not by install");
+		for (const name of ["status-check", "blocked-mark", "notices", "ding-hold"]) {
+			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
+			assert.equal(
+				readlinkSync(link),
+				join(mac.home, ".local", "share", "factory", "project-manager", `${name}.ts`),
+				`${name}.ts is linked from the installed project-manager folder`,
+			);
+		}
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.ok(
+			existsSync(join(managerPiFolder(mac.home), "extensions", "herdr-agent-state.ts")),
+			"the integration is in the folder a Manager loads, because the blocked mark reaches herdr through it",
+		);
+		assert.ok(
+			!existsSync(join(mac.home, ".pi", "agent", "extensions", "herdr-agent-state.ts")),
+			"the person's own pi folder gets no copy",
+		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -131,8 +239,91 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 		assert.deepEqual(
 			piCalls(log).filter((call) => call.folder !== runPiFolder(mac.home) && /pi-soft-delete|pi-extra/.test(call.command)),
 			[],
-			"no other pi folder gets the Profile's extra packages, the Human's own included",
+			"no other pi folder gets the Profile's extra packages, the person's own included",
 		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a Profile's PM_PACKAGES installs each named package into the Manager pi folder and no other", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: 'PM_PACKAGES="git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/example/pi-pm-extra"\n',
+	});
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const log = logOf(mac.logs.pi);
+		assert.deepEqual(
+			commandsFor(log, managerPiFolder(mac.home)),
+			[
+				"install npm:pi-claude-bridge@0.9.3",
+				"install git:github.com/bradley-mankoff/pi-chains",
+				"install git:github.com/bradley-mankoff/pi-flows",
+				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install git:github.com/bradley-mankoff/pi-beads",
+				"install git:github.com/bradley-mankoff/pi-links",
+				"install git:github.com/bradley-mankoff/pi-herdr-ding",
+				"install git:github.com/example/pi-pm-extra",
+			],
+			"each source the Profile names goes into the Manager pi folder after the Needed group",
+		);
+		assert.deepEqual(
+			piCalls(log).filter((call) => call.folder !== managerPiFolder(mac.home) && /pi-herdr-ding|pi-pm-extra/.test(call.command)),
+			[],
+			"no other pi folder gets the Manager's extra packages, the person's own included",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES names", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
+	});
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, [
+			"npm:pi-claude-bridge@0.9.3",
+			"git:github.com/bradley-mankoff/pi-chains",
+			"git:github.com/bradley-mankoff/pi-flows",
+			"git:github.com/bradley-mankoff/pi-bash-timeout",
+			"git:github.com/bradley-mankoff/pi-beads",
+			"git:github.com/bradley-mankoff/pi-links",
+			"git:github.com/bradley-mankoff/pi-herdr-ding",
+		]);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("dropping a source from PM_PACKAGES stops a Manager loading it at the next install", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
+	});
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.ok(settings(managerPiFolder(mac.home)).packages.includes("git:github.com/bradley-mankoff/pi-herdr-ding"));
+
+		writeFileSync(mac.profile, squashProfile);
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, [
+			"npm:pi-claude-bridge@0.9.3",
+			"git:github.com/bradley-mankoff/pi-chains",
+			"git:github.com/bradley-mankoff/pi-flows",
+			"git:github.com/bradley-mankoff/pi-bash-timeout",
+			"git:github.com/bradley-mankoff/pi-beads",
+			"git:github.com/bradley-mankoff/pi-links",
+		]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -163,7 +354,7 @@ test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names
 	}
 });
 
-test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
+test("with RUN_PACKAGES and PM_PACKAGES unset, each folder loads only the Factory's own packages", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
 		const result = mac.install();
@@ -174,6 +365,14 @@ test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () 
 			"git:github.com/bradley-mankoff/pi-chains",
 			"git:github.com/bradley-mankoff/pi-flows",
 			"git:github.com/bradley-mankoff/pi-bash-timeout",
+		]);
+		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, [
+			"npm:pi-claude-bridge@0.9.3",
+			"git:github.com/bradley-mankoff/pi-chains",
+			"git:github.com/bradley-mankoff/pi-flows",
+			"git:github.com/bradley-mankoff/pi-bash-timeout",
+			"git:github.com/bradley-mankoff/pi-beads",
+			"git:github.com/bradley-mankoff/pi-links",
 		]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -199,19 +398,64 @@ test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => 
 	}
 });
 
-test("both pi folders read the Chains file the Profile names", () => {
+test("both pi folders read the Chains file the Profile names, and the Manager folder shares the person's login", () => {
 	const mac = makeMac();
 	try {
+		const auth = join(mac.home, ".pi", "agent", "auth.json");
+		writeFileSync(auth, '{"opencode-go": {"type": "oauth"}}\n');
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const chains = join(mac.home, ".config", "factory", "chains.json");
-		assert.equal(readlinkSync(join(mac.home, ".pi", "agent", "chains.json")), chains, "the Human's pi links to the Profile's Chains");
 		assert.equal(
 			readlinkSync(join(runPiFolder(mac.home), "chains.json")),
 			chains,
-			"the Factory's pi links to the Profile's Chains, so a Run's nodes read the same Chains",
+			"the Factory's pi folder links to the Profile's Chains, so a Run's nodes read the same Chains",
 		);
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "chains.json")),
+			chains,
+			"the Manager folder links to the Profile's Chains, so a Project Manager starts on its Chain",
+		);
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "auth.json")),
+			auth,
+			"the Manager folder reads the person's login file rather than copying it",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install says that Project Managers use the person's pi login", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		writeFileSync(join(mac.home, ".pi", "agent", "auth.json"), '{"opencode-go": {"type": "oauth"}}\n');
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.match(
+			result.stdout,
+			/Project Managers use your pi login at ~\/\.pi\/agent\/auth\.json; no separate login is needed\./,
+			"the installer states the borrowed login in one line",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install says how to log in once when the Mac has no pi login to borrow", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.match(
+			result.stdout,
+			/Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=.*pm-agent pi/,
+			"the installer names the one login a Mac without a personal pi needs",
+		);
+		assert.ok(!existsSync(join(managerPiFolder(mac.home), "auth.json")), "no login file is invented");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -238,9 +482,13 @@ test("install makes no repairs for an earlier install, so a file it did not make
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(readlinkSync(join(extensions, "bd-prime.ts")), join(old, "bd-prime.ts"), "the old link is left as it is");
-		assert.equal(readFileSync(own, "utf8"), "// the Human's own copy\n", "the Human's own extension file is left alone");
+		assert.equal(readFileSync(own, "utf8"), "// the Human's own copy\n", "the person's own extension file is left alone");
 		assert.equal(readFileSync(accounts, "utf8"), '{"claude-bridge": "an earlier install"}\n', "the old accounts file is left alone");
-		assert.equal(lstatSync(join(extensions, "subagent")).isSymbolicLink(), true, "the subagent extension stays a link install makes");
+		assert.equal(
+			lstatSync(join(managerPiFolder(mac.home), "extensions", "subagent")).isSymbolicLink(),
+			true,
+			"the subagent extension in the Manager's own folder is a link install makes",
+		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

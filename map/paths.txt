@@ -48,14 +48,15 @@
     size.test.ts  — scripts/size on throwaway repos: the core's lines counted, comments, docstrings and blanks left out, and only what install copies or links into place counted, one kept and one left-out file of each kind (fac-4tn, fac-xs4)
     map-render.test.ts  — map/render beside a paths.txt the test writes: a tag before or after a note is never part of the path it checks, and a path with no folder is still reported missing (fac-fca); and the core view it draws from this repo lists exactly the files scripts/size counts with their lines, and its area totals sum to the total scripts/size prints (fac-xs4)
     prompt-guidance.test.ts  — The prompts and guides read as a Run reads them: the module and test design rules each prompt carries, the work prompt's refactor rule and test-name example, the guides' own content, no prompt or guide naming Pocock's setup, both build Workflows loading both review prompts in their review nodes (fac-0r6.3) and gating the standards review on the spec review's approval, and the Project Manager's instructions reaching the Human with factory ask and factory answer and carrying no connector's own command (fac-6a7.2, fac-6a7.4, fac-3mz.6)
-    skills.test.ts  — The Factory's skills as a session loads them: each engineering skill names the fuller files install puts in place by absolute path, install ships no code-review skill and removes the link an earlier install left while leaving a person's own copy alone (fac-0r6.3), both review prompts stay installed for Runs, no skill names Pocock's setup, grilling opens the Idea's Epic and puts each round on it as an Ask while to-spec writes the Spec there, creates a repo's Beads with the maintainer role (fac-3zx) and puts its review up as an Ask, and install links both engineering skills and skips a raw copy with its removal command (fac-6a7.5, fac-3mz.6)
+    skills.test.ts  — The Factory's skills as a session loads them: each engineering skill names the fuller files install puts in place by absolute path, install ships no code-review skill and removes the link an earlier install left while leaving a person's own copy alone (fac-0r6.3), both review prompts stay installed for Runs, no skill names Pocock's setup, grilling opens the Idea's Epic and puts each round on it as an Ask while to-spec writes the Spec there, creates a repo's Beads with the maintainer role (fac-3zx) and puts its review up as an Ask, and install links every Factory skill into the Manager pi folder and leaves the person's shared skills folder alone (fac-6a7.5, fac-3mz.6, fac-0r6.1)
     fixtures/install-mac.ts  — One temporary Mac for the install tests: a HOME with the files a Mac already has, its Archon at the release install.sh pins unless a test asks for an earlier one to watch install move it, an OpenClaw that can be told to refuse a plugin reload, a project repo ready for install when a test lists one, and stand-ins on PATH for the commands install calls outside the Factory
     fixtures/reply-test-provider.ts  — The model provider the pi-extension tests put at pi's edge: it answers each request and logs the conversation it was sent, so a test sees what pi sent it and can run a turn to its end, and it can hold its reply on a file the test names, so a turn stays running while the test reads what else happens (fac-k10, fac-3mz.5, fac-3mz.9)
     fixtures/herdr-blocked-log.ts  — A stand-in for herdr's own pi integration, which keeps the count of active blocks and reports the pane blocked under its source herdr:pi: it writes down every herdr:blocked event the extension emits, so the blocked-mark test reads what herdr would be told without starting herdr (fac-3mz.9)
     fixtures/dead-change-notification.cjs  — The platform's change notification with a broken event stream, loaded into the pi process with NODE_OPTIONS=--require: a process that watches a folder is told nothing when a file in it changes, the way macOS's stream drops events for a busy process, and it writes down that it loaded and each watch it broke so a test proves the edge was in place (fac-8xl)
   project-manager/  — The Project Manager's definition
+    agent-settings.json  — The thinking levels, hidden thinking block and Factory package list every Manager session reads: install merges it into the Manager pi folder's settings.json, then adds the Profile's PM_PACKAGES packages
     instructions.md  — Appended to pi's system prompt; reaches the Human with factory ask and records every answer with factory answer, so a question is never only in a conversation; under the worktree shape its Runs start from the worktree's branch with --base, pushed first (fac-qpv.6.5, fac-3mz.6)
-    start  — Starts your own pi with the Project Manager's role added and loads status-check.ts, blocked-mark.ts, notices.ts and activity.ts, giving the Notices extension the pane's Notice file as FACTORY_NOTICES_FILE and appending each turn to the session activity store; --status-check opens the session with the check's message, while a first message is taken up instead and no flag and no message leave pi at its prompt. The model, the Workflow library and the workspace shape come from ~/.config/factory/profile, the model naming chain/pm, whose Chain sets the thinking level, and under the worktree shape it names the branch it leads as FACTORY_PM_BRANCH for the archon wrapper's Run default and registers the repo with Archon from its main checkout (fac-k10, fac-qpv.1.4, fac-qpv.2.2, fac-qpv.6.3, fac-qpv.6.5, fac-02k)
+    start  — Starts the Factory's own pi folder for Managers, ~/.local/share/factory/pm-agent, with the Project Manager's role added, and loads status-check.ts, blocked-mark.ts, notices.ts and activity.ts from that folder's extensions/, giving the Notices extension the pane's Notice file as FACTORY_NOTICES_FILE and appending each turn to the session activity store; --status-check opens the session with the check's message, while a first message is taken up instead and no flag and no message leave pi at its prompt. The model, the Workflow library and the workspace shape come from ~/.config/factory/profile, the model naming chain/pm, whose Chain sets the thinking level, and under the worktree shape it names the branch it leads as FACTORY_PM_BRANCH for the archon wrapper's Run default and registers the repo with Archon from its main checkout (fac-k10, fac-qpv.1.4, fac-qpv.2.2, fac-qpv.6.3, fac-qpv.6.5, fac-02k)
     status-check.md  — The status check's text: review the claimed Beads and the Runs that ended, list the answered Asks the Project Manager has not acted on, review the ready Beads, run the worktree report and offer its DEAD rows for cleanup, then propose the next steps for the Human to accept (fac-k10, fac-3mz.6, fac-2jm)
     status-check.ts  — The pi extension that registers /status-check, which sends the check's text in the current session, and /new-and-status-check, which starts a new session and sends it there (fac-k10)
     blocked-mark.ts  — The pi extension that, at the start and the end of each turn, asks factory asks --project <the repo> --open --json and raises pi's herdr:blocked event with a label naming the open Ask while the project has one, and with active false once none is left, so herdr's own pi integration reports the pane blocked: the mark stays while the Project Manager works on an unrelated turn and clears as soon as the Human's answer starts a turn (fac-3mz.5, fac-3mz.9)
@@ -128,9 +129,9 @@
     trust.json
     claude-bridge.json
     README.md
-    agents/scout.md  — The Scout: on the Scout Chain, chain/scout, for the subagent tool; copied to the Factory's pi folder, linked into yours
+    agents/scout.md  — The Scout: on the Scout Chain, chain/scout, for the subagent tool; copied into the Run and Manager folders, where the subagent extension reads it
   demo/trim-idle  — Cuts idle stretches out of demo videos
-  config/profile  — The one shipped example Profile, the personal Mac's: pull-request landing, no protected targets, FactoryClaw and Telegram with CONNECTORS=factoryclaw, one Project Manager per project, the commit identity its projects commit as, the Chains file, no extra pi extensions for the Factory's pi folder, RUN_PACKAGES naming the Human's own pi-soft-delete for the Factory's pi folder, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7)
+  config/profile  — The one shipped example Profile, the personal Mac's: pull-request landing, no protected targets, FactoryClaw and Telegram with CONNECTORS=factoryclaw, one Project Manager per project, the commit identity its projects commit as, the Chains file, no extra pi extensions for the Factory's pi folder, RUN_PACKAGES naming the Human's own pi-soft-delete for the Factory's Run pi folder, PM_PACKAGES naming the Human's own pi-soft-delete and pi-herdr-ding for the Managers' pi folder, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7)
   config/chains.json  — Default Chains (the personal Mac's): Opus at medium then Muse Spark at xhigh for chain/pm and chain/spec-review, DeepSeek at max for chain/work and chain/scout; copied to the Chains file the Profile names when missing (fac-qpv.1.1, fac-qpv.1.4, fac-qpv.6.3)
   map/  — This map
     paths.txt  — The tree: one path a line, indented under its parent, a note after " — ", tags in brackets
@@ -147,13 +148,13 @@
 ~/.local/bin/factory  — Link to the installed bin/factory, the one command that puts an Ask on a Bead, tells the Profile's connectors, records the Human's answer, approves or rejects a Human gate, lists the Mac's Asks and answers by exit status whether a Run of one project is moving with nothing waiting on the Human (fac-3mz.1, fac-3mz.2, fac-3mz.3, fac-3mz.4, fac-o2r.2)  [installed]
 ~/.local/share/factory  — Installed copies  [installed]
   notices/  — One Notice file per Project Manager, <pane>.md: bin/tell-pm appends a Run's ending, and project-manager/notices.ts reads it on a timer and delivers each Notice not yet acted on into the conversation, recording the file's Notices as acted on when it first takes the pane; <pane>.status beside it holds each Notice's status and <pane>.lock the session that takes them (fac-qpv.2.1, fac-8xl, fac-618)  [runtime]
-  project-manager/  — instructions.md, pm, start, status-check.md, status-check.ts, blocked-mark.ts, notices.ts and activity.ts; FactoryClaw's panes skill runs start, the status check is asked for with pm --status-check, /status-check or /new-and-status-check, and with neither the session opens at pi's prompt, while the pane shows blocked while the project has an open Ask and each Notice not yet acted on reaches the conversation, one session per pane taking them (fac-k10, fac-3mz.5, fac-3mz.9, fac-8xl, fac-qpv.2.1, fac-qpv.2.2, fac-618)
+  project-manager/  — instructions.md, agent-settings.json, pm, start, status-check.md, status-check.ts, blocked-mark.ts, notices.ts and activity.ts; FactoryClaw's panes skill runs start, the status check is asked for with pm --status-check, /status-check or /new-and-status-check, and with neither the session opens at pi's prompt, while the pane shows blocked while the project has an open Ask and each Notice not yet acted on reaches the conversation, one session per pane taking them (fac-k10, fac-3mz.5, fac-3mz.9, fac-8xl, fac-qpv.2.1, fac-qpv.2.2, fac-618)
   bin/  — node-prompts, bead, work-finished, close-bead, finish, factory, activity, factory-connector-factoryclaw, demos-link, demos-serve, pm-pane, archon-roles, archon-register, tell-pm, land, base, worktrees, board
   commands/archon  — The archon wrapper, which install writes here: it sets ARCHON_HOME and LIBRARY to the Profile's values unless the shell sets them, adds --base with the Project Manager's branch to a fresh Run under the worktree shape, and runs the Archon binary; ~/.local/bin/archon links here, so a link an earlier Factory left is replaced rather than written through, and FactoryClaw's allowlist names this real path (fac-lw9, fac-02k)
   jev-shadow.jsonl  — Jev's is-it-done answer for each Run's review pass; the record that retired Jev, kept as it stands (fac-60v.20.12, fac-qpv.3.3)
   jev-replay/  — The 2026-10-24 replay of Jev over 35 past review passes: cases, states, scripts, results (fac-60v.20.12)
   prompts/  — work.md, task.md, review_spec.md, review_standards.md, second-pass.md and guides/ for the fuller design guidance
-  skills/  — grilling, wayfinder, to-spec, to-beads, tdd, codebase-design and record-demo (all linked into ~/.agents/skills)
+  skills/  — grilling, wayfinder, to-spec, to-beads, tdd, codebase-design and record-demo (each linked into the Manager pi folder's skills/)
   activity.db  — The session activity store: manager_sessions, one row per Project Manager turn, and runs, one row per AI node session of a Run, written by project-manager/activity.ts and read only by factory sessions (fac-0r6.5)  [runtime]
   GLOSSARY.md  — Appended to the Project Manager's system prompt
   demo/  — trim-idle and playwright-core 1.63.0
@@ -173,11 +174,24 @@
     auth.json  — Link to ~/.pi/agent/auth.json, so one login serves both  [secret]
     sessions/  — Run sessions  [runtime]
     models-store.json  — Written by pi  [runtime]
+  pm-agent/  — The Project Managers' pi folder, set by project-manager/start as PI_CODING_AGENT_DIR; a Manager loads this folder's packages, skills and extensions and never the person's ~/.pi/agent or ~/.agents/skills (fac-0r6.1)
+    settings.json  — Merged from project-manager/agent-settings.json, which names the thinking levels, the hidden thinking block and the Factory's package list; the merge resets the list, and the Profile's PM_PACKAGES packages follow it
+    trust.json  — Trusted folders: the projects, so pi does not stop at a trust prompt
+    claude-bridge.json
+    skills/  — One link per Factory skill in ~/.local/share/factory/skills, so a Manager reads the planning, engineering and record-demo skills without a copy in ~/.agents/skills
+    extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and ding-hold.ts; pi's sample subagent extension; and herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr
+    agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
+    chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so a Manager starts on its Chain (fac-qpv.1.4)
+    npm/node_modules/pi-claude-bridge  — v0.9.3, the Manager folder's own copy, because a Chain may name a claude-bridge model
+    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows, pi-bash-timeout, pi-beads and pi-links packages, installed with pi install, and any package source the Profile's PM_PACKAGES names (fac-qpv.8.1, fac-iaw.3)
+    auth.json  — Link to ~/.pi/agent/auth.json, so the person's one login serves every Manager too; install says so, and a Mac with no personal pi logs in here once  [secret]
+    sessions/  — Project Manager sessions  [runtime]
+    models-store.json  — Written by pi  [runtime]
 
 ## Settings
 > What a person edits. install.sh never overwrites it.
 ~/.config/factory
-  profile  — This Mac's Profile: the landing, protected targets, outer layer, workspace shape, the board's port, the commit identity, Chains file, extra pi extensions the Factory's pi folder loads, the extra pi packages it installs for Runs, DEMOS_URL and DEMOS_SERVE for a gate's video link, Archon home, Workflow library, the Project Manager's Chain and FactoryClaw's model and level; shipped from config/profile when missing, never overwritten, read by install.sh, bin/board, project-manager/start and the pi-chains package (fac-qpv.6.3, fac-qpv.7.3, fac-qpv.8.1)
+  profile  — This Mac's Profile: the landing, protected targets, outer layer, workspace shape, the board's port, the commit identity, Chains file, extra pi extensions the Run folder loads, the extra pi packages it installs for Runs, the extra pi packages it installs for Managers (PM_PACKAGES), DEMOS_URL and DEMOS_SERVE for a gate's video link, Archon home, Workflow library, the Project Manager's Chain and FactoryClaw's model and level; shipped from config/profile when missing, never overwritten, read by install.sh, bin/board, project-manager/start and the pi-chains package (fac-qpv.6.3, fac-qpv.7.3, fac-qpv.8.1, fac-0r6.1)
   chains.json  — The Chains: each role's ordered models and thinking levels, the one place a model is changed; copied from the repo to the path the Profile names when missing, never overwritten
   projects  — The Factory's project repos, one a line; a plain install.sh sets each up again and registers each with the board
   factory.env  — The settings file the Profile replaced, read by nothing: PM_MODEL, FACTORYCLAW_MODEL and FACTORYCLAW_THINKING live in the Profile now (fac-qpv.6.3)
@@ -233,20 +247,20 @@
     cache/, web-dist/, staged-source/, temp/  — Archon's own  [runtime]
 
 ## pi
-> Your personal pi folder, where Project Managers run. Runs use the Factory's own pi folder instead (Installed Factory files).
+> Your personal pi folder. A Project Manager runs in the Factory's own pm-agent/ folder and a Run in pi-agent/ (Installed Factory files); install writes nothing here (fac-0r6.1).
 ~/.pi/agent  — Your personal pi
-  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, the Factory's pi-beads, pi-links, pi-chains and pi-bash-timeout, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
+  settings.json  — Default model Opus 5.5 at high on claude-bridge; packages: plain-voice, draft-stash, image-paste, pi-stretchtext, the bridge, your own pi-herdr-ding and pi-soft-delete, and the Factory's pi-beads, pi-links, pi-chains and pi-bash-timeout from an install before fac-0r6.1, which install no longer writes here (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   mcp.json  — MCP servers: gitnexus
-  auth.json  — pi logins; the Factory's pi folder links here  [secret]
+  auth.json  — pi logins; the Factory's Run and Manager folders link here, so one login serves every session  [secret]
   npm/node_modules/pi-claude-bridge  — v0.9.3: Claude through your Claude Code login, for your own sessions
-  git/github.com/bradley-mankoff/  — The pi-beads, pi-links, pi-chains and pi-bash-timeout packages the Factory installs, and your own pi-herdr-ding and pi-soft-delete (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
+  git/github.com/bradley-mankoff/  — Your own pi-herdr-ding and pi-soft-delete, and the Factory packages an install before fac-0r6.1 put here (fac-qpv.8.1, fac-rh9, fac-o2r.1, fac-iaw.1, fac-iaw.3)
   extensions/  — herdr-agent-state.ts, file-links.ts, quote-clipboard.ts
     hide-tool-calls.ts  — Your own extension: tool calls drawn as nothing; not part of the Factory
-    subagent  — Link to pi's sample subagent extension; Project Managers send Scouts with it  [installed]
-  chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so a Project Manager runs on its Chain (fac-qpv.8.1)
-  agents/scout.md  — Link to the Scout in the Factory's pi folder  [installed]
+    subagent  — Link an earlier install made; the Manager folder now has its own copy
+  chains.json  — Link to the Chains file the Profile names, left by an earlier install; the Manager and Run folders have their own (fac-qpv.8.1)
+  agents/scout.md  — Link to the Scout an earlier install made; the Manager folder has its own
   skills/model-roles  — Link to ~/.agents/skills/model-roles
-  sessions/  — Your pi sessions and your Project Managers'  [runtime]
+  sessions/  — Your pi sessions; a Project Manager's sessions are in ~/.local/share/factory/pm-agent/sessions/  [runtime]
 /opt/homebrew/bin/pi  — pi 1.3.0, installed with npm into Homebrew's Node folder (not a Homebrew formula); install.sh keeps it at the version Archon bundles. You and Project Managers run this one
 
 ## OpenClaw and FactoryClaw
@@ -284,9 +298,9 @@
 /opt/homebrew/bin/herdr  — herdr 0.9.4
 
 ## Skills
-> Where pi finds skills. The four planning skills, the two engineering skills and record-demo are links to the Factory's installed copies.
+> Where pi finds skills. The Factory's skills live in the Manager pi folder's skills/, as links to the Factory's installed copies; install writes nothing here except removing the retired code-review link an earlier install left (fac-0r6.3). pi still reads this folder for every session, a Manager's included, so the skills here stay available to one.
 ~/.agents/skills  — Skills for every harness
-  grilling, wayfinder, to-spec, to-beads, tdd, codebase-design, record-demo  — Links to ~/.local/share/factory/skills  [installed]
+  grilling, wayfinder, to-spec, to-beads, tdd, codebase-design, record-demo  — Links to ~/.local/share/factory/skills from an install before fac-0r6.1; the Manager folder has its own, and install only removes the retired code-review link here  [installed]
   domain-modeling, prototype  — Matt Pocock's copies, loaded unadapted by Project Managers (fac-6a7.5)
   archon/  — The archon skill Project Managers load
   model-roles/  — The Human's model rules and where each model is set

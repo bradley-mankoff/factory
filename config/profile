@@ -32,21 +32,30 @@ BOARD_PORT=3917
 # overwrites it.
 CHAINS=$HOME/.config/factory/chains.json
 
-# Extra pi extensions the Factory's pi folder loads, as a space-separated list of absolute paths
-# to extension files. The core's pi folder loads only what it ships; a Mac whose Chains need
-# a registration this public repo must not hold names the file here, and install.sh links it
-# into that folder's extensions/ and removes a link there to a path no longer listed.
+# Extra pi extensions the Factory's Run pi folder loads, as a space-separated list of absolute
+# paths to extension files. The core's Run folder loads only what it ships; a Mac whose Chains
+# need a registration this public repo must not hold names the file here, and install.sh links
+# it into that folder's extensions/ and removes a link there to a path no longer listed.
 # Unset or empty leaves that folder as it is. The personal Mac needs none.
 # RUN_EXTENSIONS=$HOME/.pi/agent/extensions/my-extension.ts
 
-# Extra pi packages the Factory's pi folder loads, as a space-separated list of sources the
-# way pi install takes them. The core's pi folder loads only what it ships; a Mac whose Runs
+# Extra pi packages the Factory's Run pi folder loads, as a space-separated list of sources the
+# way pi install takes them. The core's Run folder loads only what it ships; a Mac whose Runs
 # need a package the Factory does not depend on names it here, and install.sh installs each
 # into that folder alone, never into ~/.pi/agent. Unset or empty adds nothing. This example
 # is the personal Mac's, whose Runs keep the soft delete they loaded before the Factory
 # stopped installing it: its archives are in ~/.local/share/soft-delete/ (fac-iaw.1,
 # fac-iaw.3).
 RUN_PACKAGES=git:github.com/bradley-mankoff/pi-soft-delete
+
+# Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
+# and into that folder alone. The Factory's Managers load only the Needed group, the Factory
+# skills, the four Manager extensions and herdr's pi integration; a Mac whose Managers keep
+# packages of their own names them here. Unset or empty adds none, so a fresh Mac runs its
+# Managers on the core alone. This example is the personal Mac's, whose Managers keep the
+# soft delete the Run folder has and the pane's ding that the hold extension silences while
+# a Run moves (fac-iaw.3, fac-o2r.1).
+PM_PACKAGES="git:github.com/bradley-mankoff/pi-soft-delete git:github.com/bradley-mankoff/pi-herdr-ding"
 
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
 # not a Chain. It is used only when OUTER_LAYER is factoryclaw. install writes the model
