@@ -1,10 +1,10 @@
 #!/bin/sh
-# Starts a Project Manager: the Human's own pi in the current repo's top folder, with the
-# Project Manager's instructions and the glossary appended to its system prompt, and with the
-# four extensions a Project Manager keeps loaded: the status check (fac-k10), the blocked
-# mark a project's open Ask puts on its herdr pane (fac-3mz.5), the Notices that carry a
-# Run's ending into the conversation (fac-qpv.2.1), and the recorder that appends each turn
-# to the session activity store (fac-0r6.5).
+# Starts a Project Manager: the Factory's own pi in the current repo's top folder, with the
+# Project Manager's instructions and the glossary appended to its system prompt. The folder
+# it runs in holds the four extensions a Project Manager keeps loaded: the status check
+# (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
+# Notices that carry a Run's ending into the conversation (fac-qpv.2.1), and the recorder
+# that appends each turn to the session activity store (fac-0r6.5).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -12,13 +12,18 @@
 # panes skill runs it too, so a pane opened from FactoryClaw and one opened by hand start
 # the same Project Manager.
 #
-# This is the Human's own pi setup, not a separate one: it leaves PI_CODING_AGENT_DIR
-# unset, so pi uses ~/.pi/agent, and it passes no -ne or -ns, so his extensions, skills
-# and packages load as they do in his other sessions. Its session is therefore kept with
-# his other pi sessions. The pi packages a Project Manager needs are installed into
-# ~/.pi/agent by scripts/install.sh (fac-qpv.8.1), and the skills are linked into
-# ~/.agents/skills there, rather than loaded here alone. The two settings those packages
-# read that belong to this Mac are exported below.
+# The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
+# four Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
+# Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
+# and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
+# pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
+# extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
+# pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's
+# PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
+# into the folder alone. The login is borrowed, never copied: the folder's
+# auth.json is a link to ~/.pi/agent/auth.json, so one login serves the person's sessions and
+# the Managers, and a Mac with no personal pi logs in once as install says. The sessions stay
+# in the folder's sessions/.
 #
 # The model, the Workflow library, the Archon home and the workspace shape come from
 # ~/.config/factory/profile, this Mac's Profile (fac-qpv.6.3). PM_MODEL names the
@@ -70,7 +75,8 @@ if [ "$WORKSPACE" = worktree ] && [ ! -f .archon/.env ] && [ ! -L .archon/.env ]
 fi
 
 # The project's .archon/.env holds values the Project Manager uses, such as
-# FACTORY_DEMOS. Its PI_CODING_AGENT_DIR is for Runs and is dropped below.
+# FACTORY_DEMOS. Its PI_CODING_AGENT_DIR is for Runs and is replaced below by the Manager's
+# own folder.
 [ ! -f .archon/.env ] || { set -a; . .archon/.env; set +a; }
 # The Profile is this Mac's settings, so it is read again over the project's, which leaves
 # the Mac's value or the default standing on every key the two files share.
@@ -89,7 +95,11 @@ fi
 
 export LIBRARY ARCHON_HOME WORKSPACE
 export PI_SKIP_VERSION_CHECK=1
-unset PI_CODING_AGENT_DIR
+# The Factory's own pi folder, which scripts/install.sh sets up. The project's .env names
+# the Run folder, so this replaces whatever it held: a Manager loads only its own folder's
+# packages, skills, extensions and the login linked into it (fac-0r6.1).
+PI_CODING_AGENT_DIR=$factory/pm-agent
+export PI_CODING_AGENT_DIR
 export FACTORY_PM_AGENT="$pane"
 # The Notices extension reads the file bin/tell-pm writes, named after this pane, and
 # pi-links makes each Bead id a link to the board on the port the Profile names (fac-qpv.2.1,
@@ -136,8 +146,4 @@ exec pi \
 	--model "$PM_MODEL" \
 	--append-system-prompt "$factory/project-manager/instructions.md" \
 	--append-system-prompt "$factory/GLOSSARY.md" \
-	--extension "$factory/project-manager/status-check.ts" \
-	--extension "$factory/project-manager/blocked-mark.ts" \
-	--extension "$factory/project-manager/notices.ts" \
-	--extension "$factory/project-manager/activity.ts" \
 	"$@"
