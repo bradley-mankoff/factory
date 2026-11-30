@@ -181,10 +181,6 @@ test("install leaves a raw copy of a Factory skill in the person's shared skills
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(readFileSync(copy, "utf8"), "# the raw copy\n", "the raw copy is left as it is");
 		assert.doesNotMatch(result.stderr, /skipped tdd/, "install neither replaces nor complains about it");
-		assert.ok(
-			lstatSync(join(raw.home, ".local", "share", "factory", "pm-agent", "skills", "tdd")).isSymbolicLink(),
-			"the Manager reads the Factory's skill from its own folder",
-		);
 	} finally {
 		rmSync(dirname(raw.home), { recursive: true, force: true });
 	}

@@ -420,7 +420,7 @@ test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi f
 	}
 });
 
-test("a link to a path dropped from PM_EXTENSIONS is removed, and the extensions install keeps stay", () => {
+test("dropping a path from PM_EXTENSIONS removes that link and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',

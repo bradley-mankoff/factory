@@ -99,6 +99,40 @@ link_login() {
 	ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
 }
 
+# The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
+# need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
+# Profile's list and $3 the key it came from, which the note for a missing path names. Each
+# listed file is linked in, and a link there to a path no longer listed is removed, so
+# dropping one undoes it at the next install. A path this Mac does not have is reported and
+# not linked, and a link an earlier install made to it is dropped, so the example Profile's
+# own files leave no link that dangles on a Mac without them. The links install makes itself
+# point into the Factory and at pi's sample subagent, and herdr's integration is a real file,
+# so the removal leaves both alone. An unset or empty list leaves the folder as it is.
+link_profile_extensions() {
+	agent_dir=$1
+	listed=$2
+	key=$3
+	[ -n "$listed" ] || return 0
+	mkdir -p "$agent_dir/extensions"
+	npm_root=$(npm root -g)
+	for extension in $listed; do
+		link=$agent_dir/extensions/$(basename "$extension")
+		if [ -f "$extension" ]; then
+			ln -sfn "$extension" "$link"
+			continue
+		fi
+		echo "note: the Profile's $key names $extension, which this Mac does not have, so no session loads it" >&2
+		if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
+	done
+	for link in "$agent_dir/extensions"/*; do
+		[ -L "$link" ] || continue
+		target=$(readlink "$link")
+		case " $listed " in *" $target "*) continue ;; esac
+		case "$target" in "$factory"/* | "$npm_root"/*) continue ;; esac
+		rm -f "$link"
+	done
+}
+
 install_factory() {
 	mkdir -p "$factory" "$config"
 	# A Mac with no Profile gets the shipped example, which is the personal Mac's; an edited
@@ -232,36 +266,10 @@ WRAPPER
 	for package in ${PM_PACKAGES-}; do
 		pi_install "$pm_dir" "$package"
 	done
-	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS, working
-	# like RUN_EXTENSIONS below: each is linked into this folder's extensions/, and a link
-	# there to a path no longer listed is removed, so dropping one undoes it at the next
-	# install. A named path this Mac does not have is reported rather than linked: the example
-	# Profile names the personal Mac's own files, and a Mac without them must not start with a
-	# link that dangles. The links install makes in this folder point into the Factory and at
-	# pi's sample subagent, and the removal leaves those alone; herdr's integration is a real
-	# file, which the is-a-link test skips. Unset or empty leaves the folder as it is.
-	pm_extensions=${PM_EXTENSIONS-}
-	if [ -n "$pm_extensions" ]; then
-		for extension in $pm_extensions; do
-			link=$pm_dir/extensions/$(basename "$extension")
-			if [ -f "$extension" ]; then
-				ln -sfn "$extension" "$link"
-				continue
-			fi
-			# A named file this Mac no longer has: report it, and drop the link an earlier
-			# install made to it, so a Manager does not start with a link that dangles.
-			echo "note: the Profile's PM_EXTENSIONS names $extension, which this Mac does not have, so no Manager loads it" >&2
-			if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
-		done
-		npm_root=$(npm root -g)
-		for link in "$pm_dir/extensions"/*; do
-			[ -L "$link" ] || continue
-			target=$(readlink "$link")
-			case " $pm_extensions " in *" $target "*) continue ;; esac
-			case "$target" in "$factory"/* | "$npm_root"/*) continue ;; esac
-			rm -f "$link"
-		done
-	fi
+	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS: each is
+	# linked into this folder's extensions/ alone, so a Manager loads an extension file no
+	# package carries (fac-0r6.1).
+	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
 	# models start without a notice.
 	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
@@ -336,25 +344,9 @@ WRAPPER
 	done
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship: the work Mac's
 	# Chains reach GPT through two ChatGPT logins, registered by an extension that names work
-	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files;
-	# each is linked into the folder's extensions/, and a link there to a path no longer listed
-	# is removed, so dropping one from the Profile undoes it at the next install. An unset or
-	# empty key leaves the folder as it is; a Mac that names none has no link there, and the
-	# removal skips the Factory's own recorder, which is a real file.
-	run_extensions=${RUN_EXTENSIONS-}
-	if [ -n "$run_extensions" ]; then
-		mkdir -p "$pi_dir/extensions"
-		for extension in $run_extensions; do
-			ln -sfn "$extension" "$pi_dir/extensions/$(basename "$extension")"
-		done
-		for link in "$pi_dir/extensions"/*; do
-			[ -L "$link" ] || continue
-			case " $run_extensions " in
-			*" $(readlink "$link") "*) ;;
-			*) rm -f "$link" ;;
-			esac
-		done
-	fi
+	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
+	# each linked into this folder's extensions/ alone.
+	link_profile_extensions "$pi_dir" "${RUN_EXTENSIONS-}" RUN_EXTENSIONS
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
