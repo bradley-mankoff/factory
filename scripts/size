@@ -76,7 +76,8 @@ AREAS = (
     ),
     (
         "The skills",
-        "skills/ is copied into the Factory root and linked into ~/.agents/skills",
+        "skills/ is copied into the Factory root and linked into the Manager pi "
+        "folder's skills/",
         ("skills/",),
     ),
     (
@@ -87,8 +88,8 @@ AREAS = (
     ),
     (
         "The pi setup",
-        "pi-agent/'s settings are merged into both pi folders, and its scout is copied "
-        "into the Factory's pi folder and linked into the Human's",
+        "pi-agent/'s settings, bridge file and trust file are merged into both pi "
+        "folders, and its Scout is copied into both",
         ("pi-agent/",),
     ),
     (
