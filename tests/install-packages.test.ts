@@ -1,18 +1,23 @@
 /**
  * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1); its own
  * pi extensions are the four a Project Manager loads, which install copies with the rest of
- * project-manager/ (fac-8xl). The Human's pi-herdr-ding and pi-soft-delete are his own
- * packages, which install leaves where they are, and a Profile's RUN_PACKAGES is how a Mac's
- * Runs load a package beyond the Factory's (fac-iaw.3). The seam is installation:
+ * project-manager/, and the recorder among those four, which install also copies into the Run
+ * pi folder, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's pi-herdr-ding
+ * and pi-soft-delete are his own packages, which install leaves where they are, and a
+ * Profile's RUN_PACKAGES is how a Mac's Runs load a package beyond the Factory's (fac-iaw.3).
+ * The seam is installation:
  * scripts/install.sh runs with a temporary HOME and stand-ins at the system's edges, `pi`
  * among them, and the test reads back the calls pi recorded and the files install leaves on
  * that Mac. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The pi install commands install made, by the agent folder each ran for. */
 const piCalls = (log: string): { folder: string; command: string }[] =>
@@ -236,6 +241,43 @@ test("install makes no repairs for an earlier install, so a file it did not make
 		assert.equal(readFileSync(own, "utf8"), "// the Human's own copy\n", "the Human's own extension file is left alone");
 		assert.equal(readFileSync(accounts, "utf8"), '{"claude-bridge": "an earlier install"}\n', "the old accounts file is left alone");
 		assert.equal(lstatSync(join(extensions, "subagent")).isSymbolicLink(), true, "the subagent extension stays a link install makes");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install puts the session activity recorder in the Run pi folder, a real file rather than a link", () => {
+	// A Run node appends its Workflow, Bead, model, outcome and cost to the local store
+	// (fac-0r6.5), so every Run node loads the recorder. A real file, so install replaces it
+	// on every run and no Profile entry is needed to keep it.
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const installed = join(runPiFolder(mac.home), "extensions", "activity.ts");
+		assert.equal(
+			readFileSync(installed, "utf8"),
+			readFileSync(join(repoRoot, "project-manager", "activity.ts"), "utf8"),
+			"the Run pi folder holds the recorder this repo ships",
+		);
+		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the recorder is install's own file, not a Profile's link");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install links the activity command where a session's PATH finds it", () => {
+	// The recorder appends by running `activity`, so install puts it beside factory in
+	// ~/.local/bin (fac-0r6.5).
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const link = join(mac.home, ".local", "bin", "activity");
+		assert.equal(readlinkSync(link), join(mac.home, ".local", "share", "factory", "bin", "activity"), "activity is on PATH");
+		assert.equal(existsSync(join(mac.home, ".local", "share", "factory", "bin", "activity")), true, "the command install copies is there");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
