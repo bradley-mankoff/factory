@@ -178,9 +178,10 @@ const archonCalls = (log: string): string[] => {
 const statusCheckText = (): string =>
 	fs.readFileSync(path.join(repoRoot, "project-manager", "status-check.md"), "utf8").trim();
 
-/** The arguments pi is started with under the test's Profile, before any message. All three
+/** The arguments pi is started with under the test's Profile, before any message. All four
  * of the Project Manager's extensions come with them: the status check's two commands, the
- * blocked mark, and the Notices (fac-k10, fac-3mz.5, fac-qpv.2.1). */
+ * blocked mark, the Notices, and the recorder that appends each turn to the session activity
+ * store (fac-k10, fac-3mz.5, fac-qpv.2.1, fac-0r6.5). */
 const launcherArgs = [
 	"--model",
 	"test-provider/chosen-model",
@@ -194,6 +195,8 @@ const launcherArgs = [
 	path.join(repoRoot, "project-manager", "blocked-mark.ts"),
 	"--extension",
 	path.join(repoRoot, "project-manager", "notices.ts"),
+	"--extension",
+	path.join(repoRoot, "project-manager", "activity.ts"),
 ];
 
 test("pm starts the Human's own pi in the repo's top folder with the role and glossary appended", () => {

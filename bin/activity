@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""The Factory's session activity store (fac-0r6.5).
+
+Two tables with their own columns, because a Manager session and a Run are different
+kinds of thing and track different things: `manager_sessions` holds one row per turn a
+Project Manager takes, and `runs` holds one row per AI node session of a Run, naming the
+Run, its Workflow, its Bead and its node. The extension that writes them is
+project-manager/activity.ts, loaded in a Project Manager's session and in every Run node;
+the write is a script call, never a model call.
+
+`activity timeline` reads both tables in time order, one line or one JSON object a row,
+with `--source manager|run` leaving the other table out. It opens a store that exists
+read-only and creates nothing, so a Mac with no store answers an empty list and debugging
+never changes what it is looking at. `factory sessions` is the command a person runs and
+passes its arguments here; the writers are for the extension and take positional fields,
+the Run writer's fifth being the message Archon recorded for the Run.
+
+    activity manager-turn <at> <pane> <project> <turn> <model> <tokens> <cost>
+    activity run <at> <run> <node> <workflow> <message> <model> <outcome> <cost>
+    activity timeline [--source manager|run] [--json]
+"""
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+
+USAGE = (
+    "usage: activity manager-turn <at> <pane> <project> <turn> <model> <tokens> <cost> "
+    "| activity run <at> <run> <node> <workflow> <message> <model> <outcome> <cost> "
+    "| activity timeline [--source manager|run] [--json]"
+)
+
+# The Factory's one root holds the store, beside the Notices and the demo videos, so an
+# install, a backup or a wipe of that folder takes it and leaves a person's own pi alone.
+DB = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "activity.db")
+
+# A Run's message is read into its Bead by bin/bead, beside this command, which owns that
+# reading for every Run. install copies the two together, so a Mac with the store has it.
+BEAD = os.path.join(os.path.dirname(os.path.realpath(__file__)), "bead")
+
+# Nothing here is nullable on purpose: a writer that cannot name a field leaves it empty
+# rather than making every reader for it ask first.
+SCHEMA = """CREATE TABLE IF NOT EXISTS manager_sessions (id INTEGER PRIMARY KEY, at TEXT NOT NULL, pane TEXT NOT NULL, project TEXT NOT NULL, turn INTEGER NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL, cost_usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, run TEXT NOT NULL, node TEXT NOT NULL, workflow TEXT NOT NULL, bead TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL, cost_usd REAL NOT NULL);"""
+
+# Each table's name and its writer's columns, in the order that writer's command passes
+# them. A column added to a table goes here and in SCHEMA, and the timeline picks it up
+# from this list rather than needing a third edit.
+TABLES = {
+    "manager": ("manager_sessions", ("at", "pane", "project", "turn", "model", "tokens", "cost_usd")),
+    "run": ("runs", ("at", "run", "node", "workflow", "bead", "model", "outcome", "cost_usd")),
+}
+# The timeline's columns: the row's time, its source's name, then every column either
+# table has, in the one order both tables are read in. It is derived from the two column
+# lists, so it cannot drift from them.
+KEYS = ("at", "source", *dict.fromkeys(column for _, columns in TABLES.values() for column in columns if column != "at"))
+
+# How one row of each source reads in the text timeline, which names its source first
+# after the time.
+LINES = {
+    "manager": "{at}  {source}  {pane}  {project}  turn {turn}  {model}  {tokens} tokens  ${cost_usd:.4f}",
+    "run": "{at}  {source}  {run}  {workflow}  {bead}  {node}  {model}  {outcome}  ${cost_usd:.4f}",
+}
+
+
+def bead_of(message):
+    """The Bead id a Run's message names, which bin/bead reads the same way for every Run."""
+    return subprocess.run([BEAD, "--id", message], capture_output=True, text=True).stdout.strip()
+
+
+# What a field becomes once stored, by the column that holds it: a command line carries
+# text, so a number is read as the number its column names, and the Run writer's field at
+# the bead column is the message Archon recorded, which is stored as the Bead it names.
+CONVERT = {"bead": bead_of, "turn": int, "tokens": int, "cost_usd": float}
+
+
+def projection(source):
+    """One table's SELECT list: the row's time, its source's name, then its own columns and
+    a NULL for every column the other table owns."""
+    columns = TABLES[source][1]
+    return ", ".join([KEYS[0], f"'{source}'", *(column if column in columns else "NULL" for column in KEYS[2:])])
+
+
+def append(source, fields):
+    """Appends one row, making the store on the first write.
+
+    Several panes and Run nodes write into the one file, so a writer waits up to five
+    seconds for another's short transaction rather than dropping what it came to record.
+    Every field takes the shape its column stores, by CONVERT: a number stops being the
+    text a command line carried, and a Run's message becomes the Bead it names.
+    """
+    table, columns = TABLES[source]
+    if len(fields) != len(columns):
+        sys.exit(f"activity: {source} takes {len(columns)} fields: {', '.join(columns)}\n{USAGE}")
+    values = [CONVERT[column](field) if column in CONVERT else field for column, field in zip(columns, fields)]
+    os.makedirs(os.path.dirname(DB), exist_ok=True)
+    db = sqlite3.connect(DB, timeout=5)
+    try:
+        db.executescript(SCHEMA)
+        db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", values)
+        db.commit()
+    finally:
+        db.close()
+
+
+def timeline(argv):
+    """Reads both tables in time order, as text or with --json, leaving out the source
+    --source does not name."""
+    only, as_json = None, False
+    argv = list(argv)
+    while argv:
+        flag, argv = argv[0], argv[1:]
+        if flag == "--json":
+            as_json = True
+        elif flag != "--source":
+            sys.exit(f"activity timeline: takes no argument '{flag}'\n{USAGE}")
+        elif not argv:
+            sys.exit(f"activity timeline: --source needs one of {', '.join(TABLES)}\n{USAGE}")
+        elif argv[0] not in TABLES:
+            sys.exit(f"activity timeline: no source '{argv[0]}'; name {', '.join(TABLES)}\n{USAGE}")
+        else:
+            only, argv = argv[0], argv[1:]
+    records = []
+    if os.path.exists(DB):
+        db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        try:
+            sql = " UNION ALL ".join(f"SELECT {projection(source)} FROM {TABLES[source][0]}" for source in TABLES if only is None or only == source)
+            records = [dict(zip(KEYS, row)) for row in db.execute(sql + " ORDER BY at")]
+        finally:
+            db.close()
+    if as_json:
+        print(json.dumps(records, indent=2))
+        return
+    for row in records:
+        print(LINES[row["source"]].format(**row))
+
+
+def main(argv):
+    if not argv:
+        sys.exit(USAGE)
+    verb, rest = argv[0], argv[1:]
+    if verb == "manager-turn":
+        append("manager", rest)
+    elif verb == "run":
+        append("run", rest)
+    elif verb == "timeline":
+        timeline(rest)
+    else:
+        sys.exit(f"activity: no verb '{verb}'\n{USAGE}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

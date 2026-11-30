@@ -141,8 +141,10 @@ WRAPPER
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
 	rsync -a --delete "$src/bin/" "$factory/bin/"
 	# factory: the one command that puts an Ask and lists the Mac's Asks, which screens and
-	# Project Managers call (fac-3mz.1).
+	# Project Managers call (fac-3mz.1), and its sessions verb, the read-only timeline over
+	# the session activity store (fac-0r6.5).
 	ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
+	ln -sfn "$factory/bin/activity" "$HOME/.local/bin/activity"
 	# The node prompts that bin/node-prompts reads into every build Workflow.
 	rsync -a --delete "$src/prompts/" "$factory/prompts/"
 	rsync -a --delete "$src/skills/" "$factory/skills/"
@@ -218,6 +220,13 @@ WRAPPER
 	# records them in this folder's settings.json, and every session here loads them.
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
 	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
+	# The session activity recorder, the Factory's one extension loaded in both a Project
+	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
+	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's
+	# link, so install replaces it on every run and a dropped RUN_EXTENSIONS entry does not
+	# remove it.
+	mkdir -p "$pi_dir/extensions"
+	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pi_dir/trust.json" "$src/pi-agent/trust.json"
 	merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
@@ -236,8 +245,8 @@ WRAPPER
 	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files;
 	# each is linked into the folder's extensions/, and a link there to a path no longer listed
 	# is removed, so dropping one from the Profile undoes it at the next install. An unset or
-	# empty key leaves the folder as it is: the Factory holds no extension of its own, so there
-	# is nothing to tidy up for a Mac that names none.
+	# empty key leaves the folder as it is; a Mac that names none has no link there, and the
+	# removal skips the Factory's own recorder, which is a real file.
 	run_extensions=${RUN_EXTENSIONS-}
 	if [ -n "$run_extensions" ]; then
 		mkdir -p "$pi_dir/extensions"
