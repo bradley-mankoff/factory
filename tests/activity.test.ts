@@ -95,20 +95,10 @@ type Session = {
 	stop: () => Promise<void>;
 };
 
-/** One pi session in RPC mode with the activity extension and the test provider. A Run
- * node gets the extension the way the Factory gives it one: a real file in the agent
- * folder's extensions/, loaded by pi from there. A Manager's session is given it with
- * `-e`, which is what project-manager/start does. No skills, prompt templates, context
- * files or MCP load either way. */
-function startPi(machine: Machine, extra: Record<string, string>, options: { fromAgentFolder?: boolean } = {}): Session {
-	const flags = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp"];
-	if (options.fromAgentFolder) {
-		fs.mkdirSync(path.join(machine.agentDir, "extensions"), { recursive: true });
-		fs.copyFileSync(extension, path.join(machine.agentDir, "extensions", "activity.ts"));
-	} else {
-		flags.push("-ne", "-e", extension);
-	}
-	flags.push("-e", testProvider, "--model", "reply-test/reply");
+/** One pi session in RPC mode, loading the extension files it is given and the test
+ * provider. No skills, prompt templates, context files or MCP load. */
+function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: string[]): Session {
+	const flags = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", "reply-test/reply"];
 	const child: ChildProcess = spawn("pi", flags, {
 		cwd: machine.dir,
 		stdio: ["pipe", "pipe", "pipe"],
@@ -183,6 +173,20 @@ function startPi(machine: Machine, extra: Record<string, string>, options: { fro
 	};
 }
 
+/** A Project Manager's session: `project-manager/start` gives the recorder with `-e`, and
+ * nothing from the agent folder's own extensions/ loads. */
+function startManagerSession(machine: Machine, extra: Record<string, string>): Session {
+	return startPi(machine, extra, ["-ne", "-e", extension]);
+}
+
+/** A Run node's session: install puts the recorder in the agent folder's extensions/ as a
+ * real file, and pi loads it from there. */
+function startRunNodeSession(machine: Machine, extra: Record<string, string>): Session {
+	fs.mkdirSync(path.join(machine.agentDir, "extensions"), { recursive: true });
+	fs.copyFileSync(extension, path.join(machine.agentDir, "extensions", "activity.ts"));
+	return startPi(machine, extra, []);
+}
+
 /** `factory sessions` on the temporary Mac: the one read interface the timeline has. */
 function sessions(machine: Machine, args: string[] = []): { status: number | null; stdout: string; stderr: string } {
 	return spawnSync(factory, ["sessions", ...args], {
@@ -226,7 +230,7 @@ const removeMachine = (machine: Machine): void => fs.rmSync(machine.dir, { recur
 async function seedBothSources(): Promise<Machine> {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-2");
-	const manager = startPi(machine, { FACTORY_PM_AGENT: "pm-factory" });
+	const manager = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
 	try {
 		await manager.ready();
 		await manager.prompt("one Manager turn");
@@ -234,7 +238,7 @@ async function seedBothSources(): Promise<Machine> {
 	} finally {
 		await manager.stop();
 	}
-	const run = startPi(machine, { WORKFLOW_ID: "run-456", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "task" }) });
+	const run = startRunNodeSession(machine, { WORKFLOW_ID: "run-456", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "task" }) });
 	try {
 		await run.ready();
 		await run.prompt("one Run node");
@@ -248,7 +252,7 @@ async function seedBothSources(): Promise<Machine> {
 
 test("a Manager session appends a row for every turn without asking the model for anything", async () => {
 	const machine = makeMachine();
-	const pi = startPi(machine, { FACTORY_PM_AGENT: "pm-factory", REPLY_TEST_COST: "0.25" });
+	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory", REPLY_TEST_COST: "0.25" });
 	try {
 		await pi.ready();
 		await pi.prompt("first turn");
@@ -274,15 +278,11 @@ test("a Manager session appends a row for every turn without asking the model fo
 test("a Run node appends its Workflow, Bead, model, outcome and cost", async () => {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-1");
-	const pi = startPi(
-		machine,
-		{
-			WORKFLOW_ID: "run-123",
-			ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
-			REPLY_TEST_COST: "0.5",
-		},
-		{ fromAgentFolder: true },
-	);
+	const pi = startRunNodeSession(machine, {
+		WORKFLOW_ID: "run-123",
+		ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
+		REPLY_TEST_COST: "0.5",
+	});
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -308,16 +308,12 @@ test("a Run node whose provider refused its request appends outcome error and th
 	const fail = path.join(machine.dir, "fail");
 	fs.writeFileSync(fail, "");
 	answerArchon(machine, "factory-build", "pm-factory · fac-1");
-	const pi = startPi(
-		machine,
-		{
-			WORKFLOW_ID: "run-789",
-			ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
-			REPLY_TEST_FAIL: fail,
-			REPLY_TEST_COST: "0.25",
-		},
-		{ fromAgentFolder: true },
-	);
+	const pi = startRunNodeSession(machine, {
+		WORKFLOW_ID: "run-789",
+		ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
+		REPLY_TEST_FAIL: fail,
+		REPLY_TEST_COST: "0.25",
+	});
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -339,11 +335,7 @@ test("a Run node the Human ended is recorded as aborted rather than completed", 
 	answerArchon(machine, "factory-build", "pm-factory · fac-3");
 	// The reply is held, so the node's turn is still running when the Human ends it.
 	fs.writeFileSync(machine.hold, "");
-	const pi = startPi(
-		machine,
-		{ WORKFLOW_ID: "run-abc", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }) },
-		{ fromAgentFolder: true },
-	);
+	const pi = startRunNodeSession(machine, { WORKFLOW_ID: "run-abc", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }) });
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -408,7 +400,7 @@ test("a Mac with no store reads an empty timeline and gains no store", () => {
 
 test("reading the timeline changes no byte of the store", async () => {
 	const machine = makeMachine();
-	const manager = startPi(machine, { FACTORY_PM_AGENT: "pm-factory" });
+	const manager = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
 	try {
 		await manager.ready();
 		await manager.prompt("one turn");
