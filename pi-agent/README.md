@@ -31,18 +31,19 @@ An expired login is renewed by the Human in their own pi session (`/login <provi
 
 ## The Managers' pi folder
 
-`~/.local/share/factory/pm-agent/` is the folder every Project Manager runs in: `project-manager/start` names it as `PI_CODING_AGENT_DIR`, so a Manager loads that folder's packages, skills and extensions and never the person's `~/.pi/agent` or `~/.agents/skills` (fac-0r6.1). install sets it up beside the Run folder, with:
+`~/.local/share/factory/pm-agent/` is the folder every Project Manager runs in: `project-manager/start` names it as `PI_CODING_AGENT_DIR`, so a Manager loads that folder's packages, skills and extensions and never the person's `~/.pi/agent`; pi still reads `~/.agents/skills` for every session, a Manager's included (fac-0r6.1). install sets it up beside the Run folder, with:
 
 - `settings.json`: a Run's `pi-agent/settings.json` merged in first, for its thinking levels and hidden thinking block, then `project-manager/agent-settings.json`, whose package list replaces the one pi wrote, so a source the Profile drops stops loading at the next install; `PM_PACKAGES` goes in after it.
 - the Needed packages: pi-chains, pi-flows, pi-bash-timeout, pi-beads and pi-links, each from its own repo (fac-qpv.8.1), plus pi-claude-bridge in this folder's own `npm/` because a Chain may name a `claude-bridge/` model. `PM_PACKAGES` in the Profile adds a source the owner's Managers need, into this folder alone, the way `RUN_PACKAGES` does for Runs.
 - `skills/`: one link per skill in `~/.local/share/factory/skills`, so a Manager reads the planning, engineering and record-demo skills without a second copy and without a link in `~/.agents/skills`.
-- `extensions/`: the four Manager extensions, each a link to its file in the installed `project-manager/` — `status-check.ts`, `blocked-mark.ts`, `notices.ts` and `ding-hold.ts` — pi's sample `subagent` extension, and herdr's pi integration (`herdr-agent-state.ts`), which carries the blocked mark to herdr; `agents/scout.md` is the Scout that extension reads.
+- `extensions/`: the four Manager extensions, each a link to its file in the installed `project-manager/` — `status-check.ts`, `blocked-mark.ts`, `notices.ts` and `activity.ts` — pi's sample `subagent` extension, and herdr's pi integration (`herdr-agent-state.ts`), which carries the blocked mark to herdr; `agents/scout.md` is the Scout that extension reads.
 - `chains.json`: a link to the Profile's Chains file, so a Manager starts on `chain/pm`.
 - `auth.json`: a link to `~/.pi/agent/auth.json` when the person has a pi login, so one login serves their sessions, the Runs and every Manager and no second refresh token can go stale. install says so in one line; a Mac with no personal pi is told to log in once with `PI_CODING_AGENT_DIR=~/.local/share/factory/pm-agent pi`.
 - `trust.json`: the folders a Manager trusts, so pi does not stop at a trust prompt; project setup adds each project's repo.
 - `claude-bridge.json`, `sessions/` and the files pi writes as it runs.
 
 `project-manager/start` names only this folder and the two system-prompt files: the four Manager extensions are discovered from `extensions/`, so the folder alone says what a Manager loads.
+
 ## Pointing Runs at it
 
 Archon reads `PI_CODING_AGENT_DIR` once, when `archon` starts. Each Factory project sets it in its own `.archon/.env`, which Archon loads at start-up and which is never committed:

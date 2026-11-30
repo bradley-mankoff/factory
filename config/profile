@@ -53,8 +53,8 @@ RUN_PACKAGES=git:github.com/bradley-mankoff/pi-soft-delete
 # skills, the four Manager extensions and herdr's pi integration; a Mac whose Managers keep
 # packages of their own names them here. Unset or empty adds none, so a fresh Mac runs its
 # Managers on the core alone. This example is the personal Mac's, whose Managers keep the
-# soft delete the Run folder has and the pane's ding that the hold extension silences while
-# a Run moves (fac-iaw.3, fac-o2r.1).
+# soft delete the Run folder has and the pane's ding his own sessions hear (fac-iaw.3,
+# fac-o2r.1).
 PM_PACKAGES="git:github.com/bradley-mankoff/pi-soft-delete git:github.com/bradley-mankoff/pi-herdr-ding"
 
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
