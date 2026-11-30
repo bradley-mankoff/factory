@@ -32,6 +32,7 @@ type Machine = {
 	agentDir: string;
 	standin: string;
 	providerLog: string;
+	hold: string;
 	db: string;
 };
 
@@ -49,6 +50,7 @@ function makeMachine(): Machine {
 		agentDir: path.join(dir, "pi-agent"),
 		standin,
 		providerLog: path.join(dir, "requests.jsonl"),
+		hold: path.join(dir, "hold-replies"),
 		db: path.join(home, ".local", "share", "factory", "activity.db"),
 	};
 }
@@ -79,6 +81,7 @@ function environment(machine: Machine, extra: Record<string, string>): NodeJS.Pr
 		PI_OFFLINE: "1",
 		PI_TELEMETRY: "0",
 		REPLY_TEST_LOG: machine.providerLog,
+		REPLY_TEST_HOLD: machine.hold,
 		PATH: [path.join(root, "bin"), machine.standin, process.env.PATH ?? ""].join(":"),
 		...extra,
 	};
@@ -87,6 +90,7 @@ function environment(machine: Machine, extra: Record<string, string>): NodeJS.Pr
 type Session = {
 	ready: () => Promise<void>;
 	prompt: (message: string) => Promise<void>;
+	abort: () => Promise<void>;
 	idle: () => Promise<void>;
 	stop: () => Promise<void>;
 };
@@ -165,6 +169,9 @@ function startPi(machine: Machine, extra: Record<string, string>, options: { fro
 		},
 		prompt: async (message) => {
 			await request({ type: "prompt", message });
+		},
+		abort: async () => {
+			await request({ type: "abort" });
 		},
 		idle,
 		stop: async () => {
@@ -290,6 +297,63 @@ test("a Run node appends its Workflow, Bead, model, outcome and cost", async () 
 		assert.equal(row.model, "reply-test/reply");
 		assert.equal(row.outcome, "completed");
 		assert.equal(row.cost_usd, 0.5);
+	} finally {
+		await pi.stop();
+		removeMachine(machine);
+	}
+});
+
+test("a Run node whose provider refused its request appends outcome error and the cost it spent", async () => {
+	const machine = makeMachine();
+	const fail = path.join(machine.dir, "fail");
+	fs.writeFileSync(fail, "");
+	answerArchon(machine, "factory-build", "pm-factory · fac-1");
+	const pi = startPi(
+		machine,
+		{
+			WORKFLOW_ID: "run-789",
+			ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
+			REPLY_TEST_FAIL: fail,
+			REPLY_TEST_COST: "0.25",
+		},
+		{ fromAgentFolder: true },
+	);
+	try {
+		await pi.ready();
+		await pi.prompt("build the Bead");
+		await pi.idle();
+
+		const [row] = await waitForRows(machine, 1, ["--source", "run"]);
+
+		assert.equal(row.run, "run-789");
+		assert.equal(row.outcome, "error", "a Run that ended in a provider's error is recorded as one");
+		assert.equal(row.cost_usd, 0.25, "the spend of a failed node is still worth having");
+	} finally {
+		await pi.stop();
+		removeMachine(machine);
+	}
+});
+
+test("a Run node the Human ended is recorded as aborted rather than completed", async () => {
+	const machine = makeMachine();
+	answerArchon(machine, "factory-build", "pm-factory · fac-3");
+	// The reply is held, so the node's turn is still running when the Human ends it.
+	fs.writeFileSync(machine.hold, "");
+	const pi = startPi(
+		machine,
+		{ WORKFLOW_ID: "run-abc", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }) },
+		{ fromAgentFolder: true },
+	);
+	try {
+		await pi.ready();
+		await pi.prompt("build the Bead");
+		await pi.abort();
+		await pi.idle();
+
+		const [row] = await waitForRows(machine, 1, ["--source", "run"]);
+
+		assert.equal(row.run, "run-abc");
+		assert.equal(row.outcome, "aborted", "a node the Human cut short is not recorded as one that finished");
 	} finally {
 		await pi.stop();
 		removeMachine(machine);
