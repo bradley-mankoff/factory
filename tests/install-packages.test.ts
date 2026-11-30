@@ -1,5 +1,4 @@
 /**
-/**
  * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1), and on
  * the extensions it holds: a Project Manager runs in the Factory's own pi folder,
  * ~/.local/share/factory/pm-agent, and a Run in the Run folder beside it, each loading only
@@ -71,8 +70,9 @@ const neededRunPackages = [
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
 ];
 
-/** Every path under a folder, so a test says a whole tree is untouched, not just its top. */
-const tree = (folder: string): string[] =>
+/** Every path under a folder with the file's contents, so a test says a whole tree is
+ * untouched, not just its top; a link or a folder carries no contents. */
+const treeContents = (folder: string): string[] =>
 	existsSync(folder)
 		? readdirSync(folder, { recursive: true, encoding: "utf8" })
 			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)
@@ -119,15 +119,14 @@ test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () 
 		writeFileSync(join(skillsFolder, "tdd", "SKILL.md"), "# the person's own copy\n");
 		mkdirSync(join(skillsFolder, "domain-modeling"), { recursive: true });
 		writeFileSync(join(skillsFolder, "domain-modeling", "SKILL.md"), "# Matt Pocock's skill\n");
-		const piBefore = tree(piFolder);
-		const skillsBefore = tree(skillsFolder);
+		const piBefore = treeContents(piFolder);
+		const skillsBefore = treeContents(skillsFolder);
 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.deepEqual(tree(piFolder), piBefore, "~/.pi/agent is left exactly as it was");
-		assert.deepEqual(tree(skillsFolder), skillsBefore, "~/.agents/skills is left exactly as it was");
-		assert.ok(!existsSync(join(skillsFolder, "codebase-design")), "the Factory links no skill into the shared folder");
+		assert.deepEqual(treeContents(piFolder), piBefore, "~/.pi/agent is left exactly as it was");
+		assert.deepEqual(treeContents(skillsFolder), skillsBefore, "~/.agents/skills is left exactly as it was");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -460,10 +459,21 @@ test("install makes no repairs for an earlier install, so a file it did not make
 		assert.equal(readlinkSync(join(extensions, "bd-prime.ts")), join(old, "bd-prime.ts"), "the old link is left as it is");
 		assert.equal(readFileSync(own, "utf8"), "// the Human's own copy\n", "the person's own extension file is left alone");
 		assert.equal(readFileSync(accounts, "utf8"), '{"claude-bridge": "an earlier install"}\n', "the old accounts file is left alone");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the Manager folder's subagent extension is a link to pi's own copy, so it moves with pi's version", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		assert.equal(
-			lstatSync(join(managerPiFolder(mac.home), "extensions", "subagent")).isSymbolicLink(),
-			true,
-			"the subagent extension in the Manager's own folder is a link install makes",
+			readlinkSync(join(managerPiFolder(mac.home), "extensions", "subagent")),
+			join(mac.home, ".npm-root", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"),
+			"the subagent extension is linked from pi's install rather than copied",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
