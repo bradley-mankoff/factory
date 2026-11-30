@@ -49,8 +49,8 @@ running an agent with no checks (fac-wtw). A flows file and the node it names co
 equal across dashes and underscores, `look_a` and `look-a`; the marker key spells a file's
 dashes as underscores, so `flows/look-a` is `$prompts.output.marker_look_a`.
 
-The prompts are the Factory's own, adapted from Matt Pocock's tdd and code-review
-skills (MIT; prompts/LICENSE.txt) and no longer kept in step with his releases (the
+The prompts are the Factory's own, adapted from Matt Pocock's tdd skill and his code
+review (MIT; prompts/LICENSE.txt) and no longer kept in step with his releases (the
 Human, 2026-10-19).
 """
 import json

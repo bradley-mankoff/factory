@@ -28,6 +28,15 @@ const workflowPrompts = (workflow: string): Record<string, string> => {
 	return JSON.parse(result.stdout) as Record<string, string>;
 };
 
+/** The two core build Workflows, which carry the review nodes checked below. */
+const buildWorkflows = ["factory-build", "factory-build-gated"];
+
+/** One node's block of a core Workflow's YAML, from its id line to the next node's. */
+const workflowNode = (name: string, id: string): string | undefined =>
+	readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8")
+		.split(/\n(?=  - id: )/)
+		.find((node) => node.startsWith(`  - id: ${id}\n`));
+
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
 const linesMatching = (text: string, pattern: RegExp | string): string[] => {
 	const matches = (each: string) => (typeof pattern === "string" ? each.includes(pattern) : pattern.test(each));
@@ -437,10 +446,23 @@ test("the map lists both guides under prompts/", () => {
 	}
 });
 
+test("both build Workflows load the spec and standards review prompts", () => {
+	// bin/node-prompts prints every prompt beside the Workflow whatever its nodes read, so
+	// the Workflow's own YAML is what says it loads one, in the node that reads it: a
+	// dropped review node leaves the prompt file in place and removes its name here, and a
+	// name in another node's block is not this review's prompt.
+	for (const name of buildWorkflows) {
+		for (const [id, prompt] of [["spec", "review_spec"], ["standards", "review_standards"]] as const) {
+			const node = workflowNode(name, id);
+			assert.ok(node, `${name} has a ${id} node`);
+			assert.ok(node.includes(`$prompts.output.${prompt}`), `${name}'s ${id} node reads ${prompt}.md`);
+		}
+	}
+});
+
 test("both build Workflows gate the standards review on the spec review's approval", () => {
-	for (const name of ["factory-build", "factory-build-gated"]) {
-		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
-		const standards = yaml.split(/\n(?=  - id: )/).find((node) => node.startsWith("  - id: standards\n"));
+	for (const name of buildWorkflows) {
+		const standards = workflowNode(name, "standards");
 		assert.ok(standards, `${name} has a standards node`);
 		assert.match(standards, /when: "\$spec\.output\.approved == true"/, `${name}'s standards node runs only on the spec review's approval`);
 	}

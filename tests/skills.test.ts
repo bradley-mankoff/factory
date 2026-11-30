@@ -1,20 +1,22 @@
 /**
- * The Factory's own engineering skills (fac-6a7.5): tdd, codebase-design and code-review.
- * Most tests' seam is what a session loads, so they install the Factory on a temporary Mac
- * and read the skill files back where pi finds them, with the fuller files each one names.
- * The front-matter test reads the shipped SKILL.md files in the repo instead, in both the
- * folders the Factory ships skills in (fac-p3z): install copies each folder whole, so the
- * repo's copy is the file a session loads.
+ * The Factory's own engineering skills (fac-6a7.5): tdd and codebase-design. The code-review
+ * skill is retired (fac-0r6.3): review happens in Runs, whose prompts stay under prompts/ and
+ * are checked where a Run's nodes read them (prompt-guidance.test.ts). Most tests' seam is
+ * what a session loads, so they install the Factory on a temporary Mac and read the files
+ * back where pi finds them, with the fuller files each one names. The front-matter test
+ * reads the shipped SKILL.md files in the repo instead, in both the folders the Factory
+ * ships skills in (fac-p3z): install copies each folder whole, so the repo's copy is the
+ * file a session loads.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
 import { makeMac, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 
-/** The three skills, by the names pi loads them under. */
-const skillNames = ["tdd", "codebase-design", "code-review"];
+/** The engineering skills the Factory ships, by the names pi loads them under. */
+const skillNames = ["tdd", "codebase-design"];
 
 /** One temporary Mac, installed once: every test below reads what install left there. */
 const mac = makeMac({ profile: squashProfile });
@@ -34,6 +36,14 @@ const namedFactoryFiles = (text: string): string[] =>
 		join(mac.home, path.slice("~/".length)),
 	);
 
+/** Whether a folder holds an entry of that name. lstat does not follow a link, so a link
+ * whose target is gone still counts: that is what an earlier install's code-review link
+ * becomes once the skill leaves the repo, and the install must remove the entry itself.
+ * throwIfNoEntry keeps every other error, such as an unreadable folder, from reading as
+ * an absent entry. */
+const holdsEntry = (folder: string, name: string): boolean =>
+	lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
+
 /** The first line of a skill that contains the text, so a rule is checked where it is stated. */
 const lineContaining = (text: string, needle: string): string => {
 	const line = text.split("\n").find((each) => each.includes(needle));
@@ -49,21 +59,45 @@ test("each engineering skill names only files that install puts in place", () =>
 	}
 });
 
-test("the code-review skill runs the spec review first and the standards review only after it approves", () => {
-	const text = installedSkill("code-review");
-	const spec = text.indexOf("review_spec.md");
-	const standards = text.indexOf("review_standards.md");
-	assert.ok(spec >= 0, "the spec review's prompt is named");
-	assert.ok(standards > spec, "the standards review's prompt is named after the spec review's");
-	assert.match(lineContaining(text, "review_standards.md"), /only when the spec review approves/i);
-	assert.match(text, /withheld spec review ends the review with its findings/);
-	assert.match(text, /standards review does not run/);
+test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
+	assert.equal(holdsEntry(join(mac.home, ".agents", "skills"), "code-review"), false, "~/.agents/skills holds no code-review entry");
+	assert.equal(holdsEntry(join(mac.home, ".local", "share", "factory", "skills"), "code-review"), false, "the installed Factory holds no code-review skill");
 });
 
-test("the code-review skill runs both reviews itself when it has no sub-agents, and says so", () => {
-	const line = lineContaining(installedSkill("code-review"), "no sub-agents");
-	assert.match(line, /one after the other yourself/);
-	assert.match(line, /say so/);
+test("install removes the code-review link an earlier install left in ~/.agents/skills", () => {
+	const old = makeMac({ profile: squashProfile });
+	try {
+		const installed = join(old.home, ".local", "share", "factory", "skills", "code-review");
+		mkdirSync(installed, { recursive: true });
+		writeFileSync(join(installed, "SKILL.md"), "---\nname: code-review\n---\n");
+		symlinkSync(installed, join(old.home, ".agents", "skills", "code-review"));
+		assert.equal(holdsEntry(join(old.home, ".agents", "skills"), "code-review"), true, "the earlier install's link is in place before install runs");
+		const result = old.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(holdsEntry(join(old.home, ".agents", "skills"), "code-review"), false, "the retired skill's link is gone");
+	} finally {
+		rmSync(dirname(old.home), { recursive: true, force: true });
+	}
+});
+
+test("install leaves a person's own code-review copy alone", () => {
+	const own = makeMac({ profile: squashProfile });
+	try {
+		const copy = join(own.home, ".agents", "skills", "code-review", "SKILL.md");
+		mkdirSync(dirname(copy), { recursive: true });
+		writeFileSync(copy, "# the person's own code-review\n");
+		const result = own.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(readFileSync(copy, "utf8"), "# the person's own code-review\n", "the person's own skill is left as it is");
+	} finally {
+		rmSync(dirname(own.home), { recursive: true, force: true });
+	}
+});
+
+test("install keeps both review prompts, which a Run's review nodes read", () => {
+	for (const prompt of ["review_spec.md", "review_standards.md"]) {
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "prompts", prompt)), `the installed Factory holds ${prompt}`);
+	}
 });
 
 /** The planning skills that put questions to the Human (fac-3mz.6): grilling and to-spec
