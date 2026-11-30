@@ -119,9 +119,9 @@ exit 0
 			PATH: `${bin}:${process.env.PATH}`,
 			HERDR_LOG: herdrLog,
 			ARCHON_LOG: archonLog,
-			// The launcher must remove this, not pass an inherited one through: a Project
-			// Manager uses the Human's own pi folder, the one plain pi uses.
-			PI_CODING_AGENT_DIR: "/inherited/not-the-human-pi",
+			// The launcher must replace this, not pass an inherited one through: a Project
+			// Manager runs in the Factory's own pi folder (fac-0r6.1).
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
 			FACTORY_DEMOS: "/inherited/demos",
 			...extraEnv,
 		};
@@ -178,10 +178,9 @@ const archonCalls = (log: string): string[] => {
 const statusCheckText = (): string =>
 	fs.readFileSync(path.join(repoRoot, "project-manager", "status-check.md"), "utf8").trim();
 
-/** The arguments pi is started with under the test's Profile, before any message. All four
- * of the Project Manager's extensions come with them: the status check's two commands, the
- * blocked mark, the Notices, and the recorder that appends each turn to the session activity
- * store (fac-k10, fac-3mz.5, fac-qpv.2.1, fac-0r6.5). */
+/** The arguments pi is started with under the test's Profile, before any message. The four
+ * Manager extensions are not named here: they are linked into the Manager pi folder that
+ * PI_CODING_AGENT_DIR names, so pi discovers them there (fac-0r6.1). */
 const launcherArgs = [
 	"--model",
 	"test-provider/chosen-model",
@@ -189,17 +188,9 @@ const launcherArgs = [
 	path.join(repoRoot, "project-manager", "instructions.md"),
 	"--append-system-prompt",
 	path.join(repoRoot, "GLOSSARY.md"),
-	"--extension",
-	path.join(repoRoot, "project-manager", "status-check.ts"),
-	"--extension",
-	path.join(repoRoot, "project-manager", "blocked-mark.ts"),
-	"--extension",
-	path.join(repoRoot, "project-manager", "notices.ts"),
-	"--extension",
-	path.join(repoRoot, "project-manager", "activity.ts"),
 ];
 
-test("pm starts the Human's own pi in the repo's top folder with the role and glossary appended", () => {
+test("pm starts the Manager in the Factory's own pi folder, with the role and glossary appended", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
@@ -208,7 +199,11 @@ test("pm starts the Human's own pi in the repo's top folder with the role and gl
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.repo));
 	assert.deepEqual(launch.args, launcherArgs);
-	assert.equal(launch.env.PI_CODING_AGENT_DIR, "<unset>");
+	assert.equal(
+		launch.env.PI_CODING_AGENT_DIR,
+		path.join(repoRoot, "pm-agent"),
+		"a Manager loads the Factory's own folder, never the person's ~/.pi/agent",
+	);
 	assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
 	assert.equal(
 		launch.env.LIBRARY,
@@ -458,7 +453,7 @@ test("project-manager/start starts the same Project Manager as pm", () => {
 	assert.deepEqual(h.readLaunch(viaStart.capture), h.readLaunch(viaPm.capture));
 });
 
-test("pm leaves the Human's pi settings alone, so plain pi stays plain", () => {
+test("pm leaves the person's pi settings alone, so plain pi stays plain", () => {
 	const h = makeHarness();
 	const settings = path.join(h.home, ".pi", "agent", "settings.json");
 	fs.writeFileSync(settings, '{"theme":"plain-test"}\n');
@@ -471,7 +466,7 @@ test("pm leaves the Human's pi settings alone, so plain pi stays plain", () => {
 	assert.deepEqual(fs.readdirSync(path.join(h.home, ".pi", "agent")).sort(), before);
 });
 
-test("pm keeps the project's settings but ignores the Factory pi folder beside them", () => {
+test("pm keeps the project's settings but runs the Manager in the Factory's pi folder, not the Run folder", () => {
 	const h = makeHarness();
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(
@@ -483,6 +478,6 @@ test("pm keeps the project's settings but ignores the Factory pi folder beside t
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.env.PI_CODING_AGENT_DIR, "<unset>");
+	assert.equal(launch.env.PI_CODING_AGENT_DIR, path.join(repoRoot, "pm-agent"));
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
 });

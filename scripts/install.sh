@@ -9,8 +9,11 @@
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
-# edits are in ~/.config/factory. Tools whose home is shared with other uses (OpenClaw,
-# launchd, ~/.agents/skills, ~/.pi/agent) get only the Factory's own files.
+# edits are in ~/.config/factory. Project Managers run in the Factory's own pi folder,
+# ~/.local/share/factory/pm-agent, beside the Run folder, so the person's ~/.pi/agent is
+# never written, and ~/.agents/skills only loses a retired Factory skill's link (fac-0r6.1,
+# fac-0r6.3). Tools whose home is shared with other uses (OpenClaw, launchd) get only the
+# Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
@@ -27,6 +30,7 @@ factory=$HOME/.local/share/factory
 # the link resolves to (fac-lw9). The write gives the reasons for both.
 archon_wrapper=$factory/commands/archon
 pi_dir=$factory/pi-agent
+pm_dir=$factory/pm-agent
 config=$HOME/.config/factory
 profile=$config/profile
 # One version set for Archon, pi and pi-claude-bridge, upgraded together in one commit
@@ -66,14 +70,66 @@ pi_install() {
 
 # The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
 # name after that repo's owner. $1 is the pi folder to install into and the rest are the
-# packages, so the Human's folder and a Run's differ only in that list. A Mac's extra
-# packages, which the Factory does not depend on, come from the Profile's RUN_PACKAGES,
-# whose sources are whole and so take no owner's prefix.
+# packages, so the Managers' folder and a Run's differ only in that list. A Mac's extra
+# packages, which the Factory does not depend on, come from the Profile's PM_PACKAGES for
+# its Managers and RUN_PACKAGES for its Runs, whose sources are whole and so take no owner's
+# prefix.
 pi_packages() {
 	agent_dir=$1
 	shift
 	for package in "$@"; do
 		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
+	done
+}
+
+# pi-claude-bridge into a pi folder's own npm folder, unless it is already the pinned
+# version. Each Factory pi folder gets its own copy, so the Factory borrows nothing from the
+# person's pi but the login (the Human, 2026-10-21), and a Chain may name a claude-bridge
+# model in a Manager's session as it does in a Run's.
+install_bridge() {
+	grep -qs "\"version\": \"${bridge#*@}\"" "$1/npm/node_modules/${bridge%@*}/package.json" ||
+		pi_install "$1" "npm:$bridge"
+}
+
+# The person's one pi login, linked into a Factory pi folder rather than copied, so one OAuth
+# login serves their own sessions and every Factory session and no second refresh token can
+# go stale. Answers 1 and links nothing on a Mac that has no personal pi.
+link_login() {
+	[ -e "$HOME/.pi/agent/auth.json" ] || return 1
+	ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
+}
+
+# The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
+# need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
+# Profile's list and $3 the key it came from, which the note for a missing path names. Each
+# listed file is linked in, and a link there to a path no longer listed is removed, so
+# dropping one undoes it at the next install. A path this Mac does not have is reported and
+# not linked, and a link an earlier install made to it is dropped, so the example Profile's
+# own files leave no link that dangles on a Mac without them. The links install makes itself
+# point into the Factory and at pi's sample subagent, and herdr's integration is a real file,
+# so the removal leaves both alone. An unset or empty list leaves the folder as it is.
+link_profile_extensions() {
+	agent_dir=$1
+	listed=$2
+	key=$3
+	[ -n "$listed" ] || return 0
+	mkdir -p "$agent_dir/extensions"
+	npm_root=$(npm root -g)
+	for extension in $listed; do
+		link=$agent_dir/extensions/$(basename "$extension")
+		if [ -f "$extension" ]; then
+			ln -sfn "$extension" "$link"
+			continue
+		fi
+		echo "note: the Profile's $key names $extension, which this Mac does not have, so no session loads it" >&2
+		if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
+	done
+	for link in "$agent_dir/extensions"/*; do
+		[ -L "$link" ] || continue
+		target=$(readlink "$link")
+		case " $listed " in *" $target "*) continue ;; esac
+		case "$target" in "$factory"/* | "$npm_root"/*) continue ;; esac
+		rm -f "$link"
 	done
 }
 
@@ -148,24 +204,85 @@ WRAPPER
 	# The node prompts that bin/node-prompts reads into every build Workflow.
 	rsync -a --delete "$src/prompts/" "$factory/prompts/"
 	rsync -a --delete "$src/skills/" "$factory/skills/"
-	mkdir -p "$HOME/.pi/agent/extensions"
-	# The pi extensions are packages in repos of their own, so the Factory depends on them
-	# instead of holding them (fac-qpv.8.1): Beads, Bead links, Chains and the bash timeout for
-	# Project Managers and the Human's own sessions. pi install records each in his pi folder's
-	# settings.json and fetches it from its repo. The ding and soft delete are his own packages,
-	# not the Factory's, so install leaves them where they are (fac-iaw.3). Notices is the
-	# exception: its package watched the Notice file with the platform's change notification,
-	# which went silent and lost three Notices in one pane (fac-8xl), so project-manager/
-	# notices.ts reads the file on a timer instead and the Factory holds it like its other
-	# two extensions.
-	pi_packages "$HOME/.pi/agent" pi-beads pi-links pi-chains pi-bash-timeout
-	# Both pi folders read the Chains file the Profile names: pi-chains looks for
-	# <agent dir>/chains.json, so a link there points at the one file a person edits.
-	ln -sfn "$CHAINS" "$HOME/.pi/agent/chains.json"
-	# pi's sample subagent extension (fac-60v.20.16), with which Project Managers send
-	# Scouts and the Human's own sessions start sub-agents. Linked from pi's install, not
-	# copied, so it moves with pi's pinned version and adds nothing to the Factory's size.
-	ln -sfn "$(npm root -g)/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$HOME/.pi/agent/extensions/subagent"
+	# The Project Managers' pi folder, the Factory's own beside the Run folder, so a Manager
+	# loads only what its role needs and install writes nothing into the person's own pi
+	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
+	# PI_CODING_AGENT_DIR.
+	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills"
+	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
+	# <agent dir>/chains.json.
+	ln -sfn "$CHAINS" "$pm_dir/chains.json"
+	# The bridge a Chain's claude-bridge entries need, in this folder's own npm folder.
+	install_bridge "$pm_dir"
+	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
+	# keeps a hung command from holding the session, the Beads context that adds the
+	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
+	# carry. Each is a package in a repo of its own, so install depends on them instead of
+	# holding them; the ding and soft delete stay the person's own packages, added only where
+	# the Profile's PM_PACKAGES names them (fac-iaw.3).
+	pi_packages "$pm_dir" pi-chains pi-flows pi-bash-timeout pi-beads pi-links
+	# The Factory skills, linked from their one installed copy, so a Manager reads the
+	# planning, engineering and record-demo skills and no second copy exists. A dangling link
+	# to a skill the repo no longer ships is removed first, so a dropped skill does not
+	# linger.
+	for link in "$pm_dir/skills"/*; do
+		if [ -L "$link" ] && [ ! -e "$link" ]; then rm -f "$link"; fi
+	done
+	for skill in "$src/skills"/*; do
+		ln -sfn "$factory/skills/$(basename "$skill")" "$pm_dir/skills/$(basename "$skill")"
+	done
+	# The four extensions that make a Manager a Manager: the status check (fac-k10), the
+	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1) and the recorder that appends each
+	# turn to the session activity store (fac-0r6.5), linked from the installed
+	# project-manager/ folder so this one folder holds them and start passes no extension
+	# paths of its own.
+	for extension in status-check blocked-mark notices activity; do
+		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
+	done
+	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
+	# and starts factory-research for a question that can wait. The extension is linked from
+	# pi's install, not copied, so it moves with pi's pinned version and adds nothing to the
+	# Factory's size; the agents folder is the one that extension reads.
+	ln -sfn "$(npm root -g)/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
+	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
+	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
+	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
+	# PI_CODING_AGENT_DIR names, so it lands here rather than in the person's pi. A Mac
+	# without herdr has no Manager panes either; the note says what is missing rather than
+	# stopping an install that sets up the rest.
+	if command -v herdr >/dev/null 2>&1; then
+		PI_CODING_AGENT_DIR="$pm_dir" herdr integration install pi >/dev/null 2>&1 ||
+			echo "note: herdr's pi integration did not install; a Manager's pane state and blocked mark will not reach herdr" >&2
+	fi
+	# The Manager's settings: a Run's thinking levels and hidden thinking block, merged
+	# first so the two folders cannot drift, then the Manager's own file, whose package list
+	# replaces the one pi wrote. That replacement is what lets a source the Profile drops
+	# stop loading at the next install, as a Run's does.
+	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
+	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
+	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
+	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
+	# They go in after the merge, which would otherwise replace pi's record of them.
+	for package in ${PM_PACKAGES-}; do
+		pi_install "$pm_dir" "$package"
+	done
+	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS: each is
+	# linked into this folder's extensions/ alone, so a Manager loads an extension file no
+	# package carries (fac-0r6.1).
+	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
+	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
+	# models start without a notice.
+	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	# The folders a Manager trusts, so pi does not stop at a trust prompt; project setup adds
+	# the project's repo in the same file below.
+	merge_json "$pm_dir/trust.json" "$src/pi-agent/trust.json"
+	# A Manager borrows the person's login, never a copy. The installer says so in one line,
+	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
+	if link_login "$pm_dir"; then
+		echo "Project Managers use your pi login at ~/.pi/agent/auth.json; no separate login is needed."
+	else
+		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir pi"
+	fi
 	# The Workflow library, at the path the Profile names, holds the core group factory/
 	# and the person's own groups beside it. The person's groups are their own git repo
 	# that Project Managers add to (fac-60v.24), so it is cloned when missing and never
@@ -181,31 +298,16 @@ WRAPPER
 	# person's own and install never writes to it.
 	"$src/scripts/install-workflows" "$LIBRARY"
 	cp "$src/GLOSSARY.md" "$factory/GLOSSARY.md"
-	# The planning skills serve every session, not only Project Managers (fac-60v.14), and
-	# the engineering skills tdd and codebase-design replace Matt Pocock's raw copies for
-	# Project Managers and the Human's own sessions alike (fac-6a7.5), so these six are
-	# linked where pi finds personal skills, in place of his copies of the same names.
-	# Linking over his copies would nest a link inside them, so the install skips such a
-	# skill and names the command that removes the copy.
-	for s in grilling wayfinder to-spec to-beads tdd codebase-design; do
-		if [ -e "$HOME/.agents/skills/$s" ] && [ ! -L "$HOME/.agents/skills/$s" ]; then
-			echo "skipped $s: ~/.agents/skills/$s is another copy; remove it with: npx skills remove -g $s -y" >&2
-			continue
-		fi
-		ln -sfn "$factory/skills/$s" "$HOME/.agents/skills/$s"
-	done
 	# The code-review skill is retired: review happens in Runs, whose review prompts stay
 	# under prompts/ (fac-0r6.3). Remove the link an earlier install left in the shared
 	# skills folder when it points at the Factory's copy; a person's own copy or link is
-	# left alone, as for every skill the Factory does not ship.
+	# left alone, as for every skill the Factory does not ship. The other Factory skills are
+	# no longer linked here (fac-0r6.1): a Manager reads them from the Manager pi folder's
+	# skills/, and install writes nothing here otherwise.
 	retired=$HOME/.agents/skills/code-review
 	if [ -L "$retired" ] && [ "$(readlink "$retired")" = "$factory/skills/code-review" ]; then
 		rm -f "$retired"
 	fi
-	# The record-demo skill, which a Project Manager uses when a Human gate's demo failed
-	# and it records one itself. Linked where pi finds personal skills, like the planning
-	# skills above, so the Human's own pi sessions and Project Managers both see it.
-	ln -sfn "$factory/skills/record-demo" "$HOME/.agents/skills/record-demo"
 	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
 	# own Chrome (channel 'chrome'), so no browser is downloaded.
 	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
@@ -242,38 +344,17 @@ WRAPPER
 	done
 	# Extra pi extensions this Mac's Runs load, which the core cannot ship: the work Mac's
 	# Chains reach GPT through two ChatGPT logins, registered by an extension that names work
-	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files;
-	# each is linked into the folder's extensions/, and a link there to a path no longer listed
-	# is removed, so dropping one from the Profile undoes it at the next install. An unset or
-	# empty key leaves the folder as it is; a Mac that names none has no link there, and the
-	# removal skips the Factory's own recorder, which is a real file.
-	run_extensions=${RUN_EXTENSIONS-}
-	if [ -n "$run_extensions" ]; then
-		mkdir -p "$pi_dir/extensions"
-		for extension in $run_extensions; do
-			ln -sfn "$extension" "$pi_dir/extensions/$(basename "$extension")"
-		done
-		for link in "$pi_dir/extensions"/*; do
-			[ -L "$link" ] || continue
-			case " $run_extensions " in
-			*" $(readlink "$link") "*) ;;
-			*) rm -f "$link" ;;
-			esac
-		done
-	fi
-	# The subagent extension reads agent definitions from <pi folder>/agents, so the scout
-	# goes into this folder for Project Managers and is linked into the Human's.
+	# accounts (fac-pbg). The Profile's RUN_EXTENSIONS lists absolute paths to extension files,
+	# each linked into this folder's extensions/ alone.
+	link_profile_extensions "$pi_dir" "${RUN_EXTENSIONS-}" RUN_EXTENSIONS
+	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
+	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
-	mkdir -p "$HOME/.pi/agent/agents"
-	ln -sfn "$pi_dir/agents/scout.md" "$HOME/.pi/agent/agents/scout.md"
-	# A link, so one OAuth login serves both folders and no second refresh token goes stale.
-	# On a computer with no personal pi, log in once with PI_CODING_AGENT_DIR set to this
-	# folder instead (the Human, 2026-10-21).
-	[ ! -e "$HOME/.pi/agent/auth.json" ] || ln -sfn "$HOME/.pi/agent/auth.json" "$pi_dir/auth.json"
-	# pi-claude-bridge, for Runs and the Human's own pi, installed into this folder's own
-	# npm folder rather than borrowed from the personal pi.
-	grep -qs "\"version\": \"${bridge#*@}\"" "$pi_dir/npm/node_modules/${bridge%@*}/package.json" ||
-		PI_CODING_AGENT_DIR="$pi_dir" pi install "npm:$bridge" >/dev/null
+	# This folder borrows the person's login too. On a computer with no personal pi, log in
+	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
+	# Manager folder's notice above already says it for a Mac with neither.
+	link_login "$pi_dir" || true
+	install_bridge "$pi_dir"
 
 	# The demo videos a Run records for a Human gate, in a folder the Factory owns rather
 	# than FactoryClaw's workspace, so the Factory does not depend on FactoryClaw being
@@ -662,8 +743,10 @@ EOF
 	done
 
 	# The Factory's pi folder trusts the project's repo too, in case a Run opens it directly;
-	# without trust, pi stops at a "Trust project folder?" prompt.
+	# without trust, pi stops at a "Trust project folder?" prompt. A Manager starts in the
+	# repo, so the Manager's folder trusts it too.
 	merge_json "$pi_dir/trust.json" "{\"$repo\": true}"
+	merge_json "$pm_dir/trust.json" "{\"$repo\": true}"
 
 	mkdir -p "$config"
 	grep -qxF "$repo" "$config/projects" 2>/dev/null || echo "$repo" >> "$config/projects"

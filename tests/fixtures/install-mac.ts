@@ -306,7 +306,19 @@ switch (args[0] + " " + args[1]) {
 `,
 		"/usr/bin/env node",
 	);
-	stub(join(bin, "herdr"), "exit 0");
+	// herdr, as far as install can tell: its pi integration installs into the agent folder
+	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
+	stub(
+		join(bin, "herdr"),
+		`case "$1 $2" in
+	"integration install")
+		[ -n "\${PI_CODING_AGENT_DIR-}" ] || exit 0
+		mkdir -p "$PI_CODING_AGENT_DIR/extensions"
+		printf '// herdr pi integration\n' > "$PI_CODING_AGENT_DIR/extensions/herdr-agent-state.ts"
+		;;
+esac
+exit 0`,
+	);
 	// tailscale, as far as install can tell: each serve call is logged and accepted.
 	stub(join(bin, "tailscale"), 'printf "%s\\n" "$*" >> "$TAILSCALE_LOG"');
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
@@ -381,6 +393,8 @@ exit 0`,
 	delete env.LIBRARY;
 	delete env.RUN_EXTENSIONS;
 	delete env.RUN_PACKAGES;
+	delete env.PM_PACKAGES;
+	delete env.PM_EXTENSIONS;
 
 	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
 
