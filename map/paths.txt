@@ -174,12 +174,12 @@
     auth.json  — Link to ~/.pi/agent/auth.json, so one login serves both  [secret]
     sessions/  — Run sessions  [runtime]
     models-store.json  — Written by pi  [runtime]
-  pm-agent/  — The Project Managers' pi folder, set by project-manager/start as PI_CODING_AGENT_DIR; a Manager loads this folder's packages, skills and extensions and never the person's ~/.pi/agent or ~/.agents/skills (fac-0r6.1)
+  pm-agent/  — The Project Managers' pi folder, set by project-manager/start as PI_CODING_AGENT_DIR; a Manager loads this folder's packages, skills and extensions and never the person's ~/.pi/agent, while pi still reads ~/.agents/skills for every session, a Manager's included (fac-0r6.1)
     settings.json  — A Run's thinking levels and hidden thinking block from pi-agent/settings.json, then project-manager/agent-settings.json's Factory package list, which replaces the one pi wrote; the Profile's PM_PACKAGES packages follow it
     trust.json  — Trusted folders: the projects, so pi does not stop at a trust prompt
     claude-bridge.json
     skills/  — One link per Factory skill in ~/.local/share/factory/skills, so a Manager reads the planning, engineering and record-demo skills without a copy in ~/.agents/skills
-    extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and ding-hold.ts; pi's sample subagent extension; and herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr
+    extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and activity.ts; pi's sample subagent extension; and herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so a Manager starts on its Chain (fac-qpv.1.4)
     npm/node_modules/pi-claude-bridge  — v0.9.3, the Manager folder's own copy, because a Chain may name a claude-bridge model

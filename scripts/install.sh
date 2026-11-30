@@ -10,9 +10,10 @@
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
 # edits are in ~/.config/factory. Project Managers run in the Factory's own pi folder,
-# ~/.local/share/factory/pm-agent, beside the Run folder, so the person's ~/.pi/agent and
-# ~/.agents/skills are never written (fac-0r6.1). Tools whose home is shared with other
-# uses (OpenClaw, launchd) get only the Factory's own files.
+# ~/.local/share/factory/pm-agent, beside the Run folder, so the person's ~/.pi/agent is
+# never written, and ~/.agents/skills only loses a retired Factory skill's link (fac-0r6.1,
+# fac-0r6.3). Tools whose home is shared with other uses (OpenClaw, launchd) get only the
+# Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
@@ -196,11 +197,12 @@ WRAPPER
 	for skill in "$src/skills"/*; do
 		ln -sfn "$factory/skills/$(basename "$skill")" "$pm_dir/skills/$(basename "$skill")"
 	done
-	# The three extensions that make a Manager a Manager: the status check (fac-k10), the
-	# blocked mark (fac-3mz.5) and the Notices (fac-qpv.2.1), linked from the installed
+	# The four extensions that make a Manager a Manager: the status check (fac-k10), the
+	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1) and the recorder that appends each
+	# turn to the session activity store (fac-0r6.5), linked from the installed
 	# project-manager/ folder so this one folder holds them and start passes no extension
 	# paths of its own.
-	for extension in status-check blocked-mark notices; do
+	for extension in status-check blocked-mark notices activity; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
@@ -326,8 +328,9 @@ WRAPPER
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
-	# On a computer with no personal pi, log in once with PI_CODING_AGENT_DIR set to this
-	# folder instead (the Human, 2026-10-21).
+	# This folder borrows the person's login too. On a computer with no personal pi, log in
+	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
+	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
 	install_bridge "$pi_dir"
 

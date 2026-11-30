@@ -157,7 +157,7 @@ test("a personal extension in the person's pi folder is not in the folder a Mana
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["blocked-mark.ts", "ding-hold.ts", "herdr-agent-state.ts", "notices.ts", "status-check.ts", "subagent"],
+			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "status-check.ts", "subagent"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -171,7 +171,7 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "ding-hold"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "activity"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
