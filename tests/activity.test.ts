@@ -9,7 +9,8 @@
  * real bin/activity on PATH. A Project Manager's session is told so with FACTORY_PM_AGENT;
  * a Run node with WORKFLOW_ID, ARCHON_NODE_EXECUTION and a stand-in archon that answers
  * `workflow get` with the Run's Workflow and message. The timeline is read through
- * `factory sessions`, so no test looks inside the database or the command.
+ * `factory sessions`, so no test reads a row except to prove that reading changes no byte
+ * of the store.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -209,6 +210,35 @@ const readRequests = (machine: Machine): unknown[] =>
 
 const digest = (file: string): string => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+/** Deletes one test's temporary Mac, so a run leaves no folder behind. */
+const removeMachine = (machine: Machine): void => fs.rmSync(machine.dir, { recursive: true, force: true });
+
+/** One temporary Mac holding one Manager turn and one Run node's session, the two sources a
+ * timeline lists, each waited for so both rows have landed. The Manager's session runs
+ * first, so its row is the older one. The test that seeded it deletes it. */
+async function seedBothSources(): Promise<Machine> {
+	const machine = makeMachine();
+	answerArchon(machine, "factory-build", "pm-factory · fac-2");
+	const manager = startPi(machine, { FACTORY_PM_AGENT: "pm-factory" });
+	try {
+		await manager.ready();
+		await manager.prompt("one Manager turn");
+		await manager.idle();
+	} finally {
+		await manager.stop();
+	}
+	const run = startPi(machine, { WORKFLOW_ID: "run-456", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "task" }) });
+	try {
+		await run.ready();
+		await run.prompt("one Run node");
+		await run.idle();
+	} finally {
+		await run.stop();
+	}
+	await waitForRows(machine, 2);
+	return machine;
+}
+
 test("a Manager session appends a row for every turn without asking the model for anything", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine, { FACTORY_PM_AGENT: "pm-factory", REPLY_TEST_COST: "0.25" });
@@ -226,10 +256,11 @@ test("a Manager session appends a row for every turn without asking the model fo
 		assert.equal(rows[0].project, machine.dir);
 		assert.equal(rows[0].model, "reply-test/reply");
 		assert.equal(rows[0].tokens, 2);
-		assert.equal(rows[0].cost, 0.25);
+		assert.equal(rows[0].cost_usd, 0.25);
 		assert.equal(readRequests(machine).length, 2, "the store made no request of its own");
 	} finally {
 		await pi.stop();
+		removeMachine(machine);
 	}
 });
 
@@ -258,55 +289,61 @@ test("a Run node appends its Workflow, Bead, model, outcome and cost", async () 
 		assert.equal(row.bead, "fac-1");
 		assert.equal(row.model, "reply-test/reply");
 		assert.equal(row.outcome, "completed");
-		assert.equal(row.cost, 0.5);
+		assert.equal(row.cost_usd, 0.5);
 	} finally {
 		await pi.stop();
+		removeMachine(machine);
 	}
 });
 
-test("the timeline lists Manager turns and Run nodes in time order, filterable by source", async () => {
-	const machine = makeMachine();
-	answerArchon(machine, "factory-build", "pm-factory · fac-2");
-	const manager = startPi(machine, { FACTORY_PM_AGENT: "pm-factory" });
+test("the timeline lists a Manager turn and a Run node, the older row first", async () => {
+	const machine = await seedBothSources();
 	try {
-		await manager.ready();
-		await manager.prompt("one Manager turn");
-		await manager.idle();
+		assert.deepEqual(readSessions(machine).map((row) => row.source), ["manager", "run"], "both sources are listed, in time order");
 	} finally {
-		await manager.stop();
+		removeMachine(machine);
 	}
-	const run = startPi(machine, { WORKFLOW_ID: "run-456", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "task" }) });
-	try {
-		await run.ready();
-		await run.prompt("one Run node");
-		await run.idle();
-	} finally {
-		await run.stop();
-	}
-
-	const both = await waitForRows(machine, 2);
-	assert.deepEqual(both.map((row) => row.source), ["manager", "run"], "both stores are listed in the order they wrote");
-	assert.ok(
-		both.every((row, index) => index === 0 || String(both[index - 1].at) <= String(row.at)),
-		"the list is in time order",
-	);
-	const text = sessions(machine);
-	assert.equal(text.status, 0, text.stderr);
-	assert.match(text.stdout, /manager/, "the text timeline names the Manager source");
-	assert.match(text.stdout, /run/, "the text timeline names the Run source");
-	assert.deepEqual(readSessions(machine, ["--source", "manager"]).map((row) => row.source), ["manager"]);
-	assert.deepEqual(readSessions(machine, ["--source", "run"]).map((row) => row.source), ["run"]);
-	assert.equal(readSessions(machine, ["--source", "run"])[0].workflow, "factory-build");
 });
 
-test("reading the timeline writes nothing, and a Mac with no store gets an empty list", async () => {
+test("the timeline leaves out the source --source does not name", async () => {
+	const machine = await seedBothSources();
+	try {
+		assert.deepEqual(readSessions(machine, ["--source", "manager"]).map((row) => row.source), ["manager"]);
+		assert.deepEqual(readSessions(machine, ["--source", "run"]).map((row) => row.source), ["run"]);
+	} finally {
+		removeMachine(machine);
+	}
+});
+
+test("the text timeline names each row's source", async () => {
+	const machine = await seedBothSources();
+	try {
+		const text = sessions(machine);
+		assert.equal(text.status, 0, text.stderr);
+		const sources = text.stdout
+			.trim()
+			.split("\n")
+			.map((line) => line.split("  ")[1]);
+		assert.deepEqual(sources, ["manager", "run"], "each line names its source after the time");
+	} finally {
+		removeMachine(machine);
+	}
+});
+
+test("a Mac with no store reads an empty timeline and gains no store", () => {
 	const machine = makeMachine();
+	try {
+		const fresh = sessions(machine, ["--json"]);
+		assert.equal(fresh.status, 0, fresh.stderr);
+		assert.deepEqual(JSON.parse(fresh.stdout || "[]"), []);
+		assert.equal(fs.existsSync(machine.db), false, "the read created no store");
+	} finally {
+		removeMachine(machine);
+	}
+});
 
-	const fresh = sessions(machine, ["--json"]);
-	assert.equal(fresh.status, 0, fresh.stderr);
-	assert.deepEqual(JSON.parse(fresh.stdout || "[]"), []);
-	assert.equal(fs.existsSync(machine.db), false, "the read created no store");
-
+test("reading the timeline changes no byte of the store", async () => {
+	const machine = makeMachine();
 	const manager = startPi(machine, { FACTORY_PM_AGENT: "pm-factory" });
 	try {
 		await manager.ready();
@@ -316,13 +353,17 @@ test("reading the timeline writes nothing, and a Mac with no store gets an empty
 	} finally {
 		await manager.stop();
 	}
-	const before = digest(machine.db);
-	const beforeStat = fs.statSync(machine.db).mtimeMs;
-	const files = fs.readdirSync(path.dirname(machine.db)).sort();
+	try {
+		const bytesBefore = digest(machine.db);
+		const mtimeBefore = fs.statSync(machine.db).mtimeMs;
+		const filesBefore = fs.readdirSync(path.dirname(machine.db)).sort();
 
-	const read = sessions(machine, ["--json"]);
-	assert.equal(read.status, 0, read.stderr);
-	assert.equal(digest(machine.db), before, "the read changed no byte");
-	assert.equal(fs.statSync(machine.db).mtimeMs, beforeStat, "the read did not rewrite the store");
-	assert.deepEqual(fs.readdirSync(path.dirname(machine.db)).sort(), files, "the read left no journal beside it");
+		const read = sessions(machine, ["--json"]);
+		assert.equal(read.status, 0, read.stderr);
+		assert.equal(digest(machine.db), bytesBefore, "the read changed no byte");
+		assert.equal(fs.statSync(machine.db).mtimeMs, mtimeBefore, "the read did not rewrite the store");
+		assert.deepEqual(fs.readdirSync(path.dirname(machine.db)).sort(), filesBefore, "the read left no journal beside it");
+	} finally {
+		removeMachine(machine);
+	}
 });
