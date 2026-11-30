@@ -190,7 +190,7 @@ test("a personal extension in the person's pi folder is not in the folder a Mana
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "status-check.ts", "subagent"],
+			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "status-check.md", "status-check.ts", "subagent"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -212,6 +212,11 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 				`${name}.ts is linked from the installed project-manager folder`,
 			);
 		}
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "extensions", "status-check.md")),
+			join(mac.home, ".local", "share", "factory", "project-manager", "status-check.md"),
+			"status-check.md sits beside the extension that reads it (fac-oky)",
+		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -438,7 +443,7 @@ test("dropping a path from PM_EXTENSIONS removes that link and no other", () => 
 
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
-		for (const name of ["status-check.ts", "blocked-mark.ts", "notices.ts", "activity.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "activity.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {

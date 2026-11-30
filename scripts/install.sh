@@ -239,6 +239,9 @@ WRAPPER
 	for extension in status-check blocked-mark notices activity; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
+	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
+	# the words for pm --status-check, /status-check and /new-and-status-check.
+	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# pi's install, not copied, so it moves with pi's pinned version and adds nothing to the
