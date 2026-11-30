@@ -232,6 +232,36 @@ WRAPPER
 	for package in ${PM_PACKAGES-}; do
 		pi_install "$pm_dir" "$package"
 	done
+	# Extra extension files this Mac's Managers load, from the Profile's PM_EXTENSIONS, working
+	# like RUN_EXTENSIONS below: each is linked into this folder's extensions/, and a link
+	# there to a path no longer listed is removed, so dropping one undoes it at the next
+	# install. A named path this Mac does not have is reported rather than linked: the example
+	# Profile names the personal Mac's own files, and a Mac without them must not start with a
+	# link that dangles. The links install makes in this folder point into the Factory and at
+	# pi's sample subagent, and the removal leaves those alone; herdr's integration is a real
+	# file, which the is-a-link test skips. Unset or empty leaves the folder as it is.
+	pm_extensions=${PM_EXTENSIONS-}
+	if [ -n "$pm_extensions" ]; then
+		for extension in $pm_extensions; do
+			link=$pm_dir/extensions/$(basename "$extension")
+			if [ -f "$extension" ]; then
+				ln -sfn "$extension" "$link"
+				continue
+			fi
+			# A named file this Mac no longer has: report it, and drop the link an earlier
+			# install made to it, so a Manager does not start with a link that dangles.
+			echo "note: the Profile's PM_EXTENSIONS names $extension, which this Mac does not have, so no Manager loads it" >&2
+			if [ -L "$link" ] && [ "$(readlink "$link")" = "$extension" ]; then rm -f "$link"; fi
+		done
+		npm_root=$(npm root -g)
+		for link in "$pm_dir/extensions"/*; do
+			[ -L "$link" ] || continue
+			target=$(readlink "$link")
+			case " $pm_extensions " in *" $target "*) continue ;; esac
+			case "$target" in "$factory"/* | "$npm_root"/*) continue ;; esac
+			rm -f "$link"
+		done
+	fi
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
 	# models start without a notice.
 	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"

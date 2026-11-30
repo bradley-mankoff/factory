@@ -18,8 +18,9 @@
 # and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
 # extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
-# pi's own to read. A package the owner's Mac wants in its Managers
-# comes from the Profile's PM_PACKAGES. The login is borrowed, never copied: the folder's
+# pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's
+# PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
+# into the folder alone. The login is borrowed, never copied: the folder's
 # auth.json is a link to ~/.pi/agent/auth.json, so one login serves the person's sessions and
 # the Managers, and a Mac with no personal pi logs in once as install says. The sessions stay
 # in the folder's sessions/.
