@@ -244,10 +244,10 @@ test("install makes no repairs for an earlier install, so a file it did not make
 	}
 });
 
-test("install loads the session activity recorder in every Run node and puts its command on PATH", () => {
+test("install puts the session activity recorder in the Run pi folder, a real file rather than a link", () => {
 	// A Run node appends its Workflow, Bead, model, outcome and cost to the local store
-	// (fac-0r6.5). The extension is a real file in the Factory's pi folder, not a link into
-	// the person's pi, and the command it calls is linked where a session's PATH finds it.
+	// (fac-0r6.5), so every Run node loads the recorder. A real file, so install replaces it
+	// on every run and no Profile entry is needed to keep it.
 	const mac = makeMac({ profile: squashProfile });
 	try {
 		const result = mac.install();
@@ -259,6 +259,20 @@ test("install loads the session activity recorder in every Run node and puts its
 			readFileSync(join(repoRoot, "project-manager", "activity.ts"), "utf8"),
 			"the Run pi folder holds the recorder this repo ships",
 		);
+		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the recorder is install's own file, not a Profile's link");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install links the activity command where a session's PATH finds it", () => {
+	// The recorder appends by running `activity`, so install puts it beside factory in
+	// ~/.local/bin (fac-0r6.5).
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		const link = join(mac.home, ".local", "bin", "activity");
 		assert.equal(readlinkSync(link), join(mac.home, ".local", "share", "factory", "bin", "activity"), "activity is on PATH");
 		assert.equal(existsSync(join(mac.home, ".local", "share", "factory", "bin", "activity")), true, "the command install copies is there");

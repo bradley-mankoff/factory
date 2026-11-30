@@ -1,7 +1,7 @@
 /**
  * activity: keeps the Factory's session activity store current (fac-0r6.5).
  *
- * One adapter, two kinds of session, because the store has two tables with their own
+ * One extension, two kinds of session, because the store has two tables with their own
  * columns: a Project Manager's session appends a row for every turn, and each AI node of a
  * Run appends one row for its session, carrying the Run, the Workflow, the Bead, the node,
  * the model that answered, how the session ended and what it cost. Both appends are a
@@ -28,7 +28,7 @@ type Reply = { provider?: string; model?: string; stopReason?: string; timestamp
 
 /** One command's stdout, or undefined when it could not run or exited nonzero. The write
  * is best effort, so every failure takes the same path: record nothing, break nothing. */
-function answer(command: string, args: string[], cwd: string): string | undefined {
+function stdoutOf(command: string, args: string[], cwd: string): string | undefined {
 	try {
 		return execFileSync(command, args, { cwd, timeout: 5000, encoding: "utf8", maxBuffer: 1024 * 1024 });
 	} catch {
@@ -50,7 +50,7 @@ export default function activity(pi: ExtensionAPI): void {
 		const pane = process.env.FACTORY_PM_AGENT;
 		if (process.env.WORKFLOW_ID || !pane) return;
 		const reply = event.message as Reply;
-		answer(
+		stdoutOf(
 			"activity",
 			["manager-turn", new Date(reply.timestamp ?? Date.now()).toISOString(), pane, ctx.cwd, String(event.turnIndex + 1), modelOf(reply, ctx.model), String(reply.usage?.totalTokens ?? 0), String(reply.usage?.cost?.total ?? 0)],
 			ctx.cwd,
@@ -65,25 +65,27 @@ export default function activity(pi: ExtensionAPI): void {
 			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message as Reply] : []));
 		const last = replies[replies.length - 1];
 		const cost = replies.reduce((total, reply) => total + (reply.usage?.cost?.total ?? 0), 0);
-		// The Workflow and Bead come from Archon's own record of the Run, so a Run row means
-		// the same thing as the Notice and the Bead it names. A failed read keeps the row:
-		// the Run id and the spend are still worth having, and "unknown" is honest about
-		// what could not be read.
+		// The Workflow comes from Archon's own record of the Run, and the Bead from the message
+		// it recorded, which bin/activity reads through bin/bead, so a Run row means the same
+		// thing as the Notice and the Bead it names. A failed read keeps the row: the Run id
+		// and the spend are still worth having, and "unknown" is honest about what could not
+		// be read.
 		let workflow = "unknown";
-		let bead = "";
+		let runMessage = "";
 		let node = "";
 		try {
 			const execution = JSON.parse(process.env.ARCHON_NODE_EXECUTION ?? "{}") as { path?: string };
 			node = execution.path ?? "";
-			const row = JSON.parse(answer("archon", ["workflow", "get", run, "--json"], ctx.cwd) ?? "{}") as { workflow_name?: string; user_message?: string };
-			workflow = row.workflow_name || workflow;
-			bead = row.user_message?.split(" · ").pop()?.trim() ?? "";
+			const runRecord = JSON.parse(stdoutOf("archon", ["workflow", "get", run, "--json"], ctx.cwd) ?? "{}") as { workflow_name?: string; user_message?: string };
+			workflow = runRecord.workflow_name || workflow;
+			runMessage = runRecord.user_message ?? "";
 		} catch {
 			// Nothing here is worth failing a session for; the empty fields say so.
 		}
-		answer(
+		const outcome = event.aborted ? "aborted" : last?.stopReason === "error" ? "error" : "completed";
+		stdoutOf(
 			"activity",
-			["run", new Date().toISOString(), run, node, workflow, bead, modelOf(last, ctx.model), event.aborted ? "aborted" : last?.stopReason === "error" ? "error" : "completed", String(cost)],
+			["run", new Date().toISOString(), run, node, workflow, runMessage, modelOf(last, ctx.model), outcome, String(cost)],
 			ctx.cwd,
 		);
 	});
