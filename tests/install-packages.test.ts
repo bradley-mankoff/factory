@@ -62,6 +62,40 @@ const neededManagerPackages = [
 /** A list of package sources as the pi commands that install them. */
 const installCommands = (sources: string[]): string[] => sources.map((source) => `install ${source}`);
 
+/** The packages the personal Mac's Managers loaded while they ran in his own ~/.pi/agent,
+ * in that folder's order: his own pi-plain-voice, pi-draft-stash, pi-image-paste,
+ * pi-stretchtext, pi-quote-clipboard, pi-prompt-shaper, pi-prompt-autocorrect,
+ * pi-herdr-ding and pi-soft-delete. Its pi-notices is left out: the Factory's own notices
+ * extension replaced it for a Manager (fac-qpv.2.1). The shipped example Profile, which is
+ * his, names each of these so a Manager keeps them (fac-0r6.1). */
+const personalManagerPackages = [
+	"git:github.com/bradley-mankoff/pi-plain-voice",
+	"git:github.com/bradley-mankoff/pi-draft-stash",
+	"npm:pi-image-paste",
+	"npm:pi-stretchtext",
+	"git:github.com/bradley-mankoff/pi-quote-clipboard",
+	"git:github.com/bradley-mankoff/pi-prompt-shaper",
+	"git:github.com/bradley-mankoff/pi-prompt-autocorrect",
+	"git:github.com/bradley-mankoff/pi-herdr-ding",
+	"git:github.com/bradley-mankoff/pi-soft-delete",
+];
+
+/** An extension file on the Mac, outside every Factory folder, as a Mac's own extension is. */
+const extensionFile = (mac: { home: string }, name: string): string => {
+	const path = join(mac.home, "work", "extensions", name);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, "// this Mac's own extension\n");
+	return path;
+};
+
+/** The extensions folder in the Managers' pi folder, where a Manager loads an extension from. */
+const managerExtensions = (home: string): string => join(managerPiFolder(home), "extensions");
+
+/** Whether the extensions folder holds an entry of that name. lstat does not follow a link,
+ * so a link to a file that is gone still counts: a Manager would still try to load it. */
+const hasExtension = (home: string, name: string): boolean =>
+	lstatSync(join(managerExtensions(home), name), { throwIfNoEntry: false }) !== undefined;
+
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1). */
 const neededRunPackages = [
 	"npm:pi-claude-bridge@0.9.3",
@@ -308,6 +342,140 @@ test("dropping a source from PM_PACKAGES stops a Manager loading it at the next 
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, neededManagerPackages);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Managers the packages they loaded in his own pi", () => {
+	// The move to the Factory's own pi folder costs him nothing day to day (fac-0r6.1): the
+	// example Profile, which is his, names every package his Managers loaded in ~/.pi/agent,
+	// and install puts each in the Manager folder alone.
+	const mac = makeMac();
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const log = logOf(mac.logs.pi);
+		assert.deepEqual(
+			commandsFor(log, managerPiFolder(mac.home)),
+			[...installCommands(neededManagerPackages), ...installCommands(personalManagerPackages)],
+			"the Manager folder gets the Needed group and then each package his own Managers had",
+		);
+		assert.deepEqual(
+			piCalls(log).filter(
+				(call) => call.folder !== managerPiFolder(mac.home) && personalManagerPackages.some((source) => call.command.includes(source)),
+			),
+			// The one overlap is pi-soft-delete, which the example's RUN_PACKAGES names for the
+			// Run folder too; every other package is the Manager folder's alone, the person's own
+			// pi folder included.
+			[{ folder: runPiFolder(mac.home), command: "install git:github.com/bradley-mankoff/pi-soft-delete" }],
+			"no folder but the Manager's gets a package only the Manager's key names",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own extension files into the Manager folder", () => {
+	// Two of his pi folders' extensions are loose files no package carries: file-links draws
+	// a path in a reply as a link herdr can click, and hide-tool-calls quietens the
+	// transcript. install links them into the Manager folder, so a Manager keeps them without
+	// a copy in the person's pi folder (fac-0r6.1).
+	const mac = makeMac();
+	try {
+		const extensions = join(mac.home, ".pi", "agent", "extensions");
+		mkdirSync(extensions, { recursive: true });
+		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) writeFileSync(join(extensions, name), "// the person's own extension\n");
+		const before = treeContents(extensions);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {
+			assert.equal(
+				readlinkSync(join(managerExtensions(mac.home), name)),
+				join(extensions, name),
+				`${name} is linked into the folder a Manager loads`,
+			);
+		}
+		assert.deepEqual(treeContents(extensions), before, "the folder install links from is only read, never written");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+	try {
+		const extension = extensionFile(mac, "chatgpt-seats.ts");
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), extension, "the named extension is linked into the Manager folder");
+		assert.equal(existsSync(join(runPiFolder(mac.home), "extensions", "chatgpt-seats.ts")), false, "a Run's folder is not a Manager's");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a link to a path dropped from PM_EXTENSIONS is removed, and the extensions install keeps stay", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
+	});
+	try {
+		const kept = extensionFile(mac, "chatgpt-seats.ts");
+		const dropped = extensionFile(mac, "old-seats.ts");
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "old-seats.ts")), dropped, "both listed extensions are linked first");
+
+		writeFileSync(mac.profile, squashProfile + 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n');
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+
+		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
+		for (const name of ["status-check.ts", "blocked-mark.ts", "notices.ts", "activity.ts", "subagent"]) {
+			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
+		}
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says so", () => {
+	// The shipped example names the personal Mac's own files, which another Mac need not
+	// have: install reports the path and makes no link, rather than leaving one that dangles.
+	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/gone.ts"\n' });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(hasExtension(mac.home, "gone.ts"), false, "no link is made, dangling or otherwise");
+		assert.match(result.stderr, /PM_EXTENSIONS names .*gone\.ts, which this Mac does not have/, "install names the path it did not link");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a link to a named extension that has since left the Mac is removed at the next install", () => {
+	// A Manager must not start with a link to a file that is gone: install says the Profile
+	// names a path it cannot link, and drops the link the earlier install made to it.
+	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+	try {
+		const extension = extensionFile(mac, "chatgpt-seats.ts");
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), extension, "the file is linked first");
+
+		rmSync(extension);
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+
+		assert.equal(hasExtension(mac.home, "chatgpt-seats.ts"), false, "the link to the missing file is gone");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

@@ -394,6 +394,7 @@ exit 0`,
 	delete env.RUN_EXTENSIONS;
 	delete env.RUN_PACKAGES;
 	delete env.PM_PACKAGES;
+	delete env.PM_EXTENSIONS;
 
 	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
 

@@ -52,10 +52,26 @@ RUN_PACKAGES=git:github.com/bradley-mankoff/pi-soft-delete
 # and into that folder alone. The Factory's Managers load only the Needed group, the Factory
 # skills, the four Manager extensions and herdr's pi integration; a Mac whose Managers keep
 # packages of their own names them here. Unset or empty adds none, so a fresh Mac runs its
-# Managers on the core alone. This example is the personal Mac's, whose Managers keep the
-# soft delete the Run folder has and the pane's ding his own sessions hear (fac-iaw.3,
-# fac-o2r.1).
-PM_PACKAGES="git:github.com/bradley-mankoff/pi-soft-delete git:github.com/bradley-mankoff/pi-herdr-ding"
+# Managers on the core alone. This example is the personal Mac's, and these are the packages
+# his Managers loaded in ~/.pi/agent before the Factory gave them a folder of their own
+# (fac-0r6.1): plain-voice, draft-stash, image paste, stretchtext, quote clipboard, the
+# prompt shaper and autocorrect, the pane's ding, and soft delete. Each is named by the repo
+# it is published in rather than a folder in his home, so a Mac without his folders installs
+# the same package, and a Manager loads each repo's published state while his own pi keeps
+# his working copies; the pi-notices package is not among them, because the Factory's own
+# Notices extension replaced it for a Manager (fac-qpv.2.1).
+PM_PACKAGES="git:github.com/bradley-mankoff/pi-plain-voice git:github.com/bradley-mankoff/pi-draft-stash npm:pi-image-paste npm:pi-stretchtext git:github.com/bradley-mankoff/pi-quote-clipboard git:github.com/bradley-mankoff/pi-prompt-shaper git:github.com/bradley-mankoff/pi-prompt-autocorrect git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/bradley-mankoff/pi-soft-delete"
+
+# Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of
+# absolute paths, working like RUN_EXTENSIONS above and in that folder alone: each is linked
+# into its extensions/, and a link there to a path no longer listed is removed, so dropping
+# one undoes it at the next install. A path this Mac does not have is reported rather than
+# linked, because the example below names the personal Mac's own files and a Mac without them
+# must not start with a link that dangles. Unset or empty loads none. This example names the
+# two loose extensions his own pi folder holds, which no package carries: file-links draws a
+# path in a reply as a link herdr can click, and hide-tool-calls draws tool calls as nothing
+# (fac-0r6.1).
+PM_EXTENSIONS="$HOME/.pi/agent/extensions/file-links.ts $HOME/.pi/agent/extensions/hide-tool-calls.ts"
 
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
 # not a Chain. It is used only when OUTER_LAYER is factoryclaw. install writes the model
