@@ -180,18 +180,26 @@ WRAPPER
 	"$src/scripts/install-workflows" "$LIBRARY"
 	cp "$src/GLOSSARY.md" "$factory/GLOSSARY.md"
 	# The planning skills serve every session, not only Project Managers (fac-60v.14), and
-	# the engineering skills tdd, codebase-design and code-review replace Matt Pocock's raw
-	# copies for Project Managers and the Human's own sessions alike (fac-6a7.5), so all
-	# seven are linked where pi finds personal skills, in place of his copies of the same
-	# names. Linking over his copies would nest a link inside them, so the install skips
-	# such a skill and names the command that removes the copy.
-	for s in grilling wayfinder to-spec to-beads tdd codebase-design code-review; do
+	# the engineering skills tdd and codebase-design replace Matt Pocock's raw copies for
+	# Project Managers and the Human's own sessions alike (fac-6a7.5), so these six are
+	# linked where pi finds personal skills, in place of his copies of the same names.
+	# Linking over his copies would nest a link inside them, so the install skips such a
+	# skill and names the command that removes the copy.
+	for s in grilling wayfinder to-spec to-beads tdd codebase-design; do
 		if [ -e "$HOME/.agents/skills/$s" ] && [ ! -L "$HOME/.agents/skills/$s" ]; then
 			echo "skipped $s: ~/.agents/skills/$s is another copy; remove it with: npx skills remove -g $s -y" >&2
 			continue
 		fi
 		ln -sfn "$factory/skills/$s" "$HOME/.agents/skills/$s"
 	done
+	# The code-review skill is retired: review happens in Runs, whose review prompts stay
+	# under prompts/ (fac-0r6.3). Remove the link an earlier install left in the shared
+	# skills folder when it points at the Factory's copy; a person's own copy or link is
+	# left alone, as for every skill the Factory does not ship.
+	retired=$HOME/.agents/skills/code-review
+	if [ -L "$retired" ] && [ "$(readlink "$retired")" = "$factory/skills/code-review" ]; then
+		rm -f "$retired"
+	fi
 	# The record-demo skill, which a Project Manager uses when a Human gate's demo failed
 	# and it records one itself. Linked where pi finds personal skills, like the planning
 	# skills above, so the Human's own pi sessions and Project Managers both see it.
