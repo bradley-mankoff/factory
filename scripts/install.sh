@@ -69,15 +69,33 @@ pi_install() {
 
 # The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
 # name after that repo's owner. $1 is the pi folder to install into and the rest are the
-# packages, so the Human's folder and a Run's differ only in that list. A Mac's extra
-# packages, which the Factory does not depend on, come from the Profile's RUN_PACKAGES,
-# whose sources are whole and so take no owner's prefix.
+# packages, so the Managers' folder and a Run's differ only in that list. A Mac's extra
+# packages, which the Factory does not depend on, come from the Profile's PM_PACKAGES for
+# its Managers and RUN_PACKAGES for its Runs, whose sources are whole and so take no owner's
+# prefix.
 pi_packages() {
 	agent_dir=$1
 	shift
 	for package in "$@"; do
 		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
 	done
+}
+
+# pi-claude-bridge into a pi folder's own npm folder, unless it is already the pinned
+# version. Each Factory pi folder gets its own copy, so the Factory borrows nothing from the
+# person's pi but the login (the Human, 2026-10-21), and a Chain may name a claude-bridge
+# model in a Manager's session as it does in a Run's.
+install_bridge() {
+	grep -qs "\"version\": \"${bridge#*@}\"" "$1/npm/node_modules/${bridge%@*}/package.json" ||
+		pi_install "$1" "npm:$bridge"
+}
+
+# The person's one pi login, linked into a Factory pi folder rather than copied, so one OAuth
+# login serves their own sessions and every Factory session and no second refresh token can
+# go stale. Answers 1 and links nothing on a Mac that has no personal pi.
+link_login() {
+	[ -e "$HOME/.pi/agent/auth.json" ] || return 1
+	ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
 }
 
 install_factory() {
@@ -159,11 +177,8 @@ WRAPPER
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
 	# <agent dir>/chains.json.
 	ln -sfn "$CHAINS" "$pm_dir/chains.json"
-	# pi-claude-bridge, because a Chain entry may name a claude-bridge model and a Manager
-	# runs on the same Chains a Run does. Installed into this folder's own npm folder, so it
-	# borrows nothing from the person's pi.
-	grep -qs "\"version\": \"${bridge#*@}\"" "$pm_dir/npm/node_modules/${bridge%@*}/package.json" ||
-		PI_CODING_AGENT_DIR="$pm_dir" pi install "npm:$bridge" >/dev/null
+	# The bridge a Chain's claude-bridge entries need, in this folder's own npm folder.
+	install_bridge "$pm_dir"
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
 	# keeps a hung command from holding the session, the Beads context that adds the
 	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
@@ -203,10 +218,11 @@ WRAPPER
 		PI_CODING_AGENT_DIR="$pm_dir" herdr integration install pi >/dev/null 2>&1 ||
 			echo "note: herdr's pi integration did not install; a Manager's pane state and blocked mark will not reach herdr" >&2
 	fi
-	# The Manager's settings: the same thinking levels a Run's settings name, so a direct
-	# model choice gets its level and thinking blocks stay hidden, and the Factory's own
-	# package list. The merge replaces the list pi wrote, so a source the Profile drops stops
-	# loading at the next install, as a Run's does.
+	# The Manager's settings: a Run's thinking levels and hidden thinking block, merged
+	# first so the two folders cannot drift, then the Manager's own file, whose package list
+	# replaces the one pi wrote. That replacement is what lets a source the Profile drops
+	# stop loading at the next install, as a Run's does.
+	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
@@ -220,12 +236,9 @@ WRAPPER
 	# The folders a Manager trusts, so pi does not stop at a trust prompt; project setup adds
 	# the project's repo in the same file below.
 	merge_json "$pm_dir/trust.json" "$src/pi-agent/trust.json"
-	# A Manager borrows the person's login, never a copy: one OAuth login serves the person's
-	# sessions, the Runs and every Manager, so no second refresh token can go stale. The
-	# installer says so in one line, and a Mac with no personal pi is told the one command
-	# that logs the Manager folder in.
-	if [ -e "$HOME/.pi/agent/auth.json" ]; then
-		ln -sfn "$HOME/.pi/agent/auth.json" "$pm_dir/auth.json"
+	# A Manager borrows the person's login, never a copy. The installer says so in one line,
+	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
+	if link_login "$pm_dir"; then
 		echo "Project Managers use your pi login at ~/.pi/agent/auth.json; no separate login is needed."
 	else
 		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir pi"
@@ -313,14 +326,10 @@ WRAPPER
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
-	# A link, so one OAuth login serves both folders and no second refresh token goes stale.
 	# On a computer with no personal pi, log in once with PI_CODING_AGENT_DIR set to this
 	# folder instead (the Human, 2026-10-21).
-	[ ! -e "$HOME/.pi/agent/auth.json" ] || ln -sfn "$HOME/.pi/agent/auth.json" "$pi_dir/auth.json"
-	# pi-claude-bridge, for the Run nodes, installed into this folder's own
-	# npm folder rather than borrowed from the personal pi.
-	grep -qs "\"version\": \"${bridge#*@}\"" "$pi_dir/npm/node_modules/${bridge%@*}/package.json" ||
-		PI_CODING_AGENT_DIR="$pi_dir" pi install "npm:$bridge" >/dev/null
+	link_login "$pi_dir" || true
+	install_bridge "$pi_dir"
 
 	# The demo videos a Run records for a Human gate, in a folder the Factory owns rather
 	# than FactoryClaw's workspace, so the Factory does not depend on FactoryClaw being

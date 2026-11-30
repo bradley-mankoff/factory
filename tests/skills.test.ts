@@ -147,10 +147,14 @@ test("no engineering skill names Pocock's own setup: no issue tracker, setup com
 /** The Managers' pi folder, which pi reads skills from when a Project Manager starts. */
 const managerPiFolder = join(mac.home, ".local", "share", "factory", "pm-agent");
 
-test("install links each Factory skill into the Manager's pi folder, pointing at the Factory's copy", () => {
-	for (const name of readdirSync(join(repoRoot, "skills"), { withFileTypes: true })
+/** Every skill the Factory ships, by the names pi loads them under. */
+const factorySkillNames = (): string[] =>
+	readdirSync(join(repoRoot, "skills"), { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
-		.map(({ name }) => name)) {
+		.map(({ name }) => name);
+
+test("install links each Factory skill into the Manager's pi folder, pointing at the Factory's copy", () => {
+	for (const name of factorySkillNames()) {
 		const link = join(managerPiFolder, "skills", name);
 		assert.ok(lstatSync(link).isSymbolicLink(), `${name} is a link in the Manager's pi folder`);
 		assert.equal(
@@ -162,7 +166,7 @@ test("install links each Factory skill into the Manager's pi folder, pointing at
 });
 
 test("install links no Factory skill into the person's shared skills folder", () => {
-	for (const name of skillNames) {
+	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
 	}
 });
