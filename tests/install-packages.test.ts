@@ -1,9 +1,11 @@
 /**
  * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1); its own
  * pi extensions are the four a Project Manager loads, which install copies with the rest of
- * project-manager/ (fac-8xl). The Human's pi-herdr-ding and pi-soft-delete are his own
- * packages, which install leaves where they are, and a Profile's RUN_PACKAGES is how a Mac's
- * Runs load a package beyond the Factory's (fac-iaw.3). The seam is installation:
+ * project-manager/, and the recorder among those four, which install also copies into the Run
+ * pi folder, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's pi-herdr-ding
+ * and pi-soft-delete are his own packages, which install leaves where they are, and a
+ * Profile's RUN_PACKAGES is how a Mac's Runs load a package beyond the Factory's (fac-iaw.3).
+ * The seam is installation:
  * scripts/install.sh runs with a temporary HOME and stand-ins at the system's edges, `pi`
  * among them, and the test reads back the calls pi recorded and the files install leaves on
  * that Mac. Nothing here looks inside install.sh.

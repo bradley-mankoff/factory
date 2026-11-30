@@ -24,7 +24,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** The assistant fields the writes read: pi's own message shape, kept small so this file
  * does not depend on a type that may move. */
-type Reply = { provider?: string; model?: string; stopReason?: string; timestamp?: number; usage?: { totalTokens?: number; cost?: { total?: number } } };
+type Reply = {
+	provider?: string;
+	model?: string;
+	stopReason?: string;
+	timestamp?: number;
+	usage?: { totalTokens?: number; cost?: { total?: number } };
+};
 
 /** One command's stdout, or undefined when it could not run or exited nonzero. The write
  * is best effort, so every failure takes the same path: record nothing, break nothing. */

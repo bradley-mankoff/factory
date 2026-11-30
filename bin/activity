@@ -56,10 +56,6 @@ TABLES = {
 # lists, so it cannot drift from them.
 KEYS = ("at", "source", *dict.fromkeys(column for _, columns in TABLES.values() for column in columns if column != "at"))
 
-# The columns that hold a number, because a command line passes text and a reader wants
-# the number the column's name calls for.
-NUMBERS = {"turn": int, "tokens": int, "cost_usd": float}
-
 # How one row of each source reads in the text timeline, which names its source first
 # after the time.
 LINES = {
@@ -71,6 +67,12 @@ LINES = {
 def bead_of(message):
     """The Bead id a Run's message names, which bin/bead reads the same way for every Run."""
     return subprocess.run([BEAD, "--id", message], capture_output=True, text=True).stdout.strip()
+
+
+# What a field becomes once stored, by the column that holds it: a command line carries
+# text, so a number is read as the number its column names, and the Run writer's field at
+# the bead column is the message Archon recorded, which is stored as the Bead it names.
+CONVERT = {"bead": bead_of, "turn": int, "tokens": int, "cost_usd": float}
 
 
 def projection(source):
@@ -85,18 +87,13 @@ def append(source, fields):
 
     Several panes and Run nodes write into the one file, so a writer waits up to five
     seconds for another's short transaction rather than dropping what it came to record.
-    A Run's message becomes the Bead through bin/bead, and every column takes the type its
-    name calls for, so the text a command line carries is stored as the number a reader
-    wants.
+    Every field takes the shape its column stores, by CONVERT: a number stops being the
+    text a command line carried, and a Run's message becomes the Bead it names.
     """
     table, columns = TABLES[source]
     if len(fields) != len(columns):
         sys.exit(f"activity: {source} takes {len(columns)} fields: {', '.join(columns)}\n{USAGE}")
-    fields = list(fields)
-    if source == "run":
-        # The Run writer's fifth field is the message, stored as the Bead it names.
-        fields[4] = bead_of(fields[4])
-    values = [NUMBERS[column](field) if column in NUMBERS else field for column, field in zip(columns, fields)]
+    values = [CONVERT[column](field) if column in CONVERT else field for column, field in zip(columns, fields)]
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     db = sqlite3.connect(DB, timeout=5)
     try:
@@ -128,7 +125,7 @@ def timeline(argv):
     if os.path.exists(DB):
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         try:
-            sql = " UNION ALL ".join(f"SELECT {projection(source)} FROM {TABLES[source][0]}" for source in TABLES if only in (None, source))
+            sql = " UNION ALL ".join(f"SELECT {projection(source)} FROM {TABLES[source][0]}" for source in TABLES if only is None or only == source)
             records = [dict(zip(KEYS, row)) for row in db.execute(sql + " ORDER BY at")]
         finally:
             db.close()
