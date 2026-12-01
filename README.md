@@ -20,11 +20,15 @@ The Factory holds four pi extensions of its own: `project-manager/status-check.t
 
 A newcomer asks pi, in loose words, to set the Factory up, and the agent follows `SETUP.md`:
 it installs Archon, Beads, the GitHub command line tool and herdr, one at a time, each after
-a line on why the Factory uses it and the person's yes, and then installs the Factory itself.
-A no stops the run and leaves the Mac as it was. Each step is a command of its own,
-`scripts/setup <archon|beads|gh|herdr|factory> --yes`, which prints the same line and
-installs only after the yes. Nothing in setup adds to the person's own pi or changes its
-version: the Factory keeps its own pinned copy under `~/.local/share/factory/pi/`.
+a line on why the Factory uses it and the person's yes, offers to connect GitHub in the
+browser with a skip that leaves every project on the Mac until they connect, and then
+installs the Factory itself. A no stops the run and leaves the Mac as it was. Each step is a
+command of its own, `scripts/setup <archon|beads|gh|herdr|factory> --yes`, which prints the
+same line and installs only after the yes; connecting is `scripts/setup github --yes`, or
+`--skip`, and it sets the commit name and email from the GitHub account, the private noreply
+address unless the person types a real one and is warned. Nothing in setup adds to the
+person's own pi or changes its version: the Factory keeps its own pinned copy under
+`~/.local/share/factory/pi/`.
 
 ```bash
 scripts/install.sh

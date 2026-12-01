@@ -78,6 +78,9 @@ export type Mac = {
 		npm: string;
 		// Each `brew install` setup asks for.
 		brew: string;
+		// Each `gh` call, so a test reads the browser sign-in, the setup-git and the
+		// account read that a connected Mac got.
+		gh: string;
 		swift: string;
 		codesign: string;
 	};
@@ -100,7 +103,8 @@ export const profileValue = (home: string, path: string, key: string): string =>
  * gateway still draining its admitted work does. `bare` is a Mac before the Factory's core
  * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
  * `personalPiVersion` the version of the `pi` the person already runs. `brew` installs into
- * `~/.homebrew/bin`, which that Mac's PATH holds.
+ * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
+ * command line tool is already signed in, as one that connected on an earlier run.
  */
 export const makeMac = (options: {
 	profile?: string;
@@ -109,6 +113,7 @@ export const makeMac = (options: {
 	pluginReloadFails?: boolean;
 	bare?: boolean;
 	personalPiVersion?: string;
+	ghSignedIn?: boolean;
 } = {}): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-install-"));
 	const home = join(dir, "home");
@@ -126,6 +131,7 @@ export const makeMac = (options: {
 		pi: join(dir, "pi.log"),
 		npm: join(dir, "npm.log"),
 		brew: join(dir, "brew.log"),
+		gh: join(dir, "gh.log"),
 		// Swift and codesign, which the Factory installs no app with; a test reads these to
 		// prove install builds and signs nothing.
 		swift: join(dir, "swift.log"),
@@ -351,6 +357,34 @@ switch (args[0] + " " + args[1]) {
 `,
 		"/usr/bin/env node",
 	);
+	// gh, as far as setup can tell: it logs each call, answers auth status from a state
+	// file, takes the browser sign-in as approved, and prints the account's id, login and
+	// name when asked for the user. The account is the test's own, not this Mac's.
+	const ghState = join(home, ".gh-signed-in");
+	const ghStandin = join(dir, "gh");
+	stub(
+		ghStandin,
+		`printf '%s\\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+	"auth status")
+		[ -f "$GH_SIGNED_IN" ] || {
+			echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+			exit 1
+		}
+		;;
+	"auth login")
+		# The browser sign-in: gh prints the one-time code and its URL and waits for the
+		# person to approve, which this stand-in takes as given.
+		printf '! First copy your one-time code: TEST-CODE\\nOpen this URL to continue in your web browser: https://github.com/login/device\\n'
+		touch "$GH_SIGNED_IN"
+		;;
+	"api user") printf '%s\\n' "$GH_ACCOUNT" ;;
+esac
+exit 0`,
+	);
+	if (options.ghSignedIn) writeFileSync(ghState, "");
+	if (!options.bare) symlinkSync(ghStandin, join(bin, "gh"));
+
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
 	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
 	// It sits outside the stand-in folder, so a bare Mac has no herdr until brew installs it.
@@ -376,7 +410,10 @@ exit 0`,
 mkdir -p "$HOME/.homebrew/bin"
 case "$2" in
 	beads) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/bd"; chmod +x "$HOME/.homebrew/bin/bd" ;;
-	gh) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/gh"; chmod +x "$HOME/.homebrew/bin/gh" ;;
+	gh)
+		cp "$GH_STANDIN" "$HOME/.homebrew/bin/gh"
+		chmod +x "$HOME/.homebrew/bin/gh"
+		;;
 	herdr) cp "$HERDR_STANDIN" "$HOME/.homebrew/bin/herdr"; chmod +x "$HOME/.homebrew/bin/herdr" ;;
 esac
 exit 0`,
@@ -477,6 +514,10 @@ exit 0`,
 		PI_LOG: logs.pi,
 		NPM_LOG: logs.npm,
 		BREW_LOG: logs.brew,
+		GH_LOG: logs.gh,
+		GH_SIGNED_IN: ghState,
+		GH_STANDIN: ghStandin,
+		GH_ACCOUNT: "4242 test-newcomer Test Newcomer",
 		PI_STANDIN: piStandin,
 		HERDR_STANDIN: herdrStandin,
 		SWIFT_LOG: logs.swift,
