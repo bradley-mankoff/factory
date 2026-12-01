@@ -1,0 +1,92 @@
+#!/bin/sh
+# One step of the guided first run, which SETUP.md has a newcomer's agent follow (fac-amz.1):
+# the core tools the Factory needs, each after one line on why it is needed and the person's
+# yes, then the Factory itself.
+#
+#   scripts/setup archon --yes    install the pinned Archon and the Factory's own pi
+#   scripts/setup beads --yes     install Beads (bd)
+#   scripts/setup gh --yes        install the GitHub command line tool
+#   scripts/setup herdr --yes     install herdr
+#   scripts/setup factory --yes   install the Factory core with scripts/install.sh
+#
+# --yes is the person's answer, given in the conversation the agent reads SETUP.md in: the
+# agent asks there, because a script started by the agent has no way to put a question to the
+# person. Without it a step prints its reason and installs nothing, so an install happens only
+# after a reason and a yes. A tool already on the Mac is left as it is. Each tool but Archon
+# comes from Homebrew; Archon comes from its pinned release through install.sh, which also
+# puts the Factory's own pi in the Factory's root and never changes the pi the person runs.
+set -eu
+src=$(cd "$(dirname "$0")/.." && pwd)
+
+reason_archon="Archon runs each Workflow in its own worktree, one Run at a time."
+reason_beads="Beads records the work a project has and what blocks what."
+reason_gh="The GitHub command line tool connects your account and makes a project's repo."
+reason_herdr="herdr gives each Project Manager a pane to run in."
+reason_factory="The Factory itself runs the Workflows that turn an Idea into merged code."
+
+usage() {
+	echo "usage: scripts/setup <archon|beads|gh|herdr|factory> --yes" >&2
+}
+
+step=${1-}
+yes=${2-}
+# The step's one-line reason, the command it leaves on the Mac, and, for the three tools
+# Homebrew installs, the formula: a step names only what its own arm has.
+reason=
+have=
+formula=
+case "$step" in
+archon)
+	reason=$reason_archon
+	have=archon
+	;;
+beads)
+	reason=$reason_beads
+	have=bd
+	formula=beads
+	;;
+gh)
+	reason=$reason_gh
+	have=gh
+	formula=gh
+	;;
+herdr)
+	reason=$reason_herdr
+	have=herdr
+	formula=herdr
+	;;
+factory)
+	reason=$reason_factory
+	;;
+*)
+	usage
+	exit 2
+	;;
+esac
+
+# A tool the Mac already has is left as it is, and the person is not asked about it.
+if [ -n "$have" ] && command -v "$have" >/dev/null 2>&1; then
+	echo "$step is already here."
+	exit 0
+fi
+
+echo "$reason"
+if [ "$yes" != --yes ]; then
+	echo "Nothing was installed: ask the person for a yes, then run: scripts/setup $step --yes"
+	exit 1
+fi
+
+# Homebrew installs the three formulae; a Mac without it is told the one thing to do first
+# rather than being sent to a missing command. Archon and the Factory come from this repo's
+# install.sh, which installs the pinned version set alone for the Archon step.
+if [ -n "$formula" ]; then
+	command -v brew >/dev/null 2>&1 || {
+		echo "Homebrew is needed to install $formula; get it from https://brew.sh, then run this step again." >&2
+		exit 1
+	}
+	brew install "$formula"
+elif [ "$step" = archon ]; then
+	"$src/scripts/install.sh" --versions
+else
+	"$src/scripts/install.sh"
+fi
