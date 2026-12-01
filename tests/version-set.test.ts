@@ -34,7 +34,7 @@ test("the install pins Archon 0.14.0 with pi 1.3.0 and pi-claude-bridge 0.9.3", 
 test("the spec's version section names the Archon the install pins and the pi it bundles", () => {
 	const section = versionSection();
 	assert.match(section, /^- Archon 0\.14\.0, its binary at/m);
-	assert.match(section, /^- pi 1\.3\.0 as the installed `pi` command/m);
+	assert.match(section, /^- the Factory's own pi 1\.3\.0, in `~\/\.local\/share\/factory\/pi\/`/m);
 	assert.match(section, /1\.3\.0 \(Archon's `bun\.lock` at tag v0\.14\.0\)/);
 });
 

@@ -6,10 +6,12 @@
   README.md  — Overview and the size count
   GLOSSARY.md  — The Factory's words: Agent, Scout, Workflow library, Bead, Run…
   Makefile  — make runs the Factory's check, scripts/check, so a check command that names make gets the answer a Run's checks node gets
+  SETUP.md  — The guided first run a newcomer's agent follows: Archon, Beads, gh and herdr, each after one line and a yes, then the Factory itself (fac-amz.1)
   docs/adr/  — Architecture decisions for the Factory
     001-keep-factoryclaw-on-openclaw-telegram.md  — Keep FactoryClaw on OpenClaw plus Telegram, trial pi plus Ovis beside it (fac-km9)
   scripts/check  — The Factory's check, FACTORY_CHECK for Runs on this repo: tests under tests/, then a syntax check of every shell script
-  scripts/install.sh  — Installs the Factory, or sets up one project for it, following the Mac's Profile; its top holds the one version set: Archon 0.14.0, pi 1.3.0, pi-claude-bridge 0.9.3. Setting up a project also gives its repo the maintainer Beads role (fac-3zx)
+  scripts/install.sh  — Installs the Factory, or sets up one project for it, following the Mac's Profile; its top holds the one version set: Archon 0.14.0, pi 1.3.0, pi-claude-bridge 0.9.3. It puts the Factory's own pi in the Factory root and leaves the person's pi alone, and --versions installs only the pinned Archon, its provider and the Factory's pi. Setting up a project also gives its repo the maintainer Beads role (fac-3zx, fac-amz.1)
+  scripts/setup  — One step of SETUP.md's guided run, scripts/setup <archon|beads|gh|herdr|factory> --yes: it prints the step's one-line reason, installs nothing without --yes, and leaves a tool the Mac already has as it is (fac-amz.1)
   scripts/install-workflows  — Copies workflows/factory/ into a Workflow library's factory/, replacing that group only and leaving the person's own groups alone (fac-qpv.6.2)
   scripts/size  — Counts the Factory core's lines: what install copies or links into place and what those files run, not comments, docstrings or blank lines, grouped by area for the map (fac-4tn, fac-xs4)
   tests/  — The Factory's tests, run by scripts/check
@@ -25,6 +27,7 @@
     demos-serve.test.ts  — bin/demos-serve started on a free port over a temporary folder: a video's bytes, a HEAD request answered without a body, Safari's Range request answered 206 and a later part of the video with it, a range past the end answered 416, a write refused with 405, no file outside the folder reached, and nothing answering at the Mac's address on the network around it (fac-3mz.10)
     core-names.test.ts  — the repo's files read as a stranger publishing them would: no work name anywhere outside the Beads database, and config/profile the one example Profile, whose comments give the other choices with placeholder names (fac-qpv.6.7)
     version-set.test.ts  — the one version set read from the published files: the top of install.sh pins Archon 0.14.0 with pi 1.3.0 and pi-claude-bridge 0.9.3, and the spec's version section, the map and the pi folder's README name the same set, so a bump cannot land in one place alone (fac-aan)
+    setup.test.ts  — SETUP.md and scripts/setup on a temporary Mac with stand-ins at the system's edges, starting before the core is on it: each core step installs its tool and prints its one-line reason, the factory step installs the Factory, a step without the person's yes installs nothing, setup leaves the person's own pi and its folder unchanged while the Factory's own pi is pinned 1.3.0 in the Factory root, and SETUP.md names the four reasons and their yes-gated commands (fac-amz.1)
     land.test.ts  — bin/land against a real repo, a Run's worktree, a bare remote and a Profile the test writes: the squash landing squashes onto the Project Manager's branch and pushes it, main and develop never move, a protected or unnamed target is refused before anything moves, the pull-request landing merges a pull request into main, and an adopting Run lands on the base its chain chose or is refused when the chain names none (fac-qpv.6.4, fac-qpv.6.7, fac-02k)
     node-prompts.test.ts  — bin/node-prompts' Flows marker, naming the node, folders and the project's FACTORY_CHECK, and no Bead, which nothing read and the package's parser dropped (fac-s4s); no marker at all for a call outside a Run, and a relative artifacts folder failing the node that names it; its failure, naming the file, when a flows file names no node or a prompt asks for a marker no flows file produces; every core Workflow's marker naming the node Archon runs (fac-qpv.3.1, fac-qpv.8.1, fac-wtw, fac-3xv), and the second-pass paragraph an adopting Run adds to the work prompt but a plain Run never gets (fac-dl0)
     flows-marker.test.ts  — every file this repo ships, read as a session reads it: no line is one pi-flows would take for a node's marker, so only a Run's prompt carries one, and the scan takes a real marker's line and leaves a placeholder and a line after one the package cannot parse, as the package does (fac-3xv, fac-s4s)
@@ -151,6 +154,8 @@
   project-manager/  — instructions.md, agent-settings.json, pm, start, status-check.md, status-check.ts, blocked-mark.ts, notices.ts and activity.ts; FactoryClaw's panes skill runs start, the status check is asked for with pm --status-check, /status-check or /new-and-status-check, and with neither the session opens at pi's prompt, while the pane shows blocked while the project has an open Ask and each Notice not yet acted on reaches the conversation, one session per pane taking them (fac-k10, fac-3mz.5, fac-3mz.9, fac-8xl, fac-qpv.2.1, fac-qpv.2.2, fac-618)
   bin/  — node-prompts, bead, work-finished, close-bead, finish, factory, activity, factory-connector-factoryclaw, demos-link, demos-serve, pm-pane, archon-roles, archon-register, tell-pm, land, base, worktrees, board
   commands/archon  — The archon wrapper, which install writes here: it sets ARCHON_HOME and LIBRARY to the Profile's values unless the shell sets them, adds --base with the Project Manager's branch to a fresh Run under the worktree shape, and runs the Archon binary; ~/.local/bin/archon links here, so a link an earlier Factory left is replaced rather than written through, and FactoryClaw's allowlist names this real path (fac-lw9, fac-02k)
+  commands/pi  — Link to the Factory's own pinned pi, the one project-manager/start runs and install upgrades, leaving the person's pi alone (fac-amz.1)
+  pi/  — The Factory's own pi 1.3.0, installed with npm into this folder's node_modules; its bin/pi is what commands/pi links to, and the Manager folder's subagent extension links to its examples (fac-amz.1)
   jev-shadow.jsonl  — Jev's is-it-done answer for each Run's review pass; the record that retired Jev, kept as it stands (fac-60v.20.12, fac-qpv.3.3)
   jev-replay/  — The 2026-10-24 replay of Jev over 35 past review passes: cases, states, scripts, results (fac-60v.20.12)
   prompts/  — work.md, task.md, review_spec.md, review_standards.md, second-pass.md and guides/ for the fuller design guidance
@@ -261,7 +266,7 @@
   agents/scout.md  — Link to the Scout an earlier install made; the Manager folder has its own
   skills/model-roles  — Link to ~/.agents/skills/model-roles
   sessions/  — Your pi sessions; a Project Manager's sessions are in ~/.local/share/factory/pm-agent/sessions/  [runtime]
-/opt/homebrew/bin/pi  — pi 1.3.0, installed with npm into Homebrew's Node folder (not a Homebrew formula); install.sh keeps it at the version Archon bundles. You and Project Managers run this one
+/opt/homebrew/bin/pi  — pi 1.3.0, installed with npm into Homebrew's Node folder (not a Homebrew formula): your own pi, which install.sh never installs over or upgrades. A Project Manager runs the Factory's own copy at ~/.local/share/factory/commands/pi instead (fac-amz.1)
 
 ## OpenClaw and FactoryClaw
 > FactoryClaw is the OpenClaw agent that carries messages between you and the Project Managers.

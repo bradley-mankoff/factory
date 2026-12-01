@@ -605,7 +605,7 @@ test("install says how to log in once when the Mac has no pi login to borrow", (
 
 		assert.match(
 			result.stdout,
-			/Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=.*pm-agent pi/,
+			/Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=.*pm-agent .*commands\/pi/,
 			"the installer names the one login a Mac without a personal pi needs",
 		);
 		assert.ok(!existsSync(join(managerPiFolder(mac.home), "auth.json")), "no login file is invented");
@@ -650,8 +650,20 @@ test("the Manager folder's subagent extension is a link to pi's own copy, so it 
 
 		assert.equal(
 			readlinkSync(join(managerPiFolder(mac.home), "extensions", "subagent")),
-			join(mac.home, ".npm-root", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"),
-			"the subagent extension is linked from pi's install rather than copied",
+			join(
+				mac.home,
+				".local",
+				"share",
+				"factory",
+				"pi",
+				"node_modules",
+				"@earendil-works",
+				"pi-coding-agent",
+				"examples",
+				"extensions",
+				"subagent",
+			),
+			"the subagent extension is linked from the Factory's own pi rather than copied",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

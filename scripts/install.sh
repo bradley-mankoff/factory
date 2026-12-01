@@ -6,14 +6,18 @@
 #   scripts/install.sh <repo> ["<check cmd>"]   set up one project and add it to that
 #                                               list; the check command is needed the
 #                                               first time only
+#   scripts/install.sh --versions               install only the pinned version set, which
+#                                               the guided first run's Archon step uses
+#                                               (SETUP.md, fac-amz.1)
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
 # edits are in ~/.config/factory. Project Managers run in the Factory's own pi folder,
 # ~/.local/share/factory/pm-agent, beside the Run folder, so the person's ~/.pi/agent is
 # never written, and ~/.agents/skills only loses a retired Factory skill's link (fac-0r6.1,
-# fac-0r6.3). Tools whose home is shared with other uses (OpenClaw, launchd) get only the
-# Factory's own files.
+# fac-0r6.3). The Factory's own pi is pinned in ~/.local/share/factory/pi and linked as
+# commands/pi; the person's pi is left as it is (fac-amz.1). Tools whose home is shared with
+# other uses (OpenClaw, launchd) get only the Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
@@ -31,6 +35,11 @@ factory=$HOME/.local/share/factory
 archon_wrapper=$factory/commands/archon
 pi_dir=$factory/pi-agent
 pm_dir=$factory/pm-agent
+# The Factory's own pi, pinned in the Factory root rather than installed over the person's:
+# setup pins only this one, and the person's own pi and its version stay theirs (fac-amz.1).
+# project-manager/start and every pi install below run this copy through commands/pi.
+pi_root=$factory/pi
+pi_cmd=$pi_root/node_modules/.bin/pi
 config=$HOME/.config/factory
 profile=$config/profile
 # One version set for Archon, pi and pi-claude-bridge, upgraded together in one commit
@@ -63,9 +72,10 @@ read_profile() {
 }
 
 # One pi package source into one pi folder, quietly: pi records the source in that folder's
-# settings.json and fetches it from its repo.
+# settings.json and fetches it from its repo. The pi is the Factory's own, so nothing goes
+# through the copy the person runs.
 pi_install() {
-	PI_CODING_AGENT_DIR=$1 pi install "$2" >/dev/null
+	PI_CODING_AGENT_DIR=$1 "$pi_cmd" install "$2" >/dev/null
 }
 
 # The pi packages the Factory depends on, each in a repo of its own (fac-qpv.8.1), by the
@@ -106,15 +116,15 @@ link_login() {
 # dropping one undoes it at the next install. A path this Mac does not have is reported and
 # not linked, and a link an earlier install made to it is dropped, so the example Profile's
 # own files leave no link that dangles on a Mac without them. The links install makes itself
-# point into the Factory and at pi's sample subagent, and herdr's integration is a real file,
-# so the removal leaves both alone. An unset or empty list leaves the folder as it is.
+# point into the Factory, its own pi and pi's sample subagent included, and herdr's
+# integration is a real file, so the removal leaves them alone. An unset or empty list
+# leaves the folder as it is.
 link_profile_extensions() {
 	agent_dir=$1
 	listed=$2
 	key=$3
 	[ -n "$listed" ] || return 0
 	mkdir -p "$agent_dir/extensions"
-	npm_root=$(npm root -g)
 	for extension in $listed; do
 		link=$agent_dir/extensions/$(basename "$extension")
 		if [ -f "$extension" ]; then
@@ -128,7 +138,7 @@ link_profile_extensions() {
 		[ -L "$link" ] || continue
 		target=$(readlink "$link")
 		case " $listed " in *" $target "*) continue ;; esac
-		case "$target" in "$factory"/* | "$npm_root"/*) continue ;; esac
+		case "$target" in "$factory"/*) continue ;; esac
 		rm -f "$link"
 	done
 }
@@ -244,9 +254,9 @@ WRAPPER
 	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
-	# pi's install, not copied, so it moves with pi's pinned version and adds nothing to the
-	# Factory's size; the agents folder is the one that extension reads.
-	ln -sfn "$(npm root -g)/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
+	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing
+	# to the Factory's size; the agents folder is the one that extension reads.
+	ln -sfn "$pi_root/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
 	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
 	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
 	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
@@ -284,7 +294,7 @@ WRAPPER
 	if link_login "$pm_dir"; then
 		echo "Project Managers use your pi login at ~/.pi/agent/auth.json; no separate login is needed."
 	else
-		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir pi"
+		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir $factory/commands/pi"
 	fi
 	# The Workflow library, at the path the Profile names, holds the core group factory/
 	# and the person's own groups beside it. The person's groups are their own git repo
@@ -598,8 +608,10 @@ PLIST
 	login_job factory.bdui "$new"
 }
 
-# Archon and its pi provider from the release, checked against its checksums.txt, and
-# the pi command from npm, each only when the installed version differs.
+# Archon and its pi provider from the release, checked against its checksums.txt, and the
+# Factory's own pi from npm, each only when the installed version differs. The pi goes into
+# the Factory's root and is linked as commands/pi; the person's pi is never installed over or
+# upgraded (fac-amz.1).
 install_versions() {
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
@@ -613,7 +625,10 @@ install_versions() {
 	fi
 	grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json" ||
 		"$ARCHON_HOME/bin/archon" provider add pi >/dev/null
-	[ "$(pi --version 2>/dev/null)" = "$pi_version" ] || npm install -g --silent "@earendil-works/pi-coding-agent@$pi_version" >/dev/null
+	mkdir -p "$pi_root" "$factory/commands" "$HOME/.local/bin"
+	[ "$("$pi_cmd" --version 2>/dev/null)" = "$pi_version" ] ||
+		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$pi_version" >/dev/null
+	ln -sfn "$pi_cmd" "$factory/commands/pi"
 }
 
 # Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing.
@@ -770,6 +785,17 @@ if not os.path.exists(path) or open(path).read() != new:
 EOF
 	fi
 }
+
+# The Archon step of the guided first run (SETUP.md, fac-amz.1): install only the pinned
+# version set, so a newcomer's Archon and the Factory's own pi arrive before the rest. It
+# ships the example Profile when the Mac has none, because ARCHON_HOME comes from it.
+if [ "${1-}" = --versions ]; then
+	mkdir -p "$factory" "$config"
+	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	read_profile
+	install_versions
+	exit 0
+fi
 
 if [ $# -eq 0 ]; then
 	install_factory
