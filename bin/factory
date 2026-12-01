@@ -81,6 +81,7 @@ model call.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -112,8 +113,19 @@ USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] [--failures] "
     "| factory quiet --project <repo> "
-    "| factory sessions [--source manager|run] [--json]"
+    "| factory sessions [--source manager|run] [--json] | factory new <name>"
 )
+# The Factory root install puts this Mac's copies under. It holds the copy of scripts/install.sh
+# that sets up one project, which `factory new` runs for the project it makes (fac-amz.4).
+FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory")
+NEW_USAGE = "usage: factory new <name>"
+# A project's name is also its GitHub repo's name and its folder's: letters, digits, dots,
+# dashes and underscores, starting with a letter or a digit.
+NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The check a new project starts with, since the project has none yet. A build Run that reaches
+# its check fails and says why, until the Project Manager sets FACTORY_CHECK to the project's own
+# command; a check that passes by default would show a project as tested when it is not.
+NO_CHECK_YET = "echo no check command yet: set FACTORY_CHECK in .archon/.env >&2; exit 1"
 # The prefix each field of an Ask's comment starts with, apart from the first line, which
 # names the kind. One map writes the comment and reads it back, so the two cannot drift.
 PREFIXES = {"asked": "Asked: ", "how_to_answer": "How to answer: ", "question": "Question: "}
@@ -871,6 +883,94 @@ def answer(argv):
     tell_project_manager(ask_id, joined)
 
 
+def run_command(args, cwd):
+    """Runs one command, returning its output and no error, or no output and its error."""
+    try:
+        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    except OSError as failure:
+        return None, str(failure)
+    if done.returncode != 0:
+        return None, (done.stderr or done.stdout).strip() or f"exit status {done.returncode}"
+    return done.stdout, None
+
+
+def step(folder, what, args):
+    """One command a new project needs. A failure stops the command and names the folder as it was left."""
+    out, error = run_command(args, folder)
+    if error is not None:
+        sys.exit(f"factory: could not {what}: {error}\nThe folder {folder} is left as it stopped.")
+    return out
+
+
+def projects_folder():
+    """The folder new projects go in: the Profile's PROJECTS_DIR, or ~/Projects when it names none."""
+    value = file_value(PROFILE, "PROJECTS_DIR") or "~/Projects"
+    return os.path.expandvars(os.path.expanduser(value))
+
+
+def github_connected():
+    """Whether gh has a sign-in, the one GitHub connection the Factory uses for repos and pushing."""
+    _, error = run_command(["gh", "auth", "status"], os.path.expanduser("~"))
+    return error is None
+
+
+def open_manager(folder, name):
+    """Opens the project's Project Manager in a herdr workspace that takes no focus, then waits for its pi.
+
+    The project exists without herdr, so a failure names the command that starts the Manager by
+    hand. The workspace takes no focus so the Human's own pane keeps the keyboard.
+    """
+    start = os.path.join(FACTORY_ROOT, "project-manager", "start")
+    created, error = run_command(["herdr", "workspace", "create", "--cwd", folder, "--label", name, "--no-focus"], folder)
+    if error is None:
+        pane = json.loads(created)["result"]["root_pane"]["pane_id"]
+        for args in (["pane", "run", pane, start], ["pane", "wait-output", pane, "--match", "pm •", "--timeout", "60000"]):
+            _, error = run_command(["herdr", *args], folder)
+            if error is not None:
+                break
+    if error is not None:
+        sys.exit(f"factory: the project is made, but its Project Manager did not open: {error}\nStart it by hand: cd {folder} && {start}")
+
+
+def new(argv):
+    """Makes a project with one name: its folder, git, a private GitHub repo, Beads and its registration,
+    then a blank Project Manager in herdr (fac-amz.4). It needs GitHub connected, because the repo
+    is the project's home; a Mac not connected is told to connect first, and nothing is made.
+    """
+    if len(argv) != 1 or not NAME_PATTERN.fullmatch(argv[0]):
+        sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{NEW_USAGE}")
+    name = argv[0]
+    if not github_connected():
+        sys.exit("factory: GitHub is not connected, so the project's private repo cannot be made yet. In the Factory's repo, run scripts/setup github --yes, then this command again.")
+    author = file_value(PROFILE, "GIT_NAME")
+    email = file_value(PROFILE, "GIT_EMAIL")
+    if not author or not email:
+        sys.exit("factory: the Profile names no commit identity, which GitHub's sign-in sets. In the Factory's repo, run scripts/setup github --yes first.")
+    # Git reads these variables before any config, so a shell that exports the Mac's own identity
+    # would put it on every commit below; they carry the Profile's identity for this command only.
+    os.environ.update(GIT_AUTHOR_NAME=author, GIT_COMMITTER_NAME=author, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_EMAIL=email)
+    folder = os.path.join(projects_folder(), name)
+    if os.path.exists(folder):
+        sys.exit(f"factory: {folder} already exists, so nothing was made")
+    os.makedirs(folder)
+    step(folder, "make the git repo", ["git", "init", "-q", "-b", "main"])
+    # The identity is set before the first commit, which needs it; the project's own setup sets it again.
+    step(folder, "set the commit identity", ["git", "config", "user.name", author])
+    step(folder, "set the commit identity", ["git", "config", "user.email", email])
+    # The first commit is the project's own, with a README that names it, so the project has a
+    # file to start from. bd init then makes its own commit of the Beads files, so the first
+    # commit is never Beads' (the Beads commit follows it).
+    with open(os.path.join(folder, "README.md"), "w") as readme:
+        readme.write(f"# {name}\n")
+    step(folder, "make the first commit", ["git", "add", "README.md"])
+    step(folder, "make the first commit", ["git", "commit", "-q", "-m", f"Start {name}"])
+    step(folder, "make the Beads database", ["bd", "init", "--non-interactive", "--quiet"])
+    url = step(folder, "make the private GitHub repo", ["gh", "repo", "create", name, "--private", "--source", ".", "--remote", "origin", "--push"]).strip()
+    step(folder, "set the project up for the Factory", ["sh", os.path.join(FACTORY_ROOT, "scripts", "install.sh"), folder, NO_CHECK_YET])
+    open_manager(folder, name)
+    print(f"factory: {name} is at {folder}, private on GitHub at {url}. Its Project Manager is in herdr, in the workspace {name}.")
+
+
 def main(argv):
     if not argv:
         sys.exit(USAGE)
@@ -883,6 +983,8 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "new":
+        new(rest)
     elif verb == "sessions":
         # The store's own command holds the schema and the query, so the timeline a person
         # reads and the one the extensions write are one file; this verb only gives it the
