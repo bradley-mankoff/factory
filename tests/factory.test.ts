@@ -735,6 +735,64 @@ test("factory answer leaves one Notice line naming the project, the Bead and the
 	}
 });
 
+test("factory answer in the project's own Project Manager pane records the answer, leaves no Notice and says so in one line", () => {
+	// project-manager/start exports FACTORY_PM_AGENT in the Project Manager's shell, so a
+	// command run there knows the answer is already in the conversation that recorded it: a
+	// Notice would arrive after its turn, describing a thing it has done (fac-oa9). The
+	// command says so in its one line of output instead.
+	const mac = makeMac();
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			bdWrites(mac).map((call) => call.slice(0, 2)),
+			[
+				["comments", "add"],
+				["label", "remove"],
+				["label", "add"],
+			],
+			"the answer is still recorded: its comment, then the label swap",
+		);
+		assert.deepEqual(mac.notices(), [], "the Project Manager that recorded the answer is not told");
+		const lines = result.stdout.split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the command says what it did in one line");
+		assert.match(lines[0], /recorded the Human's answer on fac-1/);
+		assert.match(lines[0], /no Notice/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+test("factory answer run from another pane still leaves the Notice for the project's Project Manager", () => {
+	// A screen, FactoryClaw or a Project Manager of another project answers here, and the
+	// project's Project Manager would miss the answer without its Notice (fac-3mz.2, fac-oa9).
+	const mac = makeMac();
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-news" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("pm-calc").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-1 in calc: Yes, round up\.$/,
+			"the project's Project Manager is told by a caller that is not its own pane",
+		);
+		assert.deepEqual(mac.notices(), ["pm-calc.md"], "only the project's pane is told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 test("an answer whose project names no pane is still recorded, and the missing Notice is reported", () => {
 	// The answer is state first: a project whose .archon/.env names no pane loses the
 	// Notice, never the answer (fac-3mz.2).
@@ -991,6 +1049,36 @@ test("factory answer approves a gate in Archon, comments the answer on its Bead 
 			0,
 			"a gate has no answered label: Archon's queue is its state",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+test("a gate approved in the project's own Project Manager pane records the answer and leaves no Notice", () => {
+	// The same rule covers a gate: a Project Manager that approves the Run itself has the
+	// answer in its conversation already, so a Notice describing it is stale (fac-oa9).
+	const mac = makeMac();
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			mac.archonCalls().map((call) => call.args).filter((args) => args[1] === "approve"),
+			[["workflow", "approve", "run-a", "--detach"]],
+			"the answer still reaches Archon, whose queue is the gate's state",
+		);
+		assert.deepEqual(mac.notices(), [], "the Project Manager that approved the gate is not told");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

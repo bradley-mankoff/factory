@@ -60,7 +60,10 @@ project's Project Manager through bin/tell-pm, the way a Run's ending does. On a
 it runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
 project's Archon queue no longer lists, then records the answer on the Run's Bead and
 leaves the same Notice. A gate has no answered label: it is done when Archon no longer
-lists it. A project whose .archon/.env names no FACTORY_PM_AGENT still records the answer,
+lists it. A caller whose own FACTORY_PM_AGENT is the project's pane is that Project
+Manager, which recorded the answer itself, so it leaves no Notice: one would arrive after
+its turn describing a thing it has already done, and the command says so in its one line
+(fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT still records the answer,
 because the answer in state is what the Project Manager's status check finds, and reports
 the Notice it could not leave.
 
@@ -766,7 +769,12 @@ def tell_project_manager(bead, words):
 
     The command runs in the project's folder, as a screen or the Project Manager does, so
     that folder's .archon/.env names the pane. A project that names no pane names no
-    Project Manager, so the answer is recorded and the command ends saying so.
+    Project Manager, so the answer is recorded and the command ends saying so. A caller
+    whose own FACTORY_PM_AGENT is that pane is the Project Manager itself, which recorded
+    the answer: a Notice would arrive after its turn describing a thing it has already done
+    (fac-oa9), so the command leaves none and says so in its one line. Every other caller, a
+    screen, FactoryClaw or another pane, leaves the Notice the Project Manager would
+    otherwise miss.
     """
     repo = os.getcwd()
     project = project_name(repo)
@@ -776,6 +784,12 @@ def tell_project_manager(bead, words):
             f"factory: recorded the Human's answer on {bead}, but {repo}/.archon/.env names no "
             f"FACTORY_PM_AGENT, so {project}'s Project Manager was not told"
         )
+    if os.environ.get("FACTORY_PM_AGENT") == pane:
+        print(
+            f"factory: recorded the Human's answer on {bead}; {pane} is the Project Manager's own "
+            "pane, so no Notice was left."
+        )
+        return
     tell_pm = os.path.join(BIN, "tell-pm")
     notice = f"The Human answered Ask {bead} in {project}: {words}"
     told = subprocess.run([tell_pm, pane, notice], capture_output=True, text=True)
@@ -786,7 +800,8 @@ def tell_project_manager(bead, words):
 
 
 def answer_gate(run, words):
-    """Answers a Human gate in Archon, records it on the Run's Bead, tells the Project Manager.
+    """Answers a Human gate in Archon, records it on the Run's Bead, tells the Project Manager
+    unless the command runs in that Project Manager's own pane.
 
     Archon's queue is the gate's state, so the answer reaches it first: `approve`, or `reject`
     with the Human's words as the reason its rework reads. The Run resumes in the background
@@ -819,7 +834,8 @@ def answer_gate(run, words):
 
 
 def answer(argv):
-    """Records the Human's answer on an open Ask, then tells its Project Manager.
+    """Records the Human's answer on an open Ask, then tells its Project Manager, unless the
+    command runs in that Project Manager's own pane.
 
     The answer goes into state first: an answer whose Notice goes missing is still on the
     Bead, where the Project Manager's status check finds it. An Ask that is no longer open
