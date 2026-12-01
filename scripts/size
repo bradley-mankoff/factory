@@ -41,9 +41,10 @@ import sys
 AREAS = (
     (
         "The install",
-        "scripts/install.sh runs on the Mac, and scripts/install-workflows copies the "
-        "core Workflows into the Workflow library",
-        ("scripts/install.sh", "scripts/install-workflows"),
+        "scripts/setup brings the Factory's core onto a Mac, scripts/install.sh runs on "
+        "the Mac, and scripts/install-workflows copies the core Workflows into the "
+        "Workflow library",
+        ("scripts/install.sh", "scripts/install-workflows", "scripts/setup"),
     ),
     (
         "The Profile's defaults",

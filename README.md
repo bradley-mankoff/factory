@@ -18,13 +18,21 @@ The Factory holds four pi extensions of its own: `project-manager/status-check.t
 
 ## Install
 
+A newcomer asks pi, in loose words, to set the Factory up, and the agent follows `SETUP.md`:
+it installs Archon, Beads, the GitHub command line tool and herdr, one at a time, each after
+a line on why the Factory uses it and the person's yes, and then installs the Factory itself.
+A no stops the run and leaves the Mac as it was. Each step is a command of its own,
+`scripts/setup <archon|beads|gh|herdr|factory> --yes`, which prints the same line and
+installs only after the yes. Nothing in setup adds to the person's own pi or changes its
+version: the Factory keeps its own pinned copy under `~/.local/share/factory/pi/`.
+
 ```bash
 scripts/install.sh
 ```
 
 It follows the Mac's Profile, `~/.config/factory/profile`: install ships `config/profile`, the one example, which is the personal Mac's, when that file is missing and never overwrites it, and a Mac whose Profile chooses otherwise puts its own file in place before its first install. This puts the Factory's installed files under one root, `~/.local/share/factory/` (except Archon's home, which the Profile names): it copies the Project Manager's definition, its skills and `GLOSSARY.md` there, installs the pi packages the Factory depends on, writes the archon wrapper for the Profile's Archon home into the `commands/` folder under that root and links it to `~/.local/bin/archon`, sets up both Factory pi folders there, the Run folder `pi-agent/` and the Managers' folder `pm-agent/` (`pi-agent/README.md` explains them), starts herdr's default server as the launchd job `factory.herdr`, and, with the example Profile's outer layer, installs FactoryClaw's files into `~/.openclaw/workspace-factoryclaw/` with an exec allowlist of the four commands it runs. A Mac whose Profile chooses no outer layer gets no FactoryClaw or OpenClaw file, and install puts Archon's home and the Workflow library where that Profile names them. It also builds the Factory map, `~/.local/share/factory/map.html`: a collapsible page, opened in any browser, of every folder and file on this Mac that makes up or serves the Factory, built from `map/paths.txt`. The settings a person edits are in `~/.config/factory/`: `profile` (this Mac's Profile: how Runs land, the protected targets, the outer layer, the workspace shape, the Chains file, the Archon home and the Workflow library, and the Project Manager's Chain and FactoryClaw's model), `chains.json` (the Chains: each role's ordered models and thinking levels, copied from `config/chains.json` to the path the Profile names the first time and never overwritten) and `projects`, the list of Factory projects, each set up again on every run. Archon's tiers and @aliases are set to those Chain roles by `bin/archon-roles` on every install. Run it again after changing anything in this repo; a second run changes nothing.
 
-It installs the versions of Archon (with its pi provider), pi and pi-claude-bridge written at its top, which are upgraded together. It needs npm, curl, herdr, `bd` and `gh`. On the personal Mac it also needs OpenClaw with the FactoryClaw agent, and FactoryClaw must have had one Telegram chat with the Human; a Mac whose Profile chooses no outer layer needs neither.
+It installs the versions of Archon (with its pi provider), the Factory's own pi and pi-claude-bridge written at its top, which are upgraded together; the pi the person runs is never installed over or upgraded. It needs npm and curl, and `scripts/setup` installs the core it needs, herdr, `bd` and `gh`, each after a yes. On the personal Mac it also needs OpenClaw with the FactoryClaw agent, and FactoryClaw must have had one Telegram chat with the Human; a Mac whose Profile chooses no outer layer needs neither.
 
 ## Set up a project
 

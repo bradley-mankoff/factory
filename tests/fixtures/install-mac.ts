@@ -1,12 +1,13 @@
 /**
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
- * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm and
+ * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew and
  * bdui). A test reads back the files install leaves on that Mac and the log each stand-in
- * wrote; nothing looks inside install.sh.
+ * wrote; nothing looks inside install.sh. `bare` gives a Mac before the Factory's core is
+ * on it, which setup must bring up.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +74,10 @@ export type Mac = {
 		bdui: string;
 		registered: string;
 		pi: string;
+		// Each `npm` install, so a test can see where the Factory's own pi was put.
+		npm: string;
+		// Each `brew install` setup asks for.
+		brew: string;
 		swift: string;
 		codesign: string;
 	};
@@ -92,13 +97,18 @@ export const profileValue = (home: string, path: string, key: string): string =>
  * must follow it; with none, install ships the example. `archonVersion` is the Archon the
  * Mac starts with: the pinned release by default, and an earlier one for a test that
  * watches install move it. `pluginReloadFails` makes OpenClaw refuse a plugin reload, as a
- * gateway still draining its admitted work does.
+ * gateway still draining its admitted work does. `bare` is a Mac before the Factory's core
+ * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
+ * `personalPiVersion` the version of the `pi` the person already runs. `brew` installs into
+ * `~/.homebrew/bin`, which that Mac's PATH holds.
  */
 export const makeMac = (options: {
 	profile?: string;
 	profileExtra?: string;
 	archonVersion?: string;
 	pluginReloadFails?: boolean;
+	bare?: boolean;
+	personalPiVersion?: string;
 } = {}): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-install-"));
 	const home = join(dir, "home");
@@ -114,6 +124,8 @@ export const makeMac = (options: {
 		registered: join(dir, "board.registered"),
 		// Each `pi` call, as its agent folder and its arguments.
 		pi: join(dir, "pi.log"),
+		npm: join(dir, "npm.log"),
+		brew: join(dir, "brew.log"),
 		// Swift and codesign, which the Factory installs no app with; a test reads these to
 		// prove install builds and signs nothing.
 		swift: join(dir, "swift.log"),
@@ -143,7 +155,7 @@ export const makeMac = (options: {
 	// the core one. The binary reports the Archon version this Mac starts with, and a
 	// `provider add pi` writes that version into the receipt, as Archon's own command does.
 	// The test does not check the binary's version by default; it checks where install
-	// points Archon.
+	// points Archon. A bare Mac has neither binary nor receipt, so a test sees the download.
 	const archonHome = options.profile
 		? profileValue(home, profile, "ARCHON_HOME")
 		: join(home, ".local", "share", "factory", "archon");
@@ -166,9 +178,11 @@ case "$1 $2" in
 # this Mac starts with none, and no install test seeds one.
 case "$1 $2 $3" in "ai alias list") printf '{"aliases": []}\\n' ;; esac
 exit 0`;
-	stub(join(archonHome, "bin", "archon"), archonStub(archonVersion));
-	mkdirSync(dirname(receipt), { recursive: true });
-	writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": 3}}\n`);
+	if (!options.bare) {
+		stub(join(archonHome, "bin", "archon"), archonStub(archonVersion));
+		mkdirSync(dirname(receipt), { recursive: true });
+		writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": 3}}\n`);
+	}
 	// The release asset a download gets, and the checksums file that names it: a binary for
 	// the pinned release, so a Mac on an earlier one can be moved without the network.
 	const asset = join(dir, "archon-release");
@@ -199,21 +213,25 @@ esac`,
 	writeFileSync(join(library, "other", "mine", "mine.yaml"), "name: mine\n");
 
 	// The installed files the version checks read, so install never reaches for the network.
+	// A bare Mac has none of them: install fetches the bridge through pi and playwright
+	// through npm, and the Factory's own pi through npm.
 	const piAgent = join(home, ".local", "share", "factory", "pi-agent");
-	mkdirSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
-	writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
-	mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
+	if (!options.bare) {
+		mkdirSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
+		writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
+		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
+	}
 	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
-	stub(
-		join(bin, "pi"),
-		`const fs = require("node:fs");
+	/** pi, as the tests' stand-in: it logs its agent folder and arguments, reports the version
+	 * it was made with, and records an install in the agent folder's settings.json. */
+	const piStub = (version: string): string => `const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
-if (args[0] === "--version") process.stdout.write("1.3.0\\n");
+if (args[0] === "--version") process.stdout.write("${version}\\n");
 // pi install records the source in the agent folder's settings.json, as pi does, so a test
 // reads the list a session there loads and not only the call install made.
 if (args[0] === "install") {
@@ -225,10 +243,37 @@ if (args[0] === "install") {
 	settings.packages = packages;
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
-}`,
+}`;
+	// The pi the person already runs, at the version the test gives it, and the pi npm puts
+	// in the Factory's own folder when a Mac has none.
+	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("pi_version")), "/usr/bin/env node");
+	const piStandin = join(dir, "pi-factory");
+	stub(piStandin, piStub(pinnedValue("pi_version")), "/usr/bin/env node");
+	if (!options.bare) {
+		const piRoot = join(home, ".local", "share", "factory", "pi");
+		mkdirSync(join(piRoot, "node_modules", ".bin"), { recursive: true });
+		symlinkSync(piStandin, join(piRoot, "node_modules", ".bin", "pi"));
+		mkdirSync(join(piRoot, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), {
+			recursive: true,
+		});
+	}
+	// npm, as far as install can tell: it logs each call and puts a working `pi` in the
+	// prefix it is given, so install's version check finds the Factory's own copy.
+	stub(
+		join(bin, "npm"),
+		`const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.NPM_LOG, args.join(" ") + "\\n");
+const at = args.indexOf("--prefix");
+const prefix = at >= 0 ? args[at + 1] : process.cwd();
+const nodeBin = path.join(prefix, "node_modules", ".bin");
+fs.mkdirSync(nodeBin, { recursive: true });
+fs.copyFileSync(process.env.PI_STANDIN, path.join(nodeBin, "pi"));
+fs.chmodSync(path.join(nodeBin, "pi"), 0o755);
+fs.mkdirSync(path.join(prefix, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), { recursive: true });`,
 		"/usr/bin/env node",
 	);
-	stub(join(bin, "npm"), 'printf "%s\\n" "$HOME/.npm-root"');
 	// OpenClaw, as far as install can tell: each call is logged, `config set` writes the
 	// value into the Mac's own openclaw.json and `config get` reads it back, the way
 	// OpenClaw's CLI does. `models list --agent` applies OpenClaw's rule that an agent's
@@ -308,14 +353,31 @@ switch (args[0] + " " + args[1]) {
 	);
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
 	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
+	// It sits outside the stand-in folder, so a bare Mac has no herdr until brew installs it.
+	const herdrStandin = join(dir, "herdr");
 	stub(
-		join(bin, "herdr"),
+		herdrStandin,
 		`case "$1 $2" in
 	"integration install")
 		[ -n "\${PI_CODING_AGENT_DIR-}" ] || exit 0
 		mkdir -p "$PI_CODING_AGENT_DIR/extensions"
 		printf '// herdr pi integration\n' > "$PI_CODING_AGENT_DIR/extensions/herdr-agent-state.ts"
 		;;
+esac
+exit 0`,
+	);
+	if (!options.bare) symlinkSync(herdrStandin, join(bin, "herdr"));
+	// brew, as far as setup can tell: each install is logged, and the three formulae put
+	// their command in Homebrew's folder, which the fake Mac's PATH holds.
+	stub(
+		join(bin, "brew"),
+		`printf '%s\\n' "$*" >> "$BREW_LOG"
+[ "$1" = install ] || exit 0
+mkdir -p "$HOME/.homebrew/bin"
+case "$2" in
+	beads) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/bd"; chmod +x "$HOME/.homebrew/bin/bd" ;;
+	gh) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/gh"; chmod +x "$HOME/.homebrew/bin/gh" ;;
+	herdr) cp "$HERDR_STANDIN" "$HOME/.homebrew/bin/herdr"; chmod +x "$HOME/.homebrew/bin/herdr" ;;
 esac
 exit 0`,
 	);
@@ -370,10 +432,40 @@ exit 0`,
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
+	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a bare Mac, a
+	// folder of links to this Mac's own commands except the four the core installs and the
+	// pi and brew the person may already have: setup must miss each of them until it installs
+	// one. A non-bare Mac keeps this Mac's PATH, as it has them already.
+	const homebrewBin = join(home, ".homebrew", "bin");
+	let searchPath = `${bin}:${homebrewBin}:${process.env.PATH}`;
+	if (options.bare) {
+		const real = join(dir, "real-bin");
+		mkdirSync(real, { recursive: true });
+		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew"]);
+		for (const folder of (process.env.PATH ?? "").split(":")) {
+			if (!folder) continue;
+			let names: string[];
+			try {
+				names = readdirSync(folder);
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				if (absent.has(name) || existsSync(join(real, name))) continue;
+				try {
+					symlinkSync(join(folder, name), join(real, name));
+				} catch {
+					// A folder that vanished or a name another folder already linked.
+				}
+			}
+		}
+		searchPath = `${bin}:${homebrewBin}:${real}`;
+	}
+
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: home,
-		PATH: `${bin}:${process.env.PATH}`,
+		PATH: searchPath,
 		OPENCLAW_LOG: logs.openclaw,
 		OPENCLAW_CONFIG: openclawConfig,
 		APPROVALS_LOG: logs.approvals,
@@ -383,6 +475,10 @@ exit 0`,
 		BDUI_LOG: logs.bdui,
 		BDUI_REGISTERED: logs.registered,
 		PI_LOG: logs.pi,
+		NPM_LOG: logs.npm,
+		BREW_LOG: logs.brew,
+		PI_STANDIN: piStandin,
+		HERDR_STANDIN: herdrStandin,
 		SWIFT_LOG: logs.swift,
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,

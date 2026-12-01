@@ -142,7 +142,13 @@ while [ "$unread" -gt 0 ]; do
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
 
-exec pi \
+# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
+# so a Manager runs the version the Factory set and never the person's own. A checkout with
+# no install behind it falls back to the pi on PATH, which the tests use.
+pi=$factory/commands/pi
+[ -x "$pi" ] || pi=pi
+
+exec "$pi" \
 	--model "$PM_MODEL" \
 	--append-system-prompt "$factory/project-manager/instructions.md" \
 	--append-system-prompt "$factory/GLOSSARY.md" \
