@@ -326,7 +326,7 @@
   .archon/.env  [secret]
   .archon/config.yaml  — worktree.baseBranch develop
   .archon/workflows/, .archon/commands/  — The retired first factory's; the Factory's Workflows come from the library
-~/Developer/personal_code/bad_game_warning  — Mavericks game verdict page; pane pm-bad_game_warning; Beads prefix bad; check python3 -m unittest (since 2026-10-28)
+~/Developer/personal_code/radiosilence  — Spoiler-free NBA watch-or-skip verdict page, moved from bad_game_warning on 2026-11-18; pane pm-radiosilence; Beads prefix bad_game_warning; check python3 -m unittest (since 2026-10-28)
   .beads/  [runtime]
   .archon/.env  [secret]
 ~/Developer/personal_code/usage-bar  — macOS menu bar usage app (Swift); pane pm-usage-bar; Beads prefix usage-bar; check swift test (since 2026-10-31)
