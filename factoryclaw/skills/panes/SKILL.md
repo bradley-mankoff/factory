@@ -1,6 +1,6 @@
 ---
 name: panes
-description: Start and stop the Factory's Project Managers, and list which are running. Use when the Human asks a project to get to work, start, carry on or stop, asks which projects are open, or asks to open or close one, and when another skill needs a project's pane and it is closed.
+description: Start, stop and restart the Factory's Project Managers, and list which are running. Use when the Human asks a project to get to work, start, carry on, stop or restart, asks which projects are open, or asks to open or close one, and when another skill needs a project's pane and it is closed.
 ---
 
 # Starting and stopping Project Managers
@@ -35,6 +35,10 @@ When the Human asks a project to get to work, start, carry on or pick up its wor
 ## Stop
 
 When the Human asks a project to stop, find its workspace id by its label in `herdr workspace list`, then `herdr workspace close <workspace id>`. That ends its Project Manager session. Its work stays in the project's Beads and git. Runs it already started finish on their own; the next Start finds how they ended. Reply with one line: `→ <Product>: stopped`.
+
+## Restart
+
+When the Human asks to restart a project, for example so its Project Manager picks up a changed model, I do Stop's steps and then Start's steps. Reply with one line in place of their two: `→ <Product>: restarted`.
 
 ## List
 
