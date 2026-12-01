@@ -19,9 +19,13 @@ import { logOf, makeMac, profileValue, repoRoot, type Mac } from "./fixtures/ins
 /** The one-line reason SETUP.md gives before installing the GitHub command line tool. */
 const ghReason = "The GitHub command line tool connects your account and makes a project's repo.";
 
-/** The account the stand-in gh answers for, and the private address GitHub derives from it. */
-const account = { id: 4242, login: "test-newcomer", name: "Test Newcomer" };
-const noreply = `${account.id}+${account.login}@users.noreply.github.com`;
+/** The account the stand-in gh answers for: id 4242, login test-newcomer, and this name. */
+const accountName = "Test Newcomer";
+/**
+ * GitHub's private address for that account, written out as GitHub documents it: the account's
+ * id, a plus, its login, and the domain. A worked example, so a wrong formula in setup fails.
+ */
+const noreply = "4242+test-newcomer@users.noreply.github.com";
 
 /** One setup step, as the newcomer's agent runs it. */
 const setup = (mac: Mac, ...args: string[]) =>
@@ -81,7 +85,7 @@ test("the github step makes pushing use the same sign-in", () => {
 test("the github step sets the commit identity from the account, with GitHub's private address", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "github");
-		assert.equal(profileValue(mac.home, mac.profile, "GIT_NAME"), account.name, "commits carry the account's name");
+		assert.equal(profileValue(mac.home, mac.profile, "GIT_NAME"), accountName, "commits carry the account's name");
 		assert.equal(commitEmail(mac), noreply, "commits carry GitHub's private address, never a real one");
 		assert.ok(printed.includes(noreply), "the person is told which address commits will carry");
 	});

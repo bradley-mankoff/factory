@@ -36,6 +36,22 @@ usage() {
 	echo "       scripts/setup github --yes [--email <address>] | --skip" >&2
 }
 
+# A step that changes the Mac runs only after the person's yes, which the agent brings from
+# the conversation it reads SETUP.md in.
+refuse_without_yes() {
+	echo "Nothing was installed: ask the person for a yes, then run: scripts/setup $1 --yes"
+	exit 1
+}
+
+# Whether a typed address wears the characters an address holds and has a dotted domain.
+address_is_valid() {
+	case "$1" in
+	*[!A-Za-z0-9._%+@-]*) return 1 ;;
+	*@*.*) return 0 ;;
+	esac
+	return 1
+}
+
 # One Homebrew formula, after a line naming https://brew.sh when Homebrew is missing.
 brew_install() {
 	command -v brew >/dev/null 2>&1 || {
@@ -74,23 +90,13 @@ github_step() {
 		exit 0
 	fi
 	if [ "$yes" != --yes ]; then
-		echo "Nothing was installed: ask the person for a yes, then run: scripts/setup github --yes"
-		exit 1
+		refuse_without_yes github
 	fi
 	# A typed address is checked before anything on the Mac changes, so a mistyped one stops
 	# the step with the Mac as it was.
-	if [ -n "$email" ]; then
-		case "$email" in
-		*[!A-Za-z0-9._%+@-]*)
-			echo "error: $email is not an email address" >&2
-			exit 2
-			;;
-		*@*.*) ;;
-		*)
-			echo "error: $email is not an email address" >&2
-			exit 2
-			;;
-		esac
+	if [ -n "$email" ] && ! address_is_valid "$email"; then
+		echo "error: $email is not an email address" >&2
+		exit 2
 	fi
 	if ! command -v gh >/dev/null 2>&1; then
 		echo "$reason_gh"
@@ -111,9 +117,9 @@ github_step() {
 		exit 1
 	}
 	id=${account%% *}
-	rest=${account#* }
-	login=${rest%% *}
-	name=${rest#* }
+	login_and_name=${account#* }
+	login=${login_and_name%% *}
+	name=${login_and_name#* }
 	noreply=$id+$login@users.noreply.github.com
 	# GitHub's private address is the default. A person who types one of their own gets it,
 	# after a warning that it reaches every commit they push and a public repo shows it.
@@ -156,15 +162,10 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-case "$step" in
-github)
-	github_step
-	exit 0
-	;;
-esac
-
 # The step's one-line reason, the command it leaves on the Mac, and, for the three tools
-# Homebrew installs, the formula: a step names only what its own arm has.
+# Homebrew installs, the formula: a step names only what its own arm has. The github step
+# runs whole inside its arm, because it installs gh when the Mac is missing it and writes the
+# Profile, which no other step does.
 reason=
 have=
 formula=
@@ -182,6 +183,10 @@ gh)
 	reason=$reason_gh
 	have=gh
 	formula=gh
+	;;
+github)
+	github_step
+	exit 0
 	;;
 herdr)
 	reason=$reason_herdr
@@ -205,8 +210,7 @@ fi
 
 echo "$reason"
 if [ "$yes" != --yes ]; then
-	echo "Nothing was installed: ask the person for a yes, then run: scripts/setup $step --yes"
-	exit 1
+	refuse_without_yes "$step"
 fi
 
 # Homebrew installs the three formulae; a Mac without it is told the one thing to do first
