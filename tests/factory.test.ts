@@ -735,7 +735,7 @@ test("factory answer leaves one Notice line naming the project, the Bead and the
 	}
 });
 
-test("factory answer in the project's own Project Manager pane records the answer and leaves no Notice", () => {
+test("factory answer in the project's own Project Manager pane records the answer, leaves no Notice and says so in one line", () => {
 	// project-manager/start exports FACTORY_PM_AGENT in the Project Manager's shell, so a
 	// command run there knows the answer is already in the conversation that recorded it: a
 	// Notice would arrive after its turn, describing a thing it has done (fac-oa9). The
