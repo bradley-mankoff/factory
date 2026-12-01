@@ -77,10 +77,17 @@ brew_install() {
 
 # The Mac's Profile, shipped from the example when it is missing. A step that writes a
 # setting calls this first, so a Mac with no Profile gets one and an existing Profile is
-# never overwritten.
+# never overwritten. A Profile setup ships starts with no phone: setup installs before its
+# phone step asks, and the example names the personal Mac's FactoryClaw, which install would
+# otherwise set up first (fac-amz.3). fac-amz.5 makes the example itself neutral.
 ship_profile() {
 	mkdir -p "$config"
-	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	if [ ! -f "$profile" ]; then
+		cp "$src/config/profile" "$profile"
+		profile_set PHONE none
+		profile_set OUTER_LAYER none
+		profile_set CONNECTORS ""
+	fi
 }
 
 # One KEY=value line of the Mac's Profile, replaced where it is or appended: a Profile is a
@@ -139,9 +146,10 @@ list_remove() {
 	printf '%s' "$out"
 }
 
-# Whether pi has a sign-in on this Mac: the person's own auth.json, the Manager folder's
-# link to it, or an API key the environment gives pi. An empty or broken auth.json is no
-# sign-in.
+# Whether pi has a sign-in on this Mac: the person's own auth.json, which pi's /login writes,
+# or the Manager folder's link to it. An empty or broken auth.json is no sign-in. An API key in
+# the shell does not count: a Manager or Run that launchd starts may not have it, so only a
+# sign-in the Factory's folders read is one (fac-amz.3).
 signed_in() {
 	for file in "$HOME/.pi/agent/auth.json" "$HOME/.local/share/factory/pm-agent/auth.json"; do
 		[ -s "$file" ] || continue
@@ -152,11 +160,18 @@ except Exception:
     raise SystemExit(1)
 raise SystemExit(0 if data else 1)' "$file" 2>/dev/null && return 0
 	done
-	for key in OPENAI_API_KEY ANTHROPIC_API_KEY OPENROUTER_API_KEY GOOGLE_API_KEY; do
-		eval "value=\${$key-}"
-		[ -n "$value" ] && return 0
-	done
 	return 1
+}
+
+# A sign-in made after the Factory installed reaches its Managers and Runs. install links the
+# person's auth.json into each Factory pi folder only when that file exists at install time, so
+# this links it into the folders that exist now, the way install does (fac-amz.3).
+link_sign_in() {
+	[ -s "$HOME/.pi/agent/auth.json" ] || return 0
+	for dir in "$HOME/.local/share/factory/pm-agent" "$HOME/.local/share/factory/pi-agent"; do
+		[ -d "$dir" ] && ln -sfn "$HOME/.pi/agent/auth.json" "$dir/auth.json"
+	done
+	return 0
 }
 
 # The Chains file the Profile names, or the example's default when the Mac has no Profile.
@@ -224,7 +239,8 @@ github_step() {
 # The model roles of the guided run (fac-amz.3). When nothing is signed in, pi's own /login
 # is the one sign-in: a script cannot put that question to the person, so it says the one
 # thing to type and stops, and the agent runs the step again after the sign-in. With a
-# sign-in, each role gets one line, the file that sets it is named, and --edit opens it.
+# sign-in, the sign-in reaches the Factory's folders, each role gets one line, the file that
+# sets it is named, and --edit opens it.
 models_step() {
 	chains=$(chains_path)
 	if [ "$yes" != --yes ]; then
@@ -239,6 +255,8 @@ models_step() {
 		echo "No model roles are set yet: $chains is missing. Install the Factory first with scripts/setup factory --yes." >&2
 		exit 1
 	fi
+	link_sign_in
+	echo "Your pi sign-in now reaches the Factory's Project Managers and Runs."
 	echo "Your model roles, from $chains:"
 	python3 - "$chains" <<'PY'
 import json, sys
@@ -259,7 +277,7 @@ for role, purpose in roles:
     print(f"  {role}: {purpose} ({model}{level})")
 PY
 	echo "To change a role, edit $chains, or run scripts/setup models --yes --edit to open it."
-	echo "Claude keeps whatever route your pi already has; this step changes no model and installs no Claude sign-in."
+	echo "This step changes no model. Claude runs on pi's own anthropic/ route when the Chains name it so; a claude-bridge/ entry goes through pi-claude-bridge and Claude Code instead."
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
 	fi
@@ -374,7 +392,8 @@ phone_step() {
 	fi
 	choice=${choice:-none}
 	if [ "$yes" != --yes ]; then
-		echo "No phone is connected by default. Choose Heeler, Telegram, or both when you want one."
+		echo "Heeler shows each Project Manager on your phone, and whether one waits on you. Set it up?"
+		echo "Yes: scripts/setup phone --yes --heeler. No: scripts/setup phone --yes --none, and Heeler can be added later."
 		refuse_without_yes phone
 	fi
 	ship_profile
@@ -384,6 +403,7 @@ phone_step() {
 		profile_set OUTER_LAYER none
 		profile_set CONNECTORS ""
 		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."
+		echo "To add one later, run: scripts/setup phone --yes --heeler, or scripts/setup phone --yes --telegram."
 		;;
 	heeler)
 		profile_set OUTER_LAYER none
@@ -546,5 +566,6 @@ if [ -n "$formula" ]; then
 elif [ "$step" = archon ]; then
 	"$src/scripts/install.sh" --versions
 else
+	ship_profile
 	"$src/scripts/install.sh"
 fi

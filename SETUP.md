@@ -135,8 +135,10 @@ scripts/setup models --yes
 
 It prints one line for each role, naming the model that role uses and the file that sets all
 of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
-review, the work agent and the Scout. Claude keeps whatever route the person's pi already has;
-the step changes no model, installs no Claude sign-in and never forces the bridge.
+review, the work agent and the Scout. The step changes no model and installs no sign-in. Claude
+runs on pi's own `anthropic/` route, which the `/login` above signs in, unless the Chains file
+names a `claude-bridge/` entry for it. If the person signed in after the Factory installed, this
+step also links that sign-in into the Factory's Project Manager and Run folders, so they use it.
 
 If they want to change a role now, run:
 
@@ -190,23 +192,37 @@ scripts/setup addons --yes
 
 with `--on <name>` and `--off <name>` for each change they asked for.
 
+The choice is recorded now and acted on later. The Profile holds both lists, but install does not
+yet install or remove an add-on from them, so do not tell the person a ticked add-on is installed.
+
 ## 10. The phone
 
-Say: "You can reach the Factory in the Project Manager's pane. If you want it on your phone,
-Heeler shows each Project Manager, and Telegram carries FactoryClaw's questions and your
-answers."
+Say: "Heeler shows each Project Manager on your phone, and whether one waits on you."
 
-Ask: "Do you want no phone connection, Heeler, Telegram, or both?"
+Ask: "Set up Heeler now? Say yes to set it up, or no to leave the phone off for now."
 
-On "not now", run:
+On a yes, run:
+
+```bash
+scripts/setup phone --yes --heeler
+```
+
+The command prints the steps: install Heeler and Tailscale on the phone, turn on Remote Login on
+the Mac, and pair Heeler with this Mac. Walk the person through each one.
+
+On a no, run:
 
 ```bash
 scripts/setup phone --yes --none
 ```
 
-On Heeler, Telegram, or both, run the same command with `--heeler`, `--telegram`, or `--both`.
-The command records the choice and prints the guide for it. Telegram needs the Factory install
-again after the choice, so FactoryClaw is set up:
+Tell them the phone stays off, and that they can add Heeler later with
+`scripts/setup phone --yes --heeler`.
+
+Telegram is set up only when they ask for it by name. On that request, run
+`scripts/setup phone --yes --telegram` (or `--both` for Heeler and Telegram), and walk them through
+the guide it prints. Telegram needs the Factory install again after the choice, so FactoryClaw is
+set up:
 
 ```bash
 scripts/setup factory --yes

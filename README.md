@@ -25,8 +25,8 @@ browser with a skip that leaves every project on the Mac until they connect, and
 installs the Factory itself. It then sets the model roles, sends a person with no model
 sign-in to pi's own `/login` and points them at the Chains file, picks the folder new projects
 go in with `~/Projects` suggested, shows the Factory's own add-ons ticked and the vetted
-extensions unticked, and leaves the phone off unless the person asks for Heeler, Telegram or
-both. A no stops the run and leaves the Mac as it was. Each step is a command of its own,
+extensions unticked, and offers Heeler with a reason and a yes, leaving the phone off on a no
+and Telegram only when the person asks for it. A no stops the run and leaves the Mac as it was. Each step is a command of its own,
 `scripts/setup <archon|beads|gh|github|herdr|factory|models|projects|addons|phone>`, which
 prints the same line or its lists and changes only after the yes; connecting is
 `scripts/setup github --yes`, or `--skip`, and it sets the commit name and email from the
