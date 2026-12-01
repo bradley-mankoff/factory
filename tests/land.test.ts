@@ -186,6 +186,13 @@ exit 0
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
 	writeFileSync(join(main, "README.md"), "the starting tree\n");
 	execFileSync("git", ["-C", main, "add", "README.md"]);
+	// install.sh gives every project repo its commit identity from the Profile's GIT_NAME
+	// and GIT_EMAIL, so a Mac the Factory set up commits as the Human whatever the shell
+	// brings; the double needs the same, or the squash landing's commits die in the
+	// temporary HOME with git's no-identity refusal (fac-8rq). The identity is shared
+	// with the Run worktree through the repo's config, as on a real Mac.
+	execFileSync("git", ["-C", main, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", main, "config", "user.email", "factory-test@example.invalid"]);
 	execFileSync("git", ["-C", main, "commit", "-qm", "start"]);
 	execFileSync("git", ["init", "-q", "--bare", remote]);
 	execFileSync("git", ["-C", main, "remote", "add", "origin", options.origin ?? remote]);

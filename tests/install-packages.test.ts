@@ -20,15 +20,20 @@ import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The pi install commands install made, by the agent folder each ran for. */
+/** The pi calls install made, by the agent folder each ran for.
+ *
+ * A call can name no folder: install probes `pi --version` with no agent folder to
+ * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
+ * The parse stays total over those lines (folder "", command the probe), because
+ * trimming the log would eat the leading tab that marks the empty folder and leave a
+ * line with no command to read (fac-8rq). */
 const piCalls = (log: string): { folder: string; command: string }[] =>
 	log
-		.trim()
 		.split("\n")
-		.filter(Boolean)
+		.filter((line) => line !== "")
 		.map((line) => {
-			const [folder, command] = line.split("\t");
-			return { folder, command };
+			const tab = line.indexOf("\t");
+			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});
 
 /** The Run pi folder, which every Run node reads. */
