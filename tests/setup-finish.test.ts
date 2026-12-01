@@ -39,9 +39,12 @@ const signIn = (mac: Mac): void => {
 	writeFileSync(path, '{"test-provider":{"type":"oauth","access":"token"}}\n');
 };
 
-/** One setup step, as the agent runs it. */
-const setup = (mac: Mac, ...args: string[]) =>
-	spawnSync(join(repoRoot, "scripts", "setup"), args, { cwd: mac.home, encoding: "utf8", env: mac.env });
+/** One setup step, as the agent runs it, with the environment the test gives it. */
+const setupWith = (mac: Mac, env: NodeJS.ProcessEnv, ...args: string[]) =>
+	spawnSync(join(repoRoot, "scripts", "setup"), args, { cwd: mac.home, encoding: "utf8", env });
+
+/** One setup step with the Mac's own environment. */
+const setup = (mac: Mac, ...args: string[]) => setupWith(mac, mac.env, ...args);
 
 /** One step with the person's yes, which must succeed; a test reads what it printed. */
 const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
@@ -51,7 +54,7 @@ const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
 };
 
 /** A fresh Mac after the Factory's core is installed, as the guided run leaves it before its choices. */
-const installed = (mac: Mac): void => {
+const installFactory = (mac: Mac): void => {
 	setupWithYes(mac, "factory");
 };
 
@@ -76,11 +79,7 @@ const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
 
 test("the models step sends a person with no sign-in to pi's own /login", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		const result = spawnSync(join(repoRoot, "scripts", "setup"), ["models", "--yes"], {
-			cwd: mac.home,
-			encoding: "utf8",
-			env: withoutApiKeys(mac),
-		});
+		const result = setupWith(mac, withoutApiKeys(mac), "models", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /\/login/, "the person is told to sign in through pi");
 		assert.match(result.stdout, /then run scripts\/setup models --yes again/i, "the step says what to do next");
@@ -89,11 +88,7 @@ test("the models step sends a person with no sign-in to pi's own /login", () => 
 
 test("an API key in the shell is not a sign-in, since a Manager that launchd starts may not have it", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		const result = spawnSync(join(repoRoot, "scripts", "setup"), ["models", "--yes"], {
-			cwd: mac.home,
-			encoding: "utf8",
-			env: { ...withoutApiKeys(mac), OPENAI_API_KEY: "test-key" },
-		});
+		const result = setupWith(mac, { ...withoutApiKeys(mac), OPENAI_API_KEY: "test-key" }, "models", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /\/login/, "the person is still sent to pi's own /login");
 	});
@@ -126,7 +121,7 @@ test("the models step explains each role with its model and the file that sets t
 
 test("a fresh setup's Chains name pi's own Anthropic route, and no role is forced through the bridge", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		installed(mac);
+		installFactory(mac);
 		const chains = JSON.parse(readFileSync(chainsFile(mac), "utf8"));
 		const models: string[] = Object.values(chains).flat().map((entry: { model: string }) => entry.model);
 		assert.ok(models.includes("anthropic/claude-opus-5-5"), "Claude is named through pi's own anthropic provider");
@@ -139,7 +134,7 @@ test("a fresh setup's Chains name pi's own Anthropic route, and no role is force
 
 test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		installed(mac);
+		installFactory(mac);
 		signIn(mac);
 		setupWithYes(mac, "models");
 		const personal = readFileSync(join(mac.home, ".pi", "agent", "auth.json"), "utf8");
@@ -162,11 +157,7 @@ test("the models step offers to open the Chains file for editing", () => {
 		mkdirSync(dirname(editor), { recursive: true });
 		writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${editorLog}"\n`);
 		chmodSync(editor, 0o755);
-		const result = spawnSync(join(repoRoot, "scripts", "setup"), ["models", "--yes", "--edit"], {
-			cwd: mac.home,
-			encoding: "utf8",
-			env: { ...mac.env, EDITOR: editor },
-		});
+		const result = setupWith(mac, { ...mac.env, EDITOR: editor }, "models", "--yes", "--edit");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(logOf(editorLog).trim(), path, "the offer opens the Chains file, the one place models are set");
 	});
@@ -177,7 +168,7 @@ test("the projects step suggests and makes ~/Projects", () => {
 		const printed = setupWithYes(mac, "projects");
 		assert.ok(existsSync(join(mac.home, "Projects")), "the suggested folder is made");
 		assert.equal(profile(mac, "PROJECTS_DIR"), join(mac.home, "Projects"), "the Profile names the folder");
-		assert.match(printed, /Projects/, "the person is told where new projects will go");
+		assert.ok(printed.includes(join(mac.home, "Projects")), "the person is told where new projects will go");
 	});
 });
 
@@ -213,14 +204,14 @@ test("the add-ons step records every Factory add-on and no vetted extension by d
 test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "bead-preview", "the Factory add-on the person unt ticked is off");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "bead-preview", "the Factory add-on the person unticked is off");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
 	});
 });
 
 test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		installed(mac);
+		installFactory(mac);
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
 		assert.equal(profile(mac, "OUTER_LAYER"), "none", "FactoryClaw is not installed before the person chooses");
 		assert.equal(profile(mac, "CONNECTORS"), "", "no connector is named before the person chooses");
@@ -229,7 +220,7 @@ test("a fresh setup's install ships a Profile with no phone, so none is inherite
 
 test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		installed(mac);
+		installFactory(mac);
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
 		assert.equal(profile(mac, "OUTER_LAYER"), "none", "no outer layer carries messages");
@@ -241,7 +232,7 @@ test("the phone step after a fresh setup leaves the phone off by default and nam
 
 test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		installed(mac);
+		installFactory(mac);
 		const result = setup(mac, "phone");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /Heeler shows each Project Manager on your phone/, "Heeler is offered with its reason");
@@ -315,7 +306,7 @@ test("SETUP.md sends an unsigned-in person to pi's own /login and points at the 
 	assert.match(guide, /`\/login`/, "SETUP.md names pi's own sign-in");
 	assert.ok(guide.includes("~/.config/factory/chains.json"), "SETUP.md points at the file that sets the models");
 	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
-	assert.match(guide, /changes no model/, "SETUP.md says the step leaves every role's model as the Chains name it");
+	assert.match(guide, /changes no model/, "SETUP.md says the step changes no model");
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 

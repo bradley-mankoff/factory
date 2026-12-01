@@ -313,6 +313,19 @@ addon_reason() {
 	esac
 }
 
+# Ticks or unticks one add-on on the list that offers it, with the list function the caller
+# names (list_add or list_remove); a name neither list offers is refused.
+set_addon() {
+	if list_has "$factory_addons" "$1"; then
+		factory_list=$($2 "$factory_list" "$1")
+	elif list_has "$vetted_extensions" "$1"; then
+		vetted_list=$($2 "$vetted_list" "$1")
+	else
+		echo "error: $1 is not an add-on this step offers" >&2
+		exit 2
+	fi
+}
+
 # The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, all
 # ticked, then the vetted extensions and plugins that are not the Factory's, all unticked.
 # --on and --off change one line each; --yes writes the two lists into the Profile.
@@ -320,24 +333,10 @@ addons_step() {
 	factory_list=$factory_addons
 	vetted_list=
 	for name in $on_list; do
-		if list_has "$factory_addons" "$name"; then
-			factory_list=$(list_add "$factory_list" "$name")
-		elif list_has "$vetted_extensions" "$name"; then
-			vetted_list=$(list_add "$vetted_list" "$name")
-		else
-			echo "error: $name is not an add-on this step offers" >&2
-			exit 2
-		fi
+		set_addon "$name" list_add
 	done
 	for name in $off_list; do
-		if list_has "$factory_addons" "$name"; then
-			factory_list=$(list_remove "$factory_list" "$name")
-		elif list_has "$vetted_extensions" "$name"; then
-			vetted_list=$(list_remove "$vetted_list" "$name")
-		else
-			echo "error: $name is not an add-on this step offers" >&2
-			exit 2
-		fi
+		set_addon "$name" list_remove
 	done
 	echo "Factory add-ons (all ticked by default):"
 	for name in $factory_addons; do
@@ -386,7 +385,7 @@ GUIDE
 # A call with no choice keeps the phone the Profile already names, so re-running the step on
 # a Mac with Telegram does not switch FactoryClaw off; "not now" passes --none.
 phone_step() {
-	choice=${phone:-}
+	choice=${phone_choice:-}
 	if [ -z "$choice" ]; then
 		choice=$(profile_value PHONE) || choice=
 	fi
@@ -399,25 +398,23 @@ phone_step() {
 	ship_profile
 	profile_set PHONE "$choice"
 	case "$choice" in
-	none)
+	telegram | both)
+		profile_set OUTER_LAYER factoryclaw
+		profile_set CONNECTORS factoryclaw
+		;;
+	*)
 		profile_set OUTER_LAYER none
 		profile_set CONNECTORS ""
+		;;
+	esac
+	case "$choice" in
+	none)
 		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."
 		echo "To add one later, run: scripts/setup phone --yes --heeler, or scripts/setup phone --yes --telegram."
 		;;
-	heeler)
-		profile_set OUTER_LAYER none
-		profile_set CONNECTORS ""
-		heeler_guide
-		;;
-	telegram)
-		profile_set OUTER_LAYER factoryclaw
-		profile_set CONNECTORS factoryclaw
-		telegram_guide
-		;;
+	heeler) heeler_guide ;;
+	telegram) telegram_guide ;;
 	both)
-		profile_set OUTER_LAYER factoryclaw
-		profile_set CONNECTORS factoryclaw
 		heeler_guide
 		telegram_guide
 		;;
@@ -430,6 +427,14 @@ phone_step() {
 factory_addons="archon-bar bead-preview"
 vetted_extensions="pi-herdr-ding pi-soft-delete herdr-click-open"
 
+# A flag that takes a value must be followed by one, or the usage is refused.
+need_value() {
+	[ $# -ge 2 ] || {
+		usage
+		exit 2
+	}
+}
+
 step=${1-}
 if [ $# -gt 0 ]; then
 	shift
@@ -439,7 +444,7 @@ skip=
 email=
 path=
 edit=
-phone=
+phone_choice=
 on_list=
 off_list=
 while [ $# -gt 0 ]; do
@@ -447,39 +452,27 @@ while [ $# -gt 0 ]; do
 	--yes) yes=--yes ;;
 	--skip) skip=1 ;;
 	--email)
-		[ $# -ge 2 ] || {
-			usage
-			exit 2
-		}
+		need_value "$@"
 		email=$2
 		shift
 		;;
 	--path)
-		[ $# -ge 2 ] || {
-			usage
-			exit 2
-		}
+		need_value "$@"
 		path=$2
 		shift
 		;;
 	--edit) edit=1 ;;
-	--heeler) phone=heeler ;;
-	--telegram) phone=telegram ;;
-	--both) phone=both ;;
-	--none) phone=none ;;
+	--heeler) phone_choice=heeler ;;
+	--telegram) phone_choice=telegram ;;
+	--both) phone_choice=both ;;
+	--none) phone_choice=none ;;
 	--on)
-		[ $# -ge 2 ] || {
-			usage
-			exit 2
-		}
+		need_value "$@"
 		on_list=$(list_add "$on_list" "$2")
 		shift
 		;;
 	--off)
-		[ $# -ge 2 ] || {
-			usage
-			exit 2
-		}
+		need_value "$@"
 		off_list=$(list_add "$off_list" "$2")
 		shift
 		;;

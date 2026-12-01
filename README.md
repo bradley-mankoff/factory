@@ -26,7 +26,8 @@ installs the Factory itself. It then sets the model roles, sends a person with n
 sign-in to pi's own `/login` and points them at the Chains file, picks the folder new projects
 go in with `~/Projects` suggested, shows the Factory's own add-ons ticked and the vetted
 extensions unticked, and offers Heeler with a reason and a yes, leaving the phone off on a no
-and Telegram only when the person asks for it. A no stops the run and leaves the Mac as it was. Each step is a command of its own,
+and Telegram only when the person asks for it. A no stops the run and leaves the Mac as it was.
+Each step is a command of its own,
 `scripts/setup <archon|beads|gh|github|herdr|factory|models|projects|addons|phone>`, which
 prints the same line or its lists and changes only after the yes; connecting is
 `scripts/setup github --yes`, or `--skip`, and it sets the commit name and email from the
