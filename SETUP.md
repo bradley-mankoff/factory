@@ -4,11 +4,13 @@ You are the agent a newcomer asked, in loose words, to set up the Factory. Follo
 in order, in your own words. Ask for a yes before each install, and run a step only after
 they say yes; a no leaves that tool uninstalled, so stop and leave the Mac as it was.
 
-Setup installs four core tools, connects GitHub, then installs the Factory itself. Each core
-tool gets one line on why the Factory uses it, and then one question; the GitHub connect has
-a skip, so a person with no GitHub account yet still gets a working Factory. Nothing here
-adds anything to the person's own pi or changes its version: the Factory keeps a pinned pi
-of its own under `~/.local/share/factory/pi`, and only that copy is installed or upgraded.
+Setup installs four core tools, connects GitHub, installs the Factory itself, then finishes
+the choices that make it usable: the model roles, the folder new projects go in, the add-ons,
+and the phone. Each core tool gets one line on why the Factory uses it, and then one question;
+the GitHub connect has a skip, so a person with no GitHub account yet still gets a working
+Factory. Nothing here adds anything to the person's own pi or changes its version: the Factory
+keeps a pinned pi of its own under `~/.local/share/factory/pi`, and only that copy is
+installed or upgraded.
 
 Archon comes from its own pinned release. Beads, the GitHub command line tool and herdr come
 from Homebrew, so if `brew` is missing, install it first from https://brew.sh.
@@ -99,6 +101,10 @@ On a yes, run:
 scripts/setup herdr --yes
 ```
 
+herdr is needed for Project Manager panes, but not to start setup. If its pi integration fails
+when the Factory installs, that install prints a note and finishes; the pane state is the only
+thing missing, and the person can repair herdr later.
+
 ## 6. The Factory
 
 Say: "The Factory itself runs the Workflows that turn an Idea into merged code."
@@ -111,6 +117,113 @@ On a yes, run:
 scripts/setup factory --yes
 ```
 
-When it finishes, tell the person the Factory is installed and ready for an Idea. Choosing
-models and a projects folder, the add-ons, herdr and the phone follow in later setup steps;
-do not start any of them here.
+When it finishes, tell the person the Factory is installed and ready for an Idea, then go on
+with the choices below.
+
+## 7. Models
+
+Say: "The Factory's roles run on models you choose. If nothing is signed in yet, sign in once
+in this pi session with `/login`; pi keeps that sign-in, and every Factory session uses it."
+
+Ask: "Are you signed in to the model account you want the Factory to use?"
+
+On a yes, run:
+
+```bash
+scripts/setup models --yes
+```
+
+It prints one line for each role, naming the model that role uses and the file that sets all
+of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
+review, the work agent and the Scout. The step changes no model and installs no sign-in. Claude
+runs on pi's own `anthropic/` route, which the `/login` above signs in, unless the Chains file
+names a `claude-bridge/` entry for it. If the person signed in after the Factory installed, this
+step also links that sign-in into the Factory's Project Manager and Run folders, so they use it.
+
+If they want to change a role now, run:
+
+```bash
+scripts/setup models --yes --edit
+```
+
+or tell them to edit the Chains file by hand. If the step says no account is signed in, ask
+them to type `/login` in this session and run the step again once they have.
+
+## 8. The projects folder
+
+Say: "New projects go in one folder. I suggest `~/Projects`."
+
+Ask: "Use `~/Projects`, or name another folder?"
+
+On their answer, run:
+
+```bash
+scripts/setup projects --yes
+```
+
+or, for a folder they named:
+
+```bash
+scripts/setup projects --yes --path <folder>
+```
+
+The command makes the folder and records it in the Profile, where the new-project command
+reads it.
+
+## 9. Add-ons
+
+Say: "The Factory has a few add-ons of its own, and there are extensions I have vetted that
+work well with it but are not part of it. The Factory's add-ons are ticked; the vetted ones
+are not."
+
+Show the two lists by running:
+
+```bash
+scripts/setup addons
+```
+
+The first list is the Factory's own add-ons, all ticked. The second is the vetted extensions
+and plugins, all unticked, so nothing outside the Factory installs unless the person ticks it.
+Ask which ones to change, then run:
+
+```bash
+scripts/setup addons --yes
+```
+
+with `--on <name>` and `--off <name>` for each change they asked for.
+
+The choice is recorded now and acted on later. The Profile holds both lists, but install does not
+yet install or remove an add-on from them, so do not tell the person a ticked add-on is installed.
+
+## 10. The phone
+
+Say: "Heeler shows each Project Manager on your phone, and whether one waits on you."
+
+Ask: "Set up Heeler now? Say yes to set it up, or no to leave the phone off for now."
+
+On a yes, run:
+
+```bash
+scripts/setup phone --yes --heeler
+```
+
+The command prints the steps: install Heeler and Tailscale on the phone, turn on Remote Login on
+the Mac, and pair Heeler with this Mac. Walk the person through each one.
+
+On a no, run:
+
+```bash
+scripts/setup phone --yes --none
+```
+
+Tell them the phone stays off, and that they can add Heeler later with
+`scripts/setup phone --yes --heeler`.
+
+Telegram is set up only when they ask for it by name. On that request, run
+`scripts/setup phone --yes --telegram` (or `--both` for Heeler and Telegram), and walk them through
+the guide it prints. Telegram needs the Factory install again after the choice, so FactoryClaw is
+set up:
+
+```bash
+scripts/setup factory --yes
+```
