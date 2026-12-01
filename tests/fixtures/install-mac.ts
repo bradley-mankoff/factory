@@ -244,16 +244,15 @@ if (args[0] === "install") {
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
 }`;
-	// The pi the person already runs, at the version the test gives it, and the pi the
-	// Factory pins in its own folder, which npm puts there when a Mac has none.
+	// The pi the person already runs, at the version the test gives it, and the pi npm puts
+	// in the Factory's own folder when a Mac has none.
 	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("pi_version")), "/usr/bin/env node");
-	const factoryPi = join(dir, "pi-factory");
-	stub(factoryPi, piStub(pinnedValue("pi_version")), "/usr/bin/env node");
-	const factoryRoot = join(home, ".local", "share", "factory");
+	const piStandin = join(dir, "pi-factory");
+	stub(piStandin, piStub(pinnedValue("pi_version")), "/usr/bin/env node");
 	if (!options.bare) {
-		const piRoot = join(factoryRoot, "pi");
+		const piRoot = join(home, ".local", "share", "factory", "pi");
 		mkdirSync(join(piRoot, "node_modules", ".bin"), { recursive: true });
-		symlinkSync(factoryPi, join(piRoot, "node_modules", ".bin", "pi"));
+		symlinkSync(piStandin, join(piRoot, "node_modules", ".bin", "pi"));
 		mkdirSync(join(piRoot, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), {
 			recursive: true,
 		});
@@ -266,7 +265,6 @@ if (args[0] === "install") {
 const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.NPM_LOG, args.join(" ") + "\\n");
-if (args[0] === "root") { process.stdout.write(process.env.HOME + "/.npm-root\\n"); process.exit(0); }
 const at = args.indexOf("--prefix");
 const prefix = at >= 0 ? args[at + 1] : process.cwd();
 const nodeBin = path.join(prefix, "node_modules", ".bin");
@@ -356,8 +354,9 @@ switch (args[0] + " " + args[1]) {
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
 	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
 	// It sits outside the stand-in folder, so a bare Mac has no herdr until brew installs it.
+	const herdrStandin = join(dir, "herdr");
 	stub(
-		join(dir, "herdr"),
+		herdrStandin,
 		`case "$1 $2" in
 	"integration install")
 		[ -n "\${PI_CODING_AGENT_DIR-}" ] || exit 0
@@ -367,8 +366,8 @@ switch (args[0] + " " + args[1]) {
 esac
 exit 0`,
 	);
-	if (!options.bare) symlinkSync(join(dir, "herdr"), join(bin, "herdr"));
-	// brew, as far as setup can tell: each install is logged, and the four core installs put
+	if (!options.bare) symlinkSync(herdrStandin, join(bin, "herdr"));
+	// brew, as far as setup can tell: each install is logged, and the three formulae put
 	// their command in Homebrew's folder, which the fake Mac's PATH holds.
 	stub(
 		join(bin, "brew"),
@@ -445,7 +444,7 @@ exit 0`,
 		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew"]);
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) continue;
-			let names: string[] = [];
+			let names: string[];
 			try {
 				names = readdirSync(folder);
 			} catch {
@@ -478,8 +477,8 @@ exit 0`,
 		PI_LOG: logs.pi,
 		NPM_LOG: logs.npm,
 		BREW_LOG: logs.brew,
-		PI_STANDIN: factoryPi,
-		HERDR_STANDIN: join(dir, "herdr"),
+		PI_STANDIN: piStandin,
+		HERDR_STANDIN: herdrStandin,
 		SWIFT_LOG: logs.swift,
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,

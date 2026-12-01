@@ -60,8 +60,15 @@ demos_port=8793
 claw=$HOME/.openclaw/workspace-factoryclaw
 plain_voice=$HOME/Developer/projects/pi-plain-voice/skills/plain-voice
 
-# The Profile, this Mac's one settings file (fac-qpv.6.3). install_factory copies the
-# personal one in when the Mac has none; a step that reads it stops rather than run with no
+# The Profile, this Mac's one settings file (fac-qpv.6.3). A Mac with no Profile gets the
+# shipped example, which is the personal Mac's; an edited Profile is never overwritten. Every
+# path that reads the Profile ships it first, because ARCHON_HOME comes from it.
+ship_profile() {
+	mkdir -p "$factory" "$config"
+	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+}
+
+# Read the Profile into this shell. A step that needs it stops rather than run with no
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
@@ -144,10 +151,7 @@ link_profile_extensions() {
 }
 
 install_factory() {
-	mkdir -p "$factory" "$config"
-	# A Mac with no Profile gets the shipped example, which is the personal Mac's; an edited
-	# Profile is never overwritten.
-	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	ship_profile
 	read_profile
 	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
 	# package reads <agent dir>/chains.json, which install links to it in both pi folders
@@ -625,7 +629,7 @@ install_versions() {
 	fi
 	grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json" ||
 		"$ARCHON_HOME/bin/archon" provider add pi >/dev/null
-	mkdir -p "$pi_root" "$factory/commands" "$HOME/.local/bin"
+	mkdir -p "$pi_root" "$factory/commands"
 	[ "$("$pi_cmd" --version 2>/dev/null)" = "$pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$pi_version" >/dev/null
 	ln -sfn "$pi_cmd" "$factory/commands/pi"
@@ -790,8 +794,7 @@ EOF
 # version set, so a newcomer's Archon and the Factory's own pi arrive before the rest. It
 # ships the example Profile when the Mac has none, because ARCHON_HOME comes from it.
 if [ "${1-}" = --versions ]; then
-	mkdir -p "$factory" "$config"
-	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	ship_profile
 	read_profile
 	install_versions
 	exit 0

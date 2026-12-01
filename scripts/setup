@@ -30,59 +30,42 @@ usage() {
 
 step=${1-}
 yes=${2-}
+# The step's one-line reason, the command it leaves on the Mac, and, for the three tools
+# Homebrew installs, the formula: a step names only what its own arm has.
+reason=
+have=
+formula=
 case "$step" in
-archon | beads | gh | herdr | factory) ;;
+archon)
+	reason=$reason_archon
+	have=archon
+	;;
+beads)
+	reason=$reason_beads
+	have=bd
+	formula=beads
+	;;
+gh)
+	reason=$reason_gh
+	have=gh
+	formula=gh
+	;;
+herdr)
+	reason=$reason_herdr
+	have=herdr
+	formula=herdr
+	;;
+factory)
+	reason=$reason_factory
+	;;
 *)
 	usage
 	exit 2
 	;;
 esac
 
-# The binary Archon installs, at the Archon home the Mac's Profile names when it has one.
-archon_home=$HOME/.local/share/factory/archon
-if [ -f "$HOME/.config/factory/profile" ]; then
-	named=$(HOME=$HOME sh -c '. "$1"; printf "%s" "${ARCHON_HOME-}"' sh "$HOME/.config/factory/profile")
-	[ -z "$named" ] || archon_home=$named
-fi
-
-case "$step" in
-archon)
-	reason=$reason_archon
-	present() { [ -x "$archon_home/bin/archon" ] || command -v archon >/dev/null 2>&1; }
-	install() { "$src/scripts/install.sh" --versions; }
-	;;
-beads)
-	reason=$reason_beads
-	present() { command -v bd >/dev/null 2>&1; }
-	install() { install_formula beads; }
-	;;
-gh)
-	reason=$reason_gh
-	present() { command -v gh >/dev/null 2>&1; }
-	install() { install_formula gh; }
-	;;
-herdr)
-	reason=$reason_herdr
-	present() { command -v herdr >/dev/null 2>&1; }
-	install() { install_formula herdr; }
-	;;
-factory)
-	reason=$reason_factory
-	install() { "$src/scripts/install.sh"; }
-	;;
-esac
-
-# Homebrew installs the three commands that are formulae; a Mac without it is told the one
-# thing to do first rather than being sent to a missing command.
-install_formula() {
-	command -v brew >/dev/null 2>&1 || {
-		echo "Homebrew is needed to install $1; get it from https://brew.sh, then run this step again." >&2
-		exit 1
-	}
-	brew install "$1"
-}
-
-if [ "$step" != factory ] && present; then
+# A tool the Mac already has is left as it is, and the person is not asked about it.
+if [ -n "$have" ] && command -v "$have" >/dev/null 2>&1; then
 	echo "$step is already here."
 	exit 0
 fi
@@ -92,4 +75,18 @@ if [ "$yes" != --yes ]; then
 	echo "Nothing was installed: ask the person for a yes, then run: scripts/setup $step --yes"
 	exit 1
 fi
-install
+
+# Homebrew installs the three formulae; a Mac without it is told the one thing to do first
+# rather than being sent to a missing command. Archon and the Factory come from this repo's
+# install.sh, which installs the pinned version set alone for the Archon step.
+if [ -n "$formula" ]; then
+	command -v brew >/dev/null 2>&1 || {
+		echo "Homebrew is needed to install $formula; get it from https://brew.sh, then run this step again." >&2
+		exit 1
+	}
+	brew install "$formula"
+elif [ "$step" = archon ]; then
+	"$src/scripts/install.sh" --versions
+else
+	"$src/scripts/install.sh"
+fi
