@@ -32,6 +32,25 @@ BOARD_PORT=3917
 # overwrites it.
 CHAINS=$HOME/.config/factory/chains.json
 
+# The folder new projects go in. scripts/setup projects asks for it once, suggests
+# ~/Projects, and writes the answer here; the new-project command makes a project's folder
+# under it (fac-amz.3, fac-amz.4). A Profile that names none leaves the command its own
+# default.
+PROJECTS_DIR=$HOME/Projects
+
+# The add-ons scripts/setup addons ticked for this Mac: the Factory's own add-ons, which start
+# ticked, and the vetted extensions and plugins beside them, which start unticked so nothing
+# outside the Factory installs unless the person ticks it (fac-amz.3). A Profile that names
+# neither gets the Factory's own add-ons and no vetted extension.
+FACTORY_ADDONS="archon-bar bead-preview"
+VETTED_EXTENSIONS=
+
+# How the person reaches the Factory from a phone, written by scripts/setup phone: none,
+# heeler, telegram or both. Telegram turns FactoryClaw on and names it as the Connector;
+# Heeler is a screen and needs no Connector (fac-amz.3). A Profile that names none leaves the
+# phone off.
+PHONE=telegram
+
 # Extra pi extensions the Factory's Run pi folder loads, as a space-separated list of absolute
 # paths to extension files. The core's Run folder loads only what it ships; a Mac whose Chains
 # need a registration this public repo must not hold names the file here, and install.sh links

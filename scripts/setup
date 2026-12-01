@@ -2,7 +2,8 @@
 # One step of the guided first run, which SETUP.md has a newcomer's agent follow (fac-amz.1):
 # the core tools the Factory needs, each after one line on why it is needed and the person's
 # yes, then the Factory itself. The GitHub connect is a step of its own, which a person may
-# skip to start every project local (fac-amz.2).
+# skip to start every project local (fac-amz.2). The rest of the run is here too (fac-amz.3):
+# the model roles, the folder new projects go in, the Factory's add-ons, and the phone.
 #
 #   scripts/setup archon --yes    install the pinned Archon and the Factory's own pi
 #   scripts/setup beads --yes     install Beads (bd)
@@ -13,13 +14,22 @@
 #   scripts/setup github --skip   connect nothing, so every project stays on this Mac
 #   scripts/setup herdr --yes     install herdr
 #   scripts/setup factory --yes   install the Factory core with scripts/install.sh
+#   scripts/setup models --yes    explain each model role and where its Chains live; --edit
+#                                 opens the Chains file after the explanation
+#   scripts/setup projects --yes [--path <folder>]
+#                                 pick the folder new projects go in, ~/Projects by default
+#   scripts/setup addons --yes [--on <name>]... [--off <name>]...
+#                                 tick the Factory's add-ons and the vetted extensions
+#   scripts/setup phone --yes [--heeler|--telegram|--both|--none]
+#                                 leave the phone off, or print the guide for the one chosen
 #
 # --yes is the person's answer, given in the conversation the agent reads SETUP.md in: the
 # agent asks there, because a script started by the agent has no way to put a question to the
-# person. Without it a step prints its reason and installs nothing, so an install happens only
-# after a reason and a yes. A tool already on the Mac is left as it is. Each tool but Archon
-# comes from Homebrew; Archon comes from its pinned release through install.sh, which also
-# puts the Factory's own pi in the Factory's root and never changes the pi the person runs.
+# person. Without it a step prints its reason or its lists and changes nothing, so a setting
+# happens only after a reason and a yes. A tool already on the Mac is left as it is. Each tool
+# but Archon comes from Homebrew; Archon comes from its pinned release through install.sh,
+# which also puts the Factory's own pi in the Factory's root and never changes the pi the
+# person runs.
 set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
 config=$HOME/.config/factory
@@ -34,6 +44,10 @@ reason_factory="The Factory itself runs the Workflows that turn an Idea into mer
 usage() {
 	echo "usage: scripts/setup <archon|beads|gh|herdr|factory> --yes" >&2
 	echo "       scripts/setup github --yes [--email <address>] | --skip" >&2
+	echo "       scripts/setup models --yes [--edit]" >&2
+	echo "       scripts/setup projects --yes [--path <folder>]" >&2
+	echo "       scripts/setup addons --yes [--on <name>]... [--off <name>]..." >&2
+	echo "       scripts/setup phone --yes [--heeler|--telegram|--both|--none]" >&2
 }
 
 # A step that changes the Mac runs only after the person's yes, which the agent brings from
@@ -61,6 +75,14 @@ brew_install() {
 	brew install "$1"
 }
 
+# The Mac's Profile, shipped from the example when it is missing. A step that writes a
+# setting calls this first, so a Mac with no Profile gets one and an existing Profile is
+# never overwritten.
+ship_profile() {
+	mkdir -p "$config"
+	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+}
+
 # One KEY=value line of the Mac's Profile, replaced where it is or appended: a Profile is a
 # plain shell file of KEY=value lines, and install reads the commit identity from it. A value
 # with anything but the characters an address or a plain name needs is single-quoted, so the
@@ -77,6 +99,71 @@ profile_set() {
 		END { if (!found) print key "=" value }
 	' "$profile" > "$profile.new"
 	mv "$profile.new" "$profile"
+}
+
+# One KEY's value as the Profile gives it, with $HOME and the rest of the shell's words
+# expanded, so a step reads the same path install and the pi folders read.
+profile_value() {
+	[ -f "$profile" ] || return 1
+	(
+		unset "$1"
+		# shellcheck source=/dev/null
+		. "$profile"
+		eval "printf '%s' \"\${$1-}\""
+	)
+}
+
+# Whether a space-separated list names a word.
+list_has() {
+	case " $1 " in
+	*" $2 "*) return 0 ;;
+	esac
+	return 1
+}
+
+# A space-separated list with a word added once.
+list_add() {
+	if list_has "$1" "$2"; then
+		printf '%s' "$1"
+	else
+		printf '%s' "${1:+$1 }$2"
+	fi
+}
+
+# A space-separated list with a word removed.
+list_remove() {
+	out=
+	for word in $1; do
+		[ "$word" = "$2" ] || out="${out:+$out }$word"
+	done
+	printf '%s' "$out"
+}
+
+# Whether pi has a sign-in on this Mac: the person's own auth.json, the Manager folder's
+# link to it, or an API key the environment gives pi. An empty or broken auth.json is no
+# sign-in.
+signed_in() {
+	for file in "$HOME/.pi/agent/auth.json" "$HOME/.local/share/factory/pm-agent/auth.json"; do
+		[ -s "$file" ] || continue
+		python3 -c 'import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(1)
+raise SystemExit(0 if data else 1)' "$file" 2>/dev/null && return 0
+	done
+	for key in OPENAI_API_KEY ANTHROPIC_API_KEY OPENROUTER_API_KEY GOOGLE_API_KEY; do
+		eval "value=\${$key-}"
+		[ -n "$value" ] && return 0
+	done
+	return 1
+}
+
+# The Chains file the Profile names, or the example's default when the Mac has no Profile.
+chains_path() {
+	chains=$(profile_value CHAINS) || chains=
+	[ -n "$chains" ] || chains=$config/chains.json
+	printf '%s' "$chains"
 }
 
 # The GitHub connect of the guided first run (fac-amz.2): install gh when the Mac is missing
@@ -129,11 +216,199 @@ github_step() {
 		email=$noreply
 		echo "Commits will carry $noreply, GitHub's private address, so your real email stays out of every repo."
 	fi
-	mkdir -p "$config"
-	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	ship_profile
 	profile_set GIT_NAME "$name"
 	profile_set GIT_EMAIL "$email"
 }
+
+# The model roles of the guided run (fac-amz.3). When nothing is signed in, pi's own /login
+# is the one sign-in: a script cannot put that question to the person, so it says the one
+# thing to type and stops, and the agent runs the step again after the sign-in. With a
+# sign-in, each role gets one line, the file that sets it is named, and --edit opens it.
+models_step() {
+	chains=$(chains_path)
+	if [ "$yes" != --yes ]; then
+		echo "The model roles are set in $chains."
+		refuse_without_yes models
+	fi
+	if ! signed_in; then
+		echo "No model account is signed in yet. In this pi session, type /login and sign in to the account the Factory should use, then run scripts/setup models --yes again."
+		exit 0
+	fi
+	if [ ! -f "$chains" ]; then
+		echo "No model roles are set yet: $chains is missing. Install the Factory first with scripts/setup factory --yes." >&2
+		exit 1
+	fi
+	echo "Your model roles, from $chains:"
+	python3 - "$chains" <<'PY'
+import json, sys
+
+roles = [
+    ("pm", "plans the project and starts its Runs"),
+    ("spec-review", "checks that a Run did what its Bead asked"),
+    ("work", "builds each Bead"),
+    ("scout", "looks up one question and hands back a short answer"),
+]
+data = json.load(open(sys.argv[1]))
+for role, purpose in roles:
+    entries = data.get(role) or []
+    first = entries[0] if entries else {}
+    model = first.get("model", "no model set")
+    thinking = first.get("thinking")
+    level = f" at {thinking}" if thinking else ""
+    print(f"  {role}: {purpose} ({model}{level})")
+PY
+	echo "To change a role, edit $chains, or run scripts/setup models --yes --edit to open it."
+	echo "Claude keeps whatever route your pi already has; this step changes no model and installs no Claude sign-in."
+	if [ -n "$edit" ]; then
+		${EDITOR:-vi} "$chains"
+	fi
+}
+
+# The folder new projects go in (fac-amz.3): ~/Projects unless the person picks another,
+# written into the Profile where the new-project command reads it.
+projects_step() {
+	folder=${path:-$HOME/Projects}
+	case "$folder" in
+	"~") folder=$HOME ;;
+	"~/"*) folder=$HOME/${folder#\~/} ;;
+	esac
+	echo "New projects will go in $folder."
+	if [ "$yes" != --yes ]; then
+		refuse_without_yes projects
+	fi
+	mkdir -p "$folder"
+	folder=$(cd "$folder" && pwd)
+	ship_profile
+	profile_set PROJECTS_DIR "$folder"
+	echo "The projects folder is $folder."
+}
+
+# Why one add-on is worth ticking, in one line (fac-amz.3).
+addon_reason() {
+	case "$1" in
+	archon-bar) echo "a menu bar item that lists the Runs in flight" ;;
+	bead-preview) echo "opens a Bead as a rendered page beside the pane" ;;
+	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
+	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
+	herdr-click-open) echo "control-click a link in a pane to open it beside the conversation" ;;
+	esac
+}
+
+# The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, all
+# ticked, then the vetted extensions and plugins that are not the Factory's, all unticked.
+# --on and --off change one line each; --yes writes the two lists into the Profile.
+addons_step() {
+	factory_list=$factory_addons
+	vetted_list=
+	for name in $on_list; do
+		if list_has "$factory_addons" "$name"; then
+			factory_list=$(list_add "$factory_list" "$name")
+		elif list_has "$vetted_extensions" "$name"; then
+			vetted_list=$(list_add "$vetted_list" "$name")
+		else
+			echo "error: $name is not an add-on this step offers" >&2
+			exit 2
+		fi
+	done
+	for name in $off_list; do
+		if list_has "$factory_addons" "$name"; then
+			factory_list=$(list_remove "$factory_list" "$name")
+		elif list_has "$vetted_extensions" "$name"; then
+			vetted_list=$(list_remove "$vetted_list" "$name")
+		else
+			echo "error: $name is not an add-on this step offers" >&2
+			exit 2
+		fi
+	done
+	echo "Factory add-ons (all ticked by default):"
+	for name in $factory_addons; do
+		mark=' '
+		list_has "$factory_list" "$name" && mark=x
+		printf '  [%s] %s — %s\n' "$mark" "$name" "$(addon_reason "$name")"
+	done
+	echo "Vetted extensions and plugins (all unticked by default):"
+	for name in $vetted_extensions; do
+		mark=' '
+		list_has "$vetted_list" "$name" && mark=x
+		printf '  [%s] %s — %s\n' "$mark" "$name" "$(addon_reason "$name")"
+	done
+	if [ "$yes" != --yes ]; then
+		refuse_without_yes addons
+	fi
+	ship_profile
+	profile_set FACTORY_ADDONS "$factory_list"
+	profile_set VETTED_EXTENSIONS "$vetted_list"
+	echo "Saved the add-on choices in $profile."
+}
+
+# The two phone guides of the guided run (fac-amz.3). The Factory ships neither app; it
+# leaves the phone off unless asked, and prints the steps for the one chosen.
+heeler_guide() {
+	cat <<'GUIDE'
+Heeler, a screen that shows each Project Manager:
+  1. Install Heeler on your iPhone, and Tailscale on the Mac and the phone, signed in to the same tailnet.
+  2. On the Mac, turn on System Settings > General > Sharing > Remote Login.
+  3. Open Heeler and pair it with this Mac. It then shows each Project Manager, and whether one waits on you.
+GUIDE
+}
+
+telegram_guide() {
+	cat <<'GUIDE'
+Telegram, whose FactoryClaw carries your answers:
+  1. In Telegram, talk to @BotFather and make a bot; it gives you a token.
+  2. Set up OpenClaw with that token, then run scripts/setup factory --yes so FactoryClaw is installed.
+  3. Message the bot once, so FactoryClaw has a chat to reach you in.
+GUIDE
+}
+
+# The phone choice (fac-amz.3): none by default, or Heeler, Telegram, or both on request.
+# The Profile records the choice, and OUTER_LAYER and CONNECTORS follow it: Telegram is
+# FactoryClaw, the Connector that carries Asks; Heeler is a screen and needs no connector.
+# A call with no choice keeps the phone the Profile already names, so re-running the step on
+# a Mac with Telegram does not switch FactoryClaw off; "not now" passes --none.
+phone_step() {
+	choice=${phone:-}
+	if [ -z "$choice" ]; then
+		choice=$(profile_value PHONE) || choice=
+	fi
+	choice=${choice:-none}
+	if [ "$yes" != --yes ]; then
+		echo "No phone is connected by default. Choose Heeler, Telegram, or both when you want one."
+		refuse_without_yes phone
+	fi
+	ship_profile
+	profile_set PHONE "$choice"
+	case "$choice" in
+	none)
+		profile_set OUTER_LAYER none
+		profile_set CONNECTORS ""
+		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."
+		;;
+	heeler)
+		profile_set OUTER_LAYER none
+		profile_set CONNECTORS ""
+		heeler_guide
+		;;
+	telegram)
+		profile_set OUTER_LAYER factoryclaw
+		profile_set CONNECTORS factoryclaw
+		telegram_guide
+		;;
+	both)
+		profile_set OUTER_LAYER factoryclaw
+		profile_set CONNECTORS factoryclaw
+		heeler_guide
+		telegram_guide
+		;;
+	esac
+}
+
+# The Factory's own add-ons and the vetted extensions beside them (fac-amz.3). The first
+# list is ticked and the second is not, so a newcomer starts with what the Factory needs and
+# nothing that is only proven to work with it.
+factory_addons="archon-bar bead-preview"
+vetted_extensions="pi-herdr-ding pi-soft-delete herdr-click-open"
 
 step=${1-}
 if [ $# -gt 0 ]; then
@@ -142,6 +417,11 @@ fi
 yes=
 skip=
 email=
+path=
+edit=
+phone=
+on_list=
+off_list=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--yes) yes=--yes ;;
@@ -154,6 +434,35 @@ while [ $# -gt 0 ]; do
 		email=$2
 		shift
 		;;
+	--path)
+		[ $# -ge 2 ] || {
+			usage
+			exit 2
+		}
+		path=$2
+		shift
+		;;
+	--edit) edit=1 ;;
+	--heeler) phone=heeler ;;
+	--telegram) phone=telegram ;;
+	--both) phone=both ;;
+	--none) phone=none ;;
+	--on)
+		[ $# -ge 2 ] || {
+			usage
+			exit 2
+		}
+		on_list=$(list_add "$on_list" "$2")
+		shift
+		;;
+	--off)
+		[ $# -ge 2 ] || {
+			usage
+			exit 2
+		}
+		off_list=$(list_add "$off_list" "$2")
+		shift
+		;;
 	*)
 		usage
 		exit 2
@@ -163,9 +472,9 @@ while [ $# -gt 0 ]; do
 done
 
 # The step's one-line reason, the command it leaves on the Mac, and, for the three tools
-# Homebrew installs, the formula: a step names only what its own arm has. The github step
-# runs whole inside its arm, because it installs gh when the Mac is missing it and writes the
-# Profile, which no other step does.
+# Homebrew installs, the formula: a step names only what its own arm has. The github, models,
+# projects, addons and phone steps run whole inside their arms, because they write the Profile
+# or read a sign-in rather than installing one of the core tools.
 reason=
 have=
 formula=
@@ -195,6 +504,22 @@ herdr)
 	;;
 factory)
 	reason=$reason_factory
+	;;
+models)
+	models_step
+	exit 0
+	;;
+projects)
+	projects_step
+	exit 0
+	;;
+addons)
+	addons_step
+	exit 0
+	;;
+phone)
+	phone_step
+	exit 0
 	;;
 *)
 	usage
