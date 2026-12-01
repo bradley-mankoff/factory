@@ -1,11 +1,16 @@
 #!/bin/sh
 # One step of the guided first run, which SETUP.md has a newcomer's agent follow (fac-amz.1):
 # the core tools the Factory needs, each after one line on why it is needed and the person's
-# yes, then the Factory itself.
+# yes, then the Factory itself. The GitHub connect is a step of its own, which a person may
+# skip to start every project local (fac-amz.2).
 #
 #   scripts/setup archon --yes    install the pinned Archon and the Factory's own pi
 #   scripts/setup beads --yes     install Beads (bd)
 #   scripts/setup gh --yes        install the GitHub command line tool
+#   scripts/setup github --yes    install gh if missing, sign in through the browser, make
+#                                 pushing use that sign-in, and set the commit identity from
+#                                 GitHub's private address, or from --email <address>
+#   scripts/setup github --skip   connect nothing, so every project stays on this Mac
 #   scripts/setup herdr --yes     install herdr
 #   scripts/setup factory --yes   install the Factory core with scripts/install.sh
 #
@@ -17,6 +22,8 @@
 # puts the Factory's own pi in the Factory's root and never changes the pi the person runs.
 set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
+config=$HOME/.config/factory
+profile=$config/profile
 
 reason_archon="Archon runs each Workflow in its own worktree, one Run at a time."
 reason_beads="Beads records the work a project has and what blocks what."
@@ -26,10 +33,136 @@ reason_factory="The Factory itself runs the Workflows that turn an Idea into mer
 
 usage() {
 	echo "usage: scripts/setup <archon|beads|gh|herdr|factory> --yes" >&2
+	echo "       scripts/setup github --yes [--email <address>] | --skip" >&2
+}
+
+# One Homebrew formula, after a line naming https://brew.sh when Homebrew is missing.
+brew_install() {
+	command -v brew >/dev/null 2>&1 || {
+		echo "Homebrew is needed to install $1; get it from https://brew.sh, then run this step again." >&2
+		exit 1
+	}
+	brew install "$1"
+}
+
+# One KEY=value line of the Mac's Profile, replaced where it is or appended: a Profile is a
+# plain shell file of KEY=value lines, and install reads the commit identity from it. A value
+# with anything but the characters an address or a plain name needs is single-quoted, so the
+# Profile reads back as the same words.
+profile_set() {
+	key=$1
+	value=$2
+	case "$value" in
+	*[!A-Za-z0-9._%+@-]*) value="'$(printf '%s' "$value" | sed "s/'/'\\\\''/g")'" ;;
+	esac
+	awk -v key="$key" -v value="$value" '
+		index($0, key "=") == 1 { print key "=" value; found = 1; next }
+		{ print }
+		END { if (!found) print key "=" value }
+	' "$profile" > "$profile.new"
+	mv "$profile.new" "$profile"
+}
+
+# The GitHub connect of the guided first run (fac-amz.2): install gh when the Mac is missing
+# it, sign in through the browser with GitHub's default permissions, make pushing use that
+# sign-in, and write the commit identity the account gives into the Mac's Profile, which
+# install reads for every project. GitHub's private noreply address is the default, so a real
+# email never reaches a public repo; a person who types one is warned before it is used.
+github_step() {
+	if [ -n "$skip" ]; then
+		echo "GitHub is skipped for now: every project stays on this Mac until you connect with scripts/setup github --yes."
+		exit 0
+	fi
+	if [ "$yes" != --yes ]; then
+		echo "Nothing was installed: ask the person for a yes, then run: scripts/setup github --yes"
+		exit 1
+	fi
+	# A typed address is checked before anything on the Mac changes, so a mistyped one stops
+	# the step with the Mac as it was.
+	if [ -n "$email" ]; then
+		case "$email" in
+		*[!A-Za-z0-9._%+@-]*)
+			echo "error: $email is not an email address" >&2
+			exit 2
+			;;
+		*@*.*) ;;
+		*)
+			echo "error: $email is not an email address" >&2
+			exit 2
+			;;
+		esac
+	fi
+	if ! command -v gh >/dev/null 2>&1; then
+		echo "$reason_gh"
+		brew_install gh
+	fi
+	# gh prints a one-time code and its URL and waits for the person to approve in the
+	# browser, so the agent's output carries both. A Mac already signed in keeps its sign-in.
+	if ! gh auth status >/dev/null 2>&1; then
+		gh auth login --hostname github.com --git-protocol https --web
+	fi
+	# git push uses that same sign-in, so a Run's push needs no separate credential.
+	gh auth setup-git
+	# GitHub's private address is the account's id and login; the name beside it is what a
+	# commit is authored as. The Profile names both keys or neither, so both are written
+	# together, and install gives that identity to every project on this Mac.
+	account=$(gh api user --jq '"\(.id) \(.login) \(.name // .login)"') || {
+		echo "error: gh could not read the GitHub account" >&2
+		exit 1
+	}
+	id=${account%% *}
+	rest=${account#* }
+	login=${rest%% *}
+	name=${rest#* }
+	noreply=$id+$login@users.noreply.github.com
+	# GitHub's private address is the default. A person who types one of their own gets it,
+	# after a warning that it reaches every commit they push and a public repo shows it.
+	if [ -n "$email" ]; then
+		echo "warning: $email is a real email: every commit you push carries it, and a public repo shows it to everyone. GitHub's private address, $noreply, keeps it off."
+	else
+		email=$noreply
+		echo "Commits will carry $noreply, GitHub's private address, so your real email stays out of every repo."
+	fi
+	mkdir -p "$config"
+	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+	profile_set GIT_NAME "$name"
+	profile_set GIT_EMAIL "$email"
 }
 
 step=${1-}
-yes=${2-}
+if [ $# -gt 0 ]; then
+	shift
+fi
+yes=
+skip=
+email=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--yes) yes=--yes ;;
+	--skip) skip=1 ;;
+	--email)
+		[ $# -ge 2 ] || {
+			usage
+			exit 2
+		}
+		email=$2
+		shift
+		;;
+	*)
+		usage
+		exit 2
+		;;
+	esac
+	shift
+done
+
+case "$step" in
+github)
+	github_step
+	exit 0
+	;;
+esac
+
 # The step's one-line reason, the command it leaves on the Mac, and, for the three tools
 # Homebrew installs, the formula: a step names only what its own arm has.
 reason=
@@ -80,11 +213,7 @@ fi
 # rather than being sent to a missing command. Archon and the Factory come from this repo's
 # install.sh, which installs the pinned version set alone for the Archon step.
 if [ -n "$formula" ]; then
-	command -v brew >/dev/null 2>&1 || {
-		echo "Homebrew is needed to install $formula; get it from https://brew.sh, then run this step again." >&2
-		exit 1
-	}
-	brew install "$formula"
+	brew_install "$formula"
 elif [ "$step" = archon ]; then
 	"$src/scripts/install.sh" --versions
 else
