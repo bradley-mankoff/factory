@@ -111,6 +111,9 @@ export const makeMac = (options: {
 	profileExtra?: string;
 	archonVersion?: string;
 	pluginReloadFails?: boolean;
+	// Makes herdr's pi integration fail, as a broken integration does, so a test sees whether
+	// an install keeps going without it.
+	herdrIntegrationFails?: boolean;
 	bare?: boolean;
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
@@ -393,6 +396,7 @@ exit 0`,
 		herdrStandin,
 		`case "$1 $2" in
 	"integration install")
+		[ "\${HERDR_INTEGRATION_FAILS:-}" = 1 ] && exit 1
 		[ -n "\${PI_CODING_AGENT_DIR-}" ] || exit 0
 		mkdir -p "$PI_CODING_AGENT_DIR/extensions"
 		printf '// herdr pi integration\n' > "$PI_CODING_AGENT_DIR/extensions/herdr-agent-state.ts"
@@ -525,6 +529,7 @@ exit 0`,
 		TAILSCALE_LOG: logs.tailscale,
 	};
 	if (options.pluginReloadFails) env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";
+	if (options.herdrIntegrationFails) env.HERDR_INTEGRATION_FAILS = "1";
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	delete env.ARCHON_HOME;
 	delete env.LIBRARY;
