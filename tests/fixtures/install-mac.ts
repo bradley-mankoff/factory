@@ -204,8 +204,8 @@ esac`,
 	writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
 	mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
-	mkdirSync(join(home, "Developer", "personal_code", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
-	writeFileSync(join(home, "Developer", "personal_code", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
+	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
+	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
 	stub(
 		join(bin, "pi"),

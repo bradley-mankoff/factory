@@ -49,7 +49,7 @@ library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # on this Mac's tailnet when the server was added.
 demos_port=8793
 claw=$HOME/.openclaw/workspace-factoryclaw
-plain_voice=$HOME/Developer/personal_code/pi-plain-voice/skills/plain-voice
+plain_voice=$HOME/Developer/projects/pi-plain-voice/skills/plain-voice
 
 # The Profile, this Mac's one settings file (fac-qpv.6.3). install_factory copies the
 # personal one in when the Mac has none; a step that reads it stops rather than run with no

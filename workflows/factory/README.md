@@ -1,7 +1,7 @@
 # Factory Workflows
 
 The core Workflows, which ship with the Factory core: this folder in the Factory's repo,
-`workflows/factory/` (`~/Developer/personal_code/factory/workflows/factory/` on the personal
+`workflows/factory/` (`~/Developer/projects/factory/workflows/factory/` on the personal
 Mac), copied into the Workflow library (`$LIBRARY/factory/`) by `scripts/install.sh`, which
 replaces the group whole. Change a core Workflow here, in the core repo, and install; never
 in the installed copy, which the next install overwrites. A Workflow of the person's own, or

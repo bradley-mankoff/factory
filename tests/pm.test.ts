@@ -429,7 +429,7 @@ test("pm-pane prints a pane name herdr accepts whatever the folder is called", (
 	// herdr agent names match [a-z][a-z0-9_-]{0,31}, so the folder is lowercased, any
 	// other character becomes a dash, and the name stops at 32 characters.
 	const cases: Array<[string, string]> = [
-		["/Users/me/Developer/personal_code/factory", "pm-factory"],
+		["/Users/me/Developer/projects/factory", "pm-factory"],
 		["/Users/me/Developer/My.Project_Name", "pm-my-project_name"],
 		["/Users/me/Developer/My Project", "pm-my-project"],
 		[`/Users/me/Developer/${"a".repeat(40)}`, `pm-${"a".repeat(29)}`],
