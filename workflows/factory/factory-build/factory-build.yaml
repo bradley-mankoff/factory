@@ -28,7 +28,8 @@ nodes:
   - id: work
     depends_on: [bead, prompts]
     model: "@work"
-    idle_timeout: 300000
+    # The check runs silently before the turn settles; a loaded full check has taken 9 minutes.
+    idle_timeout: 1200000
     prompt: |
       $prompts.output.marker_work
       $prompts.output.work
