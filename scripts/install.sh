@@ -6,8 +6,9 @@
 #   scripts/install.sh <repo> ["<check cmd>"]   set up one project and add it to that
 #                                               list; the check command is needed the
 #                                               first time only
-#   scripts/install.sh --versions               install only the pinned version set, which
-#                                               the guided first run's Archon step uses
+#   scripts/install.sh --versions               install only the pinned Archon, its pi
+#                                               provider and the Factory's own pi, which the
+#                                               guided first run's Archon step uses
 #                                               (SETUP.md, fac-amz.1)
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
@@ -804,7 +805,7 @@ EOF
 }
 
 # The Archon step of the guided first run (SETUP.md, fac-amz.1): install only the pinned
-# version set, so a newcomer's Archon and the Factory's own pi arrive before the rest. It
+# Archon and the Factory's own pi, so a newcomer's both arrive before the rest. It
 # ships the example Profile when the Mac has none, because ARCHON_HOME comes from it.
 if [ "${1-}" = --versions ]; then
 	ship_profile

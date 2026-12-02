@@ -208,7 +208,7 @@ test("the Manager pi folder loads the Needed packages in the settings pi reads",
 	}
 });
 
-test("a Manager's settings turn pi's background cache warming off, so idle sessions make no billed refresh calls", () => {
+test("a Manager's installed settings turn pi's background cache warming off", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
 		const result = mac.install();

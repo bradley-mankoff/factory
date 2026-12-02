@@ -19,7 +19,7 @@ export const shippedProfile = (): string => readFileSync(join(repoRoot, "config"
 
 /**
  * The value scripts/install.sh pins under one name at its top, read the way the installer
- * reads it. Its top is the one place the version set lives (`map/paths.txt`), so a Mac that
+ * reads it. Its top is the one place the version sets live (`map/paths.txt`), so a Mac that
  * stands in for this one reports that release rather than a copy of the number here.
  */
 export const pinnedValue = (name: string): string => {
