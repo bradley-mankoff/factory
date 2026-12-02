@@ -227,8 +227,9 @@ type Pi = {
 
 /** A pi session in RPC mode with the extension under test, the reply provider, and the
  * stand-in for herdr's integration loaded last, as that integration loads after the
- * command line's extensions in a Project Manager's session. */
-function startPi(machine: Machine): Pi {
+ * command line's extensions in a Project Manager's session. `continueSession` starts it on
+ * the folder's most recent session, as `pi --continue` does for a resumed Project Manager. */
+function startPi(machine: Machine, options: { continueSession?: boolean } = {}): Pi {
 	const extensions = [blockedMark, testProvider, herdrIntegration];
 	const child: ChildProcess = spawn(
 		piOnPath(),
@@ -240,6 +241,7 @@ function startPi(machine: Machine): Pi {
 			"-np",
 			"-nc",
 			"--no-mcp",
+			...(options.continueSession ? ["--continue"] : []),
 			...extensions.flatMap((extension) => ["-e", extension]),
 			"--model",
 			"reply-test/reply",
@@ -397,6 +399,39 @@ test("the check asks factory for this project's open Asks", async () => {
 		assert.equal(calls[0], `asks --project ${fs.realpathSync(machine.repo)} --open --json`);
 	} finally {
 		await pi.stop();
+	}
+});
+
+test("a resumed session with an open Ask raises the mark, asking factory about the project's folder", async () => {
+	// fac-79v: a Project Manager resumed in the same folder has to keep marking its pane. The
+	// resumed session must ask factory for the project's own folder, not for no folder at all,
+	// and the open Ask it finds must raise the mark again in the new process.
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const first = startPi(machine);
+	try {
+		await first.turn("plan the next Bead");
+		await waitForEvents(machine.blockedLog, 1);
+		await waitForLines(machine.factoryLog, 2);
+	} finally {
+		await first.stop();
+	}
+
+	const resumed = startPi(machine, { continueSession: true });
+	try {
+		await resumed.turn("read the Run's report");
+		const recorded = await waitForEvents(machine.blockedLog, 2);
+		const calls = await waitForLines(machine.factoryLog, 4);
+
+		assert.deepEqual(recorded[1], {
+			active: true,
+			label: "fac-1 decision: Ship the smaller screen first?",
+		});
+		assert.deepEqual(calls.slice(2), [
+			`asks --project ${fs.realpathSync(machine.repo)} --open --json`,
+			`asks --project ${fs.realpathSync(machine.repo)} --open --json`,
+		]);
+	} finally {
+		await resumed.stop();
 	}
 });
 
