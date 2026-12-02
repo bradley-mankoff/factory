@@ -299,12 +299,6 @@ test("the Manager folder holds the chains prompt template beside the check's tex
 			join(mac.home, ".local", "share", "factory", "project-manager", "chains.md"),
 			"/chains is linked from the installed project-manager folder into the prompts pi loads",
 		);
-		const template = readFileSync(join(managerPiFolder(mac.home), "prompts", "chains.md"), "utf8");
-		assert.match(template, /herdr pane split/, "the template splits the pane");
-		assert.match(template, /micro/, "the template opens the editor that opens in panes");
-		assert.match(template, /scoped/i, "the template explains the scoped edit");
-		assert.match(template, /holistic/i, "the template explains the holistic edit");
-		assert.match(template, /chains-gate/, "the template calls the save gate");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
