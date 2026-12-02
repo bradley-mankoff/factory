@@ -277,6 +277,11 @@ WRAPPER
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
 	# the words for pm --status-check, /status-check and /new-and-status-check.
 	ln -sfn "$factory/project-manager/status-check.md" "$pm_dir/extensions/status-check.md"
+	# The /worktree-check prompt template (fac-cnb.2): it ships beside status-check.md and
+	# is linked into the prompts folder pi loads slash commands from, so a Manager runs it
+	# as /worktree-check with --all passed through when the person gives it.
+	mkdir -p "$pm_dir/prompts"
+	ln -sfn "$factory/project-manager/worktree-check.md" "$pm_dir/prompts/worktree-check.md"
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing

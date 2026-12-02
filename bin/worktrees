@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""worktrees [--json]: a read-only report of this repo's worktrees, one row each, with the
+"""worktrees [--json] [--all]: a read-only report of the repo's worktrees, one row each, with the
 verdict a person reads and the exact command that would remove the dead ones (fac-2jm, fac-cnb).
+
+By default it judges only the worktree it runs in, so /worktree-check answers about this
+worktree; --all judges every worktree of the repo, which the Project Manager's status
+check uses.
 
 A Run leaves its worktree behind, and nothing in the Workflows removes it. This report never
 removes one either: it names what would. Each row carries the destination, the Run, the
@@ -227,6 +231,15 @@ def refs_for(folder, bases):
 
 def real(path):
     return os.path.realpath(path) if path else path
+
+
+def entry_covers(entry_path, cwd_path):
+    """Whether the worktree at entry_path holds cwd_path: the fallback when rev-parse
+    names no toplevel, as in a bare repo where the folder itself is the worktree."""
+    try:
+        return os.path.commonpath([entry_path, cwd_path]) == entry_path
+    except ValueError:
+        return False
 
 
 def destinations_of(runs):
@@ -490,11 +503,23 @@ def main(argv):
         print(__doc__.strip())
         return 0
     as_json = "--json" in argv
+    show_all = "--all" in argv
     folder = os.getcwd()
     entries = entries_of(folder)
     if entries is None:
         print(f"worktrees: not a git repo: {folder}", file=sys.stderr)
         return 0
+    all_entries = entries
+    if not show_all:
+        top = output(git(folder, "rev-parse", "--show-toplevel")).strip()
+        here = real(top) if top else real(folder)
+        here_entries = [entry for entry in entries if real(entry["path"]) == here]
+        if not here_entries:
+            # The toplevel read can fail in a bare repo, where the folder itself is the
+            # worktree: fall back to the entry that contains this folder.
+            here_entries = [entry for entry in entries if entry_covers(real(entry["path"]), here)]
+        if here_entries:
+            entries = here_entries
 
     fetch_ok, fetch_detail = fetch_remote(folder)
     if not fetch_ok:
@@ -504,8 +529,11 @@ def main(argv):
     runs_by_path = {}
     for run in archon_runs():
         runs_by_path.setdefault(real(run.get("working_path")), []).append(run)
-    paths = {real(entry["path"]) for entry in entries}
-    lane_branches = {base for path in paths for base in destinations_of(runs_by_path.get(path, []))}
+    # A lane is a branch another Run recorded as its base, wherever that Run's worktree
+    # is: the current worktree's branch can be another Run's lane, so lanes are read from
+    # every worktree even when only one row is printed.
+    all_paths = {real(entry["path"]) for entry in all_entries}
+    lane_branches = {base for path in all_paths for base in destinations_of(runs_by_path.get(path, []))}
 
     gh = gh_command()
     prs_by_branch = {}
