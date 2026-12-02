@@ -8,9 +8,11 @@ A Notice that reaches a Project Manager's file before its session starts is lost
 session a pane has records the Notices already in the file as acted on (project-manager/
 notices.ts, markExistingActedOn), so the Manager never reads it. This command finds the
 project's pane, pm-<folder>, and when no pi runs in it, opens the Manager in a new herdr
-space that takes no focus, waits until pi's footer shows pm, and only then leaves the Notice
-with bin/tell-pm. When the Manager does not start, nothing is left and the command says so,
-so a report is never recorded as delivered when it was not.
+space that takes no focus, waits until pi's footer shows pm and then until the Manager's
+session has taken its pane's Notices, and only then leaves the Notice with bin/tell-pm. pi
+draws the footer before its session_start runs, so the footer alone is not enough. When the
+Manager does not start, nothing is left and the command says so, so a report is never
+recorded as delivered when it was not.
 
 The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
 line names. bin/factory's open_manager makes the same herdr calls for a new project; it
@@ -20,10 +22,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 FACTORY_ROOT = os.path.dirname(BIN)
 START = os.path.join(FACTORY_ROOT, "project-manager", "start")
+NOTICES = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "notices")
+SESSION_TIMEOUT = 60
 USAGE = 'usage: report-pm <project folder> "<one line>"'
 
 
@@ -67,9 +72,22 @@ def manager_running(pane):
     )
 
 
+def wait_for_session(pane):
+    """Waits until the Manager's session has taken its pane's Notices. project-manager/notices.ts
+    records the Notices already in the file as acted on, then creates the status file beside the
+    Notice file; a Notice left before that is one it marks acted on. Raises NotStarted on timeout."""
+    status = os.path.join(NOTICES, f"{pane}.status")
+    deadline = time.monotonic() + SESSION_TIMEOUT
+    while not os.path.exists(status):
+        if time.monotonic() > deadline:
+            raise NotStarted(f"its session did not take its Notices within {SESSION_TIMEOUT} seconds")
+        time.sleep(0.2)
+
+
 def open_manager(folder, pane):
-    """Opens the Manager in a new herdr space that takes no focus, then waits until pi's footer
-    shows the Manager's model. Returns once the Manager is ready, and raises NotStarted if not."""
+    """Opens the Manager in a new herdr space that takes no focus, waits until pi's footer
+    shows the Manager's model and then until its session has taken the pane's Notices. Returns
+    once the Manager is ready, and raises NotStarted if not."""
     created = herdr_json("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
         pane_id = created["result"]["root_pane"]["pane_id"]
@@ -77,6 +95,7 @@ def open_manager(folder, pane):
         raise NotStarted(f"herdr workspace create named no pane for {pane}")
     herdr("pane", "run", pane_id, START)
     herdr("pane", "wait-output", pane_id, "--match", "pm •", "--timeout", "60000")
+    wait_for_session(pane)
 
 
 def main(argv):

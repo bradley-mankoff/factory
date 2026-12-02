@@ -22,7 +22,7 @@ const startLauncher = path.join(repoRoot, "project-manager", "start");
 /** A pane as herdr lists it: a Manager's pane carries the pi agent, a stopped one carries none. */
 type Pane = { label: string; agent?: string; pane_id: string };
 
-type Options = { panes?: Pane[]; createExit?: number; waitExit?: number };
+type Options = { panes?: Pane[]; createExit?: number; waitExit?: number; statusLag?: number };
 
 function makeHarness(options: Options = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-report-pm-"));
@@ -31,6 +31,7 @@ function makeHarness(options: Options = {}) {
 	const project = path.join(root, "Projects", "radio-silence");
 	const herdrLog = path.join(root, "herdr.log");
 	const noticeFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.md");
+	const statusFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.status");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(project, { recursive: true });
@@ -49,6 +50,15 @@ case "$1 $2" in
 		;;
 	"pane wait-output")
 		printf 'notice lines when ready: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
+		# The Manager's session_start records the Notices already in the file, then creates the
+		# status file beside it. pi draws the footer, showing pm, before it runs session_start, so
+		# the status file comes HERDR_STATUS_LAG seconds after pm shows.
+		if [ "$HERDR_WAIT_EXIT" = 0 ]; then
+			( sleep "$HERDR_STATUS_LAG"
+			  printf 'notice lines when the session took the pane: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
+			  mkdir -p "$(dirname "$STATUS_FILE")"
+			  : > "$STATUS_FILE" ) >/dev/null 2>&1 &
+		fi
 		exit "$HERDR_WAIT_EXIT"
 		;;
 esac
@@ -69,7 +79,9 @@ exit 0
 				HERDR_PANES: JSON.stringify(options.panes ?? []),
 				HERDR_CREATE_EXIT: String(options.createExit ?? 0),
 				HERDR_WAIT_EXIT: String(options.waitExit ?? 0),
+				HERDR_STATUS_LAG: String(options.statusLag ?? 0),
 				NOTICE_FILE: noticeFile,
+				STATUS_FILE: statusFile,
 			},
 		});
 		return { status: result.status, stderr: result.stderr };
@@ -107,6 +119,16 @@ test("a report to a project with no running Manager looks first, then opens one 
 	assert.ok(create > list, "herdr opens a workspace in the project's folder, without taking focus");
 	assert.ok(start > create, "the Manager starts in that workspace's pane");
 	assert.ok(wait > start, "the command waits for the Manager's pi to show its model");
+});
+
+test("the report is left only once the Manager's session has taken the pane's Notices, so none is recorded as acted on", () => {
+	const h = makeHarness({ statusLag: 1 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().includes("notice lines when the session took the pane: 0"), "the session records the file before any Notice is in it");
+	assert.equal(h.notices().length, 1, "the Notice is left after that");
 });
 
 test("the report is left only after the Manager's pi is ready", () => {
