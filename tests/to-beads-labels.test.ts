@@ -3,10 +3,10 @@
  * `bd create --parent` copies the parent's labels onto the child unless the child is made
  * with `--no-inherit-labels`, so an Epic carrying waiting-on-human, answered or
  * connector-failed would hand every Bead it has the same Ask. The seam is the command block
- * the to-beads skill gives, run as written by the real `bd` in a fresh git clone under /tmp,
- * with the Epic's id put where the skill names `<epic id>`. A stand-in `bd` would only echo
- * what the test assumed bd does, so this check runs bd itself and reads the Bead's labels back
- * through `bd show --json`.
+ * the to-beads skill gives, run as written by the real `bd` in a fresh git clone under the OS
+ * temp folder, with the Epic's id put where the skill names `<epic id>`. A stand-in `bd` would
+ * only echo what the test assumed bd does, so this check runs bd itself and reads the Bead's
+ * labels back through `bd show --json`.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -26,6 +26,9 @@ const bd = (cwd: string, args: string[]): string => {
 	return result.stdout;
 };
 
+/** The labels bd shows for one Bead or Epic. */
+const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
+
 test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-"));
 	try {
@@ -34,6 +37,13 @@ test("a Bead to-beads makes under an Epic carrying the Ask labels carries none o
 		bd(clone, ["init", "--role", "maintainer", "-q"]);
 
 		const epic = bd(clone, ["create", "--silent", "--type=epic", "--title=Idea", `--labels=${askLabels.join(",")}`]).trim();
+		// The Epic must carry the labels, or the check below would pass with nothing to inherit.
+		const epicLabels = labelsOf(clone, epic);
+		assert.deepEqual(
+			askLabels.filter((label) => epicLabels.includes(label)),
+			askLabels,
+			`${epic} carries the Ask labels the check gives it`,
+		);
 
 		// The fenced block of the to-beads skill that makes one Bead, with the Epic's id put in
 		// where the skill writes <epic id>. The skill indents its list items, so each fence and
@@ -47,7 +57,7 @@ test("a Bead to-beads makes under an Epic carrying the Ask labels carries none o
 		assert.equal(made.status, 0, made.stderr || made.stdout);
 
 		const bead = made.stdout.trim();
-		const labels: string[] = JSON.parse(bd(clone, ["show", bead, "--json"]))[0].labels ?? [];
+		const labels = labelsOf(clone, bead);
 		assert.deepEqual(
 			labels.filter((label) => askLabels.includes(label)),
 			[],
