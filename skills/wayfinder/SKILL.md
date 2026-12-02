@@ -56,7 +56,7 @@ Each map Bead is a child of the Map, of type `spike` so a build loop (`bd ready 
 The decision or fact this Bead settles.
 ```
 
-Create it with `bd create --silent --type=spike --parent=<map id> --labels=wayfinder:<kind> --title="<the question in a few words>" --stdin`, the question in a quoted heredoc. Add blocking edges with `bd dep add <blocked id> <blocker id>` in a second pass, once every map Bead has an id. A map Bead can start when every Bead blocking it is closed; the frontier is `bd ready --parent=<map id> --type=spike`.
+Create it with `bd create --silent --type=spike --parent=<map id> --no-inherit-labels --labels=wayfinder:<kind> --title="<the question in a few words>" --stdin`, the question in a quoted heredoc. Add blocking edges with `bd dep add <blocked id> <blocker id>` in a second pass, once every map Bead has an id. A map Bead can start when every Bead blocking it is closed; the frontier is `bd ready --parent=<map id> --type=spike`.
 
 The four kinds:
 
