@@ -560,3 +560,11 @@ test("the Project Manager restores an archive by reading its note.md and followi
 	assert.match(restores, /read that `note\.md`/);
 	assert.match(restores, /follow its restore steps/);
 });
+
+test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
+	const report = lineMatching(instructions, "When something is wrong with another project");
+	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);
+	assert.doesNotMatch(instructions, /herdr workspace create/, "the instructions do not list the herdr steps");
+	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
+	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");
+});
