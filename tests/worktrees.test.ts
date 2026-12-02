@@ -53,10 +53,10 @@ type Mac = {
 	/** The pull requests the stand-in gh reports, by head branch. */
 	prs: (prs: Record<string, Pr[]>) => void;
 	/** Runs bin/worktrees in a folder of the Mac, as a person or Project Manager would. */
-	report: (options?: { cwd?: string; json?: boolean }) => { status: number; stdout: string; stderr: string };
-	/** The rows of a --json report, run in the main checkout unless a folder is named. */
-	rows: (cwd?: string) => Row[];
-	/** The one row for a worktree in the main checkout's report. */
+	report: (options?: { cwd?: string; json?: boolean; all?: boolean }) => { status: number; stdout: string; stderr: string };
+	/** The rows of a --json --all report, run in the main checkout unless a folder is named. */
+	rows: (cwd?: string, all?: boolean) => Row[];
+	/** The one row for a worktree in the main checkout's --all report. */
 	row: (folder: string) => Row;
 };
 
@@ -134,8 +134,8 @@ cat "$ARCHON_FIXTURE"
 		return folder;
 	};
 
-	const report = (options: { cwd?: string; json?: boolean } = {}) =>
-		spawnSync(worktreesCommand, options.json ? ["--json"] : [], {
+	const report = (options: { cwd?: string; json?: boolean; all?: boolean } = {}) =>
+		spawnSync(worktreesCommand, [...(options.json ? ["--json"] : []), ...(options.all ? ["--all"] : [])], {
 			cwd: options.cwd ?? main,
 			encoding: "utf8",
 			env: {
@@ -148,8 +148,8 @@ cat "$ARCHON_FIXTURE"
 			},
 		});
 
-	const rows = (cwd?: string) => {
-		const result = report({ cwd, json: true });
+	const rows = (cwd?: string, all = true) => {
+		const result = report({ cwd, json: true, all });
 		assert.equal(result.status, 0, result.stderr);
 		return JSON.parse(result.stdout) as Row[];
 	};
@@ -249,7 +249,7 @@ test("ignored files are printed under their row and never counted as work", () =
 	assert.deepEqual(row.ignored_files, [".env"]);
 	assert.equal(row.verdict, "DEAD", "an ignored file does not make a landed worktree live");
 
-	const text = mac.report().stdout;
+	const text = mac.report({ all: true }).stdout;
 	assert.match(text, /ignored: \.env/, "the report prints the ignored path for a person to judge");
 });
 
@@ -429,7 +429,7 @@ test("the text report prints one row per worktree", () => {
 	const mac = makeMac();
 	mac.worktree("factory-build-1795000000015");
 
-	const text = mac.report();
+	const text = mac.report({ all: true });
 
 	assert.equal(text.status, 0, text.stderr);
 	const lines = text.stdout.split("\n").filter((line) => line && !line.startsWith(" "));
@@ -445,7 +445,7 @@ test("a dead worktree's text row reads DEAD and ends with the command that remov
 	squashInto(mac, "main", "factory-build-1795000000015");
 	mac.runs([{ id: "run-15", status: "completed", path: wt, base: "main" }]);
 
-	const lines = mac.report().stdout.split("\n").filter((line) => line && !line.startsWith(" "));
+	const lines = mac.report({ all: true }).stdout.split("\n").filter((line) => line && !line.startsWith(" "));
 	const dead = lines.find((line) => line.includes("factory-build-1795000000015"));
 
 	assert.ok(dead, `the report has a row for the worktree: ${lines.join("\n")}`);
@@ -629,7 +629,7 @@ test("a failed fetch is reported and the report still exits 0 on the last fetch"
 	mac.git(["remote", "set-url", "origin", join(mac.dir, "missing.git")], mac.main);
 	mac.runs([]);
 
-	const result = mac.report({ json: true });
+	const result = mac.report({ json: true, all: true });
 	assert.equal(result.status, 0, "the report exits 0 whatever the fetch does");
 	assert.match(result.stderr, /fetch failed/, "the failure is reported");
 	assert.match(result.stderr, /last fetch/, "the verdicts say they rest on the last fetch");
@@ -638,6 +638,22 @@ test("a failed fetch is reported and the report still exits 0 on the last fetch"
 	assert.ok(row);
 	assert.equal(row!.fetch, "failed");
 	assert.match(row!.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
+});
+
+test("by default the report names only the worktree it runs in, and --all names every worktree", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000028");
+	mac.runs([]);
+	mac.prs({});
+
+	const alone = mac.rows(wt, false);
+	assert.equal(alone.length, 1, "the default report names one worktree");
+	assert.equal(alone[0]!.path, realpathSync(wt), "the one row is the worktree the report runs in");
+
+	const all = mac.rows(wt, true);
+	assert.ok(all.length >= 2, `--all names every worktree, saw ${all.length}`);
+	assert.ok(all.some((each) => each.path === realpathSync(wt)), "--all names the worktree it runs in");
+	assert.ok(all.some((each) => each.path === realpathSync(mac.main)), "--all names the main checkout too");
 });
 
 test("the --json report carries the pull request state and the reason, and the text names them", () => {
@@ -658,7 +674,7 @@ test("the --json report carries the pull request state and the reason, and the t
 	);
 	assert.ok(row.reason.length > 0, "the JSON row carries the reason");
 
-	const text = mac.report().stdout;
+	const text = mac.report({ all: true }).stdout;
 	const line = text.split("\n").find((each) => each.includes("factory-build-1795000000027"));
 	assert.ok(line);
 	assert.match(line!, /#27\/MERGED/, "the text row names the pull request");
