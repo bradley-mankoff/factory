@@ -280,8 +280,11 @@ WRAPPER
 	# The /worktree-check prompt template (fac-cnb.2): it ships beside status-check.md and
 	# is linked into the prompts folder pi loads slash commands from, so a Manager runs it
 	# as /worktree-check with --all passed through when the person gives it.
+	# The /chains prompt template (fac-tue.1): it ships beside status-check.md and is linked
+	# the same way, so a Manager runs it as /chains with --holistic for the Mac-wide file.
 	mkdir -p "$pm_dir/prompts"
 	ln -sfn "$factory/project-manager/worktree-check.md" "$pm_dir/prompts/worktree-check.md"
+	ln -sfn "$factory/project-manager/chains.md" "$pm_dir/prompts/chains.md"
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing

@@ -1,0 +1,41 @@
+/**
+ * The /chains save gate is a script because checking JSON is mechanical, never a model
+ * call (fac-tue). The seam is the gate script's exit code on a file: valid JSON exits 0,
+ * invalid JSON exits nonzero with the parse error shown, so a Manager who saves a broken
+ * file is stopped before anything goes live.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const gate = join(root, "bin", "chains-gate");
+
+/** Run the gate on a file holding the text, returning its exit code and combined output. */
+const runGate = (text: string): { status: number | null; output: string } => {
+	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
+	try {
+		const file = join(dir, "chains.json");
+		writeFileSync(file, text);
+		const result = spawnSync(gate, [file], { encoding: "utf8" });
+		return { status: result.status, output: `${result.stdout}${result.stderr}` };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+test("the save gate accepts a valid chains file", () => {
+	const valid = `${JSON.stringify({ pm: [{ model: "opencode-go/muse-spark", thinking: "xhigh" }] }, null, 2)}\n`;
+	const result = runGate(valid);
+	assert.equal(result.status, 0, `valid JSON exits 0, got: ${result.output}`);
+});
+
+test("the save gate refuses an invalid chains file with the error shown", () => {
+	const result = runGate('{ "pm": [ } broken\n');
+	assert.notEqual(result.status, 0, "invalid JSON exits nonzero so the save stops");
+	assert.match(result.output, /Expecting|Unexpected|Invalid|error/i, "the parse error is shown");
+});

@@ -288,6 +288,28 @@ test("the Manager folder holds the worktree-check prompt template beside the che
 	}
 });
 
+test("the Manager folder holds the chains prompt template beside the check's text", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "prompts", "chains.md")),
+			join(mac.home, ".local", "share", "factory", "project-manager", "chains.md"),
+			"/chains is linked from the installed project-manager folder into the prompts pi loads",
+		);
+		const template = readFileSync(join(managerPiFolder(mac.home), "prompts", "chains.md"), "utf8");
+		assert.match(template, /herdr pane split/, "the template splits the pane");
+		assert.match(template, /micro/, "the template opens the editor that opens in panes");
+		assert.match(template, /scoped/i, "the template explains the scoped edit");
+		assert.match(template, /holistic/i, "the template explains the holistic edit");
+		assert.match(template, /chains-gate/, "the template calls the save gate");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
