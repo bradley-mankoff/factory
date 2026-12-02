@@ -324,8 +324,8 @@ test("a research Run with no findings ends without them", () => {
 	);
 });
 
-// A Run leaves its worktree behind, and nothing else removes it. A landed squash of two
-// or more commits reads landed to bin/worktrees' merge-tree plus patch-id proof, but
+// A Run leaves its worktree behind, and nothing else removes it. A squash of two
+// or more commits counts as landed by bin/worktrees' merge-tree plus patch-id proof, but
 // Archon 0.14.0's git-cherry check refuses a bare `archon complete` for it (fac-7ks). The
 // landed Notice therefore never names that bare command; it points the Project Manager at
 // the worktrees report, whose DEAD row carries the exact removal with --force only when
