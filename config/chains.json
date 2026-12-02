@@ -1,18 +1,18 @@
 {
   "pm": [
-    { "model": "anthropic/claude-opus-5-5", "thinking": "medium" },
+    { "model": "claude-bridge/claude-opus-5-5", "thinking": "medium" },
     { "model": "opencode-go/muse-spark-1.3-contributor", "thinking": "xhigh" }
   ],
   "spec-review": [
-    { "model": "anthropic/claude-opus-5-5", "thinking": "medium" },
+    { "model": "claude-bridge/claude-opus-5-5", "thinking": "medium" },
     { "model": "opencode-go/muse-spark-1.3-contributor", "thinking": "xhigh" }
   ],
   "work": [
     { "model": "opencode-go/deepseek-v4.1-flash", "thinking": "max" },
-    { "model": "anthropic/claude-haiku-5-5", "thinking": "high" }
+    { "model": "claude-bridge/claude-haiku-5-5", "thinking": "high" }
   ],
   "scout": [
     { "model": "opencode-go/deepseek-v4.1-flash", "thinking": "max" },
-    { "model": "anthropic/claude-haiku-5-5", "thinking": "high" }
+    { "model": "claude-bridge/claude-haiku-5-5", "thinking": "high" }
   ]
 }

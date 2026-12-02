@@ -119,15 +119,31 @@ test("the models step explains each role with its model and the file that sets t
 	});
 });
 
-test("a fresh setup's Chains name pi's own Anthropic route, and no role is forced through the bridge", () => {
+test("the models step says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, testChains);
+		signIn(mac);
+		const printed = setupWithYes(mac, "models");
+		assert.ok(
+			printed.includes("Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once"),
+			"the step names the bridge and the sign-in that unlocks it",
+		);
+		assert.ok(
+			printed.includes("Without that sign-in Claude is simply not used"),
+			"the step says that skipping the sign-in leaves Claude unused",
+		);
+	});
+});
+
+test("a fresh setup's Chains name Claude only through the bridge, never pi's own anthropic route", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		const chains = JSON.parse(readFileSync(chainsFile(mac), "utf8"));
 		const models: string[] = Object.values(chains).flat().map((entry: { model: string }) => entry.model);
-		assert.ok(models.includes("anthropic/claude-opus-5-5"), "Claude is named through pi's own anthropic provider");
+		assert.ok(models.includes("claude-bridge/claude-opus-5-5"), "Claude is named through the bridge, which uses the Claude Code sign-in");
 		assert.ok(
-			models.every((model) => !model.startsWith("claude-bridge/")),
-			"no role's Chain names the bridge, so a /login to Anthropic is enough",
+			models.every((model) => !model.startsWith("anthropic/")),
+			"no role's Chain names pi's own anthropic route, which Anthropic can bill as extra usage",
 		);
 	});
 });
@@ -308,6 +324,13 @@ test("SETUP.md sends an unsigned-in person to pi's own /login and points at the 
 	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
 	assert.match(guide, /changes no model/, "SETUP.md says the step changes no model");
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
+});
+
+test("SETUP.md says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
+	assert.match(guide, /Claude runs only through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
+	assert.match(guide, /claude auth login/, "SETUP.md names the Claude Code sign-in");
+	assert.match(guide, /Claude is simply not used/, "SETUP.md says skipping the sign-in leaves Claude unused");
 });
 
 test("SETUP.md asks for the projects folder, Projects suggested, and the two add-on lists", () => {
