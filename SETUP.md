@@ -135,10 +135,12 @@ scripts/setup models --yes
 
 It prints one line for each role, naming the model that role uses and the file that sets all
 of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
-review, the work agent and the Scout. The step changes no model and installs no sign-in. Claude
-runs on pi's own `anthropic/` route, which the `/login` above signs in, unless the Chains file
-names a `claude-bridge/` entry for it. If the person signed in after the Factory installed, this
-step also links that sign-in into the Factory's Project Manager and Run folders, so they use it.
+review, the work agent and the Scout. The step changes no model and installs no sign-in.
+Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
+`claude auth login` once in a terminal. Without that sign-in Claude is simply not used, and
+each role runs on the next model in its Chain, with no other harm. If the person signed in
+after the Factory installed, this step also links that sign-in into the Factory's Project
+Manager and Run folders, so they use it.
 
 If they want to change a role now, run:
 
