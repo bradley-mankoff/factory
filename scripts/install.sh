@@ -60,6 +60,10 @@ manager_pi_version=1.7.0
 # (0.86.1) is at or below the build set's pi, because 0.12.0 and later need pi 1.5.1 and so
 # cannot run under the builds (fac-zz7).
 bridge=pi-claude-bridge@0.11.0
+# The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
+# the bridge is, so pi update --extensions cannot move it. It sits outside both version
+# sets above, because its release moves on its own.
+web_search=pi-web-access@0.48.0
 library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # The port the local server for the demo folder listens on, on the loopback address alone.
 # The login job factory.demos and the tailscale serve command that forwards /demos to it
@@ -249,6 +253,9 @@ WRAPPER
 	# holding them; the ding and soft delete stay the person's own packages, added only where
 	# the Profile's PM_PACKAGES names them (fac-iaw.3).
 	pi_packages "$pm_dir" pi-chains pi-flows pi-bash-timeout pi-beads pi-links
+	# The web search a Manager's agents use (fac-691). It is an npm package from another author,
+	# so it is installed here by its pinned source rather than through pi_packages.
+	pi_install "$pm_dir" "npm:$web_search"
 	# The Factory skills, linked from their one installed copy, so a Manager reads the
 	# planning, engineering and record-demo skills and no second copy exists. A dangling link
 	# to a skill the repo no longer ships is removed first, so a dropped skill does not
@@ -353,6 +360,8 @@ WRAPPER
 	# records them in this folder's settings.json, and every session here loads them.
 	ln -sfn "$CHAINS" "$pi_dir/chains.json"
 	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
+	# The web search a research or task node searches with (fac-691), pinned as above.
+	pi_install "$pi_dir" "npm:$web_search"
 	# The session activity recorder, the Factory's one extension loaded in both a Project
 	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
 	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's

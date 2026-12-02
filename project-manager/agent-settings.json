@@ -5,7 +5,8 @@
     "git:github.com/bradley-mankoff/pi-flows",
     "git:github.com/bradley-mankoff/pi-bash-timeout",
     "git:github.com/bradley-mankoff/pi-beads",
-    "git:github.com/bradley-mankoff/pi-links"
+    "git:github.com/bradley-mankoff/pi-links",
+    "npm:pi-web-access@0.48.0"
   ],
   "cacheWarming": "off"
 }
