@@ -54,7 +54,8 @@ const settings = (folder: string): { packages: string[]; cacheWarming?: string }
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1): the bridge a
  * Chain's claude-bridge entries reach Claude through, then the Chains, the Flows checks, the
- * bash timeout, the Beads context and the Bead links. */
+ * bash timeout, the Beads context, the Bead links and the web search the agents research
+ * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
 const neededManagerPackages = [
 	"npm:pi-claude-bridge@0.11.0",
 	"git:github.com/bradley-mankoff/pi-chains",
@@ -62,6 +63,7 @@ const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
 	"git:github.com/bradley-mankoff/pi-beads",
 	"git:github.com/bradley-mankoff/pi-links",
+	"npm:pi-web-access@0.48.0",
 ];
 
 /** A list of package sources as the pi commands that install them. */
@@ -101,12 +103,14 @@ const managerExtensions = (home: string): string => join(managerPiFolder(home), 
 const hasExtension = (home: string, name: string): boolean =>
 	lstatSync(join(managerExtensions(home), name), { throwIfNoEntry: false }) !== undefined;
 
-/** The packages every Run loads, in the order pi records it (fac-qpv.8.1). */
+/** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
+ * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
 	"npm:pi-claude-bridge@0.11.0",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
+	"npm:pi-web-access@0.48.0",
 ];
 
 /** Every path under a folder with the file's contents, so a test says a whole tree is
@@ -128,13 +132,14 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 		// The Manager's folder gets the Needed group, on the bridge the Chains reach Claude
 		// through.
 		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), installCommands(neededManagerPackages));
-		// The Run folder gets the Chains, Flows checks and bash timeout its nodes need; the
-		// bridge is already in that folder this Mac comes with, so install fetches nothing for
-		// it.
+		// The Run folder gets the Chains, Flows checks, bash timeout and web search its nodes
+		// need; the bridge is already in that folder this Mac comes with, so install fetches
+		// nothing for it.
 		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
 			"install git:github.com/bradley-mankoff/pi-bash-timeout",
+			"install npm:pi-web-access@0.48.0",
 		]);
 		// The person's own pi folder is not the Factory's to write.
 		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
@@ -317,6 +322,7 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 				"install git:github.com/bradley-mankoff/pi-chains",
 				"install git:github.com/bradley-mankoff/pi-flows",
 				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install npm:pi-web-access@0.48.0",
 				"install git:github.com/bradley-mankoff/pi-soft-delete",
 				"install git:github.com/example/pi-extra",
 			],

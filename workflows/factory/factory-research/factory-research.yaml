@@ -23,7 +23,12 @@ nodes:
       The message starts with the Project Manager's pane and " · "; the question follows:
       $ARGUMENTS
 
-      Read the repo, its docs and anything installed; use curl for public web pages.
+      Read the repo, its docs and anything installed. To look up the web, search the web with
+      the `web_search` tool, read pages with `fetch_content` or `curl`, and cite each result's
+      URL; when search is unavailable or fails, say so in your answer and never present your own
+      knowledge as a search result; and never put personal details (a person's name, an email
+      address, a private project's name or code) in a search query, because queries go to a third
+      party.
       Do not change any file in the repo. Write your findings, with the evidence for
       each (file paths, URLs, command output), to $ARTIFACTS_DIR/findings-a.md.
 
@@ -38,7 +43,12 @@ nodes:
       The message starts with the Project Manager's pane and " · "; the question follows:
       $ARGUMENTS
 
-      Read the repo, its docs and anything installed; use curl for public web pages.
+      Read the repo, its docs and anything installed. To look up the web, search the web with
+      the `web_search` tool, read pages with `fetch_content` or `curl`, and cite each result's
+      URL; when search is unavailable or fails, say so in your answer and never present your own
+      knowledge as a search result; and never put personal details (a person's name, an email
+      address, a private project's name or code) in a search query, because queries go to a third
+      party.
       Do not change any file in the repo. Write your findings, with the evidence for
       each (file paths, URLs, command output), to $ARTIFACTS_DIR/findings-b.md.
 

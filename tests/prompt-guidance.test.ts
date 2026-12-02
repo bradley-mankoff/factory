@@ -568,3 +568,46 @@ test("the Project Manager hands a report to another project with report-pm, neve
 	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
 	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");
 });
+
+/** The web search rules a research, task or scout agent carries, read as one paragraph: a line break in a prompt may split a rule, and the rule is what the agent must follow (fac-691). */
+const assertWebSearchRules = (prompt: string): void => {
+	const flat = prompt.replace(/\s+/g, " ");
+	assert.match(flat, /search the web with the `web_search` tool/, "the agent searches with web_search");
+	assert.match(flat, /read pages with `fetch_content` or `curl`/, "the agent reads a page with fetch_content or curl");
+	assert.match(flat, /cite each result's URL/, "the agent cites the URL of each result");
+	assert.match(
+		flat,
+		/when search is unavailable or fails, say so in your answer and never present your own knowledge as a search result/,
+		"a failed search is said so, never answered from the model's memory",
+	);
+	assert.match(
+		flat,
+		/never put personal details \(a person's name, an email address, a private project's name or code\) in a search query, because queries go to a third party/,
+		"no personal detail reaches a third party's search",
+	);
+};
+
+test("both research looks carry the web search rules", () => {
+	for (const id of ["look-a", "look-b"]) {
+		const node = workflowNode("factory-research", id);
+		assert.ok(node, `factory-research has a ${id} node`);
+		assertWebSearchRules(node);
+	}
+});
+
+test("the task prompt carries the same web search rules as the research looks", () => {
+	assertWebSearchRules(taskPrompts.task);
+});
+
+test("the Scout's tools include the web search tools, so the subagent's --tools allowlist passes them", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	const tools = lineMatching(scout, /^tools: /).slice("tools: ".length).split(", ");
+	for (const name of ["web_search", "fetch_content", "get_search_content"]) {
+		assert.ok(tools.includes(name), `the Scout's tools name ${name}: ${tools.join(", ")}`);
+	}
+});
+
+test("the Scout carries the web search rules", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	assertWebSearchRules(scout);
+});
