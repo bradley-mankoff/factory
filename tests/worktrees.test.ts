@@ -69,6 +69,11 @@ function makeMac(): Mac {
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
 	git(["config", "user.email", "test@example.com"]);
 	git(["config", "user.name", "Test"]);
+	// Every commit makes git start `git maintenance run --auto --detach`, which holds
+	// objects/maintenance.lock while it runs. The content test lists .git before and after
+	// the report, so a listing taken during that run failed at random under load (fac-6zp).
+	// The fixture turns automatic maintenance off, so no background process writes into it.
+	git(["config", "maintenance.auto", "false"]);
 	writeFileSync(join(main, "file.txt"), "one\n");
 	git(["add", "file.txt"]);
 	git(["commit", "-qm", "first"]);
