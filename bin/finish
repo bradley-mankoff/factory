@@ -26,10 +26,15 @@
 #   findings.md      a research Run's combine node: the answer.
 #
 # The Run leaves its worktree behind, and nothing else removes it, so the Notice ends with
-# the one command that does, naming the branch the worktree is on, which is the branch bin/finish
-# reads in the folder it runs in. A withheld Run's work is on that branch, so its line says to
-# adopt or drop the work first; bin/land does not land a withheld Run, and archon complete
-# refuses to remove a branch whose work is still only there.
+# how to remove it, naming the branch the worktree is on, which is the branch bin/finish
+# reads in the folder it runs in. A landed Run's content is proven by bin/worktrees'
+# merge-tree plus patch-id proof, which also earns --force when unpushed commits need it,
+# while Archon 0.14.0's git-cherry check refuses a bare archon complete for a squash of
+# two or more commits (fac-7ks): the landed line therefore names the worktrees report and
+# the command it gives for that branch, never a bare archon complete. A withheld Run's
+# work is on that branch, so its line says to adopt or drop the work first; bin/land does
+# not land a withheld Run, and archon complete refuses to remove a branch whose work is
+# still only there.
 #
 # A research Run is the one ending without a Bead: it names the findings file its answer
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
@@ -69,6 +74,7 @@ withheld=$(note withheld)
 demo_failed=$(note demo-failed)
 bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
+landed=
 # Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
 # its gate's answer, so its sentence names that too.
 if [ "$workflow" = factory-build-gated ]; then
@@ -108,6 +114,7 @@ else
 		how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
 	elif [ -n "$landing" ]; then
 		how=$landing
+		landed=1
 		# A landed build's Run closes its own Bead, or leaves it open for the steps the
 		# Project Manager has after the landing (fac-enj).
 		[ -z "$bead_state" ] || how="$how, and $bead_state"
@@ -127,6 +134,8 @@ if [ -n "$branch" ]; then
 	notice=$(closed "$notice")
 	if [ -n "$withheld" ]; then
 		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch."
+	elif [ -n "$landed" ]; then
+		notice="$notice When you no longer need it, remove its worktree with the command ~/.local/share/factory/bin/worktrees gives for $branch."
 	else
 		notice="$notice When you no longer need it, remove its worktree: archon complete $branch."
 	fi

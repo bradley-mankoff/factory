@@ -324,9 +324,13 @@ test("a research Run with no findings ends without them", () => {
 	);
 });
 
-// A Run leaves its worktree behind, and nothing else removes it, so the Notice carries the
-// one command that does, naming the branch the Run's worktree is on (fac-2jm).
-test("a landed build's Notice names the branch whose worktree the Project Manager removes", () => {
+// A Run leaves its worktree behind, and nothing else removes it. A squash of two
+// or more commits counts as landed by bin/worktrees' merge-tree plus patch-id proof, but
+// Archon 0.14.0's git-cherry check refuses a bare `archon complete` for it (fac-7ks). The
+// landed Notice therefore never names that bare command; it points the Project Manager at
+// the worktrees report, whose DEAD row carries the exact removal with --force only when
+// its proof earned it.
+test("a landed build's Notice points at the worktrees command instead of a bare archon complete", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000020");
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
@@ -337,7 +341,7 @@ test("a landed build's Notice names the branch whose worktree the Project Manage
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main. " +
-			"When you no longer need it, remove its worktree: archon complete factory-build-1795000000020.",
+			"When you no longer need it, remove its worktree with the command ~/.local/share/factory/bin/worktrees gives for factory-build-1795000000020.",
 	);
 });
 
