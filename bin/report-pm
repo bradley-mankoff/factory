@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Hands a report to another project's Project Manager, starting that Manager first when no
+"""Hands a report to another project's Project Manager, starting that Project Manager first when no
 pi runs in its pane (fac-61f).
 
     report-pm <project folder> "<one line>"
 
 A Notice that reaches a Project Manager's file before its session starts is lost: the first
 session a pane has records the Notices already in the file as acted on (project-manager/
-notices.ts, markExistingActedOn), so the Manager never reads it. This command finds the
-project's pane, pm-<folder>, and when no pi runs in it, opens the Manager in a new herdr
-space that takes no focus, waits until pi's footer shows pm and then until the Manager's
+notices.ts, markExistingActedOn), so the Project Manager never reads it. This command finds the
+project's pane, pm-<folder>, and when no pi runs in it, opens the Project Manager in a new herdr
+space that takes no focus, waits until pi's footer shows pm and then until the Project Manager's
 session has taken its pane's Notices, and only then leaves the Notice with bin/tell-pm. pi
 draws the footer before its session_start runs, so the footer alone is not enough. When the
-Manager does not start, nothing is left and the command says so, so a report is never
+Project Manager does not start, nothing is left and the command says so, so a report is never
 recorded as delivered when it was not.
 
 The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
@@ -33,7 +33,7 @@ USAGE = 'usage: report-pm <project folder> "<one line>"'
 
 
 class NotStarted(Exception):
-    """A Manager that could not be found or started, with the reason in words."""
+    """A Project Manager that could not be found or started, with the reason in words."""
 
 
 def herdr(*args):
@@ -64,7 +64,7 @@ def pane_name(folder):
 
 
 def manager_running(pane):
-    """Whether herdr lists a pane with the Manager's name and pi in it, the test the panes skill makes."""
+    """Whether herdr lists a pane with the Project Manager's name and pi in it, the test the panes skill makes."""
     listed = herdr_json("pane", "list")
     return any(
         entry.get("label") == pane and entry.get("agent") == "pi"
@@ -73,7 +73,7 @@ def manager_running(pane):
 
 
 def wait_for_session(pane):
-    """Waits until the Manager's session has taken its pane's Notices. project-manager/notices.ts
+    """Waits until the Project Manager's session has taken its pane's Notices. project-manager/notices.ts
     records the Notices already in the file as acted on, then creates the status file beside the
     Notice file; a Notice left before that is one it marks acted on. Raises NotStarted on timeout."""
     status = os.path.join(NOTICES, f"{pane}.status")
@@ -85,9 +85,9 @@ def wait_for_session(pane):
 
 
 def open_manager(folder, pane):
-    """Opens the Manager in a new herdr space that takes no focus, waits until pi's footer
-    shows the Manager's model and then until its session has taken the pane's Notices. Returns
-    once the Manager is ready, and raises NotStarted if not."""
+    """Opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer
+    shows the Project Manager's model and then until its session has taken the pane's Notices. Returns
+    once the Project Manager is ready, and raises NotStarted if not."""
     created = herdr_json("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
         pane_id = created["result"]["root_pane"]["pane_id"]
