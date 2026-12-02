@@ -1,5 +1,5 @@
 ## Source repo
-> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own, github.com/bradley-mankoff/pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its four pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts and project-manager/activity.ts, of which the first three are loaded only by a Project Manager and activity.ts is loaded by a Project Manager and every Run node, writing the session activity store (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-iaw.1, fac-0r6.5). pi-soft-delete, the Human's own package, keeps what a destructive shell command would throw away in ~/.local/share/soft-delete/ where a Mac's pi loads it (fac-iaw.1, fac-iaw.3).
+> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own, github.com/bradley-mankoff/pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its four pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts and project-manager/activity.ts, of which the first three are loaded only by a Project Manager and activity.ts is loaded by a Project Manager and every Run node, writing the session activity store (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-iaw.1, fac-0r6.5). pi-web-access, pinned at npm 0.48.0 in scripts/install.sh, is the web search the Factory's agents research with; it is an npm package from another author, so it is named by its pin rather than a repo of ours (fac-691). pi-soft-delete, the Human's own package, keeps what a destructive shell command would throw away in ~/.local/share/soft-delete/ where a Mac's pi loads it (fac-iaw.1, fac-iaw.3).
 ~/Developer/projects/factory  — The Factory's source, git, github.com/bradley-mankoff/factory  [source]
   2026-10-16-factory-stack.md  — The spec, the source of truth
   AGENTS.md  — Rules for working on the Factory
@@ -133,7 +133,7 @@
       report-state/
   openclaw-plugins/workshop-catch/  — OpenClaw plugin: archives FactoryClaw's learned skills and files each as a Bead
   pi-agent/  — Source of the Factory's pi folder, for Runs
-    settings.json  — The packages every Run loads: pi-claude-bridge 0.11.0, pi-chains, pi-flows and pi-bash-timeout, plus each source the Profile's RUN_PACKAGES names; default thinking
+    settings.json  — The packages every Run loads: pi-claude-bridge 0.11.0, pi-chains, pi-flows, pi-bash-timeout and pi-web-access 0.48.0, plus each source the Profile's RUN_PACKAGES names; default thinking
     trust.json
     claude-bridge.json
     README.md
@@ -174,14 +174,14 @@
   map.html  — The Factory map, built by map/render from map/paths.txt, with the core view that scripts/size counts
   archon/  — Archon's home; see "Archon and the Workflow library"
   pi-agent/  — The Factory's pi folder for Runs (PI_CODING_AGENT_DIR)
-    settings.json  — Merged from the repo; lists pi-claude-bridge, pi-chains, pi-flows and pi-bash-timeout, pi adds its own keys, and the Profile's RUN_PACKAGES packages follow the merge
+    settings.json  — Merged from the repo; lists pi-claude-bridge, pi-chains, pi-flows, pi-bash-timeout and pi-web-access, pi adds its own keys, and the Profile's RUN_PACKAGES packages follow the merge
     trust.json  — Trusted folders: the three projects and Archon's workspaces
     claude-bridge.json
     extensions/  — activity.ts, the session activity recorder, and a link to each extension file the Profile's RUN_EXTENSIONS names (fac-pbg, fac-qpv.8.1, fac-0r6.5)
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so every Run node runs on its Chain (fac-qpv.8.1)
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
     npm/node_modules/pi-claude-bridge  — v0.11.0, the Factory's own copy; Run nodes load it through settings.json
-    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows and pi-bash-timeout packages, installed with pi install, and any package source the Profile's RUN_PACKAGES names (fac-qpv.8.1, fac-rh9, fac-iaw.3)
+    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows and pi-bash-timeout packages, installed with pi install, and any package source the Profile's RUN_PACKAGES names (fac-qpv.8.1, fac-rh9, fac-iaw.3); pi-web-access 0.48.0 is installed from npm by its pinned source into this folder's npm/ (fac-691)
     auth.json  — Link to ~/.pi/agent/auth.json, so one login serves both  [secret]
     sessions/  — Run sessions  [runtime]
     models-store.json  — Written by pi  [runtime]
@@ -194,7 +194,7 @@
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so a Manager starts on its Chain (fac-qpv.1.4)
     npm/node_modules/pi-claude-bridge  — v0.11.0, the Manager folder's own copy, because a Chain may name a claude-bridge model
-    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows, pi-bash-timeout, pi-beads and pi-links packages, installed with pi install, and any package source the Profile's PM_PACKAGES names (fac-qpv.8.1, fac-iaw.3)
+    git/github.com/bradley-mankoff/  — The pi-chains, pi-flows, pi-bash-timeout, pi-beads and pi-links packages, installed with pi install, and any package source the Profile's PM_PACKAGES names (fac-qpv.8.1, fac-iaw.3); pi-web-access 0.48.0 is installed from npm by its pinned source into this folder's npm/ (fac-691)
     auth.json  — Link to ~/.pi/agent/auth.json, so the person's one login serves every Manager too; install says so, and a Mac with no personal pi logs in here once  [secret]
     sessions/  — Project Manager sessions  [runtime]
     models-store.json  — Written by pi  [runtime]
