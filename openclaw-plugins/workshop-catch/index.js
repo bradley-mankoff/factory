@@ -25,7 +25,7 @@ export default {
       const archived = await run(["openclaw", "skills", "workshop", "archive", skill.name, "--agent", AGENT,
         "--reason", "Caught by the Factory's workshop-catch plugin and filed as a Bead", "--json"]);
       const outcome = archived.code === 0 ? "It was archived" : `Archiving it failed (${archived.stderr.trim()}), so archive it by hand`;
-      const filed = await run(["bd", "-C", factoryRepo, "create", "--parent", EPIC, "--type", "task", "--priority", "2",
+      const filed = await run(["bd", "-C", factoryRepo, "create", "--parent", EPIC, "--no-inherit-labels", "--type", "task", "--priority", "2",
         "--title", `FactoryClaw learned a skill, ${skill.name}: does it need a new or changed Factory skill?`,
         "--description", `OpenClaw's Skill Workshop saved the learned skill \`${skill.name}\` for FactoryClaw ` +
           `(${new Date().toISOString()}). ${outcome}, so FactoryClaw no longer sees it. A save marks a place where ` +

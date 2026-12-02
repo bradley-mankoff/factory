@@ -39,12 +39,12 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
    - [ ] <criterion 1>
    - [ ] <criterion 2>
    AC
-   bd create --silent --parent=<epic id> --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
+   bd create --silent --parent=<epic id> --no-inherit-labels --title="<Bead title>" --acceptance="$acceptance" --stdin <<'BEAD'
    <the description>
    BEAD
    ```
 
-   Run one Bead per command exactly in this shape, read the id it prints, then add each blocking edge with `bd dep add <new Bead id> <blocker id>`. The quoted heredocs keep backticks, `$` and apostrophes as written; typed straight inside double quotes, a backtick runs as a command and blanks the text. Do not wrap `bd create` in `$(...)` to capture the id: macOS's bash 3.2 fails on a heredoc inside `$(...)` when the text holds an apostrophe. `read -d ''` ends with status 1, hence `|| true`.
+   Run one Bead per command exactly in this shape, read the id it prints, then add each blocking edge with `bd dep add <new Bead id> <blocker id>`. `--no-inherit-labels` stops `bd create --parent` from copying the Epic's labels onto the Bead: an Epic that carries `waiting-on-human`, `answered` or `connector-failed` would otherwise give every Bead it has the same Ask, so each Bead would show as an open Ask on every screen. The quoted heredocs keep backticks, `$` and apostrophes as written; typed straight inside double quotes, a backtick runs as a command and blanks the text. Do not wrap `bd create` in `$(...)` to capture the id: macOS's bash 3.2 fails on a heredoc inside `$(...)` when the text holds an apostrophe. `read -d ''` ends with status 1, hence `|| true`.
 
    Make every blocking edge a native dependency with `bd dep add`, so `bd ready` leaves out a Bead until its blockers are closed and `bd show` lists them. Do not repeat the blockers in the description.
 
