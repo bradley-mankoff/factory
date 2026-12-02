@@ -644,6 +644,36 @@ test("both pi folders read the Chains file the Profile names", () => {
 	}
 });
 
+test("install keeps a Manager's own chains file instead of re-linking it", () => {
+	const mac = makeMac();
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+
+		const managerChains = join(managerPiFolder(mac.home), "chains.json");
+		rmSync(managerChains);
+		const scoped = '{"pm": [{"model": "scoped-only"}]}\n';
+		writeFileSync(managerChains, scoped);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+
+		assert.equal(
+			lstatSync(managerChains).isSymbolicLink(),
+			false,
+			"a Manager's own chains file is a scoped edit, so the next install never silently wipes it back to a link",
+		);
+		assert.equal(readFileSync(managerChains, "utf8"), scoped, "the scoped edit survives the next install");
+		assert.equal(
+			readlinkSync(join(runPiFolder(mac.home), "chains.json")),
+			join(mac.home, ".config", "factory", "chains.json"),
+			"the Run folder still links, so a build's routing always comes from the Mac-wide file",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 test("the Manager folder reads the person's login file rather than copying it", () => {
 	const mac = makeMac();
 	try {

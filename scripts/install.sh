@@ -242,8 +242,12 @@ WRAPPER
 	# PI_CODING_AGENT_DIR.
 	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
-	# <agent dir>/chains.json.
-	ln -sfn "$CHAINS" "$pm_dir/chains.json"
+	# <agent dir>/chains.json. A real file is a Manager's own scoped edit (fac-tue.2)
+	# and is kept as it is, so the next install never silently wipes it; a missing file
+	# or a link is pointed at the Profile's Chains (fac-tue.1).
+	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
+		ln -sfn "$CHAINS" "$pm_dir/chains.json"
+	fi
 	# The bridge a Chain's claude-bridge entries need, in this folder's own npm folder.
 	install_bridge "$pm_dir"
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
