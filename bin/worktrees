@@ -1,19 +1,32 @@
 #!/usr/bin/env python3
 """worktrees [--json]: a read-only report of this repo's worktrees, one row each, with the
-verdict a person reads and the exact command that would remove the dead ones (fac-2jm).
+verdict a person reads and the exact command that would remove the dead ones (fac-2jm, fac-cnb).
 
 A Run leaves its worktree behind, and nothing in the Workflows removes it. This report never
 removes one either: it names what would. Each row carries the destination, the Run, the
 dirty and ignored counts, the unpushed commits, the content verdict and the command.
 
-The destination is the base the Run recorded (`metadata.dispatch.base_branch`), because a
-Run lands by squash and only the base it recorded can say whether the work arrived; a
-worktree with no Run falls back to its branch's upstream, then to origin's HEAD, never to a
-hard-coded main. A branch used by Runs with several bases is tested against every base they
-recorded.
+The report fetches the remote before judging, so "upstream" means GitHub now rather than
+the last fetch. A failed fetch is reported on stderr, every row says its verdicts rest on
+the last fetch through its fetch field, and the report still exits 0.
+
+The destination is the newest pull request's base branch, read with
+`gh pr list --head <branch> --state all`, where gh is resolved the way bin/land resolves
+it (on PATH, then $HOME/.local/bin, /opt/homebrew/bin and /usr/local/bin) so launchd's
+bare PATH still finds it. With no pull request the destination falls back as before: the
+Run's recorded base, then the branch's upstream, then origin's HEAD, never a hard-coded
+main. A branch used by Runs with several bases is tested against every base they
+recorded when no pull request names one.
 
 Runs and their recorded bases come from `archon workflow runs --all --json`, the newest
 5000; a Run older than those is not seen, so its worktree falls back to its branch's upstream.
+
+A worktree counts as finished only when both hold (the Human, Q19): the branch has had at
+least one pull request, or a Factory Run of that branch whose completed status records its
+landing on this Mac (a Mac whose Profile lands by squash opens no pull request), and the
+content test (merge-tree, then patch-id) finding the work in the destination. Otherwise
+the row reads REVIEW with its reason, such as "no pull request", so a fresh worktree with
+no commits is never DEAD.
 
 The content test is `git merge-tree --write-tree <destination> HEAD` compared with the
 destination's tree, run with GIT_OBJECT_DIRECTORY in a temporary folder so the report writes
@@ -28,11 +41,13 @@ Verdicts, in the order they are decided:
           another Run recorded as its base. Never offered for removal.
   KEEP    a running or paused Run owns the worktree: wait, because a paused Run is waiting on
           the Human's answer at a gate or attention wait, never on a resume.
-  DEAD    the worktree is clean and its content is in a destination: the command removes it.
-          A failed Run is abandoned first, and unpushed commits need --force, which the row
-          has earned with its content proof.
-  REVIEW  anything else: live content in no destination, or uncommitted work. Removal is a
-          person's call, so the row offers no command.
+  DEAD    the worktree is clean and its content is in a destination, with pull-request or
+          Factory-landing proof: the command removes it. A failed Run is abandoned first,
+          and unpushed commits need --force, which the row has earned with its content proof.
+  REVIEW  anything else: no pull request and no Factory landing, live content in no
+          destination, or uncommitted work. Removal is a person's call, so the row offers
+          no removal command beyond abandoning a failed Run. Each REVIEW row names its
+          reason, such as "no pull request".
 
 Ignored files are printed under their row and never counted as work: every Factory repo
 carries build output, and counting it would make every worktree live forever.
@@ -40,10 +55,14 @@ carries build output, and counting it would make every worktree live forever.
 A running or paused Run holds its worktree whatever the content says. A failed Run is not
 dead on its own either, because Archon treats it as resumable: the row names
 `archon workflow abandon` before anything else, and only content that is in a destination
-lets the removal follow.
+with proof lets the removal follow.
+
+The --json report carries each row's pull requests (number, state, base and url), its
+reason and whether the fetch succeeded. The text report prints the reason and the pull
+request numbers beside each row, ending with the exact command.
 
 The report is mechanical, makes no model call and exits 0 whatever it finds, including
-folders that are gone or a repo with no Archon.
+folders that are gone, a repo with no Archon, a missing gh or a failed fetch.
 """
 import json
 import os
@@ -54,6 +73,7 @@ import tempfile
 
 RUN_LIMIT = "5000"
 LIVE = ("running", "paused")
+GH_FOLDERS = (os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
 
 
 def git(folder, *args, input_text=None):
@@ -121,6 +141,79 @@ def archon_runs():
         return []
 
 
+def gh_command():
+    """The gh the pull-request read runs: on PATH first, then the folders a Mac installs
+    tools in, the way bin/land resolves it so a Run whose shell has launchd's bare PATH
+    still finds it."""
+    found = shutil.which("gh")
+    if found:
+        return found
+    for folder in GH_FOLDERS:
+        candidate = os.path.join(folder, "gh")
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def fetch_remote(folder):
+    """Fetch the remote before judging; a failure is reported and the verdicts rest on the
+    last fetch. Returns (ok, detail)."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", folder, "fetch", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        return False, detail[-1] if detail else f"exit {result.returncode}"
+    return True, ""
+
+
+def pull_requests(folder, branch, gh=None):
+    """Every pull request whose head is the branch, in any state, oldest first. An empty
+    list means none, or that gh is missing or could not answer: either way there is no
+    proof, so the worktree cannot read DEAD on pull-request proof."""
+    if not branch:
+        return []
+    if gh is None:
+        gh = gh_command()
+    if gh is None:
+        return []
+    try:
+        result = subprocess.run(
+            [gh, "pr", "list", "--head", branch, "--state", "all",
+             "--json", "number,state,baseRefName,url", "--limit", "100"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=folder,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    try:
+        prs = json.loads(result.stdout or "[]")
+    except ValueError:
+        return []
+    cleaned = []
+    for pr in prs if isinstance(prs, list) else []:
+        try:
+            cleaned.append({
+                "number": int(pr.get("number")),
+                "state": str(pr.get("state") or ""),
+                "base": str(pr.get("baseRefName") or ""),
+                "url": str(pr.get("url") or ""),
+            })
+        except (TypeError, ValueError):
+            continue
+    return sorted(cleaned, key=lambda pr: pr["number"])
+
+
 def real(path):
     return os.path.realpath(path) if path else path
 
@@ -136,9 +229,18 @@ def destinations_of(runs):
     return found
 
 
+def factory_landing(runs):
+    """Whether a Factory Run of the worktree records its landing: a completed Run. A Mac
+    whose Profile lands by squash opens no pull request, so the completed Run is the only
+    proof its branch landed. Anything else (running, paused, failed, cancelled) is still
+    in flight or never landed."""
+    return any(run.get("status") == "completed" for run in runs)
+
+
 def resolve(folder, name):
-    """The ref a base can be read as: the branch itself, then the same name on origin."""
-    for ref in (name, f"origin/{name}"):
+    """The ref a base can be read as: the same name on origin, then the branch itself. Origin
+    comes first because the report fetches before judging, so upstream means GitHub now."""
+    for ref in (f"origin/{name}", name):
         result = git(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         if output(result).strip():
             return ref
@@ -234,8 +336,8 @@ def unpushed_count(folder):
     return int(text) if text.isdigit() else None
 
 
-def row_for(runs_by_path, lane_branches, entry):
-    """One worktree's row: its verdict and the command a person would run next."""
+def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh=None):
+    """One worktree's row: its verdict, its reason and the command a person would run next."""
     branch = entry["branch"]
     path = entry["path"]
     runs = runs_by_path.get(real(path), [])
@@ -245,32 +347,57 @@ def row_for(runs_by_path, lane_branches, entry):
     chosen = live or (runs[0] if runs else None)
     failed = next((run for run in runs if run.get("status") == "failed"), None)
     dirty, ignored, ignored_files = status_counts(path)
+    prs = prs_by_branch.get(branch, []) if branch else []
+    has_landing = factory_landing(runs)
     row = {"path": path, "branch": branch, "verdict": "REVIEW", "destinations": [],
            "run": {"id": chosen["id"], "status": chosen.get("status")} if chosen else None,
            "dirty": dirty, "ignored": ignored, "ignored_files": ignored_files,
-           "unpushed": unpushed_count(path), "content": "unknown", "command": ""}
+           "unpushed": unpushed_count(path), "content": "unknown", "command": "",
+           "pull_requests": prs, "reason": "", "fetch": "ok" if fetch_ok else "failed"}
 
     # A lane is where Runs land, so it has no destination of its own and no content to
     # judge: it is decided before any Run or content test.
     if entry["main"] or entry["bare"] or entry["locked"] or entry["detached"] or entry["prunable"] or (
         branch and branch in lane_branches
     ):
+        if entry["main"]:
+            row["reason"] = "the main checkout is where Runs land"
+        elif entry["bare"]:
+            row["reason"] = "a bare repo holds no work"
+        elif entry["locked"]:
+            row["reason"] = "the worktree is locked"
+        elif entry["detached"]:
+            row["reason"] = "the worktree is detached"
+        elif entry["prunable"]:
+            row["reason"] = "the worktree's folder is gone"
+        else:
+            row["reason"] = f"{branch} is where other Runs land"
         row["verdict"] = "LANE"
         return row
 
-    bases = destinations_of(runs)
-    refs = []
-    if bases:
+    if prs:
+        newest = prs[-1]
+        bases = [newest["base"]] if newest.get("base") else []
+        refs = []
         for base in bases:
             ref = resolve(path, base)
             if ref:
                 refs.append((base, ref))
+        row["destinations"] = bases
     else:
-        base, ref = default_destination(path, branch)
-        if ref:
-            bases = [base]
-            refs = [(base, ref)]
-    row["destinations"] = bases
+        bases = destinations_of(runs)
+        refs = []
+        if bases:
+            for base in bases:
+                ref = resolve(path, base)
+                if ref:
+                    refs.append((base, ref))
+        else:
+            base, ref = default_destination(path, branch)
+            if ref:
+                bases = [base]
+                refs = [(base, ref)]
+        row["destinations"] = bases
 
     verdicts = [content_verdict(path, ref) for _, ref in refs]
     if "landed" in verdicts:
@@ -284,21 +411,56 @@ def row_for(runs_by_path, lane_branches, entry):
     if live is not None:
         row["verdict"] = "KEEP"
         if live.get("status") == "running":
+            row["reason"] = f"Run {live['id']} is running"
             row["command"] = f"wait: Run {live['id']} is running"
         else:
+            row["reason"] = f"Run {live['id']} is paused at a Human gate or attention wait"
             row["command"] = (
                 f"wait: Run {live['id']} is paused at a Human gate or attention wait; "
                 "the Human answers it"
             )
         return row
 
+    proved = bool(prs) or has_landing
+    proof_text = ""
+    if prs:
+        newest = prs[-1]
+        proof_text = f"pull request #{newest['number']} ({newest['state']}) into {newest['base']}"
+    elif has_landing:
+        proof_text = f"Factory Run landed on {','.join(bases) if bases else 'its base'}"
+
     failed_id = failed["id"] if failed is not None else None
-    if row["content"] == "landed" and dirty == 0 and branch:
+
+    if dirty not in (0, None) and (dirty or 0) > 0:
+        row["verdict"] = "REVIEW"
+        row["reason"] = "uncommitted work"
+    elif row["content"] != "landed":
+        row["verdict"] = "REVIEW"
+        if not refs:
+            row["reason"] = "no destination to judge against"
+        elif not proved:
+            row["reason"] = "no pull request"
+        else:
+            row["reason"] = f"content not in {','.join(bases) if bases else 'its destination'}"
+    elif not proved:
+        row["verdict"] = "REVIEW"
+        row["reason"] = "no pull request"
+    elif not branch:
+        row["verdict"] = "REVIEW"
+        row["reason"] = "the worktree is on no branch"
+    elif row["content"] == "landed" and dirty == 0 and branch:
         row["verdict"] = "DEAD"
+        row["reason"] = f"{proof_text} and the work is in {','.join(bases)}"
         removal = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
         row["command"] = f"archon workflow abandon {failed_id} && {removal}" if failed_id else removal
-    elif failed_id:
+        return row
+
+    if failed_id and not row["command"]:
         row["command"] = f"archon workflow abandon {failed_id}"
+    if not fetch_ok and row["reason"]:
+        row["reason"] = f"{row['reason']}; fetch failed, verdicts rest on the last fetch"
+    elif not fetch_ok:
+        row["reason"] = "fetch failed, verdicts rest on the last fetch"
     return row
 
 
@@ -309,11 +471,13 @@ def text_row(row):
         return "-" if value is None else str(value)
 
     run = f"{row['run']['id'][:8]}/{row['run']['status']}" if row["run"] else "-"
+    prs = ",".join(f"#{pr['number']}/{pr['state']}" for pr in row.get("pull_requests", [])) or "-"
     return (
         f"{row['verdict']:<7} {(row['branch'] or '(detached)'):<44} "
         f"{','.join(row['destinations']) or '-':<22} run={run:<22} "
         f"dirty={shown(row['dirty']):<4} ignored={shown(row['ignored']):<4} "
-        f"unpushed={shown(row['unpushed']):<4} content={row['content']:<9} {row['command']}"
+        f"unpushed={shown(row['unpushed']):<4} content={row['content']:<9} "
+        f"prs={prs:<16} reason={row.get('reason') or '-':<52} {row['command']}"
     ).rstrip()
 
 
@@ -328,13 +492,25 @@ def main(argv):
         print(f"worktrees: not a git repo: {folder}", file=sys.stderr)
         return 0
 
+    fetch_ok, fetch_detail = fetch_remote(folder)
+    if not fetch_ok:
+        print(f"worktrees: fetch failed ({fetch_detail}), verdicts rest on the last fetch",
+              file=sys.stderr)
+
     runs_by_path = {}
     for run in archon_runs():
         runs_by_path.setdefault(real(run.get("working_path")), []).append(run)
     paths = {real(entry["path"]) for entry in entries}
     lane_branches = {base for path in paths for base in destinations_of(runs_by_path.get(path, []))}
 
-    rows = [row_for(runs_by_path, lane_branches, entry) for entry in entries]
+    gh = gh_command()
+    prs_by_branch = {}
+    for entry in entries:
+        branch = entry.get("branch")
+        if branch and branch not in prs_by_branch:
+            prs_by_branch[branch] = pull_requests(folder, branch, gh)
+
+    rows = [row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh) for entry in entries]
     if as_json:
         print(json.dumps(rows, indent=2))
         return 0
