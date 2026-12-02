@@ -32,6 +32,9 @@ The one glossary of the Factory. Other files in this repo use these words as def
 - **Landing**: how a Run's commits reach its base branch, which the Mac's Profile chooses: a pull request into the base branch and its squash merge, or the commits squashed onto the base branch, checked again and that branch pushed. `bin/land` does it in one place and refuses a protected target first (fac-qpv.6.4).
 - **Worktree verdict**: what the read-only worktree report, `bin/worktrees`, says a Run's worktree has become: `KEEP` when a running or paused Run is using it, `REVIEW` when its content is in no destination or it has uncommitted work, `LANE` when it is a place Runs land and is never offered for removal, and `DEAD` when it is clean and its content is in the base its Run recorded, with the exact `archon complete` command that removes it (fac-2jm).
 
+- **Build set**: the pinned Archon and the pi it bundles, 1.3.0 under Archon 0.14.0, which Run nodes use; it moves only when Archon does (fac-zz7.2).
+- **Manager set**: the pinned version of the Factory's own pi, which Project Managers run, now 1.7.0; it moves ahead of the build set (fac-zz7.2).
+
 ## Words this Factory does not use
 
 These belonged to the earlier Factory, `~/Developer/graph_engineering`, deleted on 2026-11-18 and archived in `~/Developer/archive/graph_engineering-2026-11-18/`. Using them here would mix the two systems up.

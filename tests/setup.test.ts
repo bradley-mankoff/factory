@@ -128,17 +128,17 @@ test("the first run leaves the person's own pi and its folder as they were", () 
 	});
 });
 
-test("the first run pins the Factory's own pi 1.3.0 in the Factory root", () => {
+test("the first run pins the Factory's own pi 1.7.0 in the Factory root", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		firstRun(mac);
 		assert.equal(
 			execFileSync(factoryPi(mac.home), ["--version"], { encoding: "utf8", env: mac.env }),
-			"1.3.0\n",
+			"1.7.0\n",
 			"the Factory's own pi is pinned",
 		);
 		assert.ok(
 			logOf(mac.logs.npm).includes(
-				`install --prefix ${join(factoryRoot(mac.home), "pi")} --silent @earendil-works/pi-coding-agent@${pinnedValue("pi_version")}`,
+				`install --prefix ${join(factoryRoot(mac.home), "pi")} --silent @earendil-works/pi-coding-agent@${pinnedValue("manager_pi_version")}`,
 			),
 			"npm installs the pinned pi into the Factory's own folder",
 		);

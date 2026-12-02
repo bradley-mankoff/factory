@@ -49,14 +49,14 @@ const commandsFor = (log: string, folder: string): string[] =>
 		.map((call) => call.command);
 
 /** The settings a pi folder loads, as pi wrote and install merged them. */
-const settings = (folder: string): { packages: string[] } =>
+const settings = (folder: string): { packages: string[]; cacheWarming?: string } =>
 	JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1): the bridge a
  * Chain's claude-bridge entries reach Claude through, then the Chains, the Flows checks, the
  * bash timeout, the Beads context and the Bead links. */
 const neededManagerPackages = [
-	"npm:pi-claude-bridge@0.9.3",
+	"npm:pi-claude-bridge@0.11.0",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -103,7 +103,7 @@ const hasExtension = (home: string, name: string): boolean =>
 
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1). */
 const neededRunPackages = [
-	"npm:pi-claude-bridge@0.9.3",
+	"npm:pi-claude-bridge@0.11.0",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -138,6 +138,31 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 		]);
 		// The person's own pi folder is not the Factory's to write.
 		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both", () => {
+	// The bridge is pinned once for both Factory pi folders, so a Mac on the old pin moves in
+	// the Run folder and the Managers' folder alike.
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
+			mkdirSync(join(folder, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
+			writeFileSync(join(folder, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
+		}
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const log = logOf(mac.logs.pi);
+		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
+			assert.ok(
+				commandsFor(log, folder).includes("install npm:pi-claude-bridge@0.11.0"),
+				`${folder} installs the bridge 0.11.0 in its own npm folder`,
+			);
+		}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -178,6 +203,18 @@ test("the Manager pi folder loads the Needed packages in the settings pi reads",
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, neededManagerPackages);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("a Manager's settings turn pi's background cache warming off, so idle sessions make no billed refresh calls", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(settings(managerPiFolder(mac.home)).cacheWarming, "off");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

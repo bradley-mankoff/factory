@@ -42,15 +42,23 @@ pi_root=$factory/pi
 pi_cmd=$pi_root/node_modules/.bin/pi
 config=$HOME/.config/factory
 profile=$config/profile
-# One version set for Archon, pi and pi-claude-bridge, upgraded together in one commit
-# after a test Run, even when that leaves the Factory behind new pi features (the Human,
-# 2026-10-21; fac-88m.1). pi must be the version Archon bundles in its pi provider,
-# which Run nodes use: the @earendil-works/pi-coding-agent entry of Archon's bun.lock at
-# the release tag (github.com/coleam00/Archon), 1.3.0 at v0.14.0. install.sh makes this
-# machine match.
+# Two version sets. The build set is Archon and the pi it bundles: Run nodes use the pi inside
+# Archon's pi provider, so builds move only when Archon does. build_pi_version is the
+# @earendil-works/pi-coding-agent entry of Archon's bun.lock at the release tag
+# (github.com/coleam00/Archon), 1.3.0 at v0.14.0. It is recorded here and read by the version
+# set test, not installed separately. Archon, its pi and the bridge still move together, in
+# one commit after a test Run, even when that leaves the Factory behind new pi features (the
+# Human, 2026-10-21; fac-88m.1). The Manager set is the Factory's own pi, which Project
+# Managers run through commands/pi and which moves ahead of the builds' pi, so Managers get
+# pi's fixes without waiting for an Archon release (fac-zz7). install.sh makes this machine
+# match both sets.
 archon_version=0.14.0
-pi_version=1.3.0
-bridge=pi-claude-bridge@0.9.3
+build_pi_version=1.3.0
+manager_pi_version=1.7.0
+# One bridge for both Factory pi folders and the Managers' settings: the newest whose pi floor
+# (0.86.1) is at or below the build set's pi, because 0.12.0 and later need pi 1.5.1 and so
+# cannot run under the builds (fac-zz7).
+bridge=pi-claude-bridge@0.11.0
 library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # The port the local server for the demo folder listens on, on the loopback address alone.
 # The login job factory.demos and the tailscale serve command that forwards /demos to it
@@ -635,8 +643,8 @@ install_versions() {
 	grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json" ||
 		"$ARCHON_HOME/bin/archon" provider add pi >/dev/null
 	mkdir -p "$pi_root" "$factory/commands"
-	[ "$("$pi_cmd" --version 2>/dev/null)" = "$pi_version" ] ||
-		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$pi_version" >/dev/null
+	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||
+		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null
 	ln -sfn "$pi_cmd" "$factory/commands/pi"
 }
 

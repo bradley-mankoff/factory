@@ -1,5 +1,5 @@
 /**
- * The Archon move (fac-aan): its install makes a Mac match the one version set. The seam is
+ * The Archon move (fac-aan): its install makes a Mac match the build set's Archon (fac-zz7.2). The seam is
  * installation: scripts/install.sh runs on a temporary Mac with stand-ins at the system's
  * edges (Archon, the release's curl), and the test reads back the Archon the Mac ends with
  * and the provider receipt beside it. This catches a pin that never reaches the binary or
