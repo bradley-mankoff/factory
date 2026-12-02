@@ -1,0 +1,184 @@
+/**
+ * report-pm hands a report to another project's Project Manager (GLOSSARY.md, `Notice`;
+ * fac-61f). The seam is the command: run it with a project folder and a line, a temporary
+ * home, the repo's own bin/pm-pane and bin/tell-pm, and a stand-in herdr on PATH. The stand-in
+ * writes down each call and answers from the test's settings, so the tests read the calls it
+ * made and the Notice file the command left, never the command's internals. A Notice that
+ * reaches a Project Manager's file before its session starts is pre-marked acted on, so the order
+ * these tests hold is what keeps a report from being lost.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const reportPm = path.join(repoRoot, "bin", "report-pm");
+const startLauncher = path.join(repoRoot, "project-manager", "start");
+
+/** A pane as herdr lists it: a Project Manager's pane carries the pi agent, a stopped one carries none. */
+type Pane = { label: string; agent?: string; pane_id: string };
+
+type Options = { panes?: Pane[]; createExit?: number; waitExit?: number; statusLag?: number };
+
+function makeHarness(options: Options = {}) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-report-pm-"));
+	const home = path.join(root, "home");
+	const bin = path.join(root, "bin");
+	const project = path.join(root, "Projects", "radio-silence");
+	const herdrLog = path.join(root, "herdr.log");
+	const noticeFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.md");
+	const statusFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.status");
+	fs.mkdirSync(home, { recursive: true });
+	fs.mkdirSync(bin, { recursive: true });
+	fs.mkdirSync(project, { recursive: true });
+	const herdr = path.join(bin, "herdr");
+	fs.writeFileSync(
+		herdr,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"pane list")
+		printf '{"result":{"panes":%s}}\\n' "$HERDR_PANES"
+		;;
+	"workspace create")
+		[ "$HERDR_CREATE_EXIT" = 0 ] || { echo "no room for a workspace" >&2; exit 1; }
+		printf '{"result":{"root_pane":{"pane_id":"w9-1"}}}\\n'
+		;;
+	"pane wait-output")
+		printf 'notice lines when ready: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
+		# The Project Manager's session_start records the Notices already in the file, then creates the
+		# status file beside it. pi draws the footer, showing pm, before it runs session_start, so
+		# the status file comes HERDR_STATUS_LAG seconds after pm shows.
+		if [ "$HERDR_WAIT_EXIT" = 0 ]; then
+			( sleep "$HERDR_STATUS_LAG"
+			  printf 'notice lines when the session took the pane: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
+			  mkdir -p "$(dirname "$STATUS_FILE")"
+			  : > "$STATUS_FILE" ) >/dev/null 2>&1 &
+		fi
+		exit "$HERDR_WAIT_EXIT"
+		;;
+esac
+exit 0
+`,
+	);
+	fs.chmodSync(herdr, 0o755);
+
+	function run(line: string, folder = project): { status: number | null; stderr: string } {
+		const result = spawnSync(reportPm, [folder, line], {
+			cwd: home,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				HOME: home,
+				PATH: `${bin}:${process.env.PATH}`,
+				HERDR_LOG: herdrLog,
+				HERDR_PANES: JSON.stringify(options.panes ?? []),
+				HERDR_CREATE_EXIT: String(options.createExit ?? 0),
+				HERDR_WAIT_EXIT: String(options.waitExit ?? 0),
+				HERDR_STATUS_LAG: String(options.statusLag ?? 0),
+				NOTICE_FILE: noticeFile,
+				STATUS_FILE: statusFile,
+			},
+		});
+		return { status: result.status, stderr: result.stderr };
+	}
+
+	const calls = (): string[] => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : []);
+	const notices = (): string[] => (fs.existsSync(noticeFile) ? fs.readFileSync(noticeFile, "utf8").split("\n").filter(Boolean) : []);
+
+	return { root, project, run, calls, notices };
+}
+
+test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
+	const h = makeHarness({ panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }] });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(h.calls(), ["pane list"], "herdr is only asked which panes run");
+	assert.equal(h.notices().length, 1);
+	assert.match(h.notices()[0], /Run 50ae54e5 for Bead fac-61f ended merged\.$/);
+});
+
+test("a report to a project with no running Project Manager looks first, then opens one in a new herdr space that takes no focus", () => {
+	const h = makeHarness();
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	const calls = h.calls();
+	const paneList = calls.indexOf("pane list");
+	const create = calls.indexOf(`workspace create --cwd ${h.project} --label radio-silence --no-focus`);
+	const start = calls.indexOf(`pane run w9-1 ${startLauncher}`);
+	const wait = calls.indexOf("pane wait-output w9-1 --match pm • --timeout 60000");
+	assert.equal(paneList, 0, "the command looks for a running Project Manager before it opens one");
+	assert.ok(create > paneList, "herdr opens a workspace in the project's folder, without taking focus");
+	assert.ok(start > create, "the Project Manager starts in that workspace's pane");
+	assert.ok(wait > start, "the command waits for the Project Manager's pi to show its model");
+});
+
+test("the report is left only once the Project Manager's session has taken the pane's Notices, so none is recorded as acted on", () => {
+	const h = makeHarness({ statusLag: 1 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().includes("notice lines when the session took the pane: 0"), "the session records the file before any Notice is in it");
+	assert.equal(h.notices().length, 1, "the Notice is left after that");
+});
+
+test("the report is left only after the Project Manager's pi is ready", () => {
+	const h = makeHarness();
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().includes("notice lines when ready: 0"), "no Notice is in the file while the Project Manager starts");
+	assert.equal(h.notices().length, 1, "the Notice is left once the Project Manager is ready");
+});
+
+test("a pane that has stopped, with no agent in it, does not count as a running Project Manager", () => {
+	const h = makeHarness({ panes: [{ label: "pm-radio-silence", pane_id: "w3:p2" }] });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().some((call) => call.startsWith("workspace create ")), "a new Project Manager opens in its own space");
+});
+
+test("a Project Manager that does not become ready leaves no Notice and says so", () => {
+	const h = makeHarness({ waitExit: 1 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /pm-radio-silence/, "the person is told which Project Manager did not start");
+	assert.match(result.stderr, /not left/, "the person is told the report was not left");
+	assert.deepEqual(h.notices(), [], "no Notice is written for a Project Manager that never started");
+});
+
+test("a herdr that cannot open a workspace leaves no Notice and names the command that starts the Project Manager by hand", () => {
+	const h = makeHarness({ createExit: 1 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.notEqual(result.status, 0);
+	assert.ok(result.stderr.includes(startLauncher), "the person is given the launcher to run by hand");
+	assert.deepEqual(h.notices(), [], "no Notice is written for a Project Manager that never started");
+	assert.equal(h.calls().some((call) => call.startsWith("pane run")), false, "nothing is typed into a pane that was never opened");
+});
+
+test("a folder that is not there is refused before herdr is asked anything", () => {
+	const h = makeHarness();
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.", path.join(h.root, "Projects", "missing"));
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /is not a folder/, "the person is told the project's folder is missing");
+	assert.deepEqual(h.calls(), [], "herdr is not asked about a project that does not exist");
+	assert.deepEqual(h.notices(), []);
+});
