@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Hands a report to another project's Project Manager, starting that Manager first when no
+pi runs in its pane (fac-61f).
+
+    report-pm <project folder> "<one line>"
+
+A Notice that reaches a Project Manager's file before its session starts is lost: the first
+session a pane has records the Notices already in the file as acted on (project-manager/
+notices.ts, markExistingActedOn), so the Manager never reads it. This command finds the
+project's pane, pm-<folder>, and when no pi runs in it, opens the Manager in a new herdr
+space that takes no focus, waits until pi's footer shows pm, and only then leaves the Notice
+with bin/tell-pm. When the Manager does not start, nothing is left and the command says so,
+so a report is never recorded as delivered when it was not.
+
+The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
+line names. bin/factory's open_manager makes the same herdr calls for a new project; it
+stays there because `factory new` reports its own failure in its own words.
+"""
+import json
+import os
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+FACTORY_ROOT = os.path.dirname(BIN)
+START = os.path.join(FACTORY_ROOT, "project-manager", "start")
+USAGE = 'usage: report-pm <project folder> "<one line>"'
+
+
+class NotStarted(Exception):
+    """A Manager that could not be found or started, with the reason in words."""
+
+
+def herdr(*args):
+    """Runs one herdr command and returns its output, or raises NotStarted with its error."""
+    try:
+        done = subprocess.run(["herdr", *args], capture_output=True, text=True)
+    except OSError as failure:
+        raise NotStarted(str(failure))
+    if done.returncode != 0:
+        raise NotStarted((done.stderr or done.stdout).strip() or f"herdr {' '.join(args[:2])} exited {done.returncode}")
+    return done.stdout
+
+
+def herdr_json(*args):
+    """Runs one herdr command that prints JSON and returns the parsed answer."""
+    try:
+        return json.loads(herdr(*args))
+    except ValueError:
+        raise NotStarted(f"herdr {' '.join(args[:2])} did not print JSON")
+
+
+def pane_name(folder):
+    """The project's pane name, from the one rule in bin/pm-pane."""
+    done = subprocess.run([os.path.join(BIN, "pm-pane"), folder], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit(f"report-pm: bin/pm-pane could not name {folder}: {(done.stderr or done.stdout).strip()}")
+    return done.stdout.strip()
+
+
+def manager_running(pane):
+    """Whether herdr lists a pane with the Manager's name and pi in it, the test the panes skill makes."""
+    listed = herdr_json("pane", "list")
+    return any(
+        entry.get("label") == pane and entry.get("agent") == "pi"
+        for entry in listed.get("result", {}).get("panes", [])
+    )
+
+
+def open_manager(folder, pane):
+    """Opens the Manager in a new herdr space that takes no focus, then waits until pi's footer
+    shows the Manager's model. Returns once the Manager is ready, and raises NotStarted if not."""
+    created = herdr_json("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
+    try:
+        pane_id = created["result"]["root_pane"]["pane_id"]
+    except (KeyError, TypeError):
+        raise NotStarted(f"herdr workspace create named no pane for {pane}")
+    herdr("pane", "run", pane_id, START)
+    herdr("pane", "wait-output", pane_id, "--match", "pm •", "--timeout", "60000")
+
+
+def main(argv):
+    if len(argv) != 2 or not argv[1].strip():
+        sys.exit(USAGE)
+    folder = os.path.abspath(os.path.expanduser(argv[0]))
+    if not os.path.isdir(folder):
+        sys.exit(f"report-pm: {argv[0]} is not a folder")
+    pane = pane_name(folder)
+    try:
+        if not manager_running(pane):
+            open_manager(folder, pane)
+    except NotStarted as failure:
+        sys.exit(
+            f"report-pm: {pane} is not running and did not start ({failure}), so the report was not left.\n"
+            f"Start it by hand: cd {folder} && {START}, then send the report again."
+        )
+    told = subprocess.run([os.path.join(BIN, "tell-pm"), pane, argv[1]], capture_output=True, text=True)
+    if told.returncode != 0:
+        sys.exit(f"report-pm: {pane} is ready, but bin/tell-pm did not leave the report: {(told.stderr or told.stdout).strip()}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
