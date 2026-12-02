@@ -118,11 +118,18 @@ test("the project is registered in the one list of projects", () => {
 	});
 });
 
-test("the project's settings let its Runs start: a check and the Factory's pi folder", () => {
+test("the project's settings name a check command, so a Run has one to run", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
 		assert.match(env, /^FACTORY_CHECK=/m, "a Run has a check command to run");
+	});
+});
+
+test("the project's settings point its Runs at the Factory's own pi folder", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
 		assert.match(env, /^PI_CODING_AGENT_DIR=/m, "a Run loads the Factory's own pi folder");
 	});
 });
@@ -154,8 +161,7 @@ test("a name already taken is refused, and nothing is made or sent to GitHub", (
 });
 
 test("a Mac not connected to GitHub is refused before anything is made", () => {
-	const mac = makeMac({ profile: squashProfile, profileExtra: identity });
-	onMac(mac, (mac) => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
 		assert.equal(mac.install().status, 0);
 		const result = newProject(mac, [name]);
 		assert.notEqual(result.status, 0, "the command stops when GitHub is not connected");
