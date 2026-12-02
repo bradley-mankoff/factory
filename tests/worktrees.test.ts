@@ -640,7 +640,7 @@ test("a failed fetch is reported and the report still exits 0 on the last fetch"
 	assert.match(row!.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
 });
 
-test("by default the report names only the worktree it runs in, and --all names every worktree", () => {
+test("by default the report names only the worktree it runs in", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000028");
 	mac.runs([]);
@@ -649,6 +649,13 @@ test("by default the report names only the worktree it runs in, and --all names 
 	const alone = mac.rows(wt, false);
 	assert.equal(alone.length, 1, "the default report names one worktree");
 	assert.equal(alone[0]!.path, realpathSync(wt), "the one row is the worktree the report runs in");
+});
+
+test("with --all the report names every worktree", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000028");
+	mac.runs([]);
+	mac.prs({});
 
 	const all = mac.rows(wt, true);
 	assert.ok(all.length >= 2, `--all names every worktree, saw ${all.length}`);

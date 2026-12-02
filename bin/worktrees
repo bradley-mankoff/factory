@@ -233,6 +233,15 @@ def real(path):
     return os.path.realpath(path) if path else path
 
 
+def entry_covers(entry_path, cwd_path):
+    """Whether the worktree at entry_path holds cwd_path: the fallback when rev-parse
+    names no toplevel, as in a bare repo where the folder itself is the worktree."""
+    try:
+        return os.path.commonpath([entry_path, cwd_path]) == entry_path
+    except ValueError:
+        return False
+
+
 def destinations_of(runs):
     """The bases the Runs recorded, in the order they were made, without repeats."""
     found = []
@@ -504,18 +513,13 @@ def main(argv):
     if not show_all:
         top = output(git(folder, "rev-parse", "--show-toplevel")).strip()
         here = real(top) if top else real(folder)
-        matched = [entry for entry in entries if real(entry["path"]) == here]
-        if not matched:
+        here_entries = [entry for entry in entries if real(entry["path"]) == here]
+        if not here_entries:
             # The toplevel read can fail in a bare repo, where the folder itself is the
             # worktree: fall back to the entry that contains this folder.
-            def contains(entry_path, cwd_path):
-                try:
-                    return os.path.commonpath([entry_path, cwd_path]) == entry_path
-                except ValueError:
-                    return False
-            matched = [entry for entry in entries if contains(real(entry["path"]), here)]
-        if matched:
-            entries = matched
+            here_entries = [entry for entry in entries if entry_covers(real(entry["path"]), here)]
+        if here_entries:
+            entries = here_entries
 
     fetch_ok, fetch_detail = fetch_remote(folder)
     if not fetch_ok:
