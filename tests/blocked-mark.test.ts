@@ -162,6 +162,11 @@ function setAsks(machine: Machine, asks: unknown[]): void {
 	writeAsks(machine.asksFile, asks);
 }
 
+/** The call the check makes for the machine's project: `factory asks` for the folder pi runs
+ * in, with open Asks only. */
+const askCall = (machine: Machine): string =>
+	`asks --project ${fs.realpathSync(machine.repo)} --open --json`;
+
 /** Releases a held command: `factory` or the model replies once its hold file is gone. */
 function release(file: string): void {
 	fs.rmSync(file, { force: true });
@@ -396,7 +401,7 @@ test("the check asks factory for this project's open Asks", async () => {
 		await pi.turn("plan the next Bead");
 		const calls = await waitForLines(machine.factoryLog, 1);
 
-		assert.equal(calls[0], `asks --project ${fs.realpathSync(machine.repo)} --open --json`);
+		assert.equal(calls[0], askCall(machine));
 	} finally {
 		await pi.stop();
 	}
@@ -409,9 +414,7 @@ test("a resumed session with an open Ask raises the mark, asking factory about t
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const first = startPi(machine);
 	try {
-		await first.turn("plan the next Bead");
-		await waitForEvents(machine.blockedLog, 1);
-		await waitForLines(machine.factoryLog, 2);
+		await firstTurnMarked(machine, first);
 	} finally {
 		await first.stop();
 	}
@@ -426,10 +429,7 @@ test("a resumed session with an open Ask raises the mark, asking factory about t
 			active: true,
 			label: "fac-1 decision: Ship the smaller screen first?",
 		});
-		assert.deepEqual(calls.slice(2), [
-			`asks --project ${fs.realpathSync(machine.repo)} --open --json`,
-			`asks --project ${fs.realpathSync(machine.repo)} --open --json`,
-		]);
+		assert.deepEqual(calls.slice(2), [askCall(machine), askCall(machine)]);
 	} finally {
 		await resumed.stop();
 	}
