@@ -37,6 +37,9 @@ const packageFile = (): PackageFile | undefined => {
 /** The exact version one dependency is pinned to, or undefined when it is absent. */
 const pinned = (name: string): string | undefined => packageFile()?.devDependencies?.[name];
 
+/** The lint config as Oxlint loads it, read as text. */
+const configText = (): string => readFileSync(join(root, "oxlint.config.ts"), "utf8");
+
 void test("npm run lint runs the linter", () => {
 	const scripts = packageFile()?.scripts;
 
@@ -60,7 +63,7 @@ void test("the linter's versions are pinned exact", () => {
 });
 
 void test("the config extends the Cloudflare preset with its env and ignore patterns", () => {
-	const config = readFileSync(join(root, "oxlint.config.ts"), "utf8");
+	const config = configText();
 
 	assert.match(
 		config,
@@ -77,7 +80,7 @@ void test("the config extends the Cloudflare preset with its env and ignore patt
 });
 
 void test("the config runs only the anti-slop rules the preset lacks", () => {
-	const config = readFileSync(join(root, "oxlint.config.ts"), "utf8");
+	const config = configText();
 
 	assert.match(
 		config,
