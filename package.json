@@ -1,0 +1,19 @@
+{
+	"name": "factory",
+	"private": true,
+	"type": "module",
+	"description": "The Factory's build tooling: the TypeScript linter (fac-edy). Install never copies this onto a Mac.",
+	"scripts": {
+		"lint": "oxlint ."
+	},
+	"devDependencies": {
+		"@cloudflare/oxlint-config": "0.2.0",
+		"@oxlint/plugins": "1.96.0",
+		"@types/node": "26.6.11",
+		"oxlint": "1.96.0",
+		"tsrs": "7.1.0-beta.tsrs8"
+	},
+	"engines": {
+		"node": ">=22.18.0"
+	}
+}

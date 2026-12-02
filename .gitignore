@@ -5,3 +5,6 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Build tooling installs here; install.sh never ships it (fac-edy).
+node_modules/

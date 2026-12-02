@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"target": "ES2024",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"types": ["node"]
+	},
+	"include": [
+		"oxlint.config.ts",
+		"project-manager/**/*.ts",
+		"tests/**/*.ts",
+		"tools/oxlint/anti-slop/**/*.ts"
+	]
+}
