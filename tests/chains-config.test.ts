@@ -36,21 +36,22 @@ test("every role the Factory names has a Chain of models and thinking levels", (
 	}
 });
 
-test("the shipped Chains name pi's own Anthropic route, never the bridge, with maximum as its model's highest level", () => {
-	// The Epic's Chains (fac-qpv.1), with Claude written as pi's own anthropic/ provider rather
-	// than claude-bridge/: a newcomer's /login to Anthropic reaches Claude without the bridge
-	// and Claude Code, and the Chains file a Mac gets is the one place a role's route is set
-	// (fac-amz.3). "Maximum" is written as the highest level pi's catalog offers that model:
-	// Muse Spark 1.3 tops out at xhigh (its catalog entry maps max to null), and DeepSeek v4.1
-	// Flash offers max. Work and Scout fall back to Haiku when opencode-go fails (fac-mfc).
+test("the shipped Chains reach Claude through the bridge, with maximum as its model's highest level", () => {
+	// The Epic's Chains (fac-qpv.1). Claude goes through claude-bridge/, which uses the Claude
+	// Code sign-in (the Human, 2026-12-01): a person who never signs in to Claude Code has no
+	// Claude, and each role runs on the next model in its Chain. pi's own anthropic/ route is
+	// not offered, because Anthropic can bill pi's harness on it as extra usage rather than
+	// plan usage (fac-amz.7). "Maximum" is written as the highest level pi's catalog offers that
+	// model: Muse Spark 1.3 tops out at xhigh (its catalog entry maps max to null), and DeepSeek
+	// v4.1 Flash offers max. Work and Scout fall back to Haiku when opencode-go fails (fac-mfc).
 	const shipped = readChains();
 	const pm = [
-		{ model: "anthropic/claude-opus-5-5", thinking: "medium" },
+		{ model: "claude-bridge/claude-opus-5-5", thinking: "medium" },
 		{ model: "opencode-go/muse-spark-1.3-contributor", thinking: "xhigh" },
 	];
 	const workAndScout = [
 		{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
-		{ model: "anthropic/claude-haiku-5-5", thinking: "high" },
+		{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
 	];
 	assert.deepEqual(shipped, {
 		pm,
@@ -58,6 +59,21 @@ test("the shipped Chains name pi's own Anthropic route, never the bridge, with m
 		work: workAndScout,
 		scout: workAndScout,
 	});
+});
+
+test("every Claude entry in the shipped Chains goes through the bridge, and none through pi's anthropic/ route", () => {
+	// Read every entry, not one role's list, so a Claude entry added later is held to the same
+	// rule. The name is the one the bridge registers: claude-bridge/<model>.
+	const entries = Object.values(readChains()).flat();
+	const claude = entries.filter((entry) => entry.model.includes("claude"));
+	assert.ok(claude.length > 0, "the Chains name at least one Claude model");
+	for (const entry of claude) {
+		assert.ok(entry.model.startsWith("claude-bridge/"), `${entry.model} goes through the bridge`);
+	}
+	assert.ok(
+		entries.every((entry) => !entry.model.startsWith("anthropic/")),
+		"no entry names pi's own anthropic/ route",
+	);
 });
 
 test("the Scout runs on the Scout Chain: its agent definition names the role, not a model", () => {
