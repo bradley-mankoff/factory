@@ -4,10 +4,11 @@
 #   bin/chains-gate <chains file>
 #
 # It parses the file as JSON and exits 0 when it parses. Invalid JSON exits nonzero with
-# the parser's error shown, and a missing file exits nonzero naming it in one line, so the
-# command that calls it stops the save and the editor stays open. Role-level mistakes are left to pi-chains' own per-role fallback, so this
-# gate never needs a schema and never blocks valid-but-unusual routing. It is a script
-# because checking JSON is mechanical, never a model call.
+# the parser's error shown, and a missing file exits nonzero naming it in one line, so
+# the command that calls it stops the save and the editor stays open. Role-level mistakes
+# are left to pi-chains' own per-role fallback, so this gate never needs a schema and
+# never blocks valid-but-unusual routing. It is a script because checking JSON is
+# mechanical, never a model call.
 set -eu
 file=${1:?usage: chains-gate <chains file>}
 if [ ! -f "$file" ]; then
