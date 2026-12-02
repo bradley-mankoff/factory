@@ -73,7 +73,7 @@ import tempfile
 
 RUN_LIMIT = "5000"
 LIVE = ("running", "paused")
-GH_FOLDERS = (os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+GH_FALLBACK_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin")
 
 
 def git(folder, *args, input_text=None):
@@ -148,7 +148,8 @@ def gh_command():
     found = shutil.which("gh")
     if found:
         return found
-    for folder in GH_FOLDERS:
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    for folder in (os.path.join(home, ".local/bin"), *GH_FALLBACK_FOLDERS):
         candidate = os.path.join(folder, "gh")
         if os.access(candidate, os.X_OK):
             return candidate
@@ -212,6 +213,16 @@ def pull_requests(folder, branch, gh=None):
         except (TypeError, ValueError):
             continue
     return sorted(cleaned, key=lambda pr: pr["number"])
+
+
+def refs_for(folder, bases):
+    """The (base, ref) pairs git can read, in the order the bases name them."""
+    refs = []
+    for base in bases:
+        ref = resolve(folder, base)
+        if ref:
+            refs.append((base, ref))
+    return refs
 
 
 def real(path):
@@ -336,7 +347,7 @@ def unpushed_count(folder):
     return int(text) if text.isdigit() else None
 
 
-def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh=None):
+def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok):
     """One worktree's row: its verdict, its reason and the command a person would run next."""
     branch = entry["branch"]
     path = entry["path"]
@@ -378,25 +389,15 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh=None
     if prs:
         newest = prs[-1]
         bases = [newest["base"]] if newest.get("base") else []
-        refs = []
-        for base in bases:
-            ref = resolve(path, base)
-            if ref:
-                refs.append((base, ref))
+        refs = refs_for(path, bases)
         row["destinations"] = bases
     else:
         bases = destinations_of(runs)
-        refs = []
-        if bases:
-            for base in bases:
-                ref = resolve(path, base)
-                if ref:
-                    refs.append((base, ref))
-        else:
+        if not bases:
             base, ref = default_destination(path, branch)
             if ref:
                 bases = [base]
-                refs = [(base, ref)]
+        refs = refs_for(path, bases)
         row["destinations"] = bases
 
     verdicts = [content_verdict(path, ref) for _, ref in refs]
@@ -431,7 +432,7 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh=None
 
     failed_id = failed["id"] if failed is not None else None
 
-    if dirty not in (0, None) and (dirty or 0) > 0:
+    if dirty:
         row["verdict"] = "REVIEW"
         row["reason"] = "uncommitted work"
     elif row["content"] != "landed":
@@ -448,12 +449,15 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh=None
     elif not branch:
         row["verdict"] = "REVIEW"
         row["reason"] = "the worktree is on no branch"
-    elif row["content"] == "landed" and dirty == 0 and branch:
+    elif dirty == 0:
         row["verdict"] = "DEAD"
         row["reason"] = f"{proof_text} and the work is in {','.join(bases)}"
         removal = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
         row["command"] = f"archon workflow abandon {failed_id} && {removal}" if failed_id else removal
         return row
+    else:
+        row["verdict"] = "REVIEW"
+        row["reason"] = "could not read the worktree's status"
 
     if failed_id and not row["command"]:
         row["command"] = f"archon workflow abandon {failed_id}"
@@ -510,7 +514,7 @@ def main(argv):
         if branch and branch not in prs_by_branch:
             prs_by_branch[branch] = pull_requests(folder, branch, gh)
 
-    rows = [row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, gh) for entry in entries]
+    rows = [row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok) for entry in entries]
     if as_json:
         print(json.dumps(rows, indent=2))
         return 0
