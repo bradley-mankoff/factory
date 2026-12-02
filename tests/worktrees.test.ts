@@ -1,10 +1,11 @@
 /**
- * bin/worktrees is the read-only report of a repo's worktrees (fac-2jm): one row each,
- * naming whether the Run's work is still live and the exact command that would remove it.
- * The seam is the command: a scratch Mac with a real repo, a bare remote as origin and real
- * linked worktrees, plus a stand-in for the Archon CLI on PATH that answers `workflow runs`
- * from a fixture, so the Run's recorded base and status come from the test. Nothing here
- * looks inside bin/worktrees.
+ * bin/worktrees is the read-only report of a repo's worktrees (fac-2jm, fac-cnb): one row
+ * each, naming whether the Run's work is still live and the exact command that would remove
+ * it. The seam is the command: a scratch Mac with a real repo, a bare remote as origin and
+ * real linked worktrees, plus a stand-in for the Archon CLI on PATH that answers
+ * `workflow runs` from a fixture, so the Run's recorded base and status come from the test,
+ * and a stand-in for gh on PATH that answers `pr list` from a fixture, so no test reaches
+ * GitHub. Nothing here looks inside bin/worktrees.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -20,6 +21,9 @@ const worktreesCommand = join(root, "bin", "worktrees");
 /** One Run as `archon workflow runs --all --json` reports it, cut to the fields the report reads. */
 type Run = { id: string; status: string; path: string; base?: string };
 
+/** One pull request as the stand-in gh answers it, cut to the fields the report reads. */
+type Pr = { number: number; state: string; base: string; url?: string };
+
 /** One row of the report, as `--json` prints it. */
 type Row = {
 	path: string;
@@ -33,6 +37,9 @@ type Row = {
 	unpushed: number | null;
 	content: "landed" | "unlanded" | "unknown";
 	command: string;
+	pull_requests: { number: number; state: string; base: string; url: string }[];
+	reason: string;
+	fetch: "ok" | "failed";
 };
 
 type Mac = {
@@ -43,6 +50,8 @@ type Mac = {
 	worktree: (branch: string) => string;
 	/** The Runs the stand-in Archon reports. */
 	runs: (runs: Run[]) => void;
+	/** The pull requests the stand-in gh reports, by head branch. */
+	prs: (prs: Record<string, Pr[]>) => void;
 	/** Runs bin/worktrees in a folder of the Mac, as a person or Project Manager would. */
 	report: (options?: { cwd?: string; json?: boolean }) => { status: number; stdout: string; stderr: string };
 	/** The rows of a --json report, run in the main checkout unless a folder is named. */
@@ -59,6 +68,7 @@ function makeMac(): Mac {
 	const remote = join(dir, "remote.git");
 	const main = join(dir, "repo");
 	const fixture = join(dir, "runs.json");
+	const prFixture = join(dir, "prs.json");
 	mkdirSync(home, { recursive: true });
 	mkdirSync(bin, { recursive: true });
 
@@ -91,6 +101,18 @@ cat "$ARCHON_FIXTURE"
 `,
 	);
 	execFileSync("chmod", ["+x", join(bin, "archon")]);
+	// gh at the edge: it answers `pr list --head <branch> --state all` from a fixture mapping
+	// head branch to its pull requests, so no test reaches GitHub. The report resolves gh the
+	// way bin/land does (PATH first), so the stand-in on PATH is the one it reads.
+	writeFileSync(
+		join(bin, "gh"),
+		`#!/bin/sh\nhead=""\nprev=""\nfor arg in "$@"; do\n  if [ "$prev" = "--head" ]; then head="$arg"; fi\n  prev="$arg"\ndone\nGH_HEAD="$head" node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE,"utf8"));const list=m[process.env.GH_HEAD]||[];process.stdout.write(JSON.stringify(list.map(p=>({number:p.number,state:p.state,baseRefName:p.base,url:p.url||("")}))))'\n`,
+	);
+	execFileSync("chmod", ["+x", join(bin, "gh")]);
+	writeFileSync(prFixture, JSON.stringify({}));
+	const prs = (map: Record<string, Pr[]>) => {
+		writeFileSync(prFixture, JSON.stringify(map));
+	};
 	const runs = (list: Run[]) => {
 		writeFileSync(
 			fixture,
@@ -121,6 +143,8 @@ cat "$ARCHON_FIXTURE"
 				HOME: home,
 				PATH: `${bin}:${process.env.PATH ?? ""}`,
 				ARCHON_FIXTURE: fixture,
+				GH_FIXTURE: prFixture,
+				GH_HEAD: "",
 			},
 		});
 
@@ -136,7 +160,7 @@ cat "$ARCHON_FIXTURE"
 		return found;
 	};
 
-	return { dir, main, git, worktree, runs, report, rows, row };
+	return { dir, main, git, worktree, runs, prs, report, rows, row };
 }
 
 /** Squashes a worktree branch into `target` in the main checkout, then pushes it, the way
@@ -326,6 +350,9 @@ test("a failed Run's dead worktree names the abandon before the complete", () =>
 	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000010"], wt);
 	squashInto(mac, "main", "factory-build-1795000000010");
 	mac.runs([{ id: "run-10", status: "failed", path: wt, base: "main" }]);
+	// A failed Run never records a landing, so pull-request proof carries it: the merged
+	// pull request into main proves the branch finished.
+	mac.prs({ "factory-build-1795000000010": [{ number: 10, state: "MERGED", base: "main" }] });
 
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD", "the work landed, so the environment is dead once the Run is released");
@@ -446,10 +473,14 @@ test("the report writes nothing into the repo's objects", () => {
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
 	mac.git(["commit", "-qam", "unlanded change"], wt);
 	mac.runs([{ id: "run-16", status: "completed", path: wt, base: "main" }]);
+	// The report fetches before judging, so FETCH_HEAD changes: the content test itself must
+	// still leave every object and index file as it was. Filtering FETCH_HEAD out keeps the
+	// test on what the content test could write, not on what the fetch owns.
 	const files = () =>
 		execFileSync("find", [join(mac.main, ".git"), "-type", "f"], { encoding: "utf8" })
 			.split("\n")
 			.filter(Boolean)
+			.filter((file) => !file.endsWith("/FETCH_HEAD"))
 			.sort();
 
 	const before = files();
@@ -471,4 +502,165 @@ test("a worktree with no Run is tested against origin's HEAD, never against its 
 	assert.deepEqual(row.destinations, ["main"], "the repo's default branch is the fallback");
 	assert.equal(row.content, "unlanded");
 	assert.equal(row.verdict, "REVIEW", "a pushed branch is not landed just because it has an upstream");
+});
+
+test("a fresh worktree with no commits and no pull request reads REVIEW with its reason", () => {
+	const mac = makeMac();
+	// A worktree made and not yet started: no commits, no Run, no pull request. Its tree adds
+	// nothing, so the content test reads landed, but without proof it must never read DEAD.
+	const wt = mac.worktree("factory-build-1795000000020");
+	mac.runs([]);
+
+	const row = mac.row(wt);
+	assert.equal(row.content, "landed", "an empty branch adds nothing to its destination");
+	assert.equal(row.verdict, "REVIEW", "a fresh worktree is never finished without proof");
+	assert.match(row.reason, /no pull request/, "the row names why it is not finished");
+	assert.equal(row.command, "", "a fresh worktree offers no removal");
+	assert.deepEqual(row.pull_requests, [], "no pull request was read");
+	assert.equal(row.fetch, "ok");
+});
+
+test("the same branch with a merged pull request and its work squashed into the base reads DEAD", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000021");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000021"], wt);
+	squashInto(mac, "main", "factory-build-1795000000021");
+	mac.runs([]);
+	mac.prs({ "factory-build-1795000000021": [{ number: 21, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.deepEqual(row.destinations, ["main"], "the newest pull request names the destination");
+	assert.equal(row.content, "landed");
+	assert.equal(row.verdict, "DEAD");
+	assert.match(row.reason, /pull request #21/, "the reason names the proof");
+	assert.equal(row.command, "archon complete factory-build-1795000000021");
+});
+
+test("a pull request whose base is develop is judged against develop", () => {
+	const mac = makeMac();
+	mac.git(["branch", "develop", "main"]);
+	mac.git(["push", "-q", "-u", "origin", "develop"]);
+	const wt = mac.worktree("factory-build-1795000000022");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000022"], wt);
+	squashInto(mac, "develop", "factory-build-1795000000022");
+	mac.runs([]);
+	mac.prs({ "factory-build-1795000000022": [{ number: 22, state: "MERGED", base: "develop" }] });
+
+	const row = mac.row(wt);
+	assert.deepEqual(row.destinations, ["develop"], "the pull request's own base is the destination");
+	assert.equal(row.content, "landed");
+	assert.equal(row.verdict, "DEAD");
+});
+
+test("a worktree no Run made is judged like any other: proof decides, not the Run", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000023");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000023"], wt);
+	squashInto(mac, "main", "factory-build-1795000000023");
+	mac.runs([]);
+	// Without a pull request and without a Factory Run, even landed content stays REVIEW.
+	let row = mac.row(wt);
+	assert.equal(row.verdict, "REVIEW");
+	assert.match(row.reason, /no pull request/);
+
+	// The same hand-made worktree with a merged pull request reads DEAD.
+	mac.prs({ "factory-build-1795000000023": [{ number: 23, state: "MERGED", base: "main" }] });
+	row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+});
+
+test("the newest pull request names the destination when a branch has several", () => {
+	const mac = makeMac();
+	mac.git(["branch", "develop", "main"]);
+	mac.git(["push", "-q", "-u", "origin", "develop"]);
+	const wt = mac.worktree("factory-build-1795000000024");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000024"], wt);
+	squashInto(mac, "develop", "factory-build-1795000000024");
+	mac.runs([]);
+	mac.prs({
+		"factory-build-1795000000024": [
+			{ number: 24, state: "CLOSED", base: "main" },
+			{ number: 25, state: "MERGED", base: "develop" },
+		],
+	});
+
+	const row = mac.row(wt);
+	assert.deepEqual(row.destinations, ["develop"], "the newest pull request wins");
+	assert.equal(row.verdict, "DEAD");
+});
+
+test("the report fetches before judging, so a landing pushed elsewhere reads landed", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000025");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000025"], wt);
+	// Land the branch on the remote without the main checkout seeing it: a second clone
+	// squashes the branch into main and pushes, so the main checkout's origin/main is stale
+	// until the report fetches.
+	const other = join(mac.dir, "other");
+	execFileSync("git", ["clone", "-q", mac.dir + "/remote.git", other]);
+	execFileSync("git", ["-C", other, "config", "user.email", "test@example.com"]);
+	execFileSync("git", ["-C", other, "config", "user.name", "Test"]);
+	execFileSync("git", ["-C", other, "fetch", "-q", "origin", "factory-build-1795000000025:factory-build-1795000000025"]);
+	execFileSync("git", ["-C", other, "checkout", "-q", "main"]);
+	execFileSync("git", ["-C", other, "merge", "-q", "--squash", "factory-build-1795000000025"]);
+	execFileSync("git", ["-C", other, "commit", "-qm", "squash factory-build-1795000000025 into main"]);
+	execFileSync("git", ["-C", other, "push", "-q", "origin", "main"]);
+	mac.runs([]);
+	mac.prs({ "factory-build-1795000000025": [{ number: 26, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.content, "landed", "the fetch brought the remote's landing before judging");
+	assert.equal(row.verdict, "DEAD");
+});
+
+test("a failed fetch is reported and the report still exits 0 on the last fetch", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000026");
+	mac.git(["remote", "set-url", "origin", join(mac.dir, "missing.git")], mac.main);
+	mac.runs([]);
+
+	const result = mac.report({ json: true });
+	assert.equal(result.status, 0, "the report exits 0 whatever the fetch does");
+	assert.match(result.stderr, /fetch failed/, "the failure is reported");
+	assert.match(result.stderr, /last fetch/, "the verdicts say they rest on the last fetch");
+	const rows = JSON.parse(result.stdout) as Row[];
+	const row = rows.find((each) => each.path === realpathSync(wt));
+	assert.ok(row);
+	assert.equal(row!.fetch, "failed");
+	assert.match(row!.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
+});
+
+test("the --json report carries the pull request state and the reason, and the text names them", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000027");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000027"], wt);
+	squashInto(mac, "main", "factory-build-1795000000027");
+	mac.runs([]);
+	mac.prs({ "factory-build-1795000000027": [{ number: 27, state: "MERGED", base: "main", url: "https://example.test/27" }] });
+
+	const row = mac.row(wt);
+	assert.deepEqual(
+		row.pull_requests,
+		[{ number: 27, state: "MERGED", base: "main", url: "https://example.test/27" }],
+		"the JSON row carries the pull request state",
+	);
+	assert.ok(row.reason.length > 0, "the JSON row carries the reason");
+
+	const text = mac.report().stdout;
+	const line = text.split("\n").find((each) => each.includes("factory-build-1795000000027"));
+	assert.ok(line);
+	assert.match(line!, /#27\/MERGED/, "the text row names the pull request");
+	assert.match(line!, /reason=/, "the text row names the reason");
 });
