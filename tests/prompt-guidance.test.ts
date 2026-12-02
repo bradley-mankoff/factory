@@ -587,7 +587,7 @@ const assertWebSearchRules = (prompt: string): void => {
 	);
 };
 
-test("both research looks search the web with web_search and never answer a search from memory", () => {
+test("both research looks carry the web search rules", () => {
 	for (const id of ["look-a", "look-b"]) {
 		const node = workflowNode("factory-research", id);
 		assert.ok(node, `factory-research has a ${id} node`);
