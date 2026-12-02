@@ -210,6 +210,11 @@ WRAPPER
 	ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
 	rsync -a --delete "$src/bin/" "$factory/bin/"
+	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
+	# makes: the repo is not on this Mac's installed path, so the copy here runs the same code
+	# as the repo's own (fac-amz.4).
+	mkdir -p "$factory/scripts"
+	cp "$src/scripts/install.sh" "$factory/scripts/install.sh"
 	# factory: the one command that puts an Ask and lists the Mac's Asks, which screens and
 	# Project Managers call (fac-3mz.1), and its sessions verb, the read-only timeline over
 	# the session activity store (fac-0r6.5).

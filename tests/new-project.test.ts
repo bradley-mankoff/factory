@@ -1,0 +1,189 @@
+/**
+ * The new-project command (fac-amz.4): `factory new <name>` on a connected Mac makes the
+ * project's folder, its git, a private GitHub repo, its Beads database and its registration,
+ * then opens a blank Project Manager in herdr. The seam is the installed command, run on a
+ * temporary Mac with the Factory installed, so the test reads what the command left on disk
+ * and what it asked GitHub and herdr to do. GitHub and herdr are stand-ins at the system's
+ * edge; git and bd are the real ones. The test misses what a real GitHub repo and a real pi
+ * session do, which a live run proves.
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { logOf, makeMac, type Mac, squashProfile, stub } from "./fixtures/install-mac.ts";
+
+/** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
+const identity = "GIT_NAME='Test Newcomer'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n";
+
+/** The name every test gives its new project. */
+const name = "demo-project";
+
+/** The Mac's installed Factory root, where `factory new` and its Manager live. */
+const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "factory");
+
+/** The folder a new project gets when the Profile names no projects folder: ~/Projects. */
+const folderOf = (mac: Mac, project: string): string => join(mac.home, "Projects", project);
+
+/** A connected Mac with the Factory installed: the GitHub sign-in and the identity a setup github leaves. */
+const connectedMac = (): Mac => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
+	const installed = mac.install();
+	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+	return mac;
+};
+
+/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
+const herdrStub = (mac: Mac, exitCode = 0): { dir: string; log: string } => {
+	const dir = join(mac.home, "herdr-stub");
+	const log = join(mac.home, "herdr.log");
+	stub(
+		join(dir, "herdr"),
+		`printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"workspace create")
+		[ "${exitCode}" = 0 ] || exit ${exitCode}
+		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
+		;;
+esac
+exit 0`,
+	);
+	return { dir, log };
+};
+
+/** Run `factory new` with the Mac's environment, a herdr stand-in first on PATH, and the log it writes. */
+const newProject = (mac: Mac, args: string[], herdr = herdrStub(mac)) =>
+	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", ...args], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+	});
+
+/** Read one git fact of a project's repo, as git prints it. */
+const git = (folder: string, ...args: string[]): string =>
+	execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+
+/** Run a test's body on its own temporary Mac, then remove the Mac. */
+const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
+	try {
+		body(mac);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
+test("factory new makes the project's folder on main, starting from a commit that names it", () => {
+	onMac(connectedMac(), (mac) => {
+		const result = newProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const folder = folderOf(mac, name);
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the project's branch is main");
+		assert.equal(git(folder, "log", "--reverse", "--format=%s").split("\n")[0], `Start ${name}`, "the first commit is the project's own");
+		assert.equal(readFileSync(join(folder, "README.md"), "utf8"), `# ${name}\n`, "the README names the project");
+	});
+});
+
+test("every commit the project starts with carries the Profile's identity, never the Mac's global one", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
+		for (const author of authors) assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");
+	});
+});
+
+test("the project has a Beads database", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "bd init left .beads in the project");
+	});
+});
+
+test("the project's repo is created private on GitHub from its folder", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const calls = logOf(mac.logs.gh).split("\n");
+		assert.ok(
+			calls.some((call) => call.startsWith(`repo create ${name} --private`) && call.includes("--push")),
+			"gh creates the repo private and pushes the first commit",
+		);
+	});
+});
+
+test("the project is registered in the one list of projects", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const listed = readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8").split("\n");
+		assert.ok(listed.includes(folderOf(mac, name)), "the project's folder is on the list install sets up");
+	});
+});
+
+test("the project's settings name a check command, so a Run has one to run", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
+		assert.match(env, /^FACTORY_CHECK=/m, "a Run has a check command to run");
+	});
+});
+
+test("the project's settings point its Runs at the Factory's own pi folder", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
+		assert.match(env, /^PI_CODING_AGENT_DIR=/m, "a Run loads the Factory's own pi folder");
+	});
+});
+
+test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
+	onMac(connectedMac(), (mac) => {
+		const herdr = herdrStub(mac);
+		assert.equal(newProject(mac, [name], herdr).status, 0);
+		const calls = logOf(herdr.log).split("\n");
+		const create = calls.findIndex((call) => call === `workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
+		const start = calls.findIndex((call) => call === `pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
+		const wait = calls.findIndex((call) => call.startsWith("pane wait-output w1-1 --match"));
+		assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
+		assert.ok(start > create, "the Manager starts in that workspace's pane");
+		assert.ok(wait > start, "the command waits for the Manager's pi to show its model");
+	});
+});
+
+test("a name already taken is refused, and nothing is made or sent to GitHub", () => {
+	onMac(connectedMac(), (mac) => {
+		mkdirSync(folderOf(mac, name), { recursive: true });
+		const herdr = herdrStub(mac);
+		const result = newProject(mac, [name], herdr);
+		assert.notEqual(result.status, 0, "the command stops on a folder that exists");
+		assert.match(result.stderr, /already exists/, "the person is told the folder is taken");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no repo is created");
+		assert.equal(logOf(herdr.log), "", "no Manager is opened");
+	});
+});
+
+test("a Mac not connected to GitHub is refused before anything is made", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		const result = newProject(mac, [name]);
+		assert.notEqual(result.status, 0, "the command stops when GitHub is not connected");
+		assert.match(result.stderr, /GitHub is not connected/, "the person is told to connect GitHub first");
+		assert.equal(existsSync(folderOf(mac, name)), false, "no folder is made");
+	});
+});
+
+test("a name that is not a repo name is refused before anything is made", () => {
+	onMac(connectedMac(), (mac) => {
+		const result = newProject(mac, ["not/a/name"]);
+		assert.notEqual(result.status, 0, "the command stops on a name with a slash");
+		assert.match(result.stderr, /letters, digits/, "the person is told what a name may hold");
+		assert.equal(existsSync(join(mac.home, "Projects")), false, "no projects folder is made");
+	});
+});
+
+test("a herdr failure leaves the project made and says how to open its Manager by hand", () => {
+	onMac(connectedMac(), (mac) => {
+		const result = newProject(mac, [name], herdrStub(mac, 1));
+		assert.notEqual(result.status, 0, "the command reports that the Manager did not open");
+		assert.match(result.stderr, /project-manager\/start/, "the person is told how to start the Manager by hand");
+		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "the project itself is made");
+	});
+});
