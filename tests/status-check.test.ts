@@ -230,6 +230,7 @@ test("/status-check sends a check that runs the worktree report", async () => {
 		const line = sent.find((each) => each.includes("worktree report"));
 		assert.ok(line, `the check names the worktree report: ${sent.join("\n")}`);
 		assert.match(line, /~\/\.local\/share\/factory\/bin\/worktrees/, "the check names the command that runs it");
+		assert.match(line, /worktrees --all/, "the check judges every worktree");
 		assert.match(line, /DEAD rows for cleanup/, "the check says which rows to offer");
 	} finally {
 		await pi.stop();

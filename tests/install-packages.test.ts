@@ -269,6 +269,25 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 	}
 });
 
+test("the Manager folder holds the worktree-check prompt template beside the check's text", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "prompts", "worktree-check.md")),
+			join(mac.home, ".local", "share", "factory", "project-manager", "worktree-check.md"),
+			"/worktree-check is linked from the installed project-manager folder into the prompts pi loads",
+		);
+		const template = readFileSync(join(managerPiFolder(mac.home), "prompts", "worktree-check.md"), "utf8");
+		assert.match(template, /bin\/worktrees/, "the template runs the worktree report");
+		assert.match(template, /approv/i, "the template asks for approval before removing anything");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
