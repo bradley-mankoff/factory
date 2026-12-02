@@ -19,7 +19,7 @@ export const shippedProfile = (): string => readFileSync(join(repoRoot, "config"
 
 /**
  * The value scripts/install.sh pins under one name at its top, read the way the installer
- * reads it. Its top is the one place the version set lives (`map/paths.txt`), so a Mac that
+ * reads it. Its top is the one place the version sets live (`map/paths.txt`), so a Mac that
  * stands in for this one reports that release rather than a copy of the number here.
  */
 export const pinnedValue = (name: string): string => {
@@ -227,7 +227,7 @@ esac`,
 	const piAgent = join(home, ".local", "share", "factory", "pi-agent");
 	if (!options.bare) {
 		mkdirSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
-		writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
+		writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), `{"version": "${pinnedValue("bridge").split("@")[1]}"}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
 	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
@@ -255,9 +255,9 @@ if (args[0] === "install") {
 }`;
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
 	// in the Factory's own folder when a Mac has none.
-	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("pi_version")), "/usr/bin/env node");
+	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), "/usr/bin/env node");
 	const piStandin = join(dir, "pi-factory");
-	stub(piStandin, piStub(pinnedValue("pi_version")), "/usr/bin/env node");
+	stub(piStandin, piStub(pinnedValue("manager_pi_version")), "/usr/bin/env node");
 	if (!options.bare) {
 		const piRoot = join(home, ".local", "share", "factory", "pi");
 		mkdirSync(join(piRoot, "node_modules", ".bin"), { recursive: true });

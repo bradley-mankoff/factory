@@ -1,12 +1,14 @@
 /**
- * The one version set (fac-88m.1, fac-aan): Archon, pi and pi-claude-bridge are upgraded
- * together or not at all, and the top of scripts/install.sh is where the set is written.
- * The seam is the published files: the installer read for its three values, which its map
- * line calls the contract ("its top holds the one version set"), and the spec, the map and
- * the pi folder's README read the way a stranger reads them. This catches a bump that
- * reaches the installer but not the documents, or the documents but not the installer; it
- * misses whether this Mac really runs the set, which the Run's acceptance test proves by
- * installing it.
+ * The two version sets (fac-88m.1, fac-aan, fac-zz7.2): the build set is Archon with the pi
+ * it bundles, which moves only when Archon does, and the Manager set is the Factory's own pi,
+ * which moves ahead of the builds. One Claude bridge runs in every Factory pi folder and in
+ * the Managers' settings. The top of scripts/install.sh is where each set is written. The
+ * seam is the published files: the installer read for its pinned values, which its map line
+ * calls the contract ("its top holds the two version sets"), the settings files that name the
+ * bridge, and the spec, the map and the pi folder's README read the way a stranger reads them.
+ * This catches a bump that reaches the installer but not the documents, or the documents but
+ * not the installer; it misses whether this Mac really runs the sets, which the Run's
+ * acceptance test proves by installing them.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -25,22 +27,54 @@ const versionSection = (): string => {
 	return spec.slice(start, end);
 };
 
-test("the install pins Archon 0.14.0 with pi 1.3.0 and pi-claude-bridge 0.9.3", () => {
+test("the build set pins Archon 0.14.0 and the pi it bundles, 1.3.0", () => {
 	assert.equal(pinnedValue("archon_version"), "0.14.0");
-	assert.equal(pinnedValue("pi_version"), "1.3.0");
-	assert.equal(pinnedValue("bridge"), "pi-claude-bridge@0.9.3");
+	assert.equal(pinnedValue("build_pi_version"), "1.3.0");
 });
 
-test("the spec's version section names the Archon the install pins and the pi it bundles", () => {
+test("the Manager set pins the Factory's own pi at 1.7.0", () => {
+	assert.equal(pinnedValue("manager_pi_version"), "1.7.0");
+});
+
+test("one pi-claude-bridge, 0.11.0, is pinned for both Factory pi folders", () => {
+	assert.equal(pinnedValue("bridge"), "pi-claude-bridge@0.11.0");
+});
+
+test("the Run folder's settings name the bridge 0.11.0", () => {
+	const settings = JSON.parse(read("pi-agent/settings.json"));
+	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.11.0"), `the Run folder loads ${JSON.stringify(settings.packages)}`);
+});
+
+test("the Managers' agent settings name the bridge 0.11.0", () => {
+	const settings = JSON.parse(read("project-manager/agent-settings.json"));
+	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.11.0"), `the Managers load ${JSON.stringify(settings.packages)}`);
+});
+
+test("the Managers' agent settings turn pi's background cache warming off", () => {
+	const settings = JSON.parse(read("project-manager/agent-settings.json"));
+	assert.equal(settings.cacheWarming, "off");
+});
+
+test("the spec's version section names the build set and the Manager set", () => {
 	const section = versionSection();
 	assert.match(section, /^- Archon 0\.14\.0, its binary at/m);
-	assert.match(section, /^- the Factory's own pi 1\.3\.0, in `~\/\.local\/share\/factory\/pi\/`/m);
+	assert.match(section, /^- the Factory's own pi 1\.7\.0, the Manager set, in `~\/\.local\/share\/factory\/pi\/`/m);
 	assert.match(section, /1\.3\.0 \(Archon's `bun\.lock` at tag v0\.14\.0\)/);
 });
 
-test("the map names the version set the install pins", () => {
+test("the spec's version section names each pin the installer reads", () => {
+	const section = versionSection();
+	for (const name of ["archon_version", "build_pi_version", "manager_pi_version", "bridge"]) {
+		assert.match(section, new RegExp(`\`${name}\``), `the spec names the ${name} pin`);
+	}
+});
+
+test("the map names the two version sets the install pins", () => {
 	const map = read("map/paths.txt");
-	assert.match(map, /version set: Archon 0\.14\.0, pi 1\.3\.0, pi-claude-bridge 0\.9\.3/);
+	assert.match(
+		map,
+		/its top holds the two version sets: the build set, Archon 0\.14\.0 with the pi it bundles, 1\.3\.0, and the Manager set, the Factory's own pi 1\.7\.0; both Factory pi folders take pi-claude-bridge 0\.11\.0/,
+	);
 	assert.match(map, /Archon 0\.14\.0 runs Workflows on pi/);
 	assert.match(map, /The Archon 0\.14\.0 binary/);
 });
@@ -61,4 +95,14 @@ test("the pi folder's README places the package lookup in the Archon the install
 		/community\/pi\/session-setup\.ts`, LOOKUP-2/,
 		"the source the README cites is where the pinned release does the lookup",
 	);
+});
+
+test("the pi folder's README names the build set and the Manager set", () => {
+	const readme = read("pi-agent/README.md");
+	assert.match(readme, /the build set, Archon 0\.14\.0 with its bundled pi 1\.3\.0/);
+	assert.match(readme, /the Manager set, the Factory's own pi 1\.7\.0/);
+});
+
+test("the pi folder's README names the one bridge both Factory pi folders install", () => {
+	assert.match(read("pi-agent/README.md"), /One pi-claude-bridge, 0\.11\.0, is installed in both folders/);
 });
