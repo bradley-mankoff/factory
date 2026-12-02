@@ -191,8 +191,8 @@
     trust.json  — Trusted folders: the projects, so pi does not stop at a trust prompt
     claude-bridge.json
     skills/  — One link per Factory skill in ~/.local/share/factory/skills, so a Manager reads the planning, engineering and record-demo skills without a copy in ~/.agents/skills
-    extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and activity.ts; pi's sample subagent extension;
-    prompts/worktree-check.md  — Link to project-manager/worktree-check.md, which pi loads as /worktree-check (fac-cnb.2) herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr; and a link to each extension file the Profile's PM_EXTENSIONS names (fac-0r6.1)
+    extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and activity.ts; pi's sample subagent extension; herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr; and a link to each extension file the Profile's PM_EXTENSIONS names (fac-0r6.1)
+    prompts/worktree-check.md  — Link to project-manager/worktree-check.md, which pi loads as /worktree-check (fac-cnb.2)
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so a Manager starts on its Chain (fac-qpv.1.4)
     npm/node_modules/pi-claude-bridge  — v0.11.0, the Manager folder's own copy, because a Chain may name a claude-bridge model
