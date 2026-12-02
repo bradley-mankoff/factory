@@ -553,7 +553,7 @@ fi
 
 # Homebrew installs the three formulae; a Mac without it is told the one thing to do first
 # rather than being sent to a missing command. Archon and the Factory come from this repo's
-# install.sh, which installs the pinned version set alone for the Archon step.
+# install.sh, which installs only the pinned Archon and the Factory's own pi for the Archon step.
 if [ -n "$formula" ]; then
 	brew_install "$formula"
 elif [ "$step" = archon ]; then
