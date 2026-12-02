@@ -132,6 +132,10 @@ test("the models step says Claude runs only through the bridge after a Claude Co
 			printed.includes("Without that sign-in Claude is simply not used"),
 			"the step says that skipping the sign-in leaves Claude unused",
 		);
+		assert.ok(
+			printed.includes("Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."),
+			"the step says skipping the sign-in does no other harm",
+		);
 	});
 });
 
