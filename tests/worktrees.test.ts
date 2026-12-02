@@ -73,6 +73,8 @@ function makeMac(): Mac {
 	// objects/maintenance.lock while it runs. The content test lists .git before and after
 	// the report, so a listing taken during that run failed at random under load (fac-6zp).
 	// The fixture turns automatic maintenance off, so no background process writes into it.
+	// Narrowing the listing to what bin/worktrees could write was passed over: it would miss
+	// a real write into .git, which is what this test exists to catch.
 	git(["config", "maintenance.auto", "false"]);
 	writeFileSync(join(main, "file.txt"), "one\n");
 	git(["add", "file.txt"]);
