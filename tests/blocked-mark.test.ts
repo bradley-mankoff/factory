@@ -386,7 +386,7 @@ async function firstTurnMarked(machine: Machine, pi: Pi): Promise<void> {
 	await waitForLines(machine.factoryRead, 2);
 }
 
-test("an open Ask raises herdr:blocked with a label naming it", async () => {
+void test("an open Ask raises herdr:blocked with a label naming it", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
 
@@ -403,7 +403,7 @@ test("an open Ask raises herdr:blocked with a label naming it", async () => {
 	}
 });
 
-test("no open Ask raises no event at all", async () => {
+void test("no open Ask raises no event at all", async () => {
 	const machine = makeMachine({ asks: [] });
 	const pi = startPi(machine);
 
@@ -417,7 +417,7 @@ test("no open Ask raises no event at all", async () => {
 	}
 });
 
-test("the check asks factory for this project's open Asks", async () => {
+void test("the check asks factory for this project's open Asks", async () => {
 	// `--open` is what keeps an answered Ask from marking the pane, since the answer swaps
 	// the waiting-on-human label for answered and blocked means the Human owes one; the
 	// project is the session's folder.
@@ -434,7 +434,7 @@ test("the check asks factory for this project's open Asks", async () => {
 	}
 });
 
-test("a resumed session with an open Ask raises the mark, asking factory about the project's folder", async () => {
+void test("a resumed session with an open Ask raises the mark, asking factory about the project's folder", async () => {
 	// fac-79v: a Project Manager resumed in the same folder has to keep marking its pane. The
 	// resumed session must ask factory for the project's own folder, not for no folder at all,
 	// and the open Ask it finds must raise the mark again in the new process.
@@ -464,7 +464,7 @@ test("a resumed session with an open Ask raises the mark, asking factory about t
 	}
 });
 
-test("a later turn with the Ask still open raises no second event", async () => {
+void test("a later turn with the Ask still open raises no second event", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
 
@@ -481,7 +481,7 @@ test("a later turn with the Ask still open raises no second event", async () => 
 	}
 });
 
-test("an answered Ask clears the mark as soon as the next turn starts", async () => {
+void test("an answered Ask clears the mark as soon as the next turn starts", async () => {
 	// The Notice that carries the answer starts a turn, and the check at that turn's start
 	// is what clears the mark. The model's reply is held here, so the turn is still running
 	// when the clear arrives: a check that ran only at a turn's end could not have sent it.
@@ -504,7 +504,7 @@ test("an answered Ask clears the mark as soon as the next turn starts", async ()
 	}
 });
 
-test("an Ask answered during a turn clears the mark when the turn ends", async () => {
+void test("an Ask answered during a turn clears the mark when the turn ends", async () => {
 	// The Human can answer from archon-bar, where no Notice starts a turn, so the check at a
 	// turn's end has to clear the mark by itself. The reply is held, so the answer lands
 	// while the turn runs, after the check at its start has already seen the open Ask.
@@ -528,7 +528,7 @@ test("an Ask answered during a turn clears the mark when the turn ends", async (
 	}
 });
 
-test("a slow factory does not hold up the turn", async () => {
+void test("a slow factory does not hold up the turn", async () => {
 	// `factory asks` can take a while, so the check must not keep pi's turn open for it. The
 	// stand-in factory waits here, and the turn still ends; only then is the factory let go,
 	// and the mark still arrives.
@@ -553,7 +553,7 @@ test("a slow factory does not hold up the turn", async () => {
 	}
 });
 
-test("a factory that cannot answer leaves a standing mark alone", async () => {
+void test("a factory that cannot answer leaves a standing mark alone", async () => {
 	// A failed read says nothing about whether the Human still owes an answer, so the mark
 	// must stand: clearing it would tell Heeler and archon-bar the Human owes nothing.
 	const machine = makeMachine({ asks: OPEN_ASK });
@@ -574,7 +574,7 @@ test("a factory that cannot answer leaves a standing mark alone", async () => {
 	}
 });
 
-test("a factory that answers with something other than the Asks raises no event", async () => {
+void test("a factory that answers with something other than the Asks raises no event", async () => {
 	const machine = makeMachine({
 		asks: OPEN_ASK,
 		prints: "bd: could not read the Beads database\n",
@@ -592,7 +592,7 @@ test("a factory that answers with something other than the Asks raises no event"
 	}
 });
 
-test("a factory command that fails raises no event", async () => {
+void test("a factory command that fails raises no event", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, factoryStatus: 1 });
 	const pi = startPi(machine);
 
@@ -606,7 +606,7 @@ test("a factory command that fails raises no event", async () => {
 	}
 });
 
-test("without the factory command no event is raised", async () => {
+void test("without the factory command no event is raised", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, withoutFactory: true });
 	const pi = startPi(machine);
 
@@ -619,7 +619,7 @@ test("without the factory command no event is raised", async () => {
 	}
 });
 
-test("the extension runs no herdr command, because herdr's integration reports the mark", async () => {
+void test("the extension runs no herdr command, because herdr's integration reports the mark", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
 
@@ -632,7 +632,7 @@ test("the extension runs no herdr command, because herdr's integration reports t
 	}
 });
 
-test("outside herdr, where there is no pane to mark, the project's Asks are not read", async () => {
+void test("outside herdr, where there is no pane to mark, the project's Asks are not read", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, outsideHerdr: true });
 	const pi = startPi(machine);
 
@@ -647,7 +647,7 @@ test("outside herdr, where there is no pane to mark, the project's Asks are not 
 	}
 });
 
-test("an Ask that comes back after a clear raises the mark again", async () => {
+void test("an Ask that comes back after a clear raises the mark again", async () => {
 	// herdr's integration counts blocks, so every mark is raised once and lowered once: a
 	// second open Ask after an answer raises a new mark rather than staying silent.
 	const machine = makeMachine({ asks: OPEN_ASK });
@@ -675,7 +675,7 @@ test("an Ask that comes back after a clear raises the mark again", async () => {
 	}
 });
 
-test("a check overtaken by a later one raises no stale mark", async () => {
+void test("a check overtaken by a later one raises no stale mark", async () => {
 	// A turn can end before the check at its start has answered. That older read must not
 	// raise a mark the later one has already decided against, or the pane would stay blocked
 	// on an Ask the Human has answered.

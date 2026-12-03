@@ -121,7 +121,7 @@ const start = async (): Promise<Running> => {
 	};
 };
 
-test("the demo server answers a request for a video with the file's bytes", async (t) => {
+void test("the demo server answers a request for a video with the file's bytes", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -131,7 +131,7 @@ test("the demo server answers a request for a video with the file's bytes", asyn
 	assert.equal(answer.headers["accept-ranges"], "bytes", "it says it takes Range requests");
 });
 
-test("the demo server answers Safari's Range request with 206 and the whole video", async (t) => {
+void test("the demo server answers Safari's Range request with 206 and the whole video", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -143,7 +143,7 @@ test("the demo server answers Safari's Range request with 206 and the whole vide
 	assert.equal(answer.body.toString(), video);
 });
 
-test("the demo server answers a Range request with 206 and only that part of the video", async (t) => {
+void test("the demo server answers a Range request with 206 and only that part of the video", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -155,7 +155,7 @@ test("the demo server answers a Range request with 206 and only that part of the
 	assert.equal(answer.body.toString(), "2345");
 });
 
-test("the demo server refuses to write to the demo folder", async (t) => {
+void test("the demo server refuses to write to the demo folder", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -165,7 +165,7 @@ test("the demo server refuses to write to the demo folder", async (t) => {
 	assert.equal(read.body.toString(), video, "the video is unchanged");
 });
 
-test("the demo server serves no file outside the demo folder", async (t) => {
+void test("the demo server serves no file outside the demo folder", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -176,7 +176,7 @@ test("the demo server serves no file outside the demo folder", async (t) => {
 	assert.doesNotMatch(answer.body.toString(), /beside the demo folder/);
 });
 
-test("the demo server answers on the loopback address only", async (t) => {
+void test("the demo server answers on the loopback address only", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -190,7 +190,7 @@ test("the demo server answers on the loopback address only", async (t) => {
 	assert.equal(await server.refusedAt(other.address), true, `nothing answers at ${other.address}:${server.port}`);
 });
 
-test("the demo server refuses a range that starts past the video's end", async (t) => {
+void test("the demo server refuses a range that starts past the video's end", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -201,7 +201,7 @@ test("the demo server refuses a range that starts past the video's end", async (
 	assert.equal(answer.headers["content-range"], "bytes */10");
 });
 
-test("the demo server answers a HEAD request with the video's headers and no body", async (t) => {
+void test("the demo server answers a HEAD request with the video's headers and no body", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 

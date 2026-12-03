@@ -78,13 +78,13 @@ echo hi
 `,
 };
 
-test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
+void test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
 	const root = fixtureRepo(counted);
 	// hello.py 4 (def, message lines, return) + hello.js 1 + hello.md 2 + hello.sh 1.
 	assert.equal(run(root), "8");
 });
 
-test("scripts/size counts what install copies or links into place, and only that", () => {
+void test("scripts/size counts what install copies or links into place, and only that", () => {
 	const root = fixtureRepo({
 		// Maintainers' reading and tooling, none of which ships to someone who pulls the
 		// Factory: the spec, the repo's rules, the READMEs (except the Workflows page a

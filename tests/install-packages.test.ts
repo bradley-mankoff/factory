@@ -124,7 +124,7 @@ const treeContents = (folder: string): string[] =>
 			.sort()
 		: [];
 
-test("a Mac whose Profile names no extra packages installs each Factory package into the pi folder that needs it", () => {
+void test("a Mac whose Profile names no extra packages installs each Factory package into the pi folder that needs it", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -151,7 +151,7 @@ test("a Mac whose Profile names no extra packages installs each Factory package 
 	}
 });
 
-test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both", () => {
+void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both", () => {
 	// The bridge is pinned once for both Factory pi folders, so a Mac on the old pin moves in
 	// the Run folder and the Managers' folder alike.
 	const mac = makeMac({ profile: squashProfile });
@@ -178,7 +178,7 @@ test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both
 	}
 });
 
-test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () => {
+void test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () => {
 	// The person's pi and shared skills folder stay exactly as they were; the Factory's
 	// skills live in the Factory's own folders (fac-0r6.1).
 	const mac = makeMac({ profile: squashProfile });
@@ -207,7 +207,7 @@ test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () 
 	}
 });
 
-test("the Manager pi folder loads the Needed packages in the settings pi reads", () => {
+void test("the Manager pi folder loads the Needed packages in the settings pi reads", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -220,7 +220,7 @@ test("the Manager pi folder loads the Needed packages in the settings pi reads",
 	}
 });
 
-test("a Manager's installed settings turn pi's background cache warming off", () => {
+void test("a Manager's installed settings turn pi's background cache warming off", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -233,7 +233,7 @@ test("a Manager's installed settings turn pi's background cache warming off", ()
 	}
 });
 
-test("a personal extension in the person's pi folder is not in the folder a Manager loads", () => {
+void test("a personal extension in the person's pi folder is not in the folder a Manager loads", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -254,7 +254,7 @@ test("a personal extension in the person's pi folder is not in the folder a Mana
 	}
 });
 
-test("the Manager folder holds the four extensions that make a Manager a Manager", () => {
+void test("the Manager folder holds the four extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -280,7 +280,7 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 	}
 });
 
-test("the Manager folder holds the worktree-check prompt template beside the check's text", () => {
+void test("the Manager folder holds the worktree-check prompt template beside the check's text", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -300,7 +300,7 @@ test("the Manager folder holds the worktree-check prompt template beside the che
 	}
 });
 
-test("the Manager folder holds the chains prompt template beside the check's text", () => {
+void test("the Manager folder holds the chains prompt template beside the check's text", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -317,7 +317,7 @@ test("the Manager folder holds the chains prompt template beside the check's tex
 	}
 });
 
-test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
+void test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -333,7 +333,7 @@ test("the Manager folder holds herdr's pi integration, so its pane state and blo
 	}
 });
 
-test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the personal Mac's Run pi folder", () => {
+void test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the personal Mac's Run pi folder", () => {
 	// The example is the personal Mac's Profile, and its Runs kept soft delete after the
 	// Factory stopped installing it (fac-iaw.1, fac-iaw.3).
 	const mac = makeMac();
@@ -356,7 +356,7 @@ test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the pers
 	}
 });
 
-test("a Profile's RUN_PACKAGES installs each named package into the Run pi folder and no other", () => {
+void test("a Profile's RUN_PACKAGES installs each named package into the Run pi folder and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra:
@@ -390,7 +390,7 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 	}
 });
 
-test("a Profile's PM_PACKAGES installs each named package into the Manager pi folder and no other", () => {
+void test("a Profile's PM_PACKAGES installs each named package into the Manager pi folder and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: 'PM_PACKAGES="git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/example/pi-pm-extra"\n',
@@ -416,7 +416,7 @@ test("a Profile's PM_PACKAGES installs each named package into the Manager pi fo
 	}
 });
 
-test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES names", () => {
+void test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES names", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
@@ -435,7 +435,7 @@ test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES na
 	}
 });
 
-test("dropping a source from PM_PACKAGES stops a Manager loading it at the next install", () => {
+void test("dropping a source from PM_PACKAGES stops a Manager loading it at the next install", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
@@ -455,7 +455,7 @@ test("dropping a source from PM_PACKAGES stops a Manager loading it at the next 
 	}
 });
 
-test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Managers the packages they loaded in his own pi", () => {
+void test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Managers the packages they loaded in his own pi", () => {
 	// The move to the Factory's own pi folder costs him nothing day to day (fac-0r6.1): the
 	// example Profile, which is his, names every package his Managers loaded in ~/.pi/agent,
 	// and install puts each in the Manager folder alone.
@@ -486,7 +486,7 @@ test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Manager
 	}
 });
 
-test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own extension files into the Manager folder", () => {
+void test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own extension files into the Manager folder", () => {
 	// Two of his pi folders' extensions are loose files no package carries: file-links draws
 	// a path in a reply as a link herdr can click, and hide-tool-calls quietens the
 	// transcript. install links them into the Manager folder, so a Manager keeps them without
@@ -517,7 +517,7 @@ test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own e
 	}
 });
 
-test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
+void test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
 
 	try {
@@ -533,7 +533,7 @@ test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi f
 	}
 });
 
-test("dropping a path from PM_EXTENSIONS removes that link and no other", () => {
+void test("dropping a path from PM_EXTENSIONS removes that link and no other", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
@@ -561,7 +561,7 @@ test("dropping a path from PM_EXTENSIONS removes that link and no other", () => 
 	}
 });
 
-test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says so", () => {
+void test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says so", () => {
 	// The shipped example names the personal Mac's own files, which another Mac need not
 	// have: install reports the path and makes no link, rather than leaving one that dangles.
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/gone.ts"\n' });
@@ -577,7 +577,7 @@ test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says 
 	}
 });
 
-test("a link to a named extension that has since left the Mac is removed at the next install", () => {
+void test("a link to a named extension that has since left the Mac is removed at the next install", () => {
 	// A Manager must not start with a link to a file that is gone: install says the Profile
 	// names a path it cannot link, and drops the link the earlier install made to it.
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
@@ -598,7 +598,7 @@ test("a link to a named extension that has since left the Mac is removed at the 
 	}
 });
 
-test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names", () => {
+void test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names", () => {
 	// install merges the Factory's settings.json over the file pi wrote, and that file is the
 	// last word on which packages a Run loads. The Profile's extras therefore go in after the
 	// merge, or pi's record of them would be overwritten and the package fetched but never
@@ -621,7 +621,7 @@ test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names
 	}
 });
 
-test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
+void test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -634,7 +634,7 @@ test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () 
 	}
 });
 
-test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => {
+void test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => {
 	// install runs `pi install` and then merges the Factory's own settings.json over the file
 	// pi wrote, so the Factory's file is the last word on which packages a Run loads. A
 	// package missing there is fetched but never loaded.
@@ -654,7 +654,7 @@ test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => 
 	}
 });
 
-test("both pi folders read the Chains file the Profile names", () => {
+void test("both pi folders read the Chains file the Profile names", () => {
 	const mac = makeMac();
 
 	try {
@@ -677,7 +677,7 @@ test("both pi folders read the Chains file the Profile names", () => {
 	}
 });
 
-test("install keeps a Manager's own chains file instead of re-linking it", () => {
+void test("install keeps a Manager's own chains file instead of re-linking it", () => {
 	const mac = makeMac();
 
 	try {
@@ -708,7 +708,7 @@ test("install keeps a Manager's own chains file instead of re-linking it", () =>
 	}
 });
 
-test("install keeps a pane's own chains file, so a scoped edit reaches only that pane", () => {
+void test("install keeps a pane's own chains file, so a scoped edit reaches only that pane", () => {
 	// True per-pane scoping (fac-tue.2, Human decision option (a)): the pane's file lives
 	// under the Manager folder in the per-pane path start names. Install makes the folder
 	// and leaves real pane files as they are, so the next install never wipes a scoped edit.
@@ -745,7 +745,7 @@ test("install keeps a pane's own chains file, so a scoped edit reaches only that
 	}
 });
 
-test("the Manager folder reads the person's login file rather than copying it", () => {
+void test("the Manager folder reads the person's login file rather than copying it", () => {
 	const mac = makeMac();
 
 	try {
@@ -760,7 +760,7 @@ test("the Manager folder reads the person's login file rather than copying it", 
 	}
 });
 
-test("install says that Project Managers use the person's pi login", () => {
+void test("install says that Project Managers use the person's pi login", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -778,7 +778,7 @@ test("install says that Project Managers use the person's pi login", () => {
 	}
 });
 
-test("install says how to log in once when the Mac has no pi login to borrow", () => {
+void test("install says how to log in once when the Mac has no pi login to borrow", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -796,7 +796,7 @@ test("install says how to log in once when the Mac has no pi login to borrow", (
 	}
 });
 
-test("install makes no repairs for an earlier install, so a file it did not make is the Mac's own", () => {
+void test("install makes no repairs for an earlier install, so a file it did not make is the Mac's own", () => {
 	// The Factory is greenfield: install writes the Factory's own files and repairs nothing
 	// an earlier install left. An old link into the pi-extensions folder and the old accounts
 	// file stay as that Mac has them.
@@ -825,7 +825,7 @@ test("install makes no repairs for an earlier install, so a file it did not make
 	}
 });
 
-test("the Manager folder's subagent extension is a link to pi's own copy, so it moves with pi's version", () => {
+void test("the Manager folder's subagent extension is a link to pi's own copy, so it moves with pi's version", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -854,7 +854,7 @@ test("the Manager folder's subagent extension is a link to pi's own copy, so it 
 	}
 });
 
-test("install puts the session activity recorder in the Run pi folder, a real file rather than a link", () => {
+void test("install puts the session activity recorder in the Run pi folder, a real file rather than a link", () => {
 	// A Run node appends its Workflow, Bead, model, outcome and cost to the local store
 	// (fac-0r6.5), so every Run node loads the recorder. A real file, so install replaces it
 	// on every run and no Profile entry is needed to keep it.
@@ -876,7 +876,7 @@ test("install puts the session activity recorder in the Run pi folder, a real fi
 	}
 });
 
-test("install links the activity command where a session's PATH finds it", () => {
+void test("install links the activity command where a session's PATH finds it", () => {
 	// The recorder appends by running `activity`, so install puts it beside factory in
 	// ~/.local/bin (fac-0r6.5).
 	const mac = makeMac({ profile: squashProfile });

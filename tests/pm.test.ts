@@ -200,7 +200,7 @@ const launcherArgs = [
 	path.join(repoRoot, "GLOSSARY.md"),
 ];
 
-test("pm starts the Manager in the Factory's own pi folder, with the role and glossary appended", () => {
+void test("pm starts the Manager in the Factory's own pi folder, with the role and glossary appended", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
@@ -221,7 +221,7 @@ test("pm starts the Manager in the Factory's own pi folder, with the role and gl
 	);
 });
 
-test("project-manager/start with no arguments starts pi with no first message", () => {
+void test("project-manager/start with no arguments starts pi with no first message", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "start"));
 
@@ -229,7 +229,7 @@ test("project-manager/start with no arguments starts pi with no first message", 
 	assert.deepEqual(h.readLaunch(result.capture).args, launcherArgs, "pi opens idle at its prompt");
 });
 
-test("the check's file asks for the review the Bead describes", () => {
+void test("the check's file asks for the review the Bead describes", () => {
 	assert.match(
 		statusCheckText(),
 		/review the claimed Beads and the Runs that ended, list the project's answered Asks you have not acted on yet/,
@@ -237,7 +237,7 @@ test("the check's file asks for the review the Bead describes", () => {
 	);
 });
 
-test("pm --status-check starts pi with the check's text as its first message", () => {
+void test("pm --status-check starts pi with the check's text as its first message", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { args: ["--status-check"] });
 
@@ -249,7 +249,7 @@ test("pm --status-check starts pi with the check's text as its first message", (
 	);
 });
 
-test("project-manager/start --status-check starts pi with the check's text too", () => {
+void test("project-manager/start --status-check starts pi with the check's text too", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), { args: ["--status-check"] });
 
@@ -257,7 +257,7 @@ test("project-manager/start --status-check starts pi with the check's text too",
 	assert.deepEqual(h.readLaunch(result.capture).args, [...launcherArgs, statusCheckText()]);
 });
 
-test("a first message given on the command line reaches pi unchanged", () => {
+void test("a first message given on the command line reaches pi unchanged", () => {
 	const h = makeHarness();
 	const first = "FactoryClaw: The Human asks you to get to work.";
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { args: [first] });
@@ -270,7 +270,7 @@ test("a first message given on the command line reaches pi unchanged", () => {
 	);
 });
 
-test("the Factory's settings start a Project Manager on the PM Chain, and the Chain sets its thinking level", () => {
+void test("the Factory's settings start a Project Manager on the PM Chain, and the Chain sets its thinking level", () => {
 	const h = makeHarness({ shippedSettings: true });
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
@@ -280,7 +280,7 @@ test("the Factory's settings start a Project Manager on the PM Chain, and the Ch
 	assert.ok(!launch.args.includes("--thinking"), "a thinking flag would override the Chain's level");
 });
 
-test("a Project Manager takes its model and Workflow library from the Profile", () => {
+void test("a Project Manager takes its model and Workflow library from the Profile", () => {
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/from-the-profile\nLIBRARY=/elsewhere/workflows\n" });
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
@@ -290,7 +290,7 @@ test("a Project Manager takes its model and Workflow library from the Profile", 
 	assert.equal(launch.env.LIBRARY, "/elsewhere/workflows", "the Profile names the library, not a fixed path");
 });
 
-test("start says how to make a Profile when the Mac has none", () => {
+void test("start says how to make a Profile when the Mac has none", () => {
 	const h = makeHarness();
 	fs.rmSync(path.join(h.home, ".config", "factory", "profile"));
 
@@ -300,7 +300,7 @@ test("start says how to make a Profile when the Mac has none", () => {
 	assert.match(result.stderr, /no Profile at .*run scripts\/install\.sh/);
 });
 
-test("pm run from a subfolder starts pi in the repo's top folder", () => {
+void test("pm run from a subfolder starts pi in the repo's top folder", () => {
 	const h = makeHarness();
 	const subfolder = path.join(h.repo, "src", "deep");
 	fs.mkdirSync(subfolder, { recursive: true });
@@ -311,7 +311,7 @@ test("pm run from a subfolder starts pi in the repo's top folder", () => {
 	assert.equal(h.readLaunch(result.capture).cwd, fs.realpathSync(h.repo));
 });
 
-test("start points the Notices extension at the pane's Notice file and pi-links at the Profile's board port", () => {
+void test("start points the Notices extension at the pane's Notice file and pi-links at the Profile's board port", () => {
 	// The extension and the package read their own settings from the environment (fac-qpv.2.1,
 	// fac-qpv.8.1): the Notice file is the one bin/tell-pm writes, and the board's port is the
 	// Profile's.
@@ -330,7 +330,7 @@ test("start points the Notices extension at the pane's Notice file and pi-links 
 	assert.equal(launch.env.BEADS_BOARD_PORT, "3999");
 });
 
-test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Manager with it", () => {
+void test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Manager with it", () => {
 	const h = makeHarness();
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
@@ -343,7 +343,7 @@ test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Man
 	assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-repo");
 });
 
-test("with the worktree shape, start leads the worktree, names its pane pm-<worktree folder>, and registers the repo with Archon from its main checkout", () => {
+void test("with the worktree shape, start leads the worktree, names its pane pm-<worktree folder>, and registers the repo with Archon from its main checkout", () => {
 	// The work Mac's Profile gives every Project Manager one worktree to lead (fac-qpv.6.5).
 	// Archon finds a worktree's project only through the repo's main checkout, so start
 	// registers that checkout before a Run starts: the stand-in Archon writes down where
@@ -366,7 +366,7 @@ test("with the worktree shape, start leads the worktree, names its pane pm-<work
 	]);
 });
 
-test("with the worktree shape, start names the branch the Project Manager leads, so the wrapper starts its Runs from it", () => {
+void test("with the worktree shape, start names the branch the Project Manager leads, so the wrapper starts its Runs from it", () => {
 	// The archon wrapper adds --base to a fresh Run under the worktree shape (fac-02k);
 	// the branch is the pane's own worktree branch, captured at start so a later cd in the
 	// pane cannot change it.
@@ -377,7 +377,7 @@ test("with the worktree shape, start names the branch the Project Manager leads,
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_BRANCH, "build-1");
 });
 
-test("with the project shape, start names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
+void test("with the project shape, start names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "start"));
 
@@ -385,7 +385,7 @@ test("with the project shape, start names no Project Manager branch, so the wrap
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_BRANCH, "<unset>");
 });
 
-test("with the worktree shape, start links the main checkout's .archon/.env into a worktree that has none, and reads it", () => {
+void test("with the worktree shape, start links the main checkout's .archon/.env into a worktree that has none, and reads it", () => {
 	// A linked worktree holds only what is committed, so the project's uncommitted
 	// .archon/.env is missing there and a Run started from the worktree would read an
 	// empty FACTORY_CHECK. start links the main checkout's file in, one file behind a
@@ -407,7 +407,7 @@ test("with the worktree shape, start links the main checkout's .archon/.env into
 	);
 });
 
-test("with the worktree shape, start leaves a worktree's own .archon/.env as it is", () => {
+void test("with the worktree shape, start leaves a worktree's own .archon/.env as it is", () => {
 	const h = makeHarness({ worktree: true });
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "FACTORY_CHECK=the-main-checkouts-check\n");
@@ -423,7 +423,7 @@ test("with the worktree shape, start leaves a worktree's own .archon/.env as it 
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_CHECK, "the-worktrees-own-check");
 });
 
-test("the Profile's settings win when a project's .env names the same keys", () => {
+void test("the Profile's settings win when a project's .env names the same keys", () => {
 	// A .env is read for the project's values, but PM_MODEL and WORKSPACE belong to the
 	// Mac, so a project file that names them changes neither.
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/from-the-profile\nLIBRARY=/from/the/profile\n" });
@@ -438,7 +438,7 @@ test("the Profile's settings win when a project's .env names the same keys", () 
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
 });
 
-test("pm-pane prints a pane name herdr accepts whatever the folder is called", () => {
+void test("pm-pane prints a pane name herdr accepts whatever the folder is called", () => {
 	// herdr agent names match [a-z][a-z0-9_-]{0,31}, so the folder is lowercased, any
 	// other character becomes a dash, and the name stops at 32 characters.
 	const cases: Array<[string, string]> = [
@@ -457,7 +457,7 @@ test("pm-pane prints a pane name herdr accepts whatever the folder is called", (
 	}
 });
 
-test("project-manager/start starts the same Project Manager as pm", () => {
+void test("project-manager/start starts the same Project Manager as pm", () => {
 	const h = makeHarness();
 	const viaPm = h.run(path.join(repoRoot, "project-manager", "pm"));
 	const viaStart = h.run(path.join(repoRoot, "project-manager", "start"));
@@ -467,7 +467,7 @@ test("project-manager/start starts the same Project Manager as pm", () => {
 	assert.deepEqual(h.readLaunch(viaStart.capture), h.readLaunch(viaPm.capture));
 });
 
-test("pm leaves the person's pi settings alone, so plain pi stays plain", () => {
+void test("pm leaves the person's pi settings alone, so plain pi stays plain", () => {
 	const h = makeHarness();
 	const settings = path.join(h.home, ".pi", "agent", "settings.json");
 	fs.writeFileSync(settings, '{"theme":"plain-test"}\n');
@@ -480,7 +480,7 @@ test("pm leaves the person's pi settings alone, so plain pi stays plain", () => 
 	assert.deepEqual(fs.readdirSync(path.join(h.home, ".pi", "agent")).sort(), before);
 });
 
-test("pm keeps the project's settings but runs the Manager in the Factory's pi folder, not the Run folder", () => {
+void test("pm keeps the project's settings but runs the Manager in the Factory's pi folder, not the Run folder", () => {
 	const h = makeHarness();
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(
@@ -496,7 +496,7 @@ test("pm keeps the project's settings but runs the Manager in the Factory's pi f
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
 });
 
-test("start names the pane's own chains file, so a scoped edit reaches only that pane", () => {
+void test("start names the pane's own chains file, so a scoped edit reaches only that pane", () => {
 	// True per-pane scoping (fac-tue.2, Human decision option (a)): each pane carries its
 	// own routing. start names the file as PI_CHAINS_FILE, which pi-chains reads with a
 	// fall-through to the Mac-wide file when it is missing.

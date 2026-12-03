@@ -66,7 +66,7 @@ function makeHarness() {
 	return { root, home, runTellPm, runWorkflowNotice, noticeFile, noticeLines, herdrCalls };
 }
 
-test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
+void test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
 	const harness = makeHarness();
 
 	const first = harness.runTellPm("pm-factory", "Run 50ae54e5 (factory-build) for Bead fac-qpv.2.1 ended failed.");
@@ -81,7 +81,7 @@ test("tell-pm appends one dated line to the pane's Notice file and types nothing
 	assert.equal(harness.herdrCalls(), "", "tell-pm must not type into any pane");
 });
 
-test("tell-pm names the Notice file after the pane it is given, not the folder it runs in", () => {
+void test("tell-pm names the Notice file after the pane it is given, not the folder it runs in", () => {
 	// The pane is the whole address of a Notice: the Run's message starts with it, and the
 	// last node passes it on. Nothing else names the file (fac-qpv.9).
 	const harness = makeHarness();
@@ -96,7 +96,7 @@ test("tell-pm names the Notice file after the pane it is given, not the folder i
 	assert.equal(fs.existsSync(harness.noticeFile("pm-my-project_name")), false, "the folder does not name the file");
 });
 
-test("a Workflow's last node gives tell-pm the pane from the first field of '<pane> · <bead id>'", () => {
+void test("a Workflow's last node gives tell-pm the pane from the first field of '<pane> · <bead id>'", () => {
 	// Every Workflow starts a Run with "<pane> · <bead id>" as its message and its last node
 	// passes "${ARGUMENTS%% · *}" to tell-pm (fac-qpv.9).
 	const harness = makeHarness();
@@ -107,7 +107,7 @@ test("a Workflow's last node gives tell-pm the pane from the first field of '<pa
 	assert.match(fs.readFileSync(harness.noticeFile("pm-factory"), "utf8"), /Run 50ae54e5/);
 });
 
-test("a message that carries a line break still makes one Notice line", () => {
+void test("a message that carries a line break still makes one Notice line", () => {
 	const harness = makeHarness();
 
 	const result = harness.runTellPm("pm-factory", "Run 50ae54e5 ended failed.\nThe merge node failed.");

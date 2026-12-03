@@ -91,7 +91,7 @@ const makeProject = (mac: Mac, name: string, options: { beads?: boolean } = {}):
 
 const projectsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "projects");
 
-test("install writes a launchd job that starts the board at login and registers every project with it", () => {
+void test("install writes a launchd job that starts the board at login and registers every project with it", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -124,7 +124,7 @@ test("install writes a launchd job that starts the board at login and registers 
 	}
 });
 
-test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
+void test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -155,7 +155,7 @@ test("the board boots in the first project that has a Beads database, not in a f
 	}
 });
 
-test("with no project holding a Beads database the board starts in the home folder", () => {
+void test("with no project holding a Beads database the board starts in the home folder", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -171,7 +171,7 @@ test("with no project holding a Beads database the board starts in the home fold
 	}
 });
 
-test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
+void test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
 	// This Mac's Profile was written before the key existed, so it names no port.
 	const nameless = makeMac({ profile: shippedProfile() });
 	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\n" });
@@ -194,7 +194,7 @@ test("the board starts on the port the Mac's Profile names, and on 3917 when it 
 	}
 });
 
-test("rerunning install changes nothing when the job and the registrations are in place", () => {
+void test("rerunning install changes nothing when the job and the registrations are in place", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
