@@ -27,11 +27,11 @@
 #
 # The Run leaves its worktree behind, and nothing else removes it, so the Notice ends with
 # how to remove it, naming the branch the worktree is on, which is the branch bin/finish
-# reads in the folder it runs in. A landed Run's content is proven by bin/worktrees'
-# merge-tree plus patch-id proof, which also earns --force when unpushed commits need it,
-# while Archon 0.14.0's git-cherry check refuses a bare archon complete for a squash of
-# two or more commits (fac-7ks): the landed line therefore names the worktrees report and
-# the command it gives for that branch, never a bare archon complete. A withheld Run's
+# reads in the folder it runs in. A landed Run needs no report: bin/land proved its content
+# into the destination seconds earlier, so removal is safe by construction and the landed
+# line names the direct command with that landing as its proof, carrying --force because
+# Archon 0.14.0's git-cherry check refuses a bare archon complete for a squash of two or
+# more commits even after it landed (fac-dpn). A withheld Run's
 # work is on that branch, so its line says to adopt or drop the work first; bin/land does
 # not land a withheld Run, and archon complete refuses to remove a branch whose work is
 # still only there.
@@ -114,10 +114,21 @@ else
 		how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
 	elif [ -n "$landing" ]; then
 		how=$landing
-		landed=1
-		# A landed build's Run closes its own Bead, or leaves it open for the steps the
-		# Project Manager has after the landing (fac-enj).
-		[ -z "$bead_state" ] || how="$how, and $bead_state"
+		# Only a real landing proves the content is in its destination (fac-dpn).
+		# bin/land writes the landing note for refusals ("refused to land: ...") and
+		# for holds ("opened ..., which the gate decides" and "squashed onto ... and
+		# checked it, and holds it for the gate"), and neither landed anything: only
+		# "merged pull request ..." and "squashed onto ... and pushed it" earn the
+		# direct --force removal with its proof claim. Anything else leaves landed
+		# empty, so the Notice falls back to the plain removal with no --force.
+		case "$landing" in
+		"merged pull request "*|"squashed onto "*" and pushed it")
+			landed=1
+			# A landed build's Run closes its own Bead, or leaves it open for the steps the
+			# Project Manager has after the landing (fac-enj).
+			[ -z "$bead_state" ] || how="$how, and $bead_state"
+			;;
+		esac
 	elif [ -n "$held" ]; then
 		how="held $held and did not land it; $failed_node"
 	else
@@ -135,7 +146,7 @@ if [ -n "$branch" ]; then
 	if [ -n "$withheld" ]; then
 		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch."
 	elif [ -n "$landed" ]; then
-		notice="$notice When you no longer need it, remove its worktree with the command ~/.local/share/factory/bin/worktrees gives for $branch."
+		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
 	else
 		notice="$notice When you no longer need it, remove its worktree: archon complete $branch."
 	fi
