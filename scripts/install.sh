@@ -661,7 +661,11 @@ write_archon_retention() {
 	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
 import os, re, sys
 path = sys.argv[1]
-text = open(path).read() if os.path.exists(path) else ""
+if os.path.exists(path):
+    with open(path) as handle:
+        text = handle.read()
+else:
+    text = ""
 if not text.strip():
     new = "retention:\n  days: false\n"
 elif text.lstrip().startswith("{"):
@@ -711,9 +715,10 @@ else:
     if not seen_retention:
         out += ["retention:", "  days: false"]
     new = "\n".join(out) + "\n"
-if not os.path.exists(path) or open(path).read() != new:
+if not os.path.exists(path) or text != new:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(new)
+    with open(path, "w") as handle:
+        handle.write(new)
 EOF
 }
 

@@ -135,7 +135,7 @@ void test("install turns retention off in the flow-style config Archon writes, l
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
-		assert.deepEqual(
+		assert.equal(
 			(config.retention as Record<string, unknown>).days,
 			false,
 			"retention.days is off, read back through a YAML parser",
@@ -160,7 +160,7 @@ void test("install turns retention off in a flow-style config that already names
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
-		assert.deepEqual((config.retention as Record<string, unknown>).days, false);
+		assert.equal((config.retention as Record<string, unknown>).days, false);
 		assert.equal(Object.keys(config).length, 2, "no duplicate retention key is added");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -180,7 +180,7 @@ void test("install nests days under retention when block-style retention has oth
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
-		assert.deepEqual((config.retention as Record<string, unknown>).days, false);
+		assert.equal((config.retention as Record<string, unknown>).days, false);
 		assert.equal((config.retention as Record<string, unknown>).other, "kept");
 		assert.deepEqual(
 			(config.tiers as Record<string, unknown>).small,
