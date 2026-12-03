@@ -24,6 +24,21 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const factoryCommand = join(root, "bin", "factory");
 
+/** A guard that checks parsed bd calls before the test reads them as rows. */
+function isStringListList(value: unknown): value is Array<Array<string>> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks parsed Archon calls before the test reads their folders. */
+function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks parsed connector calls before the test reads their Asks. */
+function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: Record<string, unknown> }> {
+	return Array.isArray(value);
+}
+
 /** What the stand-in bd answers for one project: its Beads, each one's comments in the
  * shape `bd comments --json` prints and each one's labels in the shape `bd label list
  * --json` prints. `list` filters by the `--label` it is given from `labels`, so a labelled
@@ -49,7 +64,9 @@ const askComment = (kind: string, bead: string, question: string, asked: string)
 
 /** One paused Human gate as the stand-in Archon reports it, and the Run behind it. */
 type Gate = { runId: string; message: string; pausedAt: string; kind: string; form: string };
+
 type ArchonRun = { user_message: string };
+
 type ArchonProject = { items: Gate[]; runs?: Record<string, ArchonRun> };
 
 type Mac = {
@@ -133,6 +150,7 @@ const addLinkedWorktree = (repo: string, folder: string) => {
 /** The JSON lines one stand-in tool wrote, as the values it recorded. */
 const readRecords = (file: string) => {
 	const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+
 	return text
 		.split("\n")
 		.filter(Boolean)
@@ -262,35 +280,46 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		CONNECTOR_LOG: connectorLog,
 		OPENCLAW_LOG: openclawLog,
 	};
+
 	// The project's .archon/.env is the one place a pane is named, so a test never inherits
 	// the pane of the shell it runs in.
 	delete env.FACTORY_PM_AGENT;
+
 	const project = (name: string) => {
 		const repo = join(dir, "projects", name);
 		mkdirSync(join(repo, ".beads"), { recursive: true });
+
 		return repo;
 	};
+
 	const projects = (repos: string[]) => writeFileSync(join(home, ".config", "factory", "projects"), `${repos.join("\n")}\n`);
+
 	const projectEnv = (repo: string, lines: string[]) => {
 		mkdirSync(join(repo, ".archon"), { recursive: true });
 		writeFileSync(join(repo, ".archon", ".env"), `${lines.join("\n")}\n`);
 	};
+
 	// The keys are resolved the way the stand-in bd resolves the folder it is asked about,
 	// which is the real path on a Mac whose /var is a link to /private/var.
 	const beads = (fixture: Record<string, Project>) => {
 		writeFixture(fixtureFile, fixture);
 	};
+
 	const archon = (fixture: Record<string, ArchonProject>) => {
 		writeFixture(archonFixture, fixture);
 	};
+
 	const failOn = (verbs: string[]) => {
 		env.BD_FAIL = verbs.join(",");
 	};
+
 	const profile = (lines: string[]) => {
 		writeFileSync(join(home, ".config", "factory", "profile"), `${lines.join("\n")}\n`);
 	};
+
 	const connector = (name: string, options: { failure?: string; hang?: boolean } = {}) => {
 		let ending = "";
+
 		if (options.failure) ending = `process.stderr.write(${JSON.stringify(`${options.failure}\n`)}); process.exit(1);`;
 		else if (options.hang) ending = "setInterval(() => {}, 1000);";
 		writeFileSync(
@@ -307,19 +336,58 @@ process.stdin.on("end", () => {
 			{ mode: 0o755 },
 		);
 	};
+
 	const setEnv = (values: Record<string, string>) => Object.assign(env, values);
+
 	const run = (args: string[], cwd = home, options: { timeout?: number } = {}) =>
 		spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
-	const calls = () => readRecords(log) as string[][];
-	const archonCalls = () => readRecords(archonLog) as { args: string[]; cwd: string }[];
-	const connectorCalls = () => readRecords(connectorLog) as { name: string; ask: Record<string, unknown> }[];
-	const openclawCalls = () => readRecords(openclawLog) as string[][];
+
+	const calls = () => {
+		const parsed: unknown = readRecords(log);
+
+		if (!isStringListList(parsed)) {
+			throw new Error("bd did not record a call list");
+		}
+
+		return parsed;
+	};
+	const archonCalls = () => {
+		const parsed: unknown = readRecords(archonLog);
+
+		if (!isArchonCallList(parsed)) {
+			throw new Error("archon did not record a call list");
+		}
+
+		return parsed;
+	};
+	const connectorCalls = () => {
+		const parsed: unknown = readRecords(connectorLog);
+
+		if (!isConnectorCallList(parsed)) {
+			throw new Error("the connectors did not record a call list");
+		}
+
+		return parsed;
+	};
+	const openclawCalls = () => {
+		const parsed: unknown = readRecords(openclawLog);
+
+		if (!isStringListList(parsed)) {
+			throw new Error("openclaw did not record a call list");
+		}
+
+		return parsed;
+	};
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
+
 	const notice = (pane: string) => {
 		const file = join(noticesDir, `${pane}.md`);
+
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+
 	const notices = () => (existsSync(noticesDir) ? readdirSync(noticesDir) : []);
+
 	return {
 		dir,
 		project,
@@ -341,8 +409,9 @@ process.stdin.on("end", () => {
 	};
 };
 
-test("factory ask puts a dated Ask on the Bead and labels it waiting on the Human", () => {
+void test("factory ask puts a dated Ask on the Bead and labels it waiting on the Human", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 
@@ -362,8 +431,9 @@ test("factory ask puts a dated Ask on the Bead and labels it waiting on the Huma
 	}
 });
 
-test("each of the three kinds held on Beads is accepted and named in its Ask", () => {
+void test("each of the three kinds held on Beads is accepted and named in its Ask", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 
@@ -375,14 +445,16 @@ test("each of the three kinds held on Beads is accepted and named in its Ask", (
 			.calls()
 			.filter((call) => call[0] === "comments")
 			.map((call) => call[3].split("\n")[0]);
+
 		assert.deepEqual(kinds, ["Ask: decision", "Ask: grilling", "Ask: spec-review"]);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-test("an unknown kind is refused, naming the kinds, and the Bead is left alone", () => {
+void test("an unknown kind is refused, naming the kinds, and the Bead is left alone", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 
@@ -399,8 +471,9 @@ test("an unknown kind is refused, naming the kinds, and the Bead is left alone",
 	}
 });
 
-test("factory asks --json lists each open Ask with its seven fields", () => {
+void test("factory asks --json lists each open Ask with its seven fields", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -456,8 +529,9 @@ test("factory asks --json lists each open Ask with its seven fields", () => {
 	}
 });
 
-test("factory asks prints each open Ask's project, Bead, kind, status, question, answer and date", () => {
+void test("factory asks prints each open Ask's project, Bead, kind, status, question, answer and date", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -481,8 +555,9 @@ test("factory asks prints each open Ask's project, Bead, kind, status, question,
 	}
 });
 
-test("factory asks --project limits the list to one project's Asks", () => {
+void test("factory asks --project limits the list to one project's Asks", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -517,8 +592,9 @@ test("factory asks --project limits the list to one project's Asks", () => {
 	}
 });
 
-test("factory asks --project lists a project's Asks from a linked worktree, as from its main checkout", () => {
+void test("factory asks --project lists a project's Asks from a linked worktree, as from its main checkout", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		makeGitRepo(calc);
@@ -553,8 +629,9 @@ test("factory asks --project lists a project's Asks from a linked worktree, as f
 	}
 });
 
-test("a project with no open Asks and a project folder that is gone list nothing and do not fail", () => {
+void test("a project with no open Asks and a project folder that is gone list nothing and do not fail", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc, join(mac.dir, "projects", "deleted")]);
@@ -572,8 +649,9 @@ test("a project with no open Asks and a project folder that is gone list nothing
 	}
 });
 
-test("factory ask fails with a factory: line naming the Bead when bd refuses the comment", () => {
+void test("factory ask fails with a factory: line naming the Bead when bd refuses the comment", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.failOn(["comments"]);
@@ -593,8 +671,9 @@ test("factory ask fails with a factory: line naming the Bead when bd refuses the
 	}
 });
 
-test("factory asks skips a project whose bd answer is not JSON and still lists the rest", () => {
+void test("factory asks skips a project whose bd answer is not JSON and still lists the rest", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -621,8 +700,9 @@ test("factory asks skips a project whose bd answer is not JSON and still lists t
 	}
 });
 
-test("factory asks --project takes the repo to run in, so --project . finds that repo", () => {
+void test("factory asks --project takes the repo to run in, so --project . finds that repo", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -651,10 +731,11 @@ test("factory asks --project takes the repo to run in, so --project . finds that
 	}
 });
 
-test("factory answer refuses a Bead whose Ask is no longer open, and writes nothing", () => {
+void test("factory answer refuses a Bead whose Ask is no longer open, and writes nothing", () => {
 	// The Bead carries `answered`, the state after the Human's first answer, so a late relay
 	// or a second tap is refused rather than recording the words twice (fac-3mz.2).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -672,8 +753,9 @@ test("factory answer refuses a Bead whose Ask is no longer open, and writes noth
 	}
 });
 
-test("factory answer records the Human's words on the Bead as one dated comment", () => {
+void test("factory answer records the Human's words on the Bead as one dated comment", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -692,8 +774,9 @@ test("factory answer records the Human's words on the Bead as one dated comment"
 	}
 });
 
-test("factory answer replaces the Ask's waiting-on-human label with answered", () => {
+void test("factory answer replaces the Ask's waiting-on-human label with answered", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -715,10 +798,11 @@ test("factory answer replaces the Ask's waiting-on-human label with answered", (
 	}
 });
 
-test("factory answer leaves one Notice line naming the project, the Bead and the answer", () => {
+void test("factory answer leaves one Notice line naming the project, the Bead and the answer", () => {
 	// The run happens in the project folder, as a screen or a Project Manager does, so the
 	// pane's Notice file is the one the project's .archon/.env names (fac-3mz.2).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_CHECK=scripts/check", "FACTORY_PM_AGENT=pm-calc"]);
@@ -735,12 +819,13 @@ test("factory answer leaves one Notice line naming the project, the Bead and the
 	}
 });
 
-test("factory answer in the project's own Project Manager pane records the answer, leaves no Notice and says so in one line", () => {
+void test("factory answer in the project's own Project Manager pane records the answer, leaves no Notice and says so in one line", () => {
 	// project-manager/start exports FACTORY_PM_AGENT in the Project Manager's shell, so a
 	// command run there knows the answer is already in the conversation that recorded it: a
 	// Notice would arrive after its turn, describing a thing it has done (fac-oa9). The
 	// command says so in its one line of output instead.
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -769,10 +854,11 @@ test("factory answer in the project's own Project Manager pane records the answe
 	}
 });
 
-test("factory answer run from another pane still leaves the Notice for the project's Project Manager", () => {
+void test("factory answer run from another pane still leaves the Notice for the project's Project Manager", () => {
 	// A screen, FactoryClaw or a Project Manager of another project answers here, and the
 	// project's Project Manager would miss the answer without its Notice (fac-3mz.2, fac-oa9).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -793,10 +879,11 @@ test("factory answer run from another pane still leaves the Notice for the proje
 	}
 });
 
-test("an answer whose project names no pane is still recorded, and the missing Notice is reported", () => {
+void test("an answer whose project names no pane is still recorded, and the missing Notice is reported", () => {
 	// The answer is state first: a project whose .archon/.env names no pane loses the
 	// Notice, never the answer (fac-3mz.2).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
@@ -816,10 +903,11 @@ test("an answer whose project names no pane is still recorded, and the missing N
 	}
 });
 
-test("factory asks lists an answered Ask with its status beside the open ones", () => {
+void test("factory asks lists an answered Ask with its status beside the open ones", () => {
 	// An answered Ask whose Notice was lost still shows here until its Project Manager acts
 	// and removes the label, so no answer waits on a Notice (fac-3mz.2).
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -850,8 +938,9 @@ test("factory asks lists an answered Ask with its status beside the open ones", 
 	}
 });
 
-test("factory asks --open leaves the answered Asks out", () => {
+void test("factory asks --open leaves the answered Asks out", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -905,11 +994,13 @@ const projectWithPausedGate = (mac: Mac): string => {
 			runs: { f0a1: { user_message: "pm-calc · fac-1" } },
 		},
 	});
+
 	return demos;
 };
 
-test("factory asks --json lists a paused Human gate in every project with its Bead from the Run's message", () => {
+void test("factory asks --json lists a paused Human gate in every project with its Bead from the Run's message", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -964,8 +1055,9 @@ test("factory asks --json lists a paused Human gate in every project with its Be
 	}
 });
 
-test("a gate's Ask in factory asks carries the private link to its video when the Mac names DEMOS_URL and the video is there", () => {
+void test("a gate's Ask in factory asks carries the private link to its video when the Mac names DEMOS_URL and the video is there", () => {
 	const mac = makeMac();
+
 	try {
 		const demos = projectWithPausedGate(mac);
 		writeFileSync(join(demos, "f0a1.mp4"), "the video");
@@ -980,8 +1072,9 @@ test("a gate's Ask in factory asks carries the private link to its video when th
 	}
 });
 
-test("a gate's Ask carries no video link when the video is not in the demo folder", () => {
+void test("a gate's Ask carries no video link when the video is not in the demo folder", () => {
 	const mac = makeMac();
+
 	try {
 		projectWithPausedGate(mac);
 
@@ -995,8 +1088,9 @@ test("a gate's Ask carries no video link when the video is not in the demo folde
 	}
 });
 
-test("factory asks shows a gate's video link in its text so the Human can tap it", () => {
+void test("factory asks shows a gate's video link in its text so the Human can tap it", () => {
 	const mac = makeMac();
+
 	try {
 		const demos = projectWithPausedGate(mac);
 		writeFileSync(join(demos, "f0a1.mp4"), "the video");
@@ -1010,8 +1104,9 @@ test("factory asks shows a gate's video link in its text so the Human can tap it
 	}
 });
 
-test("factory answer approves a gate in Archon, comments the answer on its Bead and tells the Project Manager", () => {
+void test("factory answer approves a gate in Archon, comments the answer on its Bead and tells the Project Manager", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -1054,10 +1149,11 @@ test("factory answer approves a gate in Archon, comments the answer on its Bead 
 	}
 });
 
-test("a gate approved in the project's own Project Manager pane records the answer and leaves no Notice", () => {
+void test("a gate approved in the project's own Project Manager pane records the answer and leaves no Notice", () => {
 	// The same rule covers a gate: a Project Manager that approves the Run itself has the
 	// answer in its conversation already, so a Notice describing it is stale (fac-oa9).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -1084,8 +1180,9 @@ test("a gate approved in the project's own Project Manager pane records the answ
 	}
 });
 
-test("factory answer rejects a gate with the Human's words as Archon's reason, and records them", () => {
+void test("factory answer rejects a gate with the Human's words as Archon's reason, and records them", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -1119,10 +1216,11 @@ test("factory answer rejects a gate with the Human's words as Archon's reason, a
 	}
 });
 
-test("factory answer refuses a gate Archon no longer lists and runs no approve or reject", () => {
+void test("factory answer refuses a gate Archon no longer lists and runs no approve or reject", () => {
 	// A gate is done when Archon no longer lists it, so a late or repeated answer is
 	// refused and writes nothing (fac-3mz.3).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -1146,8 +1244,9 @@ test("factory answer refuses a gate Archon no longer lists and runs no approve o
 	}
 });
 
-test("factory answer still answers a Bead whose words begin with approve, because a Bead id names no Run", () => {
+void test("factory answer still answers a Bead whose words begin with approve, because a Bead id names no Run", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
@@ -1169,10 +1268,11 @@ test("factory answer still answers a Bead whose words begin with approve, becaus
 	}
 });
 
-test("factory ask records a gate's question on the Bead without the waiting-on-human label", () => {
+void test("factory ask records a gate's question on the Bead without the waiting-on-human label", () => {
 	// The gate waits in Archon's queue, so its record on the Bead carries no label that
 	// would make factory asks read a second, stale copy of it (fac-3mz.3).
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 
@@ -1193,8 +1293,9 @@ test("factory ask records a gate's question on the Bead without the waiting-on-h
 	}
 });
 
-test("factory ask tells each connector the Profile names the Ask as JSON", () => {
+void test("factory ask tells each connector the Profile names the Ask as JSON", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["CONNECTORS=first second"]);
@@ -1238,8 +1339,9 @@ test("factory ask tells each connector the Profile names the Ask as JSON", () =>
 	}
 });
 
-test("a Profile without CONNECTORS tells factoryclaw when FactoryClaw is the outer layer, sending the Ask to its Telegram chat", () => {
+void test("a Profile without CONNECTORS tells factoryclaw when FactoryClaw is the outer layer, sending the Ask to its Telegram chat", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["OUTER_LAYER=factoryclaw"]);
@@ -1266,8 +1368,9 @@ test("a Profile without CONNECTORS tells factoryclaw when FactoryClaw is the out
 	}
 });
 
-test("a Profile without CONNECTORS tells nobody when there is no outer layer", () => {
+void test("a Profile without CONNECTORS tells nobody when there is no outer layer", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["OUTER_LAYER=none"]);
@@ -1282,8 +1385,9 @@ test("a Profile without CONNECTORS tells nobody when there is no outer layer", (
 	}
 });
 
-test("an explicit empty CONNECTORS tells nobody even when FactoryClaw is the outer layer", () => {
+void test("an explicit empty CONNECTORS tells nobody even when FactoryClaw is the outer layer", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["OUTER_LAYER=factoryclaw", "CONNECTORS="]);
@@ -1298,8 +1402,9 @@ test("an explicit empty CONNECTORS tells nobody even when FactoryClaw is the out
 	}
 });
 
-test("factory ask tells the connectors about a Human gate's Ask too", () => {
+void test("factory ask tells the connectors about a Human gate's Ask too", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["CONNECTORS=telegram"]);
@@ -1323,8 +1428,9 @@ test("factory ask tells the connectors about a Human gate's Ask too", () => {
 	}
 });
 
-test("a failed connector leaves a dated note and a lasting label, and the Ask stays open", () => {
+void test("a failed connector leaves a dated note and a lasting label, and the Ask stays open", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["CONNECTORS=telegram"]);
@@ -1355,8 +1461,9 @@ test("a failed connector leaves a dated note and a lasting label, and the Ask st
 	}
 });
 
-test("factory asks --failures counts the failed-send notes per connector", () => {
+void test("factory asks --failures counts the failed-send notes per connector", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -1387,8 +1494,9 @@ test("factory asks --failures counts the failed-send notes per connector", () =>
 	}
 });
 
-test("factory asks --failures counts only the project --project names", () => {
+void test("factory asks --failures counts only the project --project names", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		const news = mac.project("news");
@@ -1423,8 +1531,9 @@ test("factory asks --failures counts only the project --project names", () => {
 	}
 });
 
-test("factory asks --failures counts a failed send after its Ask is done and its Bead closed", () => {
+void test("factory asks --failures counts a failed send after its Ask is done and its Bead closed", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -1457,8 +1566,9 @@ test("factory asks --failures counts a failed send after its Ask is done and its
 	}
 });
 
-test("an Ask whose connector failed still lists when factory asks reads its Bead", () => {
+void test("an Ask whose connector failed still lists when factory asks reads its Bead", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -1488,8 +1598,9 @@ test("an Ask whose connector failed still lists when factory asks reads its Bead
 	}
 });
 
-test("factory asks --failures counts a failed send noted on a Human gate's Bead after the gate is answered", () => {
+void test("factory asks --failures counts a failed send noted on a Human gate's Bead after the gate is answered", () => {
 	const mac = makeMac();
+
 	try {
 		const calc = mac.project("calc");
 		mac.projects([calc]);
@@ -1513,8 +1624,9 @@ test("factory asks --failures counts a failed send noted on a Human gate's Bead 
 	}
 });
 
-test("factory ask gives up on a connector that hangs and notes the timeout", () => {
+void test("factory ask gives up on a connector that hangs and notes the timeout", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = mac.project("calc");
 		mac.profile(["CONNECTORS=slow"]);

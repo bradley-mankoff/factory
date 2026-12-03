@@ -37,11 +37,12 @@ const keptOnTheWorkMac = [
 const literal = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const pattern = keptOnTheWorkMac.map(literal).join("|");
 
-test("the core's files name nothing of the work Mac", () => {
+void test("the core's files name nothing of the work Mac", () => {
 	const result = spawnSync("git", ["grep", "-i", "-n", "-E", pattern, "--", ".", ":(exclude).beads/*"], {
 		cwd: root,
 		encoding: "utf8",
 	});
+
 	// git grep exits 1 when nothing matches, which is the answer this test wants. Any other
 	// status means either the search itself failed or a name is still published.
 	assert.equal(result.status, 1, `the search failed or found a name (status ${result.status}):\n${result.stdout}${result.stderr}`);
@@ -50,11 +51,13 @@ test("the core's files name nothing of the work Mac", () => {
 	assert.equal(existsSync(join(root, "config", hidden("profile", "work"))), false, "no work Profile ships in this repo");
 });
 
-test("the shipped Profile is the personal Mac's, and its comments offer the other choices generically", () => {
+void test("the shipped Profile is the personal Mac's, and its comments offer the other choices generically", () => {
 	const profile = shippedProfile();
+
 	for (const value of ["LANDING=pull-request", "OUTER_LAYER=factoryclaw", "WORKSPACE=project", "PROTECTED_TARGETS="]) {
 		assert.ok(profile.includes(value), `the example names ${value}`);
 	}
+
 	// A Mac whose Profile chooses otherwise writes its own values; the example only says
 	// which choices exist, with a placeholder repo name for the protected targets.
 	for (const choice of ["LANDING=squash", "WORKSPACE=worktree", "OUTER_LAYER=none", "myrepo"]) {

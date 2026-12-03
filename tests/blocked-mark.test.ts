@@ -77,9 +77,13 @@ type Machine = {
 	fixtures: Fixtures;
 };
 
+/** A guard that checks an Ask parsed as JSON before the test reads its status. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The Asks of the fixture that are still open, which is what `factory asks --open` lists. */
-const openOf = (asks: unknown[]): unknown[] =>
-	asks.filter((ask) => (ask as { status: string }).status === "open");
+const openOf = (asks: unknown[]): unknown[] => asks.filter((ask) => isRecord(ask) && ask.status === "open");
 
 /** Writes the open Asks where the stand-in for `factory` prints them from. */
 function writeAsks(file: string, asks: unknown[]): void {
@@ -108,8 +112,11 @@ function makeMachine(fixtures: Fixtures): Machine {
 
 	if (fixtures.prints !== undefined) fs.writeFileSync(asksFile, fixtures.prints);
 	else writeAsks(asksFile, fixtures.asks);
+
 	if (fixtures.factoryStatus) fs.writeFileSync(path.join(root, "factory.status"), `${fixtures.factoryStatus}\n`);
+
 	if (fixtures.factoryHolds) fs.writeFileSync(factoryHold, fixtures.factoryHolds === "first" ? "1\n" : "every\n");
+
 	if (!fixtures.withoutFactory) {
 		const factory = path.join(bin, "factory");
 		// The stand-in takes the Asks file, writes down that it has them, and answers after a
@@ -135,6 +142,7 @@ printf '%s\\n' "$out"
 		);
 		fs.chmodSync(factory, 0o755);
 	}
+
 	const herdr = path.join(bin, "herdr");
 	fs.writeFileSync(herdr, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`);
 	fs.chmodSync(herdr, 0o755);
@@ -179,7 +187,9 @@ function piOnPath(): string {
 		.split(":")
 		.map((entry) => path.join(entry, "pi"))
 		.find((file) => fs.existsSync(file));
+
 	if (!found) throw new Error("the tests need pi on PATH");
+
 	return found;
 }
 
@@ -187,11 +197,15 @@ function piOnPath(): string {
  * resolve to them, and no folder with a real `factory`, so the Mac's Asks are never read. */
 function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	const bin = path.join(machine.root, "bin");
+
 	const inherited = (process.env.PATH ?? "")
 		.split(":")
 		.filter((entry) => entry && !fs.existsSync(path.join(entry, "factory")));
+
 	const env: NodeJS.ProcessEnv = { ...process.env };
+
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) delete env[key];
+
 	const child: NodeJS.ProcessEnv = {
 		...env,
 		HOME: machine.home,
@@ -212,8 +226,10 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		REPLY_TEST_LOG: machine.providerLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 	};
+
 	// A session outside herdr has no pane id at all, so there is no pane to mark.
 	if (machine.fixtures.outsideHerdr) delete child.HERDR_PANE_ID;
+
 	return child;
 }
 
@@ -236,6 +252,7 @@ type Pi = {
  * the folder's most recent session, as `pi --continue` does for a resumed Project Manager. */
 function startPi(machine: Machine, options: { continueSession?: boolean } = {}): Pi {
 	const extensions = [blockedMark, testProvider, herdrIntegration];
+
 	const child: ChildProcess = spawn(
 		piOnPath(),
 		[
@@ -262,12 +279,17 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+
 			if (!line) continue;
-			if ((JSON.parse(line) as { type?: string }).type === "agent_settled") settled += 1;
+
+			const parsed: unknown = JSON.parse(line);
+
+			if (isRecord(parsed) && parsed.type === "agent_settled") settled += 1;
 		}
 	});
 	child.stderr!.setEncoding("utf8");
@@ -281,8 +303,10 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 
 	const waitForSettled = async (count: number): Promise<void> => {
 		const start = Date.now();
+
 		while (settled < count) {
 			if (child.exitCode !== null) throw new Error(`pi exited before the turn ended\n${stderr}`);
+
 			if (Date.now() - start > 20000) throw new Error(`pi's turn never settled\n${stderr}`);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
@@ -303,6 +327,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 				child.kill("SIGKILL");
 				resolve();
 			}, 5000);
+
 			child.once("exit", () => {
 				clearTimeout(timer);
 				resolve();
@@ -326,12 +351,16 @@ const events = (file: string): unknown[] => lines(file).map(eventOf);
 /** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
 async function waitForLines(file: string, count: number, timeoutMs = 15000): Promise<string[]> {
 	const start = Date.now();
+
 	for (;;) {
 		const written = lines(file);
+
 		if (written.length >= count) return written;
+
 		if (Date.now() - start > timeoutMs) {
 			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
 		}
+
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 }
@@ -351,6 +380,7 @@ const QUIET_MS = 1000;
  * for a test that expects none. */
 async function quietEvents(machine: Machine): Promise<unknown[]> {
 	await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+
 	return events(machine.blockedLog);
 }
 
@@ -362,9 +392,10 @@ async function firstTurnMarked(machine: Machine, pi: Pi): Promise<void> {
 	await waitForLines(machine.factoryRead, 2);
 }
 
-test("an open Ask raises herdr:blocked with a label naming it", async () => {
+void test("an open Ask raises herdr:blocked with a label naming it", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		const recorded = await waitForEvents(machine.blockedLog, 1);
@@ -378,9 +409,10 @@ test("an open Ask raises herdr:blocked with a label naming it", async () => {
 	}
 });
 
-test("no open Ask raises no event at all", async () => {
+void test("no open Ask raises no event at all", async () => {
 	const machine = makeMachine({ asks: [] });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		await waitForLines(machine.factoryRead, 2);
@@ -391,12 +423,13 @@ test("no open Ask raises no event at all", async () => {
 	}
 });
 
-test("the check asks factory for this project's open Asks", async () => {
+void test("the check asks factory for this project's open Asks", async () => {
 	// `--open` is what keeps an answered Ask from marking the pane, since the answer swaps
 	// the waiting-on-human label for answered and blocked means the Human owes one; the
 	// project is the session's folder.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		const calls = await waitForLines(machine.factoryLog, 1);
@@ -407,12 +440,13 @@ test("the check asks factory for this project's open Asks", async () => {
 	}
 });
 
-test("a resumed session with an open Ask raises the mark, asking factory about the project's folder", async () => {
+void test("a resumed session with an open Ask raises the mark, asking factory about the project's folder", async () => {
 	// fac-79v: a Project Manager resumed in the same folder has to keep marking its pane. The
 	// resumed session must ask factory for the project's own folder, not for no folder at all,
 	// and the open Ask it finds must raise the mark again in the new process.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const first = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, first);
 	} finally {
@@ -420,6 +454,7 @@ test("a resumed session with an open Ask raises the mark, asking factory about t
 	}
 
 	const resumed = startPi(machine, { continueSession: true });
+
 	try {
 		await resumed.turn("read the Run's report");
 		const recorded = await waitForEvents(machine.blockedLog, 2);
@@ -435,9 +470,10 @@ test("a resumed session with an open Ask raises the mark, asking factory about t
 	}
 });
 
-test("a later turn with the Ask still open raises no second event", async () => {
+void test("a later turn with the Ask still open raises no second event", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 		await pi.turn("read the Run's report");
@@ -451,12 +487,13 @@ test("a later turn with the Ask still open raises no second event", async () => 
 	}
 });
 
-test("an answered Ask clears the mark as soon as the next turn starts", async () => {
+void test("an answered Ask clears the mark as soon as the next turn starts", async () => {
 	// The Notice that carries the answer starts a turn, and the check at that turn's start
 	// is what clears the mark. The model's reply is held here, so the turn is still running
 	// when the clear arrives: a check that ran only at a turn's end could not have sent it.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 
@@ -473,12 +510,13 @@ test("an answered Ask clears the mark as soon as the next turn starts", async ()
 	}
 });
 
-test("an Ask answered during a turn clears the mark when the turn ends", async () => {
+void test("an Ask answered during a turn clears the mark when the turn ends", async () => {
 	// The Human can answer from archon-bar, where no Notice starts a turn, so the check at a
 	// turn's end has to clear the mark by itself. The reply is held, so the answer lands
 	// while the turn runs, after the check at its start has already seen the open Ask.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 
@@ -496,12 +534,13 @@ test("an Ask answered during a turn clears the mark when the turn ends", async (
 	}
 });
 
-test("a slow factory does not hold up the turn", async () => {
+void test("a slow factory does not hold up the turn", async () => {
 	// `factory asks` can take a while, so the check must not keep pi's turn open for it. The
 	// stand-in factory waits here, and the turn still ends; only then is the factory let go,
 	// and the mark still arrives.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "every" });
 	const pi = startPi(machine);
+
 	try {
 		pi.send("plan the next Bead");
 		await pi.waitForSettled(1);
@@ -520,11 +559,12 @@ test("a slow factory does not hold up the turn", async () => {
 	}
 });
 
-test("a factory that cannot answer leaves a standing mark alone", async () => {
+void test("a factory that cannot answer leaves a standing mark alone", async () => {
 	// A failed read says nothing about whether the Human still owes an answer, so the mark
 	// must stand: clearing it would tell Heeler and archon-bar the Human owes nothing.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 
@@ -540,12 +580,14 @@ test("a factory that cannot answer leaves a standing mark alone", async () => {
 	}
 });
 
-test("a factory that answers with something other than the Asks raises no event", async () => {
+void test("a factory that answers with something other than the Asks raises no event", async () => {
 	const machine = makeMachine({
 		asks: OPEN_ASK,
 		prints: "bd: could not read the Beads database\n",
 	});
+
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		await waitForLines(machine.factoryRead, 2);
@@ -556,9 +598,10 @@ test("a factory that answers with something other than the Asks raises no event"
 	}
 });
 
-test("a factory command that fails raises no event", async () => {
+void test("a factory command that fails raises no event", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, factoryStatus: 1 });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		await waitForLines(machine.factoryLog, 2);
@@ -569,9 +612,10 @@ test("a factory command that fails raises no event", async () => {
 	}
 });
 
-test("without the factory command no event is raised", async () => {
+void test("without the factory command no event is raised", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, withoutFactory: true });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 
@@ -581,9 +625,10 @@ test("without the factory command no event is raised", async () => {
 	}
 });
 
-test("the extension runs no herdr command, because herdr's integration reports the mark", async () => {
+void test("the extension runs no herdr command, because herdr's integration reports the mark", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 
@@ -593,9 +638,10 @@ test("the extension runs no herdr command, because herdr's integration reports t
 	}
 });
 
-test("outside herdr, where there is no pane to mark, the project's Asks are not read", async () => {
+void test("outside herdr, where there is no pane to mark, the project's Asks are not read", async () => {
 	const machine = makeMachine({ asks: OPEN_ASK, outsideHerdr: true });
 	const pi = startPi(machine);
+
 	try {
 		await pi.turn("plan the next Bead");
 		const told = await quietEvents(machine);
@@ -607,11 +653,12 @@ test("outside herdr, where there is no pane to mark, the project's Asks are not 
 	}
 });
 
-test("an Ask that comes back after a clear raises the mark again", async () => {
+void test("an Ask that comes back after a clear raises the mark again", async () => {
 	// herdr's integration counts blocks, so every mark is raised once and lowered once: a
 	// second open Ask after an answer raises a new mark rather than staying silent.
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
+
 	try {
 		await firstTurnMarked(machine, pi);
 
@@ -634,12 +681,13 @@ test("an Ask that comes back after a clear raises the mark again", async () => {
 	}
 });
 
-test("a check overtaken by a later one raises no stale mark", async () => {
+void test("a check overtaken by a later one raises no stale mark", async () => {
 	// A turn can end before the check at its start has answered. That older read must not
 	// raise a mark the later one has already decided against, or the pane would stay blocked
 	// on an Ask the Human has answered.
 	const machine = makeMachine({ asks: OPEN_ASK, factoryHolds: "first" });
 	const pi = startPi(machine);
+
 	try {
 		fs.writeFileSync(machine.replyHold, "");
 		pi.send("plan the next Bead");

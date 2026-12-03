@@ -16,11 +16,13 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const helper = join(root, "bin", "archon-roles");
+
 // This Mac's Archon, which install.sh puts in the Factory's root: its binary and the
 // provider plugins that `archon ai` needs to know the pi provider.
 const installed = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", "factory", "archon");
 
 type Role = { provider: string; model: string; effort?: string };
+
 type Alias = { name: string; install: Role | null; user: Role | null; effective: Role };
 
 /** A temporary Archon home, holding links to this Mac's Archon and its plugins. */
@@ -29,6 +31,7 @@ const makeArchonHome = (): string => {
 	mkdirSync(join(home, "bin"));
 	symlinkSync(join(installed, "bin", "archon"), join(home, "bin", "archon"));
 	symlinkSync(join(installed, "plugins"), join(home, "plugins"));
+
 	return home;
 };
 
@@ -37,19 +40,50 @@ const runArchon = (home: string, args: string[]): string => {
 		encoding: "utf8",
 		env: { ...process.env, ARCHON_HOME: home },
 	});
+
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 
 const runRoles = (home: string) =>
 	spawnSync(helper, [], { encoding: "utf8", env: { ...process.env, ARCHON_HOME: home } });
 
-/** The aliases Archon holds, each with the role it resolves to at install scope and user scope. */
-const listAliases = (home: string): Alias[] =>
-	JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"])).aliases as Alias[];
+/** A guard that checks a parsed Archon answer before the test reads its list. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
-test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
+/** A guard that checks a parsed list before the test reads its entries. */
+function isAliasList(value: unknown): value is Array<Alias> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks a parsed tier list before the test reads its entries. */
+function isTierList(value: unknown): value is Array<{ tier: string; effective: Role }> {
+	return Array.isArray(value);
+}
+
+/** The aliases Archon holds, each with the role it resolves to at install scope and user scope. */
+const listAliases = (home: string): Alias[] => {
+	const parsed: unknown = JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"]));
+
+	if (!isRecord(parsed)) {
+		throw new Error("archon did not print an alias map");
+	}
+
+	const aliases: unknown = parsed.aliases;
+
+	if (!isAliasList(aliases)) {
+		throw new Error("archon did not print an alias list");
+	}
+
+	return aliases;
+};
+
+void test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
 	const home = makeArchonHome();
+
 	try {
 		const first = runRoles(home);
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -63,10 +97,20 @@ test("every role Archon names runs on a Chain, and a second run changes nothing"
 			["@work", { provider: "pi", model: "chain/work" }],
 		]);
 
-		const tiers = (JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"])).tiers as Array<{
-			tier: string;
-			effective: Role;
-		}>).map((tier) => [tier.tier, tier.effective] as [string, Role]);
+		const tierParsed: unknown = JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"]));
+
+		if (!isRecord(tierParsed)) {
+			throw new Error("archon did not print a tier map");
+		}
+
+		const tierValue: unknown = tierParsed.tiers;
+
+		if (!isTierList(tierValue)) {
+			throw new Error("archon did not print a tier list");
+		}
+
+		const tiers = tierValue.map((tier) => [tier.tier, tier.effective] as [string, Role]);
+
 		tiers.sort((a, b) => a[0].localeCompare(b[0]));
 		assert.deepEqual(tiers, [
 			["large", { provider: "pi", model: "chain/work" }],
@@ -83,8 +127,9 @@ test("every role Archon names runs on a Chain, and a second run changes nothing"
 	}
 });
 
-test("an install-scope alias the roles do not set is unset", () => {
+void test("an install-scope alias the roles do not set is unset", () => {
 	const home = makeArchonHome();
+
 	try {
 		// What the work Mac's config.yaml still had from before Chains: aliases naming a
 		// model directly, at install scope (fac-qpv.1.7).
@@ -98,14 +143,16 @@ test("an install-scope alias the roles do not set is unset", () => {
 			.filter((alias) => alias.install !== null)
 			.map((alias) => alias.name)
 			.sort((a, b) => a.localeCompare(b));
+
 		assert.deepEqual(install, ["@reviewer", "@spec-review", "@standards-review", "@work"]);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
 });
 
-test("a user-scope alias the roles do not set is kept", () => {
+void test("a user-scope alias the roles do not set is kept", () => {
 	const home = makeArchonHome();
+
 	try {
 		// @worker at user scope is the person's own alias, so the roles leave it alone (fac-qpv.1.7).
 		runArchon(home, ["ai", "alias", "set", "@worker", "pi", "chain/mine", "--scope", "user"]);

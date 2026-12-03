@@ -26,7 +26,9 @@ export const pinnedValue = (name: string): string => {
 	const line = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8")
 		.split("\n")
 		.find((each) => each.startsWith(`${name}=`));
+
 	if (!line) throw new Error(`scripts/install.sh pins no ${name}`);
+
 	return line.slice(name.length + 1);
 };
 
@@ -121,6 +123,7 @@ export const makeMac = (options: {
 	const dir = mkdtempSync(join(tmpdir(), "factory-install-"));
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
+
 	const logs = {
 		openclaw: join(dir, "openclaw.log"),
 		approvals: join(dir, "approvals.log"),
@@ -143,18 +146,22 @@ export const makeMac = (options: {
 		// the demo folder to the tailnet.
 		tailscale: join(dir, "tailscale.log"),
 	};
+
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
+
 	if (options.profile) writeFileSync(profile, options.profile + (options.profileExtra ?? ""));
 	// The Human's skill folders, where install links the Factory's skills.
 	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+
 	// FactoryClaw's OpenClaw workspace, which a Mac with an outer layer has before install
 	// runs; a Mac whose Profile names none has no such folder. A Mac with no Profile gets
 	// the shipped example.
 	if (!options.profile || profileValue(home, profile, "OUTER_LAYER") === "factoryclaw") {
 		mkdirSync(join(home, ".openclaw", "workspace-factoryclaw"), { recursive: true });
 	}
+
 	// Where the launchd jobs go, as every Mac has it.
 	mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
 	mkdirSync(bin, { recursive: true });
@@ -168,10 +175,12 @@ export const makeMac = (options: {
 	const archonHome = options.profile
 		? profileValue(home, profile, "ARCHON_HOME")
 		: join(home, ".local", "share", "factory", "archon");
+
 	const library = options.profile ? profileValue(home, profile, "LIBRARY") : join(archonHome, "workflows");
 	const pinnedArchon = `v${pinnedValue("archon_version")}`;
 	const archonVersion = options.archonVersion ?? pinnedArchon;
 	const receipt = join(archonHome, "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
+
 	/** An Archon binary that behaves as far as install can tell: it names its version, logs
 	 * each call, writes its provider receipt on `provider add`, and lists no aliases. */
 	const archonStub = (version: string): string => `
@@ -187,11 +196,13 @@ case "$1 $2" in
 # this Mac starts with none, and no install test seeds one.
 case "$1 $2 $3" in "ai alias list") printf '{"aliases": []}\\n' ;; esac
 exit 0`;
+
 	if (!options.bare) {
 		stub(join(archonHome, "bin", "archon"), archonStub(archonVersion));
 		mkdirSync(dirname(receipt), { recursive: true });
 		writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": 3}}\n`);
 	}
+
 	// The release asset a download gets, and the checksums file that names it: a binary for
 	// the pinned release, so a Mac on an earlier one can be moved without the network.
 	const asset = join(dir, "archon-release");
@@ -225,11 +236,13 @@ esac`,
 	// A bare Mac has none of them: install fetches the bridge through pi and playwright
 	// through npm, and the Factory's own pi through npm.
 	const piAgent = join(home, ".local", "share", "factory", "pi-agent");
+
 	if (!options.bare) {
 		mkdirSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
 		writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), `{"version": "${pinnedValue("bridge").split("@")[1]}"}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
+
 	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
@@ -253,11 +266,13 @@ if (args[0] === "install") {
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
 }`;
+
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
 	// in the Factory's own folder when a Mac has none.
 	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), "/usr/bin/env node");
 	const piStandin = join(dir, "pi-factory");
 	stub(piStandin, piStub(pinnedValue("manager_pi_version")), "/usr/bin/env node");
+
 	if (!options.bare) {
 		const piRoot = join(home, ".local", "share", "factory", "pi");
 		mkdirSync(join(piRoot, "node_modules", ".bin"), { recursive: true });
@@ -266,6 +281,7 @@ if (args[0] === "install") {
 			recursive: true,
 		});
 	}
+
 	// npm, as far as install can tell: it logs each call and puts a working `pi` in the
 	// prefix it is given, so install's version check finds the Factory's own copy.
 	stub(
@@ -385,7 +401,9 @@ case "$1 $2" in
 esac
 exit 0`,
 	);
+
 	if (options.ghSignedIn) writeFileSync(ghState, "");
+
 	if (!options.bare) symlinkSync(ghStandin, join(bin, "gh"));
 
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
@@ -404,6 +422,7 @@ exit 0`,
 esac
 exit 0`,
 	);
+
 	if (!options.bare) symlinkSync(herdrStandin, join(bin, "herdr"));
 	// brew, as far as setup can tell: each install is logged, and the three formulae put
 	// their command in Homebrew's folder, which the fake Mac's PATH holds.
@@ -479,20 +498,25 @@ exit 0`,
 	// one. A non-bare Mac keeps this Mac's PATH, as it has them already.
 	const homebrewBin = join(home, ".homebrew", "bin");
 	let searchPath = `${bin}:${homebrewBin}:${process.env.PATH}`;
+
 	if (options.bare) {
 		const real = join(dir, "real-bin");
 		mkdirSync(real, { recursive: true });
 		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew"]);
+
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) continue;
 			let names: string[];
+
 			try {
 				names = readdirSync(folder);
 			} catch {
 				continue;
 			}
+
 			for (const name of names) {
 				if (absent.has(name) || existsSync(join(real, name))) continue;
+
 				try {
 					symlinkSync(join(folder, name), join(real, name));
 				} catch {
@@ -500,6 +524,7 @@ exit 0`,
 				}
 			}
 		}
+
 		searchPath = `${bin}:${homebrewBin}:${real}`;
 	}
 
@@ -528,7 +553,9 @@ exit 0`,
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,
 	};
+
 	if (options.pluginReloadFails) env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";
+
 	if (options.herdrIntegrationFails) env.HERDR_INTEGRATION_FAILS = "1";
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	delete env.ARCHON_HOME;
@@ -555,6 +582,7 @@ export const projectRepo = (mac: Mac): string => {
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_CHECK=true\n");
 	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${repo}\n`);
+
 	return repo;
 };
 

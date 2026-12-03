@@ -23,6 +23,16 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** A guard that checks a parsed marker before the scan reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a marker field before the scan reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** Folders that hold no file this repo ships: git's own, the Beads database, vendors. */
 const skipped = new Set([".git", ".beads", "node_modules"]);
 
@@ -33,6 +43,7 @@ const files = (folder: string): string[] =>
 		.flatMap((entry) => {
 			if (skipped.has(entry.name)) return [];
 			const path = join(folder, entry.name);
+
 			return entry.isDirectory() ? files(path) : [path];
 		});
 
@@ -44,36 +55,43 @@ const files = (folder: string): string[] =>
 const markerLine = (text: string): number | undefined => {
 	const lines = text.split("\n");
 	const index = lines.findIndex((line) => line.trim().startsWith("FLOWS "));
+
 	if (index === -1) return undefined;
 	let parsed: unknown;
+
 	try {
 		parsed = JSON.parse(lines[index].trim().slice("FLOWS ".length));
 	} catch {
 		return undefined;
 	}
-	if (typeof parsed !== "object" || parsed === null) return undefined;
-	const { node, flows, artifacts } = parsed as Record<string, unknown>;
-	if (![node, flows, artifacts].every((field) => typeof field === "string")) return undefined;
-	return isAbsolute(artifacts as string) ? index + 1 : undefined;
+
+	if (!isRecord(parsed)) return undefined;
+	const { node, flows, artifacts } = parsed;
+
+	if (!isString(node) || !isString(flows) || !isString(artifacts)) return undefined;
+
+	return isAbsolute(artifacts) ? index + 1 : undefined;
 };
 
 /** Each file pi-flows would read a marker in, as `<file>:<line>` relative to the folder. */
 const markerLines = (folder: string): string[] =>
 	files(folder).flatMap((path) => {
 		const line = markerLine(readFileSync(path, "utf8"));
+
 		return line === undefined ? [] : [`${relative(folder, path)}:${line}`];
 	});
 
-test("no file this repo ships carries a line pi-flows would take for a node's marker", () => {
+void test("no file this repo ships carries a line pi-flows would take for a node's marker", () => {
 	assert.deepEqual(markerLines(root), [], "only a Run's prompt carries a Flows marker");
 });
 
-test("the scan takes a real marker and leaves the lines the package ignores alone", () => {
+void test("the scan takes a real marker and leaves the lines the package ignores alone", () => {
 	// A known-good marker, the shape a Run's prompt carries, and the bug's own placeholder,
 	// which the package no longer reads because its artifacts folder is not absolute. The scan
 	// flags the first and not the second, so the empty list above is a pass and not a rule
 	// that matches nothing (fac-3xv).
 	const folder = mkdtempSync(join(tmpdir(), "factory-flows-marker-"));
+
 	try {
 		mkdirSync(join(folder, "docs"));
 		const real = { node: "work", flows: "/runs/1/flows", artifacts: "/runs/1/artifacts" };

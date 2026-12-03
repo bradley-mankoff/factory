@@ -48,6 +48,7 @@ function makeMachine(): Machine {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-notices-"));
 	const home = path.join(dir, "home");
 	fs.mkdirSync(home, { recursive: true });
+
 	return {
 		dir,
 		home,
@@ -65,15 +66,49 @@ const writeNotice = (machine: Machine, line: string): void => {
 	fs.appendFileSync(machine.noticeFile, `${line}\n`);
 };
 
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed request before the test reads its messages. */
+function isRequest(value: unknown): value is Request {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a session state before the test reads whether it settled. */
+function isActivityState(value: unknown): value is { isStreaming: boolean; pendingMessageCount: number } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("isStreaming" in value) || !("pendingMessageCount" in value)) {
+		return false;
+	}
+
+	return typeof value.isStreaming === "boolean" && typeof value.pendingMessageCount === "number";
+}
+
 /** The requests the test provider has answered so far, oldest first. */
-const readRequests = (log: string): Request[] =>
-	fs.existsSync(log)
-		? fs
-				.readFileSync(log, "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as Request)
-		: [];
+const readRequests = (log: string): Request[] => {
+	if (!fs.existsSync(log)) {
+		return [];
+	}
+
+	return fs
+		.readFileSync(log, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRequest(parsed)) {
+				throw new Error("the provider did not record a request");
+			}
+
+			return parsed;
+		});
+};
 
 /** A pi session in RPC mode with the Notices extension and the test provider, and nothing
  * else loaded: no skills, prompt templates, context files or MCP. `log` defaults to the
@@ -106,8 +141,10 @@ function startPi(
 		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),
 		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
 	};
+
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
+
 	if (options.deadChangeNotification) env.NODE_OPTIONS = `--require ${deadChangeNotification}`;
 
 	const child: ChildProcess = spawn(
@@ -139,13 +176,23 @@ function startPi(
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+
 			if (!line) continue;
-			const record = JSON.parse(line) as Record<string, unknown>;
-			const id = typeof record.id === "string" ? record.id : undefined;
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRecord(parsed)) {
+				continue;
+			}
+
+			const record = parsed;
+			const idValue: unknown = record.id;
+			const id = typeof idValue === "string" ? idValue : undefined;
+
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
 				pending.delete(id);
@@ -161,11 +208,13 @@ function startPi(
 
 	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
 		const id = `req-${++nextId}`;
+
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
 			}, 15000);
+
 			pending.set(id, (response) => {
 				clearTimeout(timer);
 				resolve(response);
@@ -199,9 +248,19 @@ function startPi(
 	/** Waits until the session has run its turns: nothing streaming and nothing queued. */
 	const idle = async (): Promise<void> => {
 		const start = Date.now();
+
 		for (;;) {
-			const state = (await request({ type: "get_state" })).data as { isStreaming: boolean; pendingMessageCount: number };
+			const response = await request({ type: "get_state" });
+			const data: unknown = response.data;
+
+			if (!isActivityState(data)) {
+				throw new Error("pi did not report a session state");
+			}
+
+			const state = data;
+
 			if (!state.isStreaming && state.pendingMessageCount === 0) return;
+
 			if (Date.now() - start > 15000) throw new Error(`the session never finished its turns\n${stderr}`);
 			await sleep(20);
 		}
@@ -214,12 +273,16 @@ function startPi(
  * in the order it arrived, then return them all. */
 async function waitForRequestsIn(logs: string[], count: number): Promise<Request[]> {
 	const start = Date.now();
+
 	for (;;) {
 		const requests = logs.flatMap(readRequests);
+
 		if (requests.length >= count) return requests;
+
 		if (Date.now() - start > 15000) {
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
 		}
+
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 }
@@ -245,18 +308,28 @@ const idOf = (line: string): string =>
  * `pm-calc.md` has `pm-calc.status`. */
 const statusFileOf = (machine: Machine): string => {
 	const { dir, name } = path.parse(machine.noticeFile);
+
 	return path.join(dir, `${name}.status`);
 };
 
 /** The last status the status file records for each id: the last record for an id wins. */
 const readStatuses = (statusFile: string): Map<string, string> => {
 	const statuses = new Map<string, string>();
+
 	if (!fs.existsSync(statusFile)) return statuses;
+
 	for (const line of fs.readFileSync(statusFile, "utf8").split("\n")) {
 		if (!line.trim()) continue;
-		const { id, status } = JSON.parse(line) as { id?: string; status?: string };
-		if (id && status) statuses.set(id, status);
+		const parsed: unknown = JSON.parse(line);
+
+		if (typeof parsed !== "object" || parsed === null) continue;
+
+		const id = "id" in parsed ? parsed.id : undefined;
+		const status = "status" in parsed ? parsed.status : undefined;
+
+		if (typeof id === "string" && typeof status === "string") statuses.set(id, status);
 	}
+
 	return statuses;
 };
 
@@ -264,12 +337,13 @@ const readStatuses = (statusFile: string): Map<string, string> => {
  * that runs two sessions can tell them apart. */
 const logFile = (machine: Machine, name: string): string => path.join(machine.dir, `${name}.jsonl`);
 
-test("a Notice arrives even when the platform tells the session nothing changed", async () => {
+void test("a Notice arrives even when the platform tells the session nothing changed", async () => {
 	// The watcher pi-notices used went silent in one pane with nothing to show it, and three
 	// Notices never arrived (fac-8xl). The line below is written while the platform's change
 	// notification is broken, so only a reader that looks at the file itself can find it.
 	const machine = makeMachine();
 	const pi = startPi(machine, { deadChangeNotification: true });
+
 	try {
 		await pi.ready();
 		const line = "2026-11-19 10:00 Run 50ae54e5 (factory-build-gated) for Bead fac-1 waits for the Human's taste-and-fit check.";
@@ -288,11 +362,12 @@ test("a Notice arrives even when the platform tells the session nothing changed"
 	}
 });
 
-test("a Notice that arrives while a turn is running waits for that turn to end", async () => {
+void test("a Notice that arrives while a turn is running waits for that turn to end", async () => {
 	const machine = makeMachine();
 	// The reply waits for this file to go, the way a model that takes time holds its turn open.
 	fs.writeFileSync(machine.replyHold, "");
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		await pi.request({ type: "prompt", message: "what is running?" });
@@ -313,7 +388,7 @@ test("a Notice that arrives while a turn is running waits for that turn to end",
 	}
 });
 
-test("Notices already in the file when the Factory first takes a pane are not delivered", async () => {
+void test("Notices already in the file when the Factory first takes a pane are not delivered", async () => {
 	// An install finds a pane's file holding Notices from Runs handled long ago. The status
 	// file has just been made, so its absence is no sign that those are pending: the first
 	// session records them as acted on rather than working through them again (fac-618).
@@ -323,6 +398,7 @@ test("Notices already in the file when the Factory first takes a pane are not de
 	writeNotice(machine, old);
 	writeNotice(machine, alsoOld);
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		await sleep(QUIET_MS);
@@ -341,7 +417,7 @@ test("Notices already in the file when the Factory first takes a pane are not de
 	}
 });
 
-test("a Notice written while no session was open is delivered when the session starts", async () => {
+void test("a Notice written while no session was open is delivered when the session starts", async () => {
 	// The Project Manager's pane can be closed when a Run ends, and the Notice is the Run's
 	// ending: the session pulls what is still pending on its way up rather than leaving the
 	// Run to the status check.
@@ -356,6 +432,7 @@ test("a Notice written while no session was open is delivered when the session s
 	writeNotice(machine, line);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -367,13 +444,14 @@ test("a Notice written while no session was open is delivered when the session s
 	}
 });
 
-test("a Notice a session acted on is not delivered again to the next session", async () => {
+void test("a Notice a session acted on is not delivered again to the next session", async () => {
 	// A Notice that reached a turn is in the conversation, and the session after it resuming the
 	// pane must not record the same Run twice (fac-618, fac-c94).
 	const machine = makeMachine();
 	const firstLog = logFile(machine, "first");
 	const acted = "2026-11-19 10:00 Run 50ae54e5 (factory-build) for Bead fac-5 ended merged.";
 	const first = startPi(machine, { log: firstLog });
+
 	try {
 		await first.ready();
 		writeNotice(machine, acted);
@@ -387,6 +465,7 @@ test("a Notice a session acted on is not delivered again to the next session", a
 	writeNotice(machine, pending);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -399,7 +478,7 @@ test("a Notice a session acted on is not delivered again to the next session", a
 	}
 });
 
-test("a Notice a session was killed before acting on is delivered again to the next session", async () => {
+void test("a Notice a session was killed before acting on is delivered again to the next session", async () => {
 	// The turn that carried a Notice never settled, so nothing says the Project Manager did
 	// what a Notice asks: the Notice is pulled again rather than lost with the process.
 	const machine = makeMachine();
@@ -416,6 +495,7 @@ test("a Notice a session was killed before acting on is delivered again to the n
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -427,7 +507,7 @@ test("a Notice a session was killed before acting on is delivered again to the n
 	}
 });
 
-test("two sessions under one pane name deliver each Notice once", async () => {
+void test("two sessions under one pane name deliver each Notice once", async () => {
 	// Two Project Manager sessions have run under one pane name and both acted on every Notice
 	// (2026-11-11). Only the session that holds the pane's lock takes them.
 	const machine = makeMachine();
@@ -437,6 +517,7 @@ test("two sessions under one pane name deliver each Notice once", async () => {
 	fs.writeFileSync(machine.replyHold, "");
 	const one = startPi(machine, { log: logs[0] });
 	const two = startPi(machine, { log: logs[1] });
+
 	try {
 		await one.ready();
 		await two.ready();
@@ -458,13 +539,14 @@ test("two sessions under one pane name deliver each Notice once", async () => {
 	}
 });
 
-test("the same Notice line written twice reaches the Project Manager once", async () => {
+void test("the same Notice line written twice reaches the Project Manager once", async () => {
 	// Two identical lines are one event, named by the hash of the text. A retry that lands in a
 	// later minute writes a new date into the line and so a second event; its Bead's record is
 	// what keeps the Project Manager from acting on one ending twice (fac-c94).
 	const machine = makeMachine();
 	const line = "2026-11-19 10:20 Run 83d18718 (factory-build) for Bead fac-9 ended merged.";
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		writeNotice(machine, line);
@@ -479,7 +561,7 @@ test("the same Notice line written twice reaches the Project Manager once", asyn
 	}
 });
 
-test("a Notice whose turn the Human ended early is delivered again to the next session", async () => {
+void test("a Notice whose turn the Human ended early is delivered again to the next session", async () => {
 	// Esc ends the turn the Notice started, so nothing says the Project Manager did what the
 	// Notice asks; the next session pulls it rather than leaving the Run unrecorded.
 	const machine = makeMachine();
@@ -498,6 +580,7 @@ test("a Notice whose turn the Human ended early is delivered again to the next s
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -509,7 +592,7 @@ test("a Notice whose turn the Human ended early is delivered again to the next s
 	}
 });
 
-test("a Notice whose turn ends in a provider error is delivered again to the next session", async () => {
+void test("a Notice whose turn ends in a provider error is delivered again to the next session", async () => {
 	// The provider refuses the request the Notice started, so the Project Manager did nothing
 	// with the Notice: the next session pulls it rather than leaving the Run unrecorded.
 	const machine = makeMachine();
@@ -527,6 +610,7 @@ test("a Notice whose turn ends in a provider error is delivered again to the nex
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -538,7 +622,7 @@ test("a Notice whose turn ends in a provider error is delivered again to the nex
 	}
 });
 
-test("a session restart delivers only a small bounded batch, oldest first", async () => {
+void test("a session restart delivers only a small bounded batch, oldest first", async () => {
 	// A pane closed with five Notices pending must not wake to five turns at once: the session
 	// restarting into a backlog delivers a small batch, oldest first, and delivers nothing
 	// more until that batch's run settles, so the backlog paces itself one batch per turn
@@ -555,11 +639,13 @@ test("a session restart delivers only a small bounded batch, oldest first", asyn
 		"2026-11-19 10:03 Run 44444444 (factory-build) for Bead fac-23 ended merged.",
 		"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
 	];
+
 	for (const line of lines) writeNotice(machine, line);
 	// The reply is held, so the first batch's run never settles while later reads happen.
 	fs.writeFileSync(machine.replyHold, "");
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 		await waitForRequests(nextLog, 1);
@@ -569,8 +655,10 @@ test("a session restart delivers only a small bounded batch, oldest first", asyn
 		const delivered = readRequests(nextLog).map(conversation).join("\n");
 		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
 		const statuses = readStatuses(statusFileOf(machine));
+
 		for (const line of lines.slice(0, 3))
 			assert.equal(statuses.get(idOf(line)), "delivered", `the first batch is recorded delivered: ${line}`);
+
 		for (const line of lines.slice(3))
 			assert.equal(statuses.has(idOf(line)), false, `the rest waits undelivered until the run settles: ${line}`);
 
@@ -578,6 +666,7 @@ test("a session restart delivers only a small bounded batch, oldest first", asyn
 		fs.rmSync(machine.replyHold);
 		await waitForRequests(nextLog, 5);
 		const all = readRequests(nextLog).map(conversation).join("\n");
+
 		for (const line of lines) assert.ok(all.includes(line), `the paced Notice still arrives: ${line}`);
 	} finally {
 		fs.rmSync(machine.replyHold, { force: true });
@@ -585,7 +674,7 @@ test("a session restart delivers only a small bounded batch, oldest first", asyn
 	}
 });
 
-test("a delivered Notice stranded past its retry window is not delivered again", async () => {
+void test("a delivered Notice stranded past its retry window is not delivered again", async () => {
 	// A Notice whose turn never settled stays at delivered so the next session retries it, but
 	// a delivered record days old is a handled Notice the retry already covered: once past its
 	// retry window it reads as acted on rather than starting another turn on it, and the
@@ -607,6 +696,7 @@ test("a delivered Notice stranded past its retry window is not delivered again",
 	writeNotice(machine, fresh);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog, noticesTtlMs: 1000 });
+
 	try {
 		await next.ready();
 
@@ -629,6 +719,7 @@ test("a delivered Notice stranded past its retry window is not delivered again",
 	writeNotice(machine, later);
 	const thirdLog = logFile(machine, "third");
 	const third = startPi(machine, { log: thirdLog });
+
 	try {
 		await third.ready();
 		await waitForRequests(thirdLog, 1);
@@ -641,7 +732,7 @@ test("a delivered Notice stranded past its retry window is not delivered again",
 	}
 });
 
-test("the session that was holding back takes the pane when the session holding it goes", async () => {
+void test("the session that was holding back takes the pane when the session holding it goes", async () => {
 	// A second session leaves the Notices to the one holding the pane's lock, and it must not
 	// stay deaf for good: when the holder stops, the waiting session takes the pane over.
 	const machine = makeMachine();
@@ -650,6 +741,7 @@ test("the session that was holding back takes the pane when the session holding 
 	// The reply is held, so the Notice stays delivered and unacted on while the holder stops.
 	fs.writeFileSync(machine.replyHold, "");
 	const holder = startPi(machine, { log: holderLog });
+
 	try {
 		await holder.ready();
 		// The pane is taken by the holder's first read, a second after it starts.
@@ -660,6 +752,7 @@ test("the session that was holding back takes the pane when the session holding 
 
 		// Started after the pane is taken, so it finds a live holder and has to wait.
 		const waiting = startPi(machine, { log: waitingLog });
+
 		try {
 			await waiting.ready();
 			await sleep(QUIET_MS);
