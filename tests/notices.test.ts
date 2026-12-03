@@ -8,11 +8,13 @@
  * `project-manager/notices.ts`, a Notice file in a temporary folder and the reply test
  * provider at the edge, which records the conversation each request carried. A test writes
  * the line `bin/tell-pm` writes and reads what reached the conversation: what the extension
- * keeps beside the file is its own to shape, so no test reads it. The platform's change
+ * keeps beside the file is its own to shape, so no test reads it except the fac-1qi tests,
+ * which read the status file to check the batch bound and the reap are written back. The platform's change
  * notification is the edge that failed in fac-8xl, so one test breaks it on purpose, and the
  * process is the pane's session, so a test can kill it and start the next one.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -110,10 +112,19 @@ const readRequests = (log: string): Request[] => {
 
 /** A pi session in RPC mode with the Notices extension and the test provider, and nothing
  * else loaded: no skills, prompt templates, context files or MCP. `log` defaults to the
- * machine's, and a test that runs two sessions gives each its own. */
+ * machine's, and a test that runs two sessions gives each its own. Two fac-1qi tests also
+ * read the status file the extension keeps beside the Notice file: one checks that only the
+ * first batch is recorded delivered while its run is still open, and the other that a Notice
+ * reaped past its retry window is written back as acted on. */
 function startPi(
 	machine: Machine,
-	options: { deadChangeNotification?: boolean; log?: string; replyFail?: string } = {},
+	options: {
+		deadChangeNotification?: boolean;
+		log?: string;
+		replyFail?: string;
+		noticesMax?: number;
+		noticesTtlMs?: number;
+	} = {},
 ) {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -127,6 +138,8 @@ function startPi(
 		DEAD_CHANGE_LOG: machine.deadWatchLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
+		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),
+		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
 	};
 
 	// The broken change notification loads only in the session a test asks for it in.
@@ -286,6 +299,39 @@ const QUIET_MS = 1500;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const conversation = (request: Request): string => request.messages.join("\n");
+
+/** A Notice's id, the way the extension names it: the hash of its line. */
+const idOf = (line: string): string =>
+	createHash("sha256").update(line).digest("hex").slice(0, 16);
+
+/** The status file the extension keeps beside the Notice file, the way the extension names it:
+ * `pm-calc.md` has `pm-calc.status`. */
+const statusFileOf = (machine: Machine): string => {
+	const { dir, name } = path.parse(machine.noticeFile);
+
+	return path.join(dir, `${name}.status`);
+};
+
+/** The last status the status file records for each id: the last record for an id wins. */
+const readStatuses = (statusFile: string): Map<string, string> => {
+	const statuses = new Map<string, string>();
+
+	if (!fs.existsSync(statusFile)) return statuses;
+
+	for (const line of fs.readFileSync(statusFile, "utf8").split("\n")) {
+		if (!line.trim()) continue;
+		const parsed: unknown = JSON.parse(line);
+
+		if (typeof parsed !== "object" || parsed === null) continue;
+
+		const id = "id" in parsed ? parsed.id : undefined;
+		const status = "status" in parsed ? parsed.status : undefined;
+
+		if (typeof id === "string" && typeof status === "string") statuses.set(id, status);
+	}
+
+	return statuses;
+};
 
 /** The test provider's record of one session's requests, in a folder of its own so a test
  * that runs two sessions can tell them apart. */
@@ -573,6 +619,116 @@ void test("a Notice whose turn ends in a provider error is delivered again to th
 		assert.ok(conversation(request).includes(line), `the Notice the failed turn never acted on arrives again: ${conversation(request)}`);
 	} finally {
 		await next.stop();
+	}
+});
+
+void test("a session restart delivers only a small bounded batch, oldest first", async () => {
+	// A pane closed with five Notices pending must not wake to five turns at once: the session
+	// restarting into a backlog delivers a small batch, oldest first, and delivers nothing
+	// more until that batch's run settles, so the backlog paces itself one batch per turn
+	// instead of filling the queue in the first seconds (fac-1qi).
+	const machine = makeMachine();
+	const first = startPi(machine, { log: logFile(machine, "first") });
+	await first.ready();
+	await first.stop();
+
+	const lines = [
+		"2026-11-19 10:00 Run 11111111 (factory-build) for Bead fac-20 ended merged.",
+		"2026-11-19 10:01 Run 22222222 (factory-build) for Bead fac-21 ended merged.",
+		"2026-11-19 10:02 Run 33333333 (factory-build) for Bead fac-22 ended merged.",
+		"2026-11-19 10:03 Run 44444444 (factory-build) for Bead fac-23 ended merged.",
+		"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
+	];
+
+	for (const line of lines) writeNotice(machine, line);
+	// The reply is held, so the first batch's run never settles while later reads happen.
+	fs.writeFileSync(machine.replyHold, "");
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog });
+
+	try {
+		await next.ready();
+		await waitForRequests(nextLog, 1);
+		// Several reads pass while the first batch's run is still open.
+		await sleep(2600);
+		assert.equal(readRequests(nextLog).length, 1, "no new turn starts while the first batch's run is still open");
+		const delivered = readRequests(nextLog).map(conversation).join("\n");
+		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
+		const statuses = readStatuses(statusFileOf(machine));
+
+		for (const line of lines.slice(0, 3))
+			assert.equal(statuses.get(idOf(line)), "delivered", `the first batch is recorded delivered: ${line}`);
+
+		for (const line of lines.slice(3))
+			assert.equal(statuses.has(idOf(line)), false, `the rest waits undelivered until the run settles: ${line}`);
+
+		// Once the run settles the rest arrives in a later batch: paced, not dropped.
+		fs.rmSync(machine.replyHold);
+		await waitForRequests(nextLog, 5);
+		const all = readRequests(nextLog).map(conversation).join("\n");
+
+		for (const line of lines) assert.ok(all.includes(line), `the paced Notice still arrives: ${line}`);
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await next.stop();
+	}
+});
+
+void test("a delivered Notice stranded past its retry window is not delivered again", async () => {
+	// A Notice whose turn never settled stays at delivered so the next session retries it, but
+	// a delivered record days old is a handled Notice the retry already covered: once past its
+	// retry window it reads as acted on rather than starting another turn on it, and the
+	// reaping is written back so a session with a longer window never replays it (fac-1qi).
+	const machine = makeMachine();
+	const firstLog = logFile(machine, "first");
+	const stranded = "2026-11-19 10:05 Run 61bf65f6 (factory-build) for Bead fac-25 ended merged.";
+	fs.writeFileSync(machine.replyHold, "");
+	const first = startPi(machine, { log: firstLog });
+	await first.ready();
+	writeNotice(machine, stranded);
+	await waitForRequests(firstLog, 1);
+	await first.crash();
+	fs.rmSync(machine.replyHold);
+	// The stranded delivery ages past the retry window the next session allows.
+	await sleep(1500);
+
+	const fresh = "2026-11-19 10:20 Run 61bf65f6 (factory-build) for Bead fac-26 ended failed.";
+	writeNotice(machine, fresh);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog, noticesTtlMs: 1000 });
+
+	try {
+		await next.ready();
+
+		await waitForRequests(nextLog, 1);
+		await sleep(QUIET_MS);
+		const delivered = readRequests(nextLog).map(conversation).join("\n");
+		assert.ok(delivered.includes(fresh), "the next session delivers the pending Notice, so it is reading the file");
+		assert.ok(!delivered.includes(stranded), "the Notice stranded past its retry window was not sent again");
+		assert.equal(
+			readStatuses(statusFileOf(machine)).get(idOf(stranded)),
+			"acted on",
+			"the reap is written back, so the stranded Notice stays reaped",
+		);
+	} finally {
+		await next.stop();
+	}
+
+	// A session with a longer window still never replays it: the reap held in the file.
+	const later = "2026-11-19 10:30 Run 61bf65f6 (factory-build) for Bead fac-27 ended merged.";
+	writeNotice(machine, later);
+	const thirdLog = logFile(machine, "third");
+	const third = startPi(machine, { log: thirdLog });
+
+	try {
+		await third.ready();
+		await waitForRequests(thirdLog, 1);
+		await sleep(QUIET_MS);
+		const delivered = readRequests(thirdLog).map(conversation).join("\n");
+		assert.ok(delivered.includes(later), "the third session delivers its pending Notice, so it is reading the file");
+		assert.ok(!delivered.includes(stranded), "the reaped Notice stays reaped under a longer window");
+	} finally {
+		await third.stop();
 	}
 });
 
