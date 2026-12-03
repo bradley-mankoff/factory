@@ -674,6 +674,42 @@ test("install keeps a Manager's own chains file instead of re-linking it", () =>
 	}
 });
 
+test("install keeps a pane's own chains file, so a scoped edit reaches only that pane", () => {
+	// True per-pane scoping (fac-tue.2, Human decision option (a)): the pane's file lives
+	// under the Manager folder in the per-pane path start names. Install makes the folder
+	// and leaves real pane files as they are, so the next install never wipes a scoped edit.
+	const mac = makeMac();
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		assert.ok(
+			existsSync(join(managerPiFolder(mac.home), "chains")),
+			"install makes the per-pane folder, so a pane's first scoped save has somewhere to land",
+		);
+
+		const paneChains = join(managerPiFolder(mac.home), "chains", "pm-repo.json");
+		const scoped = '{"pm": [{"model": "scoped-only"}]}\n';
+		writeFileSync(paneChains, scoped);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+
+		assert.equal(
+			lstatSync(paneChains).isSymbolicLink(),
+			false,
+			"a pane's own chains file stays a real file, so the edit reaches only that pane",
+		);
+		assert.equal(readFileSync(paneChains, "utf8"), scoped, "the pane's scoped edit survives the next install");
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "chains.json")),
+			join(mac.home, ".config", "factory", "chains.json"),
+			"the shared fallback still links to the Mac-wide file",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 test("the Manager folder reads the person's login file rather than copying it", () => {
 	const mac = makeMac();
 	try {

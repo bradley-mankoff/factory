@@ -240,11 +240,13 @@ WRAPPER
 	# loads only what its role needs and install writes nothing into the person's own pi
 	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
 	# PI_CODING_AGENT_DIR.
-	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills"
+	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
-	# <agent dir>/chains.json. A real file is a Manager's own scoped edit (fac-tue.2)
-	# and is kept as it is, so the next install never silently wipes it; a missing file
-	# or a link is pointed at the Profile's Chains (fac-tue.1).
+	# <agent dir>/chains.json, with PI_CHAINS_FILE naming the pane's own file when one
+	# exists. A real file is a scoped edit (fac-tue.2) and is kept as it is, so the next
+	# install never silently wipes it; a missing file or a link is pointed at the
+	# Profile's Chains (fac-tue.1). Real files under chains/ are each pane's own routing
+	# and are never linked or removed.
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi

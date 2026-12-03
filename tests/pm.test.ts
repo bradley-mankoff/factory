@@ -73,6 +73,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 {
 	printf 'cwd=%s\\n' "$PWD"
 	printf 'env.PI_CODING_AGENT_DIR=%s\\n' "\${PI_CODING_AGENT_DIR-<unset>}"
+	printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
 	printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
 	printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
@@ -480,4 +481,20 @@ test("pm keeps the project's settings but runs the Manager in the Factory's pi f
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.PI_CODING_AGENT_DIR, path.join(repoRoot, "pm-agent"));
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
+});
+
+test("start names the pane's own chains file, so a scoped edit reaches only that pane", () => {
+	// True per-pane scoping (fac-tue.2, Human decision option (a)): each pane carries its
+	// own routing. start names the file as PI_CHAINS_FILE, which pi-chains reads with a
+	// fall-through to the Mac-wide file when it is missing.
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.equal(
+		launch.env.PI_CHAINS_FILE,
+		path.join(repoRoot, "pm-agent", "chains", "pm-repo.json"),
+		"the pane's file lives under the Manager folder in a per-pane path start names",
+	);
 });
