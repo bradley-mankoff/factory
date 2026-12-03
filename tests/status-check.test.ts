@@ -179,7 +179,7 @@ async function waitForRequests(log: string, count: number, timeoutMs = 15000): P
 
 const conversation = (request: Request): string => request.messages.join("\n");
 
-test("/status-check sends the check's text in the session it runs in", async () => {
+void test("/status-check sends the check's text in the session it runs in", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
 
@@ -200,7 +200,7 @@ test("/status-check sends the check's text in the session it runs in", async () 
 	}
 });
 
-test("/new-and-status-check starts a new session with the check's text as its first message", async () => {
+void test("/new-and-status-check starts a new session with the check's text as its first message", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
 
@@ -222,7 +222,7 @@ test("/new-and-status-check starts a new session with the check's text as its fi
 	}
 });
 
-test("/status-check sends a check that lists the project's answered Asks not yet acted on", async () => {
+void test("/status-check sends a check that lists the project's answered Asks not yet acted on", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
 
@@ -238,7 +238,7 @@ test("/status-check sends a check that lists the project's answered Asks not yet
 	}
 });
 
-test("/status-check sends a check that runs the worktree report", async () => {
+void test("/status-check sends a check that runs the worktree report", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
 

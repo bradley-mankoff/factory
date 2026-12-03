@@ -55,7 +55,7 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-test("the github step signs in through the browser with GitHub's default permissions", () => {
+void test("the github step signs in through the browser with GitHub's default permissions", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "github");
 		const signIn = ghCalls(mac).find((call) => /^auth login\b/.test(call));
@@ -65,7 +65,7 @@ test("the github step signs in through the browser with GitHub's default permiss
 	});
 });
 
-test("the github step installs gh when the Mac is missing it, after its one-line reason", () => {
+void test("the github step installs gh when the Mac is missing it, after its one-line reason", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "github");
 		assert.ok(printed.includes(ghReason), "the gh install comes after the line saying what it is for");
@@ -73,7 +73,7 @@ test("the github step installs gh when the Mac is missing it, after its one-line
 	});
 });
 
-test("the github step makes pushing use the same sign-in", () => {
+void test("the github step makes pushing use the same sign-in", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "github");
 		const calls = ghCalls(mac);
@@ -84,7 +84,7 @@ test("the github step makes pushing use the same sign-in", () => {
 	});
 });
 
-test("the github step sets the commit identity from the account, with GitHub's private address", () => {
+void test("the github step sets the commit identity from the account, with GitHub's private address", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "github");
 		assert.equal(profileValue(mac.home, mac.profile, "GIT_NAME"), accountName, "commits carry the account's name");
@@ -93,7 +93,7 @@ test("the github step sets the commit identity from the account, with GitHub's p
 	});
 });
 
-test("a typed real email is used with a warning that every commit carries it", () => {
+void test("a typed real email is used with a warning that every commit carries it", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "github", "--email", "person@example.com");
 		assert.equal(commitEmail(mac), "person@example.com", "the person's own address is the commit email");
@@ -102,7 +102,7 @@ test("a typed real email is used with a warning that every commit carries it", (
 	});
 });
 
-test("a typed value that is not an email address is refused before the Mac changes", () => {
+void test("a typed value that is not an email address is refused before the Mac changes", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "github", "--yes", "--email", "not an address");
 		assert.notEqual(result.status, 0, "setup stops on the bad address");
@@ -112,7 +112,7 @@ test("a typed value that is not an email address is refused before the Mac chang
 	});
 });
 
-test("a skip leaves every project on this Mac until it connects", () => {
+void test("a skip leaves every project on this Mac until it connects", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "github", "--skip");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -123,7 +123,7 @@ test("a skip leaves every project on this Mac until it connects", () => {
 	});
 });
 
-test("a Mac already signed in is not asked to sign in again", () => {
+void test("a Mac already signed in is not asked to sign in again", () => {
 	onMac(makeMac({ ghSignedIn: true }), (mac) => {
 		setupWithYes(mac, "github");
 		const calls = ghCalls(mac);
@@ -132,7 +132,7 @@ test("a Mac already signed in is not asked to sign in again", () => {
 	});
 });
 
-test("SETUP.md offers the GitHub sign-in with a skip that keeps every project local", () => {
+void test("SETUP.md offers the GitHub sign-in with a skip that keeps every project local", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup github --yes"), "SETUP.md runs the sign-in only after the yes");
 	assert.ok(guide.includes("scripts/setup github --skip"), "SETUP.md offers the skip");
@@ -140,7 +140,7 @@ test("SETUP.md offers the GitHub sign-in with a skip that keeps every project lo
 	assert.match(guide, /every project stays on this Mac/i, "SETUP.md says a skip keeps every project local");
 });
 
-test("SETUP.md tells the agent how a typed commit email is used with a warning", () => {
+void test("SETUP.md tells the agent how a typed commit email is used with a warning", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup github --yes --email"), "SETUP.md names the typed email's command");
 	assert.match(guide, /warn/i, "SETUP.md says the typed address comes with a warning");

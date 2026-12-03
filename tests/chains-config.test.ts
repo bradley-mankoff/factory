@@ -23,7 +23,7 @@ type Chains = Record<string, Entry[]>;
 /** The Chains file install copies to the path the Profile names. */
 const readChains = (): Chains => JSON.parse(readFileSync(chainsFile, "utf8")) as Chains;
 
-test("every role the Factory names has a Chain of models and thinking levels", () => {
+void test("every role the Factory names has a Chain of models and thinking levels", () => {
 	// The roles the Factory names: the Project Manager, the spec review, the work and
 	// standards agents, and the Scout.
 	const chains = readChains();
@@ -39,7 +39,7 @@ test("every role the Factory names has a Chain of models and thinking levels", (
 	}
 });
 
-test("the shipped Chains reach Claude through the bridge, with maximum as its model's highest level", () => {
+void test("the shipped Chains reach Claude through the bridge, with maximum as its model's highest level", () => {
 	// The Epic's Chains (fac-qpv.1). Claude goes through claude-bridge/, which uses the Claude
 	// Code sign-in (the Human, 2026-12-01): a person who never signs in to Claude Code has no
 	// Claude, and each role runs on the next model in its Chain. pi's own anthropic/ route is
@@ -67,7 +67,7 @@ test("the shipped Chains reach Claude through the bridge, with maximum as its mo
 	});
 });
 
-test("every Claude entry in the shipped Chains goes through the bridge, and none through pi's anthropic/ route", () => {
+void test("every Claude entry in the shipped Chains goes through the bridge, and none through pi's anthropic/ route", () => {
 	// Read every entry, not one role's list, so a Claude entry added later is held to the same
 	// rule. The name is the one the bridge registers: claude-bridge/<model>.
 	const entries = Object.values(readChains()).flat();
@@ -84,7 +84,7 @@ test("every Claude entry in the shipped Chains goes through the bridge, and none
 	);
 });
 
-test("the Scout runs on the Scout Chain: its agent definition names the role, not a model", () => {
+void test("the Scout runs on the Scout Chain: its agent definition names the role, not a model", () => {
 	const definition = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
 	const model = /^model:\s*(\S+)\s*$/m.exec(definition)?.[1];
 	assert.equal(model, "chain/scout", "the Scout's agent definition names the Scout Chain");

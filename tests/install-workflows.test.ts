@@ -71,7 +71,7 @@ const assertCoreWorkflowsLoad = (stdout: string) => {
 	assert.match(stdout, /, 0 failed$/m, "no fixture failed");
 };
 
-test("install replaces the core Workflows and leaves the person's own group alone", () => {
+void test("install replaces the core Workflows and leaves the person's own group alone", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -123,7 +123,7 @@ test("install replaces the core Workflows and leaves the person's own group alon
 	}
 });
 
-test("the landing Workflows land with bin/land, so this Mac's Profile decides how a Run's work lands", () => {
+void test("the landing Workflows land with bin/land, so this Mac's Profile decides how a Run's work lands", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -139,7 +139,7 @@ test("the landing Workflows land with bin/land, so this Mac's Profile decides ho
 	}
 });
 
-test("the library loads when a person's own group holds build.yaml beside the core", () => {
+void test("the library loads when a person's own group holds build.yaml beside the core", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -173,7 +173,7 @@ test("the library loads when a person's own group holds build.yaml beside the co
 	}
 });
 
-test("archon workflow test passes on every core Workflow after install", () => {
+void test("archon workflow test passes on every core Workflow after install", () => {
 	const home = makeArchonHome();
 
 	try {

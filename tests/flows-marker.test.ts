@@ -71,11 +71,11 @@ const markerLines = (folder: string): string[] =>
 		return line === undefined ? [] : [`${relative(folder, path)}:${line}`];
 	});
 
-test("no file this repo ships carries a line pi-flows would take for a node's marker", () => {
+void test("no file this repo ships carries a line pi-flows would take for a node's marker", () => {
 	assert.deepEqual(markerLines(root), [], "only a Run's prompt carries a Flows marker");
 });
 
-test("the scan takes a real marker and leaves the lines the package ignores alone", () => {
+void test("the scan takes a real marker and leaves the lines the package ignores alone", () => {
 	// A known-good marker, the shape a Run's prompt carries, and the bug's own placeholder,
 	// which the package no longer reads because its artifacts folder is not absolute. The scan
 	// flags the first and not the second, so the empty list above is a pass and not a rule

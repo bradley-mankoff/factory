@@ -30,7 +30,7 @@ const bd = (cwd: string, args: string[]): string => {
 /** The labels bd shows for one Bead or Epic. */
 const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
 
-test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
+void test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-"));
 
 	try {

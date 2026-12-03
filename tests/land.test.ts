@@ -322,7 +322,7 @@ const noteIn = (mac: Mac, name: string): string => {
 
 const landingNote = (mac: Mac): string => noteIn(mac, "landing");
 
-test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
+void test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
 	try {
@@ -350,7 +350,7 @@ test("under the squash landing a Run's commits are squashed onto the Project Man
 	}
 });
 
-test("a branch the Profile protects is refused before anything moves, and the refusal says why", () => {
+void test("a branch the Profile protects is refused before anything moves, and the refusal says why", () => {
 	for (const base of ["main", "develop"]) {
 		const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
@@ -372,7 +372,7 @@ test("a branch the Profile protects is refused before anything moves, and the re
 	}
 });
 
-test("under the squash landing a repo the Profile does not name is refused, and the refusal says why", () => {
+void test("under the squash landing a repo the Profile does not name is refused, and the refusal says why", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "unlisted", base: "pm/branch" });
 
 	try {
@@ -390,7 +390,7 @@ test("under the squash landing a repo the Profile does not name is refused, and 
 	}
 });
 
-test("under the squash landing a failing check is reported and the base branch is not pushed", () => {
+void test("under the squash landing a failing check is reported and the base branch is not pushed", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: 'echo "2 tests failed" >&2; exit 1' });
 
 	try {
@@ -408,7 +408,7 @@ test("under the squash landing a failing check is reported and the base branch i
 	}
 });
 
-test("a Run whose shell has launchd's bare PATH still lands its pull request, finding gh in the person's own folder", () => {
+void test("a Run whose shell has launchd's bare PATH still lands its pull request, finding gh in the person's own folder", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", ghInOwnFolder: true, barePath: true });
 
 	try {
@@ -425,7 +425,7 @@ test("a Run whose shell has launchd's bare PATH still lands its pull request, fi
 	}
 });
 
-test("a Run that already finds gh on its PATH lands with that gh, not one in the person's own folder", () => {
+void test("a Run that already finds gh on its PATH lands with that gh, not one in the person's own folder", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
 	try {
@@ -447,7 +447,7 @@ test("a Run that already finds gh on its PATH lands with that gh, not one in the
 	}
 });
 
-test("under the pull-request landing a Run's work lands on main through a pull request, so the work rule cannot leak here", () => {
+void test("under the pull-request landing a Run's work lands on main through a pull request, so the work rule cannot leak here", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
 	try {
@@ -467,7 +467,7 @@ test("under the pull-request landing a Run's work lands on main through a pull r
 	}
 });
 
-test("a fork whose origin is an https address lands its pull request on origin's repo, naming it on every gh call", () => {
+void test("a fork whose origin is an https address lands its pull request on origin's repo, naming it on every gh call", () => {
 	const mac = forkMac({
 		origin: "https://github.com/bradley-mankoff/habit_breaker.git",
 		upstream: "https://github.com/Szalikko/NailGuard.git",
@@ -484,7 +484,7 @@ test("a fork whose origin is an https address lands its pull request on origin's
 	}
 });
 
-test("a fork whose origin is an ssh address lands its pull request on origin's repo, naming it on every gh call", () => {
+void test("a fork whose origin is an ssh address lands its pull request on origin's repo, naming it on every gh call", () => {
 	const mac = forkMac({
 		origin: "git@github.com:bradley-mankoff/habit_breaker.git",
 		upstream: "git@github.com:Szalikko/NailGuard.git",
@@ -501,7 +501,7 @@ test("a fork whose origin is an ssh address lands its pull request on origin's r
 	}
 });
 
-test("a fork's gated landing finds the pull request it held and merges that one, instead of opening a second", () => {
+void test("a fork's gated landing finds the pull request it held and merges that one, instead of opening a second", () => {
 	const mac = forkMac({
 		origin: "https://github.com/bradley-mankoff/habit_breaker.git",
 		upstream: "https://github.com/Szalikko/NailGuard.git",
@@ -530,7 +530,7 @@ test("a fork's gated landing finds the pull request it held and merges that one,
 	}
 });
 
-test("the pull-request landing holds the merge for a Human gate, then merges the one pull request it opened", () => {
+void test("the pull-request landing holds the merge for a Human gate, then merges the one pull request it opened", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
 	try {
@@ -556,7 +556,7 @@ test("the pull-request landing holds the merge for a Human gate, then merges the
 	}
 });
 
-test("under the pull-request landing an adopting Run's new commits reach the pull request the gate already holds", () => {
+void test("under the pull-request landing an adopting Run's new commits reach the pull request the gate already holds", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
 	try {
@@ -587,7 +587,7 @@ test("under the pull-request landing an adopting Run's new commits reach the pul
 	}
 });
 
-test("an adopting Run lands on the base its chain chose, not the project's default branch", () => {
+void test("an adopting Run lands on the base its chain chose, not the project's default branch", () => {
 	// Archon refuses --base on an adopting Run, so it records the project's default (main
 	// here) for that Run's own dispatch; the Run it adopts, and the Run the chain started
 	// from, still name the Project Manager's branch. The landing must reach that branch
@@ -615,7 +615,7 @@ test("an adopting Run lands on the base its chain chose, not the project's defau
 	}
 });
 
-test("an adopting Run whose chain names no base is refused, naming the adopted Run, instead of landing on the default branch", () => {
+void test("an adopting Run whose chain names no base is refused, naming the adopted Run, instead of landing on the default branch", () => {
 	// The Profile protects no branch, so a landing on the default branch would go through;
 	// the refusal has to come from the missing base itself, not the Profile.
 	const profile = ["LANDING=squash", 'PROTECTED_TARGETS="myrepo"', "ARCHON_HOME=$HOME/factory-local/.archon"].join("\n") + "\n";
@@ -642,7 +642,7 @@ test("an adopting Run whose chain names no base is refused, naming the adopted R
 	}
 });
 
-test("under the pull-request landing a pull request whose head is not the worktree's HEAD is refused at merge, and nothing merges", () => {
+void test("under the pull-request landing a pull request whose head is not the worktree's HEAD is refused at merge, and nothing merges", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
 	try {
@@ -672,7 +672,7 @@ test("under the pull-request landing a pull request whose head is not the worktr
 	}
 });
 
-test("the squash landing holds for a Human gate, and no branch moves until the gate is answered", () => {
+void test("the squash landing holds for a Human gate, and no branch moves until the gate is answered", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
 	try {
@@ -694,7 +694,7 @@ test("the squash landing holds for a Human gate, and no branch moves until the g
 	}
 });
 
-test("under the squash landing a Run whose work is already on the base is refused with a reason, and nothing moves", () => {
+void test("under the squash landing a Run whose work is already on the base is refused with a reason, and nothing moves", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
 	try {

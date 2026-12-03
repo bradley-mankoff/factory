@@ -30,7 +30,7 @@ const bd = (cwd: string, args: string[]): string => {
 /** The labels bd shows for one Bead or Epic. */
 const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
 
-test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
+void test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-wayfinder-"));
 
 	try {

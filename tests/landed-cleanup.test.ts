@@ -24,14 +24,14 @@ function step10(): string {
 	return next < 0 ? rest : rest.slice(0, "10. **Clean up the Run.**".length + next);
 }
 
-test("step 10 removes a landed Run's worktree directly, citing the landing as proof", () => {
+void test("step 10 removes a landed Run's worktree directly, citing the landing as proof", () => {
 	const step = step10();
 	assert.match(step, /archon complete --force <branch>/);
 	assert.match(step, /landing/i);
 	assert.match(step, /proof/i);
 });
 
-test("step 10 never routes a landed Run's own cleanup through the worktrees report", () => {
+void test("step 10 never routes a landed Run's own cleanup through the worktrees report", () => {
 	const step = step10();
 	assert.match(step, /Never run `bin\/worktrees` for a landed Run/);
 	assert.match(step, /For a landed Run.*archon complete --force <branch>/);
@@ -39,18 +39,18 @@ test("step 10 never routes a landed Run's own cleanup through the worktrees repo
 	assert.doesNotMatch(step, /only a DEAD row's command removes/);
 });
 
-test("step 10 keeps the full report for worktrees whose provenance is unknown", () => {
+void test("step 10 keeps the full report for worktrees whose provenance is unknown", () => {
 	const step = step10();
 	assert.match(step, /bin\/worktrees --all/);
 	assert.match(step, /DEAD row/);
 });
 
-test("step 10 keeps the withheld rule to adopt first and never force", () => {
+void test("step 10 keeps the withheld rule to adopt first and never force", () => {
 	const step = step10();
 	assert.match(step, /adopt it first/);
 });
 
-test("step 10 names a direct removal only for the Run's own cleanup, never for unknown worktrees", () => {
+void test("step 10 names a direct removal only for the Run's own cleanup, never for unknown worktrees", () => {
 	// The direct `archon complete --force <branch>` belongs to the Run's own cleanup:
 	// a landed Run whose landing is the proof, or an unlanded Run the Manager has
 	// already inspected. A worktree of unknown provenance goes through the report,

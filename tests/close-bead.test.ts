@@ -98,7 +98,7 @@ const makeMac = (): Mac => {
 	return { dir, labels, note, close, finish: finishRun, beadCalls, notice };
 };
 
-test("a landed Bead with no after-landing label is closed with its Run record, and the Notice says so", () => {
+void test("a landed Bead with no after-landing label is closed with its Run record, and the Notice says so", () => {
 	const mac = makeMac();
 
 	try {
@@ -121,7 +121,7 @@ test("a landed Bead with no after-landing label is closed with its Run record, a
 	}
 });
 
-test("a landed Bead carrying after-landing is left open for those steps, and the Notice says so", () => {
+void test("a landed Bead carrying after-landing is left open for those steps, and the Notice says so", () => {
 	const mac = makeMac();
 
 	try {
@@ -143,7 +143,7 @@ test("a landed Bead carrying after-landing is left open for those steps, and the
 	}
 });
 
-test("a node that finds no landing note fails and leaves the Bead alone", () => {
+void test("a node that finds no landing note fails and leaves the Bead alone", () => {
 	const mac = makeMac();
 
 	try {

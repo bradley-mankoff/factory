@@ -75,7 +75,7 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-test("factory new makes the project's folder on main, starting from a commit that names it", () => {
+void test("factory new makes the project's folder on main, starting from a commit that names it", () => {
 	onMac(connectedMac(), (mac) => {
 		const result = newProject(mac, [name]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -86,7 +86,7 @@ test("factory new makes the project's folder on main, starting from a commit tha
 	});
 });
 
-test("every commit the project starts with carries the Profile's identity, never the Mac's global one", () => {
+void test("every commit the project starts with carries the Profile's identity, never the Mac's global one", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
@@ -95,14 +95,14 @@ test("every commit the project starts with carries the Profile's identity, never
 	});
 });
 
-test("the project has a Beads database", () => {
+void test("the project has a Beads database", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "bd init left .beads in the project");
 	});
 });
 
-test("the project's repo is created private on GitHub from its folder", () => {
+void test("the project's repo is created private on GitHub from its folder", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const calls = logOf(mac.logs.gh).split("\n");
@@ -113,7 +113,7 @@ test("the project's repo is created private on GitHub from its folder", () => {
 	});
 });
 
-test("the project is registered in the one list of projects", () => {
+void test("the project is registered in the one list of projects", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const listed = readFileSync(join(mac.home, ".config", "factory", "projects"), "utf8").split("\n");
@@ -121,7 +121,7 @@ test("the project is registered in the one list of projects", () => {
 	});
 });
 
-test("the project's settings name a check command, so a Run has one to run", () => {
+void test("the project's settings name a check command, so a Run has one to run", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
@@ -129,7 +129,7 @@ test("the project's settings name a check command, so a Run has one to run", () 
 	});
 });
 
-test("the project's settings point its Runs at the Factory's own pi folder", () => {
+void test("the project's settings point its Runs at the Factory's own pi folder", () => {
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const env = readFileSync(join(folderOf(mac, name), ".archon", ".env"), "utf8");
@@ -137,7 +137,7 @@ test("the project's settings point its Runs at the Factory's own pi folder", () 
 	});
 });
 
-test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
+void test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
 	onMac(connectedMac(), (mac) => {
 		const herdr = herdrStub(mac);
 		assert.equal(newProject(mac, [name], herdr).status, 0);
@@ -151,7 +151,7 @@ test("a blank Project Manager opens in a herdr workspace in the project's folder
 	});
 });
 
-test("a name already taken is refused, and nothing is made or sent to GitHub", () => {
+void test("a name already taken is refused, and nothing is made or sent to GitHub", () => {
 	onMac(connectedMac(), (mac) => {
 		mkdirSync(folderOf(mac, name), { recursive: true });
 		const herdr = herdrStub(mac);
@@ -163,7 +163,7 @@ test("a name already taken is refused, and nothing is made or sent to GitHub", (
 	});
 });
 
-test("a Mac not connected to GitHub is refused before anything is made", () => {
+void test("a Mac not connected to GitHub is refused before anything is made", () => {
 	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
 		assert.equal(mac.install().status, 0);
 		const result = newProject(mac, [name]);
@@ -173,7 +173,7 @@ test("a Mac not connected to GitHub is refused before anything is made", () => {
 	});
 });
 
-test("a name that is not a repo name is refused before anything is made", () => {
+void test("a name that is not a repo name is refused before anything is made", () => {
 	onMac(connectedMac(), (mac) => {
 		const result = newProject(mac, ["not/a/name"]);
 		assert.notEqual(result.status, 0, "the command stops on a name with a slash");
@@ -182,7 +182,7 @@ test("a name that is not a repo name is refused before anything is made", () => 
 	});
 });
 
-test("a herdr failure leaves the project made and says how to open its Manager by hand", () => {
+void test("a herdr failure leaves the project made and says how to open its Manager by hand", () => {
 	onMac(connectedMac(), (mac) => {
 		const result = newProject(mac, [name], herdrStub(mac, 1));
 		assert.notEqual(result.status, 0, "the command reports that the Manager did not open");

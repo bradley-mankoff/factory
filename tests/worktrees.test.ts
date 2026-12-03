@@ -179,7 +179,7 @@ function squashInto(mac: Mac, target: string, branch: string): void {
 	mac.git(["checkout", "-q", "main"]);
 }
 
-test("a worktree whose branch was squash-landed into its recorded base reads DEAD with the removal command", () => {
+void test("a worktree whose branch was squash-landed into its recorded base reads DEAD with the removal command", () => {
 	const mac = makeMac();
 	// The Run's base is a lane branch, not the repo's default: a report that guessed main
 	// would call this unlanded.
@@ -204,7 +204,7 @@ test("a worktree whose branch was squash-landed into its recorded base reads DEA
 	assert.equal(row.unpushed, 0, "the branch is pushed, so the plain removal command is enough");
 });
 
-test("a clean branch whose content is in no destination reads REVIEW and offers no removal", () => {
+void test("a clean branch whose content is in no destination reads REVIEW and offers no removal", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000002");
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
@@ -218,7 +218,7 @@ test("a clean branch whose content is in no destination reads REVIEW and offers 
 	assert.equal(row.command, "", "the report never offers a removal for live content");
 });
 
-test("a clean branch with uncommitted work reads REVIEW and is never offered a removal", () => {
+void test("a clean branch with uncommitted work reads REVIEW and is never offered a removal", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000003");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -235,7 +235,7 @@ test("a clean branch with uncommitted work reads REVIEW and is never offered a r
 	assert.equal(row.command, "", "a dirty worktree is never passed a complete or a forcing command");
 });
 
-test("ignored files are printed under their row and never counted as work", () => {
+void test("ignored files are printed under their row and never counted as work", () => {
 	const mac = makeMac();
 	writeFileSync(join(mac.main, ".gitignore"), ".env\n");
 	mac.git(["add", ".gitignore"]);
@@ -259,7 +259,7 @@ test("ignored files are printed under their row and never counted as work", () =
 	assert.match(text, /ignored: \.env/, "the report prints the ignored path for a person to judge");
 });
 
-test("the main checkout reads LANE", () => {
+void test("the main checkout reads LANE", () => {
 	const mac = makeMac();
 
 	const row = mac.row(mac.main);
@@ -267,7 +267,7 @@ test("the main checkout reads LANE", () => {
 	assert.equal(row.command, "");
 });
 
-test("a locked worktree reads LANE", () => {
+void test("a locked worktree reads LANE", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000005");
 	mac.git(["worktree", "lock", wt]);
@@ -276,7 +276,7 @@ test("a locked worktree reads LANE", () => {
 	assert.equal(row.verdict, "LANE");
 });
 
-test("a detached worktree reads LANE", () => {
+void test("a detached worktree reads LANE", () => {
 	const mac = makeMac();
 	const wt = join(mac.dir, "detached");
 	mac.git(["worktree", "add", "-q", "--detach", wt, "main"]);
@@ -286,7 +286,7 @@ test("a detached worktree reads LANE", () => {
 	assert.equal(row.branch, null);
 });
 
-test("a prunable worktree, whose folder is gone, reads LANE", () => {
+void test("a prunable worktree, whose folder is gone, reads LANE", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000006");
 	rmSync(wt, { recursive: true, force: true });
@@ -298,7 +298,7 @@ test("a prunable worktree, whose folder is gone, reads LANE", () => {
 	assert.equal(row.verdict, "LANE");
 });
 
-test("a bare repo reads as one LANE row", () => {
+void test("a bare repo reads as one LANE row", () => {
 	const mac = makeMac();
 	const bare = join(mac.dir, "bare.git");
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
@@ -309,7 +309,7 @@ test("a bare repo reads as one LANE row", () => {
 	assert.equal(rows[0].verdict, "LANE");
 });
 
-test("a branch that another Run recorded as its base reads LANE, so a Project Manager's branch is never offered", () => {
+void test("a branch that another Run recorded as its base reads LANE, so a Project Manager's branch is never offered", () => {
 	const mac = makeMac();
 	const lane = mac.worktree("lane");
 	const runWorktree = mac.worktree("factory-build-1795000000007");
@@ -319,7 +319,7 @@ test("a branch that another Run recorded as its base reads LANE, so a Project Ma
 	assert.equal(row.verdict, "LANE", "its branch is where other Runs land, so it is a lane");
 });
 
-test("a running Run keeps its worktree KEEP and the row says to wait for it", () => {
+void test("a running Run keeps its worktree KEEP and the row says to wait for it", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000008");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -334,7 +334,7 @@ test("a running Run keeps its worktree KEEP and the row says to wait for it", ()
 	assert.equal(row.run?.status, "running");
 });
 
-test("a paused Run keeps its worktree KEEP and the row says to wait for the Human's answer", () => {
+void test("a paused Run keeps its worktree KEEP and the row says to wait for the Human's answer", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000009");
 	mac.runs([{ id: "run-9", status: "paused", path: wt, base: "main" }]);
@@ -348,7 +348,7 @@ test("a paused Run keeps its worktree KEEP and the row says to wait for the Huma
 	);
 });
 
-test("a failed Run's dead worktree names the abandon before the complete", () => {
+void test("a failed Run's dead worktree names the abandon before the complete", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000010");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -365,7 +365,7 @@ test("a failed Run's dead worktree names the abandon before the complete", () =>
 	assert.equal(row.command, "archon workflow abandon run-10 && archon complete factory-build-1795000000010");
 });
 
-test("a failed Run whose work is in no destination names the abandon and offers no removal", () => {
+void test("a failed Run whose work is in no destination names the abandon and offers no removal", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000011");
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
@@ -379,7 +379,7 @@ test("a failed Run whose work is in no destination names the abandon and offers 
 	assert.equal(row.command, "archon workflow abandon run-11", "the Run is released, the work is left for a person");
 });
 
-test("a squash the destination moved past still reads landed through the patch-id fallback", () => {
+void test("a squash the destination moved past still reads landed through the patch-id fallback", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000012");
 	writeFileSync(join(wt, "file.txt"), "one\nrun\n");
@@ -397,7 +397,7 @@ test("a squash the destination moved past still reads landed through the patch-i
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("unpushed commits add the force the content proof has earned", () => {
+void test("unpushed commits add the force the content proof has earned", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000013");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -411,7 +411,7 @@ test("unpushed commits add the force the content proof has earned", () => {
 	assert.equal(row.command, "archon complete --force factory-build-1795000000013");
 });
 
-test("a worktree named by Runs with two bases is dead when its work is in either one", () => {
+void test("a worktree named by Runs with two bases is dead when its work is in either one", () => {
 	const mac = makeMac();
 	mac.git(["branch", "lane", "main"]);
 	mac.git(["push", "-q", "-u", "origin", "lane"]);
@@ -431,7 +431,7 @@ test("a worktree named by Runs with two bases is dead when its work is in either
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("the text report prints one row per worktree", () => {
+void test("the text report prints one row per worktree", () => {
 	const mac = makeMac();
 	mac.worktree("factory-build-1795000000015");
 
@@ -442,7 +442,7 @@ test("the text report prints one row per worktree", () => {
 	assert.equal(lines.length, 2, "the main checkout and the Run's worktree, one row each");
 });
 
-test("a dead worktree's text row reads DEAD and ends with the command that removes it", () => {
+void test("a dead worktree's text row reads DEAD and ends with the command that removes it", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000015");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -462,7 +462,7 @@ test("a dead worktree's text row reads DEAD and ends with the command that remov
 	);
 });
 
-test("a folder that is not a git repo exits 0 and says so", () => {
+void test("a folder that is not a git repo exits 0 and says so", () => {
 	const mac = makeMac();
 	const empty = join(mac.dir, "not-a-repo");
 	mkdirSync(empty);
@@ -473,7 +473,7 @@ test("a folder that is not a git repo exits 0 and says so", () => {
 	assert.match(result.stderr, /not a git repo/);
 });
 
-test("the report writes nothing into the repo's objects", () => {
+void test("the report writes nothing into the repo's objects", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000016");
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
@@ -495,7 +495,7 @@ test("the report writes nothing into the repo's objects", () => {
 	assert.deepEqual(files(), before, "the content test leaves every object and index file as it was");
 });
 
-test("a worktree with no Run is tested against origin's HEAD, never against its own branch", () => {
+void test("a worktree with no Run is tested against origin's HEAD, never against its own branch", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000017");
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
@@ -511,7 +511,7 @@ test("a worktree with no Run is tested against origin's HEAD, never against its 
 	assert.equal(row.verdict, "REVIEW", "a pushed branch is not landed just because it has an upstream");
 });
 
-test("a fresh worktree with no commits and no pull request reads REVIEW with its reason", () => {
+void test("a fresh worktree with no commits and no pull request reads REVIEW with its reason", () => {
 	const mac = makeMac();
 	// A worktree made and not yet started: no commits, no Run, no pull request. Its tree adds
 	// nothing, so the content test reads landed, but without proof it must never read DEAD.
@@ -527,7 +527,7 @@ test("a fresh worktree with no commits and no pull request reads REVIEW with its
 	assert.equal(row.fetch, "ok");
 });
 
-test("the same branch with a merged pull request and its work squashed into the base reads DEAD", () => {
+void test("the same branch with a merged pull request and its work squashed into the base reads DEAD", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000021");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -545,7 +545,7 @@ test("the same branch with a merged pull request and its work squashed into the 
 	assert.equal(row.command, "archon complete factory-build-1795000000021");
 });
 
-test("a pull request whose base is develop is judged against develop", () => {
+void test("a pull request whose base is develop is judged against develop", () => {
 	const mac = makeMac();
 	mac.git(["branch", "develop", "main"]);
 	mac.git(["push", "-q", "-u", "origin", "develop"]);
@@ -563,7 +563,7 @@ test("a pull request whose base is develop is judged against develop", () => {
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("a worktree no Run made is judged like any other: proof decides, not the Run", () => {
+void test("a worktree no Run made is judged like any other: proof decides, not the Run", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000023");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -582,7 +582,7 @@ test("a worktree no Run made is judged like any other: proof decides, not the Ru
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("the newest pull request names the destination when a branch has several", () => {
+void test("the newest pull request names the destination when a branch has several", () => {
 	const mac = makeMac();
 	mac.git(["branch", "develop", "main"]);
 	mac.git(["push", "-q", "-u", "origin", "develop"]);
@@ -604,7 +604,7 @@ test("the newest pull request names the destination when a branch has several", 
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("the report fetches before judging, so a landing pushed elsewhere reads landed", () => {
+void test("the report fetches before judging, so a landing pushed elsewhere reads landed", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000025");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -630,7 +630,7 @@ test("the report fetches before judging, so a landing pushed elsewhere reads lan
 	assert.equal(row.verdict, "DEAD");
 });
 
-test("a failed fetch is reported and the report still exits 0 on the last fetch", () => {
+void test("a failed fetch is reported and the report still exits 0 on the last fetch", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000026");
 	mac.git(["remote", "set-url", "origin", join(mac.dir, "missing.git")], mac.main);
@@ -647,7 +647,7 @@ test("a failed fetch is reported and the report still exits 0 on the last fetch"
 	assert.match(row!.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
 });
 
-test("by default the report names only the worktree it runs in", () => {
+void test("by default the report names only the worktree it runs in", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000028");
 	mac.runs([]);
@@ -658,7 +658,7 @@ test("by default the report names only the worktree it runs in", () => {
 	assert.equal(alone[0]!.path, realpathSync(wt), "the one row is the worktree the report runs in");
 });
 
-test("with --all the report names every worktree", () => {
+void test("with --all the report names every worktree", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000028");
 	mac.runs([]);
@@ -670,7 +670,7 @@ test("with --all the report names every worktree", () => {
 	assert.ok(all.some((each) => each.path === realpathSync(mac.main)), "--all names the main checkout too");
 });
 
-test("the --json report carries the pull request state and the reason, and the text names them", () => {
+void test("the --json report carries the pull request state and the reason, and the text names them", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000027");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");

@@ -17,7 +17,7 @@ const appPath = (mac: Mac): string => join(mac.home, "Applications", "ArchonBar.
 const binaryPath = (mac: Mac): string => join(appPath(mac), "Contents", "MacOS", "ArchonBar");
 const jobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", `${label}.plist`);
 
-test("installing the Factory leaves the status bar app and its login job alone", () => {
+void test("installing the Factory leaves the status bar app and its login job alone", () => {
 	const mac = makeMac();
 
 	try {

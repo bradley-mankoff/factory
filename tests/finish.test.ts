@@ -90,7 +90,7 @@ function withheldNote(workflow: string, id: string): string {
 	return written[1];
 }
 
-test("a landed build Run's Notice names the Run, the Workflow, the Bead and the landing", () => {
+void test("a landed build Run's Notice names the Run, the Workflow, the Bead and the landing", () => {
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
 
@@ -104,7 +104,7 @@ test("a landed build Run's Notice names the Run, the Workflow, the Bead and the 
 	assert.match(result.stdout, /merged pull request https:\/\/github\.com\/example\/factory\/pull\/7 into main/);
 });
 
-test("a held landing in the gated Workflow's Notice names what the gate decides", () => {
+void test("a held landing in the gated Workflow's Notice names what the gate decides", () => {
 	// bin/land --hold leaves `held` for the gate's question and a `landing` saying it holds
 	// the Run there; the Notice names that landing, as the gated Workflow's last node did.
 	const h = makeHarness();
@@ -131,7 +131,7 @@ test("a held landing in the gated Workflow's Notice names what the gate decides"
 	);
 });
 
-test("a gated Run whose demo left no video says the demo failed and the Human gate did not open", () => {
+void test("a gated Run whose demo left no video says the demo failed and the Human gate did not open", () => {
 	// bin/land --hold leaves `held` and `landing` before the gate, and ask-human writes
 	// `demo-failed` and fails instead of asking the Human. The Notice must report the failed
 	// demo, not the landing the gate never decided.
@@ -149,7 +149,7 @@ test("a gated Run whose demo left no video says the demo failed and the Human ga
 	);
 });
 
-test("a rejected gated Run's Notice says the gate rejected it, names the Human's reason and says it did not land", () => {
+void test("a rejected gated Run's Notice says the gate rejected it, names the Human's reason and says it did not land", () => {
 	// A reject skips the land node, so the `landing` and `held` notes bin/land --hold left
 	// before the gate are still there. The gate's own answer is the `rejected` note, and it
 	// is the ending to report: nothing landed. The reason is the words the Human gave.
@@ -167,7 +167,7 @@ test("a rejected gated Run's Notice says the gate rejected it, names the Human's
 	);
 });
 
-test("a rejected gated Run whose Human gave no reason still says it was rejected and did not land", () => {
+void test("a rejected gated Run whose Human gave no reason still says it was rejected and did not land", () => {
 	// A reject needs no words, and the note is written either way. The Notice cannot name a
 	// reason the Human did not give, and it must still not report the pre-gate hold as a
 	// landing.
@@ -185,7 +185,7 @@ test("a rejected gated Run whose Human gave no reason still says it was rejected
 	);
 });
 
-test("a build whose spec review withheld approval says so and points at the findings on the Bead", () => {
+void test("a build whose spec review withheld approval says so and points at the findings on the Bead", () => {
 	// A withheld review ends the Run before the landing, so no `landing` or `held` note is
 	// there. Its own node writes `withheld`, naming the review, and its findings go on the
 	// Bead as a comment. The Notice has to tell a review stop apart from a broken Run.
@@ -201,7 +201,7 @@ test("a build whose spec review withheld approval says so and points at the find
 	);
 });
 
-test("a standards review's withholding in factory-build names that review", () => {
+void test("a standards review's withholding in factory-build names that review", () => {
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
@@ -214,7 +214,7 @@ test("a standards review's withholding in factory-build names that review", () =
 	);
 });
 
-test("a standards review's withholding in the gated build names that review", () => {
+void test("a standards review's withholding in the gated build names that review", () => {
 	const h = makeHarness();
 	h.note("withheld", "the standards review\n");
 
@@ -230,23 +230,23 @@ test("a standards review's withholding in the gated build names that review", ()
 // The note is the interface: bin/finish can report a review stop only when the node that
 // ended the Run leaves `withheld`, and the Notice names whichever review the note names.
 // A node that stops writing it reports the stop as a broken Run (fac-8yb).
-test("factory-build's spec-withheld node leaves bin/finish the spec review's name", () => {
+void test("factory-build's spec-withheld node leaves bin/finish the spec review's name", () => {
 	assert.equal(withheldNote("factory-build", "spec-withheld"), "the spec review");
 });
 
-test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
+void test("factory-build's standards-withheld node leaves bin/finish the standards review's name", () => {
 	assert.equal(withheldNote("factory-build", "standards-withheld"), "the standards review");
 });
 
-test("the gated build's spec-withheld node leaves bin/finish the spec review's name", () => {
+void test("the gated build's spec-withheld node leaves bin/finish the spec review's name", () => {
 	assert.equal(withheldNote("factory-build-gated", "spec-withheld"), "the spec review");
 });
 
-test("the gated build's standards-withheld node leaves bin/finish the standards review's name", () => {
+void test("the gated build's standards-withheld node leaves bin/finish the standards review's name", () => {
 	assert.equal(withheldNote("factory-build-gated", "standards-withheld"), "the standards review");
 });
 
-test("a task that changed nothing says its answer is the task node's output", () => {
+void test("a task that changed nothing says its answer is the task node's output", () => {
 	const h = makeHarness();
 	// The task Workflow's checks node leaves this marker instead of running the check when
 	// the Run made no commits, and its land node skips, so no landing note follows.
@@ -261,7 +261,7 @@ test("a task that changed nothing says its answer is the task node's output", ()
 	);
 });
 
-test("a build whose work finished with failed checks ends without a landing, and the failures are in the Run's log", () => {
+void test("a build whose work finished with failed checks ends without a landing, and the failures are in the Run's log", () => {
 	// pi-flows leaves the checks the work node finished with still failing. bin/work-finished
 	// comments them on the Bead and fails, so nothing lands; the Notice keeps the Workflows'
 	// sentence for a Run with no landing and the failures stay beside it in the Run's log.
@@ -284,7 +284,7 @@ test("a build whose work finished with failed checks ends without a landing, and
 	assert.match(result.stdout, /changed-files: the work changed no files/);
 });
 
-test("a Run that left no notes ended without a landing, and the gated Workflow also names the gate's answer", () => {
+void test("a Run that left no notes ended without a landing, and the gated Workflow also names the gate's answer", () => {
 	const build = makeHarness();
 	const buildResult = build.run("factory-build");
 	assert.equal(buildResult.status, 0, buildResult.stderr);
@@ -303,7 +303,7 @@ test("a Run that left no notes ended without a landing, and the gated Workflow a
 	);
 });
 
-test("a research Run's Notice names the findings file its answer opens", () => {
+void test("a research Run's Notice names the findings file its answer opens", () => {
 	// A research Run has no Bead and does not land: its combine node writes the answer to
 	// findings.md, and the Notice opens with "Research Run" instead of the build shape.
 	const h = makeHarness();
@@ -318,7 +318,7 @@ test("a research Run's Notice names the findings file its answer opens", () => {
 	);
 });
 
-test("a research Run with no findings ends without them", () => {
+void test("a research Run with no findings ends without them", () => {
 	const h = makeHarness();
 	h.note("flows-failed.txt", "combine: file-exists: findings.md is not there.\n");
 
@@ -336,7 +336,7 @@ test("a research Run with no findings ends without them", () => {
 // as the proof, with no worktrees invocation and no DEAD vocabulary (fac-dpn).
 // Archon 0.14.0 refuses a bare `archon complete` for a squash of two or more
 // commits even after it landed, so the direct command carries --force by construction.
-test("a landed build's Notice names the direct removal and cites the landing as proof", () => {
+void test("a landed build's Notice names the direct removal and cites the landing as proof", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000020");
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
@@ -355,7 +355,7 @@ test("a landed build's Notice names the direct removal and cites the landing as 
 	assert.doesNotMatch(line, /DEAD/);
 });
 
-test("a refused landing's Notice names no force removal and claims no proof", () => {
+void test("a refused landing's Notice names no force removal and claims no proof", () => {
 	// bin/land writes the landing note even when it refused to land (fac-dpn review):
 	// refuse() leaves "refused to land: ...". That Run never landed, so its Notice
 	// must not hand over the destructive command or claim the landing proves anything.
@@ -371,7 +371,7 @@ test("a refused landing's Notice names no force removal and claims no proof", ()
 	assert.doesNotMatch(line, /proves/);
 });
 
-test("a held pull request's Notice names no force removal and claims no proof", () => {
+void test("a held pull request's Notice names no force removal and claims no proof", () => {
 	// bin/land --hold leaves both notes: landing "opened ..., which the gate decides"
 	// and held naming the pull request. The gate has not decided, so nothing landed
 	// and the Notice must not hand over the destructive command or claim proof.
@@ -388,7 +388,7 @@ test("a held pull request's Notice names no force removal and claims no proof", 
 	assert.doesNotMatch(line, /proves/);
 });
 
-test("a held squash's Notice names no force removal and claims no proof", () => {
+void test("a held squash's Notice names no force removal and claims no proof", () => {
 	// bin/land --hold under the squash landing leaves landing "squashed onto ... and
 	// checked it, and holds it for the gate". It shares the "squashed onto" opening
 	// with a real squash landing but ends differently, and nothing reached the base.
@@ -405,7 +405,7 @@ test("a held squash's Notice names no force removal and claims no proof", () => 
 	assert.doesNotMatch(line, /proves/);
 });
 
-test("a squashed landing's Notice names the direct removal and cites the landing as proof", () => {
+void test("a squashed landing's Notice names the direct removal and cites the landing as proof", () => {
 	// The squash landing's success line ends "and pushed it"; it proves the content
 	// into the base just as a merged pull request does, so it earns the same direct
 	// --force removal. This locks the second half of bin/finish's real-landing match.
@@ -425,7 +425,7 @@ test("a squashed landing's Notice names the direct removal and cites the landing
 	);
 });
 
-test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
+void test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
@@ -441,7 +441,7 @@ test("a withheld Run's Notice says to adopt or drop its work before removing the
 	);
 });
 
-test("a research Run's Notice also names the branch whose worktree is removed", () => {
+void test("a research Run's Notice also names the branch whose worktree is removed", () => {
 	const h = makeHarness();
 	h.branch("factory-research-1795000000022");
 	h.note("findings.md", "# The answer\n\nYes.\n");

@@ -94,7 +94,7 @@ exit 0
 	return { root, project, run, calls, notices };
 }
 
-test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
+void test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
 	const h = makeHarness({ panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }] });
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -105,7 +105,7 @@ test("a report to a project whose Project Manager is running is left at once, wi
 	assert.match(h.notices()[0], /Run 50ae54e5 for Bead fac-61f ended merged\.$/);
 });
 
-test("a report to a project with no running Project Manager looks first, then opens one in a new herdr space that takes no focus", () => {
+void test("a report to a project with no running Project Manager looks first, then opens one in a new herdr space that takes no focus", () => {
 	const h = makeHarness();
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -122,7 +122,7 @@ test("a report to a project with no running Project Manager looks first, then op
 	assert.ok(wait > start, "the command waits for the Project Manager's pi to show its model");
 });
 
-test("the report is left only once the Project Manager's session has taken the pane's Notices, so none is recorded as acted on", () => {
+void test("the report is left only once the Project Manager's session has taken the pane's Notices, so none is recorded as acted on", () => {
 	const h = makeHarness({ statusLag: 1 });
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -132,7 +132,7 @@ test("the report is left only once the Project Manager's session has taken the p
 	assert.equal(h.notices().length, 1, "the Notice is left after that");
 });
 
-test("the report is left only after the Project Manager's pi is ready", () => {
+void test("the report is left only after the Project Manager's pi is ready", () => {
 	const h = makeHarness();
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -142,7 +142,7 @@ test("the report is left only after the Project Manager's pi is ready", () => {
 	assert.equal(h.notices().length, 1, "the Notice is left once the Project Manager is ready");
 });
 
-test("a pane that has stopped, with no agent in it, does not count as a running Project Manager", () => {
+void test("a pane that has stopped, with no agent in it, does not count as a running Project Manager", () => {
 	const h = makeHarness({ panes: [{ label: "pm-radio-silence", pane_id: "w3:p2" }] });
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -151,7 +151,7 @@ test("a pane that has stopped, with no agent in it, does not count as a running 
 	assert.ok(h.calls().some((call) => call.startsWith("workspace create ")), "a new Project Manager opens in its own space");
 });
 
-test("a Project Manager that does not become ready leaves no Notice and says so", () => {
+void test("a Project Manager that does not become ready leaves no Notice and says so", () => {
 	const h = makeHarness({ waitExit: 1 });
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -162,7 +162,7 @@ test("a Project Manager that does not become ready leaves no Notice and says so"
 	assert.deepEqual(h.notices(), [], "no Notice is written for a Project Manager that never started");
 });
 
-test("a herdr that cannot open a workspace leaves no Notice and names the command that starts the Project Manager by hand", () => {
+void test("a herdr that cannot open a workspace leaves no Notice and names the command that starts the Project Manager by hand", () => {
 	const h = makeHarness({ createExit: 1 });
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
@@ -173,7 +173,7 @@ test("a herdr that cannot open a workspace leaves no Notice and names the comman
 	assert.equal(h.calls().some((call) => call.startsWith("pane run")), false, "nothing is typed into a pane that was never opened");
 });
 
-test("a folder that is not there is refused before herdr is asked anything", () => {
+void test("a folder that is not there is refused before herdr is asked anything", () => {
 	const h = makeHarness();
 
 	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.", path.join(h.root, "Projects", "missing"));

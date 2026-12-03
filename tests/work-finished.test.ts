@@ -50,7 +50,7 @@ const run = (workspace: Workspace, bead: string): { status: number | null; stdou
 const beadCall = (workspace: Workspace): string[] =>
 	existsSync(workspace.log) ? readFileSync(workspace.log, "utf8").split("\0").slice(0, -1) : [];
 
-test("failed checks are commented on the Bead and the node fails, so the reviews do not run", () => {
+void test("failed checks are commented on the Bead and the node fails, so the reviews do not run", () => {
 	const workspace = makeWorkspace();
 
 	try {
@@ -75,7 +75,7 @@ test("failed checks are commented on the Bead and the node fails, so the reviews
 	}
 });
 
-test("no failed checks in the artifacts folder lets the node pass without touching the Bead", () => {
+void test("no failed checks in the artifacts folder lets the node pass without touching the Bead", () => {
 	const workspace = makeWorkspace();
 
 	try {

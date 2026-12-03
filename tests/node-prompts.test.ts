@@ -22,7 +22,7 @@ const markerKey = (node: string) => `marker_${node.replace(/-/g, "_")}`;
 const marker = (prompts: Record<string, string>, node: string) =>
 	JSON.parse(prompts[markerKey(node)].slice("FLOWS ".length)) as Record<string, string>;
 
-test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
+void test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-node-prompts-"));
 
 	try {
@@ -97,7 +97,7 @@ const runNodePrompts = (workflow: string, env: NodeJS.ProcessEnv = {}) =>
 /** The marker prompt keys the script printed, which a session outside a Run gets none of. */
 const markersOf = (prompts: Record<string, string>) => Object.keys(prompts).filter((key) => key.startsWith("marker_"));
 
-test("a call outside a Run prints no marker and says why, so the package leaves the session alone", () => {
+void test("a call outside a Run prints no marker and says why, so the package leaves the session alone", () => {
 	// A Run names its artifacts folder in the environment, always as an absolute path. Without
 	// one this is not a Run's prompt, and a marker would keep a start tree in a folder outside
 	// any Run, or run a node's checks against nothing (fac-3xv).
@@ -114,7 +114,7 @@ test("a call outside a Run prints no marker and says why, so the package leaves 
 	}
 });
 
-test("a relative artifacts folder fails the prompts node, naming it, rather than print a marker naming a folder outside the Run", () => {
+void test("a relative artifacts folder fails the prompts node, naming it, rather than print a marker naming a folder outside the Run", () => {
 	// The bug's own input: a session that read a placeholder marker took `...` for the Run's
 	// artifacts folder and kept a start tree in a folder named `...` (fac-3xv).
 	const folder = makeWorkflow("nodes:\n  - id: work\n", { work: "changed-files\n" });
@@ -128,7 +128,7 @@ test("a relative artifacts folder fails the prompts node, naming it, rather than
 	}
 });
 
-test("bin/node-prompts fails, naming the flows file, when a flows file names no node", () => {
+void test("bin/node-prompts fails, naming the flows file, when a flows file names no node", () => {
 	const folder = makeWorkflow("nodes:\n  - id: look-a\n", { looks: "changed-files\n" });
 
 	try {
@@ -140,7 +140,7 @@ test("bin/node-prompts fails, naming the flows file, when a flows file names no 
 	}
 });
 
-test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a marker no flows file produces", () => {
+void test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a marker no flows file produces", () => {
 	const folder = makeWorkflow("nodes:\n  - id: work\n    prompt: |\n      $prompts.output.marker_works\n", {
 		work: "changed-files\n",
 	});
@@ -154,7 +154,7 @@ test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a
 	}
 });
 
-test("bin/node-prompts fails when a prompt names its marker with a dash", () => {
+void test("bin/node-prompts fails when a prompt names its marker with a dash", () => {
 	const folder = makeWorkflow("nodes:\n  - id: work\n  - id: look-a\n    prompt: |\n      $prompts.output.marker_look-a\n", {
 		work: "changed-files\n",
 		"look-a": "changed-files\n",
@@ -169,7 +169,7 @@ test("bin/node-prompts fails when a prompt names its marker with a dash", () => 
 	}
 });
 
-test("bin/node-prompts matches a flows file to a node spelled with an underscore", () => {
+void test("bin/node-prompts matches a flows file to a node spelled with an underscore", () => {
 	const folder = makeWorkflow("nodes:\n  - id: look-a\n    prompt: |\n      $prompts.output.marker_look_a\n", {
 		look_a: "changed-files\n",
 	});
@@ -205,7 +205,7 @@ const corePrompts = (name: string, adoptedDir = ""): Record<string, string> => {
 /** An adopting Run's work prompt as one line: a prompt wraps its lines, so a sentence may break. */
 const adoptedWork = (name: string): string => corePrompts(name, adoptedRunDir).work.replace(/\s+/g, " ");
 
-test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
+void test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /This is a second pass/, `${name}'s work prompt names the pass`);
@@ -215,7 +215,7 @@ test("an adopting build Run's work prompt says it is a second pass and sends the
 	}
 });
 
-test("an adopting build Run's work prompt sends a finding it judges wrong to a Bead comment and the final message, not a commit message", () => {
+void test("an adopting build Run's work prompt sends a finding it judges wrong to a Bead comment and the final message, not a commit message", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		// A pass that changes no file makes no commit, so a reason kept for a commit message is lost.
@@ -228,7 +228,7 @@ test("an adopting build Run's work prompt sends a finding it judges wrong to a B
 	}
 });
 
-test("an adopting build Run's work prompt says a pass whose findings are all wrong changes no files and ends at work-finished", () => {
+void test("an adopting build Run's work prompt says a pass whose findings are all wrong changes no files and ends at work-finished", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /When every finding is wrong, change no files and say so/, `${name}'s work prompt lets an all-wrong pass change nothing`);
@@ -236,7 +236,7 @@ test("an adopting build Run's work prompt says a pass whose findings are all wro
 	}
 });
 
-test("a build Run without --adopt gets the work prompt as it was before, the work convention alone", () => {
+void test("a build Run without --adopt gets the work prompt as it was before, the work convention alone", () => {
 	const convention = readFileSync(join(root, "prompts", "work.md"), "utf8");
 
 	for (const name of builds) {
@@ -244,7 +244,7 @@ test("a build Run without --adopt gets the work prompt as it was before, the wor
 	}
 });
 
-test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
+void test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
 	for (const name of builds) {
 		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
 		const work = yaml.split(/\n(?=  - id: )/).find((node) => node.startsWith("  - id: work\n"));
@@ -253,7 +253,7 @@ test("both build Workflows' work nodes take their prompt from the prompts node, 
 	}
 });
 
-test("every core Workflow's marker names the node Archon runs", () => {
+void test("every core Workflow's marker names the node Archon runs", () => {
 	// The checked nodes of each core Workflow, as its YAML declares them (fac-wtw).
 	const checkedNodes: Record<string, string[]> = {
 		"factory-build": ["work"],

@@ -50,7 +50,7 @@ const snippets = (): { ids: string[]; yaml: string }[] => {
 	return out;
 };
 
-test("NODES.md sits beside the router and names every node kind the core Workflows use", () => {
+void test("NODES.md sits beside the router and names every node kind the core Workflows use", () => {
 	assert.equal(existsSync(join(coreGroup, "README.md")), true, "the router sits in the core group");
 	assert.equal(existsSync(nodesMd), true, "NODES.md is the node library beside it");
 	const listed = new Set(snippets().flatMap((snippet) => snippet.ids));
@@ -118,7 +118,7 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: string[
 const dependsOn = (yaml: string): string[] =>
 	[...yaml.matchAll(/^\s*depends_on:\s*\[([^\]]*)\]/gm)].flatMap((match) => match[1].split(",").map((id) => id.trim())).filter(Boolean);
 
-test("every snippet passes archon workflow test when pasted into a Workflow that has its nodes", () => {
+void test("every snippet passes archon workflow test when pasted into a Workflow that has its nodes", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -155,7 +155,7 @@ test("every snippet passes archon workflow test when pasted into a Workflow that
 	}
 });
 
-test("the router and the Project Manager's instructions point to the node library", () => {
+void test("the router and the Project Manager's instructions point to the node library", () => {
 	assert.match(readFileSync(join(coreGroup, "README.md"), "utf8"), /NODES\.md/, "the router names NODES.md");
 	assert.match(
 		readFileSync(join(root, "project-manager", "instructions.md"), "utf8"),

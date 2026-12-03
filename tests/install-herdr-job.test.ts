@@ -35,7 +35,7 @@ const which = (command: string, path: string): string =>
 		env: { PATH: path },
 	}).trim();
 
-test("the herdr login job runs the default server, naming no session", () => {
+void test("the herdr login job runs the default server, naming no session", () => {
 	const mac = makeMac();
 
 	try {
@@ -50,7 +50,7 @@ test("the herdr login job runs the default server, naming no session", () => {
 	}
 });
 
-test("the herdr login job carries a PATH in which herdr-sidebar finds glow", () => {
+void test("the herdr login job carries a PATH in which herdr-sidebar finds glow", () => {
 	const mac = makeMac();
 
 	try {
