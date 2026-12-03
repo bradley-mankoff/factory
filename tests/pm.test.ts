@@ -497,17 +497,22 @@ void test("pm keeps the project's settings but runs the Manager in the Factory's
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
 });
 
-void test("start keeps Project Manager sessions in the Managers' sessions folder under pi 1.8.0", () => {
-	// pi 1.8.0 opens a path without sessionDir into new sessions in the cwd's default
-	// folder; the Manager's folder names its own sessions/ instead, so pm, pm --session
-	// and /new all read and write there rather than beside the repo (fac-ntg).
+void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.8.0", () => {
+	// pi 1.8.0 resolves a session opened by path to getDefaultSessionDirPath, which is
+	// $PI_CODING_AGENT_DIR/sessions/--<cwd>--: the subfolders every existing Manager
+	// session lives in. Naming the flat sessions/ as PI_CODING_AGENT_SESSION_DIR would
+	// instead make list and resume read only that flat folder, hiding every existing
+	// session behind "No session found", so start leaves the override unset (fac-ntg).
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
 	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.PI_CODING_AGENT_SESSION_DIR, "<unset>");
 	assert.equal(
-		h.readLaunch(result.capture).env.PI_CODING_AGENT_SESSION_DIR,
-		path.join(repoRoot, "pm-agent", "sessions"),
+		launch.env.PI_CODING_AGENT_DIR,
+		path.join(repoRoot, "pm-agent"),
+		"pi's default sessions folder is the Manager folder's own sessions/",
 	);
 });
 

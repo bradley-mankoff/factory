@@ -649,47 +649,78 @@ PLIST
 	login_job factory.bdui "$new"
 }
 
-# Archon and its pi provider from the release, checked against its checksums.txt, and the
-# Factory's own pi from npm, each only when the installed version differs. The pi goes into
-# the Factory's root and is linked as commands/pi; the person's pi is never installed over or
-# upgraded (fac-amz.1).
 # The Archon home config's retention switch. Retention is on by default since Archon
 # 0.18.0 and retires an ended Run's logs, artifacts and frozen workflow source after 14
 # days; the Human's rule (2026-10-19) keeps every Run as its Workflow at the commit it ran
 # from plus its logs, so install writes retention.days: false into $ARCHON_HOME/config.yaml
 # and leaves every other key alone. A Mac that already turned it off changes nothing.
+# Archon writes its own config as one flow-style mapping, so appending block-style lines
+# after it is invalid YAML that every later Archon command would fail to load: the switch
+# goes inside the mapping instead. Standard library only, so install needs no YAML package.
 write_archon_retention() {
 	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
-import os, sys
+import os, re, sys
 path = sys.argv[1]
-lines = open(path).read().splitlines() if os.path.exists(path) else []
-out, seen_retention, seen_days, i = [], False, False, 0
-while i < len(lines):
-    line = lines[i]
-    if not seen_retention and line == "retention:":
-        seen_retention = True
+text = open(path).read() if os.path.exists(path) else ""
+if not text.strip():
+    new = "retention:\n  days: false\n"
+elif text.lstrip().startswith("{"):
+    body = text.rstrip("\n")
+    if re.search(r"retention\s*:", body):
+        body = re.sub(r"retention\s*:\s*(\{[^{}]*\}|[^{},]+)",
+                      "retention: {days: false}", body, count=1)
+    elif re.match(r"^\{\s*\}\s*$", body):
+        body = "{retention: {days: false}}"
+    else:
+        body = re.sub(r"\}\s*$", ", retention: {days: false}}", body, count=1)
+    new = body + "\n"
+else:
+    lines, out, seen_retention, i = text.splitlines(), [], False, 0
+    while i < len(lines):
+        line = lines[i]
+        indent = len(line) - len(line.lstrip())
+        key = line.strip()
+        is_retention = indent == 0 and (key == "retention:" or key.startswith(("retention: ", "retention:\t")))
+        if is_retention and not seen_retention:
+            seen_retention = True
+            if key == "retention:":
+                out.append(line)
+                i += 1
+                children_at, seen_days = len(out), False
+                while i < len(lines):
+                    child = lines[i]
+                    cindent = len(child) - len(child.lstrip())
+                    if child.strip() == "" or cindent > 0:
+                        if re.match(r"days\s*:", child.strip()):
+                            out.append(f"{child[:cindent]}days: false")
+                            seen_days = True
+                        else:
+                            out.append(child)
+                        i += 1
+                    else:
+                        break
+                if not seen_days:
+                    out.insert(children_at, "  days: false")
+                continue
+            out.append("retention:")
+            out.append("  days: false")
+            i += 1
+            continue
         out.append(line)
         i += 1
-        continue
-    if seen_retention and not seen_days and line.strip().startswith("days:"):
-        indent = line[: len(line) - len(line.lstrip())]
-        out.append(f"{indent}days: false")
-        seen_days = True
-        i += 1
-        continue
-    out.append(line)
-    i += 1
-if not seen_retention:
-    out += ["retention:", "  days: false"]
-elif not seen_days:
-    out += ["  days: false"]
-new = "\n".join(out) + "\n"
+    if not seen_retention:
+        out += ["retention:", "  days: false"]
+    new = "\n".join(out) + "\n"
 if not os.path.exists(path) or open(path).read() != new:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(new)
 EOF
 }
 
+# Archon and its pi provider from the release, checked against its checksums.txt, and the
+# Factory's own pi from npm, each only when the installed version differs. The pi goes into
+# the Factory's root and is linked as commands/pi; the person's pi is never installed over or
+# upgraded (fac-amz.1).
 install_versions() {
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')

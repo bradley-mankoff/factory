@@ -67,8 +67,10 @@ void test("install on a Mac already at the pinned set downloads nothing", () => 
 });
 
 /** The Archon home config install writes, which carries the retention switch. */
-const archonConfig = (home: string): string =>
-	readFileSync(join(home, ".local", "share", "factory", "archon", "config.yaml"), "utf8");
+const archonConfigPath = (home: string): string =>
+	join(home, ".local", "share", "factory", "archon", "config.yaml");
+
+const archonConfig = (home: string): string => readFileSync(archonConfigPath(home), "utf8");
 
 void test("install turns Archon run-file retention off, so ended Runs keep their logs and artifacts", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });
@@ -101,6 +103,90 @@ void test("install keeps the Archon home config's other keys when it turns reten
 		const config = archonConfig(mac.home);
 		assert.match(config, /defaultAssistant: pi/, "the Mac's own assistant choice stays");
 		assert.match(config, /retention:\s*\n\s*days:\s*false/, "retention still goes off");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+/** The Archon home config parsed as YAML, so a test fails when install leaves a file no
+ * YAML parser loads — the defect that would stop every later Archon command (fac-ntg). */
+const archonConfigYaml = (home: string): Record<string, unknown> =>
+	JSON.parse(
+		execFileSync(
+			"python3",
+			["-c", "import sys, yaml, json; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)", archonConfigPath(home)],
+			{ encoding: "utf8" },
+		),
+	);
+
+void test("install turns retention off in the flow-style config Archon writes, leaving valid YAML", () => {
+	// Archon writes its home config as one flow-style mapping; appending block-style lines
+	// after it is rejected by both PyYAML and Bun's parser, so the switch goes inside the
+	// mapping instead.
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(
+			join(mac.home, ".local", "share", "factory", "archon", "config.yaml"),
+		"{botName: Archon Pi,defaultAssistant: pi,tiers: {small: {provider: pi,model: chain/work}}}\n",
+		);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual(
+			(config.retention as Record<string, unknown>).days,
+			false,
+			"retention.days is off, read back through a YAML parser",
+		);
+		assert.equal(config.botName, "Archon Pi", "the Mac's own keys stay");
+		assert.equal(config.defaultAssistant, "pi");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install turns retention off in a flow-style config that already names it", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(
+			join(mac.home, ".local", "share", "factory", "archon", "config.yaml"),
+		"{botName: Archon Pi,retention: {days: 14}}\n",
+		);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual((config.retention as Record<string, unknown>).days, false);
+		assert.equal(Object.keys(config).length, 2, "no duplicate retention key is added");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install nests days under retention when block-style retention has other keys but no days", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(
+			join(mac.home, ".local", "share", "factory", "archon", "config.yaml"),
+			"defaultAssistant: pi\nretention:\n  other: kept\ntiers: {small: {provider: pi}}\n",
+		);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual((config.retention as Record<string, unknown>).days, false);
+		assert.equal((config.retention as Record<string, unknown>).other, "kept");
+		assert.deepEqual(
+			(config.tiers as Record<string, unknown>).small,
+				{ provider: "pi" },
+				"a key after retention keeps its own value, so days did not land under it",
+		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
