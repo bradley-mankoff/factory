@@ -8,7 +8,8 @@
  * `project-manager/notices.ts`, a Notice file in a temporary folder and the reply test
  * provider at the edge, which records the conversation each request carried. A test writes
  * the line `bin/tell-pm` writes and reads what reached the conversation: what the extension
- * keeps beside the file is its own to shape, so no test reads it. The platform's change
+ * keeps beside the file is its own to shape, so no test reads it except the fac-1qi tests,
+ * which read the status file to check the batch bound and the reap are written back. The platform's change
  * notification is the edge that failed in fac-8xl, so one test breaks it on purpose, and the
  * process is the pane's session, so a test can kill it and start the next one.
  */
@@ -82,7 +83,13 @@ const readRequests = (log: string): Request[] =>
  * reaped past its retry window is written back as acted on. */
 function startPi(
 	machine: Machine,
-	options: { deadChangeNotification?: boolean; log?: string; replyFail?: string; noticesMax?: number; noticesTtlMs?: number } = {},
+	options: {
+		deadChangeNotification?: boolean;
+		log?: string;
+		replyFail?: string;
+		noticesMax?: number;
+		noticesTtlMs?: number;
+	} = {},
 ) {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -234,9 +241,12 @@ const conversation = (request: Request): string => request.messages.join("\n");
 const idOf = (line: string): string =>
 	createHash("sha256").update(line).digest("hex").slice(0, 16);
 
-/** The status file the extension keeps beside the Notice file. */
-const statusFileOf = (machine: Machine): string =>
-	path.join(path.dirname(machine.noticeFile), `${path.basename(machine.noticeFile, ".md")}.status`);
+/** The status file the extension keeps beside the Notice file, the way the extension names it:
+ * `pm-calc.md` has `pm-calc.status`. */
+const statusFileOf = (machine: Machine): string => {
+	const { dir, name } = path.parse(machine.noticeFile);
+	return path.join(dir, `${name}.status`);
+};
 
 /** The last status the status file records for each id: the last record for an id wins. */
 const readStatuses = (statusFile: string): Map<string, string> => {

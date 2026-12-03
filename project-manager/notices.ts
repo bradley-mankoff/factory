@@ -340,17 +340,15 @@ export default function notices(pi: ExtensionAPI): void {
 					statuses.set(id, { status: "acted on", at: now });
 				}
 			}
-			const batch: string[] = [];
-			const batched = new Set<string>();
+			const batch: { id: string; text: string }[] = [];
 			for (const text of wholeLines(contents)) {
 				if (batch.length >= maxPerRead) break;
 				const id = idOf(text);
-				if (sent.has(id) || batched.has(id) || statuses.get(id)?.status === "acted on") continue;
-				batched.add(id);
-				batch.push(text);
+				if (sent.has(id) || batch.some((entry) => entry.id === id) || statuses.get(id)?.status === "acted on")
+					continue;
+				batch.push({ id, text });
 			}
-			for (const text of batch) {
-				const id = idOf(text);
+			for (const { id, text } of batch) {
 				try {
 					pi.sendMessage(
 						{ customType: "notice", content: `Notice: ${text}`, display: true },
