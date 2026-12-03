@@ -75,6 +75,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 {
 	printf 'cwd=%s\\n' "$PWD"
 	printf 'env.PI_CODING_AGENT_DIR=%s\\n' "\${PI_CODING_AGENT_DIR-<unset>}"
+	printf 'env.PI_CODING_AGENT_SESSION_DIR=%s\\n' "\${PI_CODING_AGENT_SESSION_DIR-<unset>}"
 	printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
 	printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
 	printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
@@ -494,6 +495,20 @@ void test("pm keeps the project's settings but runs the Manager in the Factory's
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.PI_CODING_AGENT_DIR, path.join(repoRoot, "pm-agent"));
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
+});
+
+void test("start keeps Project Manager sessions in the Managers' sessions folder under pi 1.8.0", () => {
+	// pi 1.8.0 opens a path without sessionDir into new sessions in the cwd's default
+	// folder; the Manager's folder names its own sessions/ instead, so pm, pm --session
+	// and /new all read and write there rather than beside the repo (fac-ntg).
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		h.readLaunch(result.capture).env.PI_CODING_AGENT_SESSION_DIR,
+		path.join(repoRoot, "pm-agent", "sessions"),
+	);
 });
 
 void test("start names the pane's own chains file, so a scoped edit reaches only that pane", () => {

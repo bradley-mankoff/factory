@@ -46,20 +46,20 @@ profile=$config/profile
 # Two version sets. The build set is Archon and the pi it bundles: Run nodes use the pi inside
 # Archon's pi provider, so builds move only when Archon does. build_pi_version is the
 # @earendil-works/pi-coding-agent entry of Archon's bun.lock at the release tag
-# (github.com/coleam00/Archon), 1.3.0 at v0.14.0. It is recorded here and read by the version
+# (github.com/coleam00/Archon), 1.7.0 at v0.18.0. It is recorded here and read by the version
 # set test, not installed separately. Archon, its pi and the bridge still move together, in
 # one commit after a test Run, even when that leaves the Factory behind new pi features (the
 # Human, 2026-10-21; fac-88m.1). The Manager set is the Factory's own pi, which Project
 # Managers run through commands/pi and which moves ahead of the builds' pi, so Managers get
 # pi's fixes without waiting for an Archon release (fac-zz7). install.sh makes this machine
 # match both sets.
-archon_version=0.14.0
-build_pi_version=1.3.0
-manager_pi_version=1.7.0
+archon_version=0.18.0
+build_pi_version=1.7.0
+manager_pi_version=1.8.0
 # One bridge for both Factory pi folders and the Managers' settings: the newest whose pi floor
-# (0.86.1) is at or below the build set's pi, because 0.12.0 and later need pi 1.5.1 and so
-# cannot run under the builds (fac-zz7).
-bridge=pi-claude-bridge@0.11.0
+# is at or below the build set's pi. pi-claude-bridge 0.13.2 needs pi >=1.5.1 with no ceiling,
+# so it runs under both the build set's pi 1.7.0 and the Managers' 1.8.0.
+bridge=pi-claude-bridge@0.13.2
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -653,6 +653,43 @@ PLIST
 # Factory's own pi from npm, each only when the installed version differs. The pi goes into
 # the Factory's root and is linked as commands/pi; the person's pi is never installed over or
 # upgraded (fac-amz.1).
+# The Archon home config's retention switch. Retention is on by default since Archon
+# 0.18.0 and retires an ended Run's logs, artifacts and frozen workflow source after 14
+# days; the Human's rule (2026-10-19) keeps every Run as its Workflow at the commit it ran
+# from plus its logs, so install writes retention.days: false into $ARCHON_HOME/config.yaml
+# and leaves every other key alone. A Mac that already turned it off changes nothing.
+write_archon_retention() {
+	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
+import os, sys
+path = sys.argv[1]
+lines = open(path).read().splitlines() if os.path.exists(path) else []
+out, seen_retention, seen_days, i = [], False, False, 0
+while i < len(lines):
+    line = lines[i]
+    if not seen_retention and line == "retention:":
+        seen_retention = True
+        out.append(line)
+        i += 1
+        continue
+    if seen_retention and not seen_days and line.strip().startswith("days:"):
+        indent = line[: len(line) - len(line.lstrip())]
+        out.append(f"{indent}days: false")
+        seen_days = True
+        i += 1
+        continue
+    out.append(line)
+    i += 1
+if not seen_retention:
+    out += ["retention:", "  days: false"]
+elif not seen_days:
+    out += ["  days: false"]
+new = "\n".join(out) + "\n"
+if not os.path.exists(path) or open(path).read() != new:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(new)
+EOF
+}
+
 install_versions() {
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
@@ -666,6 +703,7 @@ install_versions() {
 	fi
 	grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json" ||
 		"$ARCHON_HOME/bin/archon" provider add pi >/dev/null
+	write_archon_retention
 	mkdir -p "$pi_root" "$factory/commands"
 	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null

@@ -100,6 +100,13 @@ export PI_SKIP_VERSION_CHECK=1
 # packages, skills, extensions and the login linked into it (fac-0r6.1).
 PI_CODING_AGENT_DIR=$factory/pm-agent
 export PI_CODING_AGENT_DIR
+# pi 1.8.0 opens a session by path without a session folder into new sessions in the
+# cwd's default folder; the Manager's sessions stay in this folder's sessions/, so pm,
+# pm --session <id> and /new all read and write there rather than beside the repo the
+# Manager runs in. The CLI flag would win over this, so an explicit --session-dir still
+# reaches elsewhere.
+PI_CODING_AGENT_SESSION_DIR=$PI_CODING_AGENT_DIR/sessions
+export PI_CODING_AGENT_SESSION_DIR
 export FACTORY_PM_AGENT="$pane"
 # The pane's own chains file, so a scoped edit reaches only this pane (fac-tue.2,
 # Human decision option (a)). pi-chains reads PI_CHAINS_FILE with a fall-through to

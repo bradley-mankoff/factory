@@ -47,8 +47,10 @@ const askComment = (kind: string, bead: string, question: string, asked: string)
 		`Question: ${question}`,
 	].join("\n");
 
-/** One paused Human gate as the stand-in Archon reports it, and the Run behind it. */
-type Gate = { runId: string; message: string; pausedAt: string; kind: string; form: string };
+/** One paused Human gate as the stand-in Archon reports it, and the Run behind it. Since
+ * Archon 0.15.0 the Run's fields sit under `run` (`run.id`, `run.workflow`); the stand-in
+ * answers that shape, the way the pinned Archon does. */
+type Gate = { run: { id: string; workflow?: string }; message: string; pausedAt: string; kind: string; form: string };
 
 type ArchonRun = { user_message: string };
 
@@ -224,7 +226,7 @@ const sub = args[1];
 const rest = args.slice(2);
 if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	const run = rest[0];
-	const item = (project.items || []).find((one) => one.runId === run);
+	const item = (project.items || []).find((one) => one.run?.id === run || one.runId === run);
 	if (item) {
 		process.stdout.write(JSON.stringify({ ok: true, action: "attention", runId: run, item }) + "\\n");
 	} else if ((project.runs || {})[run]) {
@@ -925,7 +927,7 @@ void test("factory asks --open leaves the answered Asks out", () => {
 const gate = (runId: string, message: string, pausedAt: string): Gate => ({
 	kind: "attention",
 	form: "approval",
-	runId,
+	run: { id: runId },
 	message,
 	pausedAt,
 });
@@ -1003,6 +1005,37 @@ void test("factory asks --json lists a paused Human gate in every project with i
 			[realpathSync(calc), realpathSync(news)],
 			"each project's attention queue is read in that project's folder",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks still lists a gate on the pre-0.15 shape, for a Mac mid-upgrade", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({ [calc]: { list: [], comments: {} } });
+		mac.archon({
+			[calc]: {
+				items: [
+					{
+						kind: "attention",
+						form: "approval",
+						runId: "f0a1",
+						message: "Taste and fit: does the total widget look right?",
+						pausedAt: "2026-11-18T18:51:09.649Z",
+					} as unknown as Gate,
+				],
+				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(JSON.parse(result.stdout)[0].run, "f0a1");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
