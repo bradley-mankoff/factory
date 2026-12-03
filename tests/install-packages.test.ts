@@ -58,7 +58,7 @@ const settings = (folder: string): { packages: string[]; cacheWarming?: string }
  * bash timeout, the Beads context, the Bead links and the web search the agents research
  * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
 const neededManagerPackages = [
-	"npm:pi-claude-bridge@0.11.0",
+	"npm:pi-claude-bridge@0.13.2",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -108,7 +108,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"npm:pi-claude-bridge@0.11.0",
+	"npm:pi-claude-bridge@0.13.2",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -151,7 +151,7 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 	}
 });
 
-void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both", () => {
+void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.13.2 into both", () => {
 	// The bridge is pinned once for both Factory pi folders, so a Mac on the old pin moves in
 	// the Run folder and the Managers' folder alike.
 	const mac = makeMac({ profile: squashProfile });
@@ -169,8 +169,8 @@ void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into
 
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
-				commandsFor(log, folder).includes("install npm:pi-claude-bridge@0.11.0"),
-				`${folder} installs the bridge 0.11.0 in its own npm folder`,
+				commandsFor(log, folder).includes("install npm:pi-claude-bridge@0.13.2"),
+				`${folder} installs the bridge 0.13.2 in its own npm folder`,
 			);
 		}
 	} finally {
@@ -228,6 +228,21 @@ void test("a Manager's installed settings turn pi's background cache warming off
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(settings(managerPiFolder(mac.home)).cacheWarming, "off");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a Run's installed settings turn pi's background cache warming off", () => {
+	// From pi 1.5.1 the default sends billed warm-up calls between runs; the Runs move
+	// past it with the build set, so their folder names off the way the Managers' does.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(settings(runPiFolder(mac.home)).cacheWarming, "off");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

@@ -76,7 +76,7 @@ void test("the archon step installs the Archon release the Factory pins", () => 
 			env: mac.env,
 		});
 
-		assert.match(archon, /archon v0\.14\.0/, "the Archon install is the pinned release");
+		assert.match(archon, new RegExp(`archon v${pinnedValue("archon_version").replace(/\./g, "\\.")}`), "the Archon install is the pinned release");
 	});
 });
 
@@ -133,12 +133,12 @@ void test("the first run leaves the person's own pi and its folder as they were"
 	});
 });
 
-void test("the first run pins the Factory's own pi 1.7.0 in the Factory root", () => {
+void test("the first run pins the Factory's own pi in the Factory root", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		firstRun(mac);
 		assert.equal(
 			execFileSync(factoryPi(mac.home), ["--version"], { encoding: "utf8", env: mac.env }),
-			"1.7.0\n",
+			`${pinnedValue("manager_pi_version")}\n`,
 			"the Factory's own pi is pinned",
 		);
 		assert.ok(

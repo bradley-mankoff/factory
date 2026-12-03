@@ -1,6 +1,6 @@
 {
   "packages": [
-    "npm:pi-claude-bridge@0.11.0",
+    "npm:pi-claude-bridge@0.13.2",
     "git:github.com/bradley-mankoff/pi-chains",
     "git:github.com/bradley-mankoff/pi-flows",
     "git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -13,5 +13,6 @@
     "opencode-go/muse-spark-1.3-contributor": "xhigh",
     "claude-bridge/claude-haiku-5-5": "high"
   },
-  "hideThinkingBlock": true
+  "hideThinkingBlock": true,
+  "cacheWarming": "off"
 }
