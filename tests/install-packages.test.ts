@@ -288,6 +288,22 @@ test("the Manager folder holds the worktree-check prompt template beside the che
 	}
 });
 
+test("the Manager folder holds the chains prompt template beside the check's text", () => {
+	const mac = makeMac({ profile: squashProfile });
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(
+			readlinkSync(join(managerPiFolder(mac.home), "prompts", "chains.md")),
+			join(mac.home, ".local", "share", "factory", "project-manager", "chains.md"),
+			"/chains is linked from the installed project-manager folder into the prompts pi loads",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
 	const mac = makeMac({ profile: squashProfile });
 	try {
@@ -622,6 +638,36 @@ test("both pi folders read the Chains file the Profile names", () => {
 			readlinkSync(join(managerPiFolder(mac.home), "chains.json")),
 			chains,
 			"the Manager folder links to the Profile's Chains, so a Project Manager starts on its Chain",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+test("install keeps a Manager's own chains file instead of re-linking it", () => {
+	const mac = makeMac();
+	try {
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+
+		const managerChains = join(managerPiFolder(mac.home), "chains.json");
+		rmSync(managerChains);
+		const scoped = '{"pm": [{"model": "scoped-only"}]}\n';
+		writeFileSync(managerChains, scoped);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+
+		assert.equal(
+			lstatSync(managerChains).isSymbolicLink(),
+			false,
+			"a Manager's own chains file is a scoped edit, so the next install never silently wipes it back to a link",
+		);
+		assert.equal(readFileSync(managerChains, "utf8"), scoped, "the scoped edit survives the next install");
+		assert.equal(
+			readlinkSync(join(runPiFolder(mac.home), "chains.json")),
+			join(mac.home, ".config", "factory", "chains.json"),
+			"the Run folder still links, so a build's routing always comes from the Mac-wide file",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
