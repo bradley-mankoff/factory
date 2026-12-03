@@ -173,6 +173,20 @@ void test("the library loads when a person's own group holds build.yaml beside t
 	}
 });
 
+void test("no core Workflow uses the removed outcome_field or returns.final, which fail to load since Archon 0.15/0.16", () => {
+	const offenders: string[] = [];
+
+	for (const file of tree(coreGroup)) {
+		if (!file.endsWith(".yaml")) continue;
+
+		const text = readFileSync(join(coreGroup, file), "utf8");
+
+		if (/^\s*outcome_field:/m.test(text) || /returns:\s*\{[^}]*final/m.test(text) || /^\s*final:/m.test(text)) offenders.push(file);
+	}
+
+	assert.deepEqual(offenders, [], "every core Workflow loads under the pinned Archon");
+});
+
 void test("archon workflow test passes on every core Workflow after install", () => {
 	const home = makeArchonHome();
 

@@ -571,6 +571,19 @@ def is_human_gate(item):
     return item.get("kind") == "attention" and item.get("form") == "approval"
 
 
+def attention_run(item):
+    """The Run an attention item waits on, under either Archon shape.
+
+    Since Archon 0.15.0 a Run's fields sit under `run` (`run.id`, `run.workflow`); older
+    releases named them beside the item (`runId`). The pinned Archon answers the new
+    shape, and the old one is read only so a Mac mid-upgrade still lists its gates.
+    """
+    run = item.get("run")
+    if isinstance(run, dict) and run.get("id"):
+        return run.get("id")
+    return item.get("runId")
+
+
 def demo_link(repo, run):
     """The private link to a gate's video, or None when the Mac names none or it is gone.
 
@@ -610,7 +623,7 @@ def project_gates(repo):
     for item in queue:
         if not is_human_gate(item):
             continue
-        run = item.get("runId")
+        run = attention_run(item)
         bead = run_bead(repo, run) if run else None
         if not bead:
             print(f"factory: skipped {project} gate {run}: its Bead could not be read", file=sys.stderr)
