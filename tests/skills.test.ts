@@ -20,10 +20,12 @@ const skillNames = ["tdd", "codebase-design"];
 
 /** One temporary Mac, installed once: every test below reads what install left there. */
 const mac = makeMac({ profile: squashProfile });
+
 before(() => {
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 });
+
 after(() => rmSync(dirname(mac.home), { recursive: true, force: true }));
 
 /** One skill as the installed Factory holds it, which is what a session loads. */
@@ -48,6 +50,7 @@ const holdsEntry = (folder: string, name: string): boolean =>
 const lineContaining = (text: string, needle: string): string => {
 	const line = text.split("\n").find((each) => each.includes(needle));
 	assert.ok(line, `a line of the skill contains ${needle}`);
+
 	return line;
 };
 
@@ -55,6 +58,7 @@ test("each engineering skill names only files that install puts in place", () =>
 	for (const name of skillNames) {
 		const named = namedFactoryFiles(installedSkill(name));
 		assert.ok(named.length > 0, `${name} names a fuller file by absolute path`);
+
 		for (const path of named) assert.ok(existsSync(path), `${relative(mac.home, path)}, named by ${name}, is installed`);
 	}
 });
@@ -66,6 +70,7 @@ test("install leaves no code-review skill in ~/.agents/skills or the installed F
 
 test("install removes the code-review link an earlier install left in ~/.agents/skills", () => {
 	const old = makeMac({ profile: squashProfile });
+
 	try {
 		const installed = join(old.home, ".local", "share", "factory", "skills", "code-review");
 		mkdirSync(installed, { recursive: true });
@@ -82,6 +87,7 @@ test("install removes the code-review link an earlier install left in ~/.agents/
 
 test("install leaves a person's own code-review copy alone", () => {
 	const own = makeMac({ profile: squashProfile });
+
 	try {
 		const copy = join(own.home, ".agents", "skills", "code-review", "SKILL.md");
 		mkdirSync(dirname(copy), { recursive: true });
@@ -141,6 +147,7 @@ test("the to-spec skill puts the Spec review on the Epic as an Ask", () => {
 
 test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
+
 	for (const name of skillNames) assert.doesNotMatch(installedSkill(name), forbidden, `${name} names none of it`);
 });
 
@@ -173,6 +180,7 @@ test("install links no Factory skill into the person's shared skills folder", ()
 
 test("install leaves a raw copy of a Factory skill in the person's shared skills folder alone", () => {
 	const raw = makeMac({ profile: squashProfile });
+
 	try {
 		const copy = join(raw.home, ".agents", "skills", "tdd", "SKILL.md");
 		mkdirSync(dirname(copy), { recursive: true });
@@ -207,7 +215,9 @@ const shippedSkills = (): ShippedSkill[] =>
 // parser, so the test borrows Bun's, which Archon needs anyway.
 test("every Factory skill's front matter parses as YAML with a name and a description", () => {
 	const shipped = shippedSkills();
+
 	for (const folder of skillFolders) assert.ok(shipped.some((each) => each.folder === folder), `${folder} ships a skill`);
+
 	for (const { folder, skill, file } of shipped) {
 		const frontMatter = readFileSync(file, "utf8").split(/^---$/m)[1];
 		const parsed = spawnSync("bun", ["-e", "const m = Bun.YAML.parse(await Bun.stdin.text()); console.log(JSON.stringify(m))"], { input: frontMatter, encoding: "utf8" });

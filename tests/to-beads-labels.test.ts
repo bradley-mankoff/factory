@@ -23,6 +23,7 @@ const askLabels = ["waiting-on-human", "answered", "connector-failed"];
 const bd = (cwd: string, args: string[]): string => {
 	const result = spawnSync("bd", args, { cwd, encoding: "utf8" });
 	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
+
 	return result.stdout;
 };
 
@@ -31,6 +32,7 @@ const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["sho
 
 test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-"));
+
 	try {
 		const clone = join(root, "clone");
 		spawnSync("git", ["init", "-q", clone]);
@@ -49,9 +51,11 @@ test("a Bead to-beads makes under an Epic carrying the Ask labels carries none o
 		// where the skill writes <epic id>. The skill indents its list items, so each fence and
 		// body line loses the fence's indent, the way a model types the command at column 0.
 		const skill = readFileSync(join(repoRoot, "skills", "to-beads", "SKILL.md"), "utf8");
+
 		const block = [...skill.matchAll(/^( *)```bash\n([\s\S]*?)\n\1```/gm)]
 			.map(([, indent, body]) => body.split("\n").map((line) => line.replace(new RegExp(`^${indent}`), "")).join("\n"))
 			.find((body) => body.includes("bd create --silent --parent=<epic id>"));
+
 		assert.ok(block, "the to-beads skill has a bash block that makes a Bead under its Epic");
 		const made = spawnSync("bash", ["-c", block.replaceAll("<epic id>", epic)], { cwd: clone, encoding: "utf8" });
 		assert.equal(made.status, 0, made.stderr || made.stdout);

@@ -41,6 +41,7 @@ function makeHarness() {
 
 	function runTellPm(pane: string, message: string, extraEnv: Record<string, string> = {}, cwd = home): Result {
 		const result = spawnSync(tellPm, [pane, message], { cwd, encoding: "utf8", env: env(extraEnv) });
+
 		return { status: result.status, stderr: result.stderr };
 	}
 
@@ -51,12 +52,15 @@ function makeHarness() {
 			encoding: "utf8",
 			env: env({ ARGUMENTS: runMessage }),
 		});
+
 		return { status: result.status, stderr: result.stderr };
 	}
 
 	const noticeFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.md`);
+
 	const noticeLines = (pane: string): string[] =>
 		fs.readFileSync(noticeFile(pane), "utf8").split("\n").filter(Boolean);
+
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");
 
 	return { root, home, runTellPm, runWorkflowNotice, noticeFile, noticeLines, herdrCalls };

@@ -46,6 +46,7 @@ function makeMachine(): Machine {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-notices-"));
 	const home = path.join(dir, "home");
 	fs.mkdirSync(home, { recursive: true });
+
 	return {
 		dir,
 		home,
@@ -93,8 +94,10 @@ function startPi(
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
 	};
+
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
+
 	if (options.deadChangeNotification) env.NODE_OPTIONS = `--require ${deadChangeNotification}`;
 
 	const child: ChildProcess = spawn(
@@ -126,13 +129,16 @@ function startPi(
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+
 			if (!line) continue;
 			const record = JSON.parse(line) as Record<string, unknown>;
 			const id = typeof record.id === "string" ? record.id : undefined;
+
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
 				pending.delete(id);
@@ -148,11 +154,13 @@ function startPi(
 
 	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
 		const id = `req-${++nextId}`;
+
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
 			}, 15000);
+
 			pending.set(id, (response) => {
 				clearTimeout(timer);
 				resolve(response);
@@ -186,9 +194,12 @@ function startPi(
 	/** Waits until the session has run its turns: nothing streaming and nothing queued. */
 	const idle = async (): Promise<void> => {
 		const start = Date.now();
+
 		for (;;) {
 			const state = (await request({ type: "get_state" })).data as { isStreaming: boolean; pendingMessageCount: number };
+
 			if (!state.isStreaming && state.pendingMessageCount === 0) return;
+
 			if (Date.now() - start > 15000) throw new Error(`the session never finished its turns\n${stderr}`);
 			await sleep(20);
 		}
@@ -201,12 +212,16 @@ function startPi(
  * in the order it arrived, then return them all. */
 async function waitForRequestsIn(logs: string[], count: number): Promise<Request[]> {
 	const start = Date.now();
+
 	for (;;) {
 		const requests = logs.flatMap(readRequests);
+
 		if (requests.length >= count) return requests;
+
 		if (Date.now() - start > 15000) {
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
 		}
+
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 }
@@ -234,6 +249,7 @@ test("a Notice arrives even when the platform tells the session nothing changed"
 	// notification is broken, so only a reader that looks at the file itself can find it.
 	const machine = makeMachine();
 	const pi = startPi(machine, { deadChangeNotification: true });
+
 	try {
 		await pi.ready();
 		const line = "2026-11-19 10:00 Run 50ae54e5 (factory-build-gated) for Bead fac-1 waits for the Human's taste-and-fit check.";
@@ -257,6 +273,7 @@ test("a Notice that arrives while a turn is running waits for that turn to end",
 	// The reply waits for this file to go, the way a model that takes time holds its turn open.
 	fs.writeFileSync(machine.replyHold, "");
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		await pi.request({ type: "prompt", message: "what is running?" });
@@ -287,6 +304,7 @@ test("Notices already in the file when the Factory first takes a pane are not de
 	writeNotice(machine, old);
 	writeNotice(machine, alsoOld);
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		await sleep(QUIET_MS);
@@ -320,6 +338,7 @@ test("a Notice written while no session was open is delivered when the session s
 	writeNotice(machine, line);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -338,6 +357,7 @@ test("a Notice a session acted on is not delivered again to the next session", a
 	const firstLog = logFile(machine, "first");
 	const acted = "2026-11-19 10:00 Run 50ae54e5 (factory-build) for Bead fac-5 ended merged.";
 	const first = startPi(machine, { log: firstLog });
+
 	try {
 		await first.ready();
 		writeNotice(machine, acted);
@@ -351,6 +371,7 @@ test("a Notice a session acted on is not delivered again to the next session", a
 	writeNotice(machine, pending);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -380,6 +401,7 @@ test("a Notice a session was killed before acting on is delivered again to the n
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -401,6 +423,7 @@ test("two sessions under one pane name deliver each Notice once", async () => {
 	fs.writeFileSync(machine.replyHold, "");
 	const one = startPi(machine, { log: logs[0] });
 	const two = startPi(machine, { log: logs[1] });
+
 	try {
 		await one.ready();
 		await two.ready();
@@ -429,6 +452,7 @@ test("the same Notice line written twice reaches the Project Manager once", asyn
 	const machine = makeMachine();
 	const line = "2026-11-19 10:20 Run 83d18718 (factory-build) for Bead fac-9 ended merged.";
 	const pi = startPi(machine);
+
 	try {
 		await pi.ready();
 		writeNotice(machine, line);
@@ -462,6 +486,7 @@ test("a Notice whose turn the Human ended early is delivered again to the next s
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -491,6 +516,7 @@ test("a Notice whose turn ends in a provider error is delivered again to the nex
 
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog });
+
 	try {
 		await next.ready();
 
@@ -511,6 +537,7 @@ test("the session that was holding back takes the pane when the session holding 
 	// The reply is held, so the Notice stays delivered and unacted on while the holder stops.
 	fs.writeFileSync(machine.replyHold, "");
 	const holder = startPi(machine, { log: holderLog });
+
 	try {
 		await holder.ready();
 		// The pane is taken by the holder's first read, a second after it starts.
@@ -521,6 +548,7 @@ test("the session that was holding back takes the pane when the session holding 
 
 		// Started after the pane is taken, so it finds a live holder and has to wait.
 		const waiting = startPi(machine, { log: waitingLog });
+
 		try {
 			await waiting.ready();
 			await sleep(QUIET_MS);

@@ -42,6 +42,7 @@ const freePort = (): Promise<number> =>
 		listener.on("error", reject);
 		listener.listen(0, "127.0.0.1", () => {
 			const address = listener.address();
+
 			if (address === null || typeof address === "string") return reject(new Error("the kernel named no port"));
 			listener.close(() => resolve(address.port));
 		});
@@ -51,6 +52,7 @@ const freePort = (): Promise<number> =>
 const listening = (port: number): Promise<void> =>
 	new Promise((resolve, reject) => {
 		const deadline = Date.now() + 5000;
+
 		const attempt = () => {
 			const socket = connect({ host: "127.0.0.1", port });
 			socket.on("connect", () => {
@@ -62,6 +64,7 @@ const listening = (port: number): Promise<void> =>
 				else setTimeout(attempt, 25);
 			});
 		};
+
 		attempt();
 	});
 
@@ -76,12 +79,15 @@ const start = async (): Promise<Running> => {
 	const port = await freePort();
 	const server = spawn(join(repoRoot, "bin", "demos-serve"), [folder, String(port)], { stdio: "ignore" });
 	await listening(port);
+
 	return {
 		port,
 		ask: (options) =>
 			new Promise((resolve, reject) => {
 				const headers: Record<string, string> = {};
+
 				if (options.range) headers.Range = options.range;
+
 				const ask = request(
 					{ host: "127.0.0.1", port, path: options.path, method: options.method ?? "GET", headers },
 					(answer) => {
@@ -90,6 +96,7 @@ const start = async (): Promise<Running> => {
 						answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks) }));
 					},
 				);
+
 				ask.on("error", reject);
 				ask.end();
 			}),
@@ -178,6 +185,7 @@ test("the demo server answers on the loopback address only", async (t) => {
 	const other = Object.values(networkInterfaces())
 		.flat()
 		.find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
+
 	if (other === undefined) return t.skip("this Mac has no address besides the loopback one");
 	assert.equal(await server.refusedAt(other.address), true, `nothing answers at ${other.address}:${server.port}`);
 });

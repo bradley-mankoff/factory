@@ -29,17 +29,21 @@ const nodeBash = (workflow: string, id: string): string => {
 	const start = lines.findIndex((line) => line === `  - id: ${id}`);
 	assert.ok(start >= 0, `${workflow} has a ${id} node`);
 	let bash = start + 1;
+
 	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) bash++;
 	assert.ok(lines[bash]?.startsWith("    bash:"), `${workflow}'s ${id} node runs a bash command`);
 	const scalar = lines[bash].slice("    bash:".length).trim();
+
 	if (scalar !== "|") return scalar.replace(/^'/, "").replace(/'$/, "");
 	const body: string[] = [];
+
 	// A block's blank lines are empty rather than indented, so only a line with text at or
 	// left of the Workflow's own level ends it.
 	for (const line of lines.slice(bash + 1)) {
 		if (line.trim() !== "" && !line.startsWith("      ")) break;
 		body.push(line.slice(6));
 	}
+
 	return body.join("\n");
 };
 
@@ -51,13 +55,17 @@ const nodeBash = (workflow: string, id: string): string => {
 const declaredInputs = (workflow: string): string[] => {
 	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
 	const start = lines.indexOf("inputs:");
+
 	if (start < 0) return [];
 	const names: string[] = [];
+
 	for (const line of lines.slice(start + 1)) {
 		if (!line.startsWith("  ")) break;
 		const declared = line.match(/^  ([\w-]+):/);
+
 		if (declared) names.push(declared[1]);
 	}
+
 	return names;
 };
 
@@ -67,6 +75,7 @@ const scopedCheckEnv = (workflow: string, command: string): Record<string, strin
 		declaredInputs(workflow).includes("check_command"),
 		`${workflow} declares check_command in inputs:, so Archon passes --input check_command to its nodes`,
 	);
+
 	return { INPUTS_CHECK_COMMAND: command };
 };
 
@@ -122,6 +131,7 @@ const makeRun = (): Run => {
 	writeFileSync(join(repo, "two.txt"), "two\n");
 	git(repo, ["add", "two.txt"]);
 	git(repo, ["commit", "-q", "-m", "two"]);
+
 	return {
 		checkLog,
 		node: (workflow, id, given) => {
@@ -133,9 +143,11 @@ const makeRun = (): Run => {
 				WORKFLOW_ID: "run-123",
 				LIBRARY: join(root, "workflows"),
 			};
+
 			delete env.INPUTS_CHECK_COMMAND;
 			delete env.FACTORY_CHECK;
 			const result = spawnSync("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, encoding: "utf8", env: { ...env, ...given } });
+
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 		},
 		ran: () => (existsSync(checkLog) ? readFileSync(checkLog, "utf8") : ""),
@@ -157,6 +169,7 @@ const checkNodes: Record<string, string[]> = {
  */
 const assertScopedCheckRuns = (workflow: string, node: string) => {
 	const run = makeRun();
+
 	try {
 		const ambient = checkCommand("ambient", run.checkLog);
 		const result = run.node(workflow, node, { FACTORY_CHECK: ambient, ...scopedCheckEnv(workflow, checkCommand("scoped", run.checkLog)) });
@@ -177,6 +190,7 @@ const markerNodes: Record<string, string> = { "factory-task": "task", "factory-b
 test("every core Workflow's prompts node names the command --input check_command gives it in the checked node's marker", () => {
 	for (const [workflow, node] of Object.entries(markerNodes)) {
 		const run = makeRun();
+
 		try {
 			const result = run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, "printf scoped") });
 			assert.equal(result.status, 0, `${workflow}'s prompts node: ${result.stderr}`);
@@ -201,6 +215,7 @@ test("every core Workflow's landing checks the command --input check_command giv
 
 test("a factory-task Run with no check_command input uses the ambient FACTORY_CHECK at every check site", () => {
 	const run = makeRun();
+
 	try {
 		const result = run.node("factory-task", "prompts", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "" });
 		assert.equal(result.status, 0, result.stderr);
@@ -209,8 +224,10 @@ test("a factory-task Run with no check_command input uses the ambient FACTORY_CH
 	} finally {
 		run.remove();
 	}
+
 	for (const node of ["checks", "land"]) {
 		const run = makeRun();
+
 		try {
 			const result = run.node("factory-task", node, { FACTORY_CHECK: checkCommand("ambient", run.checkLog), INPUTS_CHECK_COMMAND: "" });
 			assert.equal(result.status, 0, `${node}: ${result.stderr}`);

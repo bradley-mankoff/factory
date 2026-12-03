@@ -38,10 +38,12 @@ const cost = Number(process.env.REPLY_TEST_COST ?? 0);
  * the session aborted the request instead. */
 const released = async (signal?: AbortSignal): Promise<boolean> => {
 	if (!hold) return true;
+
 	while (existsSync(hold)) {
 		if (signal?.aborted) return false;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
+
 	return true;
 };
 
@@ -87,8 +89,10 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 		void (async () => {
 			if (!(await released(options?.signal))) {
 				stream.push({ type: "error", reason: "aborted", error: { ...reply, stopReason: "aborted" } });
+
 				return;
 			}
+
 			if (fail && existsSync(fail)) {
 				// A message pi does not retry, so the turn ends in the error and the session settles.
 				const error = {
@@ -97,15 +101,19 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 					stopReason: "error" as const,
 					errorMessage: "invalid request: the reply test provider was told to fail",
 				};
+
 				stream.push({ type: "error", reason: "error", error });
+
 				return;
 			}
+
 			stream.push({ type: "start", partial: reply });
 			stream.push({ type: "text_start", contentIndex: 0, partial: reply });
 			stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
 			stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
 			stream.push({ type: "done", reason: "stop", message: reply });
 		})();
+
 		return stream;
 	};
 
@@ -123,12 +131,16 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 const textOf = (message: unknown): string => {
 	if (typeof message !== "object" || message === null) return "";
 	const { content } = message as { content?: unknown };
+
 	if (typeof content === "string") return content;
+
 	if (!Array.isArray(content)) return "";
+
 	return content
 		.flatMap((part) => {
 			if (typeof part !== "object" || part === null) return [];
 			const { type, text } = part as { type?: unknown; text?: unknown };
+
 			return type === "text" && typeof text === "string" ? [text] : [];
 		})
 		.join("\n");

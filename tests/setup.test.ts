@@ -37,6 +37,7 @@ const setup = (mac: Mac, ...args: string[]) =>
 const setupWithYes = (mac: Mac, step: string): string => {
 	const result = setup(mac, step, "--yes");
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 
@@ -69,10 +70,12 @@ for (const [step, reason] of Object.entries(reasons)) {
 test("the archon step installs the Archon release the Factory pins", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "archon");
+
 		const archon = execFileSync(join(factoryRoot(mac.home), "archon", "bin", "archon"), ["--version"], {
 			encoding: "utf8",
 			env: mac.env,
 		});
+
 		assert.match(archon, /archon v0\.14\.0/, "the Archon install is the pinned release");
 	});
 });
@@ -120,10 +123,12 @@ test("the first run leaves the person's own pi and its folder as they were", () 
 			'{"packages":["npm:their-own"]}\n',
 			"the person's pi folder is unchanged",
 		);
+
 		const installs = logOf(mac.logs.npm)
 			.split("\n")
 			.filter((line) => line.startsWith("install "))
 			.join("\n");
+
 		assert.doesNotMatch(installs, /(^|\s)(-g|--global)(\s|$)/m, "npm never installs a pi the person's PATH finds");
 	});
 });

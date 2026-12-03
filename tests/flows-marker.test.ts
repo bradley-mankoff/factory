@@ -33,6 +33,7 @@ const files = (folder: string): string[] =>
 		.flatMap((entry) => {
 			if (skipped.has(entry.name)) return [];
 			const path = join(folder, entry.name);
+
 			return entry.isDirectory() ? files(path) : [path];
 		});
 
@@ -44,16 +45,21 @@ const files = (folder: string): string[] =>
 const markerLine = (text: string): number | undefined => {
 	const lines = text.split("\n");
 	const index = lines.findIndex((line) => line.trim().startsWith("FLOWS "));
+
 	if (index === -1) return undefined;
 	let parsed: unknown;
+
 	try {
 		parsed = JSON.parse(lines[index].trim().slice("FLOWS ".length));
 	} catch {
 		return undefined;
 	}
+
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	const { node, flows, artifacts } = parsed as Record<string, unknown>;
+
 	if (![node, flows, artifacts].every((field) => typeof field === "string")) return undefined;
+
 	return isAbsolute(artifacts as string) ? index + 1 : undefined;
 };
 
@@ -61,6 +67,7 @@ const markerLine = (text: string): number | undefined => {
 const markerLines = (folder: string): string[] =>
 	files(folder).flatMap((path) => {
 		const line = markerLine(readFileSync(path, "utf8"));
+
 		return line === undefined ? [] : [`${relative(folder, path)}:${line}`];
 	});
 
@@ -74,6 +81,7 @@ test("the scan takes a real marker and leaves the lines the package ignores alon
 	// flags the first and not the second, so the empty list above is a pass and not a rule
 	// that matches nothing (fac-3xv).
 	const folder = mkdtempSync(join(tmpdir(), "factory-flows-marker-"));
+
 	try {
 		mkdirSync(join(folder, "docs"));
 		const real = { node: "work", flows: "/runs/1/flows", artifacts: "/runs/1/artifacts" };

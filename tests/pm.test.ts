@@ -39,6 +39,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	// A branch for a Project Manager to lead, cut from the repo's main checkout the way
 	// Archon cuts a Run's worktree. The main checkout stays on main.
 	const worktree = path.join(root, "worktrees", "build-1");
+
 	if (options.worktree) {
 		fs.writeFileSync(path.join(repo, "README.md"), "the repo\n");
 		execFileSync("git", ["-C", repo, "add", "README.md"]);
@@ -46,6 +47,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 		fs.mkdirSync(path.dirname(worktree), { recursive: true });
 		execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", "build-1", worktree]);
 	}
+
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "profile"),
 		options.profile ??
@@ -100,9 +102,11 @@ exit 0
 	fs.chmodSync(herdr, 0o755);
 
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+
 	for (const key of Object.keys(baseEnv)) {
 		if (key.startsWith("HERDR_")) delete baseEnv[key];
 	}
+
 	// A Run of this repo carries FACTORY_CHECK in its own environment; a test that reads
 	// a .env must see the file's value, never one inherited from the Run.
 	delete baseEnv.FACTORY_CHECK;
@@ -139,11 +143,13 @@ exit 0
 
 	function run(file: string, { env = {}, cwd = repo, args = [] }: RunOptions = {}): Result {
 		const capture = path.join(root, `capture-${++count}`);
+
 		const result = spawnSync(file, args, {
 			cwd,
 			encoding: "utf8",
 			env: childEnv({ CAPTURE: capture, ...env }),
 		});
+
 		return {
 			status: result.status,
 			stdout: result.stdout,
@@ -154,6 +160,7 @@ exit 0
 
 	function readLaunch(capture: string): Launch {
 		const launch: Launch = { cwd: "", args: [], env: {} };
+
 		for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
 			if (line.startsWith("cwd=")) launch.cwd = line.slice("cwd=".length);
 			else if (line.startsWith("arg=")) launch.args.push(line.slice("arg=".length));
@@ -162,6 +169,7 @@ exit 0
 				launch.env[key] = rest.join("=");
 			}
 		}
+
 		return launch;
 	}
 
@@ -171,6 +179,7 @@ exit 0
 /** The Archon calls a launcher made: the folder each ran in, then its arguments. */
 const archonCalls = (log: string): string[] => {
 	const text = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim() : "";
+
 	return text === "" ? [] : text.split("\n");
 };
 
@@ -307,6 +316,7 @@ test("start points the Notices extension at the pane's Notice file and pi-links 
 	// fac-qpv.8.1): the Notice file is the one bin/tell-pm writes, and the board's port is the
 	// Profile's.
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nBOARD_PORT=3999\n" });
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" },
 	});
@@ -322,6 +332,7 @@ test("start points the Notices extension at the pane's Notice file and pi-links 
 
 test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Manager with it", () => {
 	const h = makeHarness();
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" },
 	});
@@ -338,6 +349,7 @@ test("with the worktree shape, start leads the worktree, names its pane pm-<work
 	// registers that checkout before a Run starts: the stand-in Archon writes down where
 	// the registration call ran.
 	const h = makeHarness({ worktree: true });
+
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
 		cwd: h.worktree,
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" },
@@ -440,6 +452,7 @@ test("pm-pane prints a pane name herdr accepts whatever the folder is called", (
 		const printed = execFileSync(path.join(repoRoot, "bin", "pm-pane"), [folder], {
 			encoding: "utf8",
 		});
+
 		assert.equal(printed, `${pane}\n`, folder);
 	}
 });

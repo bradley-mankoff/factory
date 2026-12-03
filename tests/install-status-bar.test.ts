@@ -19,6 +19,7 @@ const jobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", 
 
 test("installing the Factory leaves the status bar app and its login job alone", () => {
 	const mac = makeMac();
+
 	try {
 		// The files the app's own install.sh leaves: its binary, its Info.plist, and the login
 		// job that opens it, loaded as it is on a Mac running that job. The Factory must leave
@@ -26,11 +27,13 @@ test("installing the Factory leaves the status bar app and its login job alone",
 		const binary = binaryPath(mac);
 		const infoPlist = join(appPath(mac), "Contents", "Info.plist");
 		const job = jobPath(mac);
+
 		const appFiles = {
 			binary: "#!/bin/sh\nexit 0\n",
 			infoPlist: `<plist>${label}</plist>\n`,
 			job: `<plist><string>${binary}</string></plist>\n`,
 		};
+
 		mkdirSync(dirname(binary), { recursive: true });
 		writeFileSync(binary, appFiles.binary);
 		writeFileSync(infoPlist, appFiles.infoPlist);

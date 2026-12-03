@@ -33,6 +33,7 @@ const piCalls = (log: string): { folder: string; command: string }[] =>
 		.filter((line) => line !== "")
 		.map((line) => {
 			const tab = line.indexOf("\t");
+
 			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});
 
@@ -92,6 +93,7 @@ const extensionFile = (mac: { home: string }, name: string): string => {
 	const path = join(mac.home, "work", "extensions", name);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, "// this Mac's own extension\n");
+
 	return path;
 };
 
@@ -124,6 +126,7 @@ const treeContents = (folder: string): string[] =>
 
 test("a Mac whose Profile names no extra packages installs each Factory package into the pi folder that needs it", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -152,6 +155,7 @@ test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both
 	// The bridge is pinned once for both Factory pi folders, so a Mac on the old pin moves in
 	// the Run folder and the Managers' folder alike.
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			mkdirSync(join(folder, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
@@ -162,6 +166,7 @@ test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.11.0 into both
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const log = logOf(mac.logs.pi);
+
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
 				commandsFor(log, folder).includes("install npm:pi-claude-bridge@0.11.0"),
@@ -177,6 +182,7 @@ test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () 
 	// The person's pi and shared skills folder stay exactly as they were; the Factory's
 	// skills live in the Factory's own folders (fac-0r6.1).
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const piFolder = join(mac.home, ".pi", "agent");
 		const skillsFolder = join(mac.home, ".agents", "skills");
@@ -203,6 +209,7 @@ test("a fresh install writes nothing under ~/.pi/agent or ~/.agents/skills", () 
 
 test("the Manager pi folder loads the Needed packages in the settings pi reads", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -215,6 +222,7 @@ test("the Manager pi folder loads the Needed packages in the settings pi reads",
 
 test("a Manager's installed settings turn pi's background cache warming off", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -227,6 +235,7 @@ test("a Manager's installed settings turn pi's background cache warming off", ()
 
 test("a personal extension in the person's pi folder is not in the folder a Manager loads", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const personal = join(mac.home, ".pi", "agent", "extensions", "hide-tool-calls.ts");
 		mkdirSync(dirname(personal), { recursive: true });
@@ -247,6 +256,7 @@ test("a personal extension in the person's pi folder is not in the folder a Mana
 
 test("the Manager folder holds the four extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -259,6 +269,7 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 				`${name}.ts is linked from the installed project-manager folder`,
 			);
 		}
+
 		assert.equal(
 			readlinkSync(join(managerPiFolder(mac.home), "extensions", "status-check.md")),
 			join(mac.home, ".local", "share", "factory", "project-manager", "status-check.md"),
@@ -271,6 +282,7 @@ test("the Manager folder holds the four extensions that make a Manager a Manager
 
 test("the Manager folder holds the worktree-check prompt template beside the check's text", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -290,6 +302,7 @@ test("the Manager folder holds the worktree-check prompt template beside the che
 
 test("the Manager folder holds the chains prompt template beside the check's text", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -306,6 +319,7 @@ test("the Manager folder holds the chains prompt template beside the check's tex
 
 test("the Manager folder holds herdr's pi integration, so its pane state and blocked mark reach herdr", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -323,6 +337,7 @@ test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the pers
 	// The example is the personal Mac's Profile, and its Runs kept soft delete after the
 	// Factory stopped installing it (fac-iaw.1, fac-iaw.3).
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -330,6 +345,7 @@ test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the pers
 		const softDelete = commandsFor(logOf(mac.logs.pi), runPiFolder(mac.home)).filter((command) =>
 			command.includes("pi-soft-delete"),
 		);
+
 		assert.deepEqual(
 			softDelete,
 			["install git:github.com/bradley-mankoff/pi-soft-delete"],
@@ -346,6 +362,7 @@ test("a Profile's RUN_PACKAGES installs each named package into the Run pi folde
 		profileExtra:
 			'RUN_PACKAGES="git:github.com/bradley-mankoff/pi-soft-delete git:github.com/example/pi-extra"\n',
 	});
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -378,6 +395,7 @@ test("a Profile's PM_PACKAGES installs each named package into the Manager pi fo
 		profile: squashProfile,
 		profileExtra: 'PM_PACKAGES="git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/example/pi-pm-extra"\n',
 	});
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -403,6 +421,7 @@ test("a Manager's merged settings keep the packages the Profile's PM_PACKAGES na
 		profile: squashProfile,
 		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
 	});
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -421,6 +440,7 @@ test("dropping a source from PM_PACKAGES stops a Manager loading it at the next 
 		profile: squashProfile,
 		profileExtra: "PM_PACKAGES='git:github.com/bradley-mankoff/pi-herdr-ding'\n",
 	});
+
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -440,6 +460,7 @@ test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Manager
 	// example Profile, which is his, names every package his Managers loaded in ~/.pi/agent,
 	// and install puts each in the Manager folder alone.
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -471,9 +492,11 @@ test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own e
 	// transcript. install links them into the Manager folder, so a Manager keeps them without
 	// a copy in the person's pi folder (fac-0r6.1).
 	const mac = makeMac();
+
 	try {
 		const extensions = join(mac.home, ".pi", "agent", "extensions");
 		mkdirSync(extensions, { recursive: true });
+
 		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) writeFileSync(join(extensions, name), "// the person's own extension\n");
 		const before = treeContents(extensions);
 
@@ -487,6 +510,7 @@ test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own e
 				`${name} is linked into the folder a Manager loads`,
 			);
 		}
+
 		assert.deepEqual(treeContents(extensions), before, "the folder install links from is only read, never written");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -495,6 +519,7 @@ test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own e
 
 test("a Profile's PM_EXTENSIONS links each named extension into the Manager pi folder and no other", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
 
@@ -513,6 +538,7 @@ test("dropping a path from PM_EXTENSIONS removes that link and no other", () => 
 		profile: squashProfile,
 		profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
 	});
+
 	try {
 		const kept = extensionFile(mac, "chatgpt-seats.ts");
 		const dropped = extensionFile(mac, "old-seats.ts");
@@ -526,6 +552,7 @@ test("dropping a path from PM_EXTENSIONS removes that link and no other", () => 
 
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
+
 		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "activity.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
@@ -538,6 +565,7 @@ test("PM_EXTENSIONS naming a file this Mac does not have links nothing and says 
 	// The shipped example names the personal Mac's own files, which another Mac need not
 	// have: install reports the path and makes no link, rather than leaving one that dangles.
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/gone.ts"\n' });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -553,6 +581,7 @@ test("a link to a named extension that has since left the Mac is removed at the 
 	// A Manager must not start with a link to a file that is gone: install says the Profile
 	// names a path it cannot link, and drops the link the earlier install made to it.
 	const mac = makeMac({ profile: squashProfile, profileExtra: 'PM_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts"\n' });
+
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
 		const first = mac.install();
@@ -578,6 +607,7 @@ test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names
 		profile: squashProfile,
 		profileExtra: "RUN_PACKAGES='git:github.com/bradley-mankoff/pi-soft-delete'\n",
 	});
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -593,6 +623,7 @@ test("a Run's merged settings keep the packages the Profile's RUN_PACKAGES names
 
 test("with RUN_PACKAGES unset, a Run loads only the Factory's own packages", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -608,6 +639,7 @@ test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => 
 	// pi wrote, so the Factory's file is the last word on which packages a Run loads. A
 	// package missing there is fetched but never loaded.
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -624,6 +656,7 @@ test("a Run's pi folder keeps the bash timeout in the settings pi reads", () => 
 
 test("both pi folders read the Chains file the Profile names", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -646,6 +679,7 @@ test("both pi folders read the Chains file the Profile names", () => {
 
 test("install keeps a Manager's own chains file instead of re-linking it", () => {
 	const mac = makeMac();
+
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -679,6 +713,7 @@ test("install keeps a pane's own chains file, so a scoped edit reaches only that
 	// under the Manager folder in the per-pane path start names. Install makes the folder
 	// and leaves real pane files as they are, so the next install never wipes a scoped edit.
 	const mac = makeMac();
+
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -712,6 +747,7 @@ test("install keeps a pane's own chains file, so a scoped edit reaches only that
 
 test("the Manager folder reads the person's login file rather than copying it", () => {
 	const mac = makeMac();
+
 	try {
 		const auth = join(mac.home, ".pi", "agent", "auth.json");
 		writeFileSync(auth, '{"opencode-go": {"type": "oauth"}}\n');
@@ -726,6 +762,7 @@ test("the Manager folder reads the person's login file rather than copying it", 
 
 test("install says that Project Managers use the person's pi login", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		writeFileSync(join(mac.home, ".pi", "agent", "auth.json"), '{"opencode-go": {"type": "oauth"}}\n');
 		const result = mac.install();
@@ -743,6 +780,7 @@ test("install says that Project Managers use the person's pi login", () => {
 
 test("install says how to log in once when the Mac has no pi login to borrow", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -763,6 +801,7 @@ test("install makes no repairs for an earlier install, so a file it did not make
 	// an earlier install left. An old link into the pi-extensions folder and the old accounts
 	// file stay as that Mac has them.
 	const mac = makeMac();
+
 	try {
 		const extensions = join(mac.home, ".pi", "agent", "extensions");
 		const old = join(mac.home, ".local", "share", "factory", "pi-extensions");
@@ -788,6 +827,7 @@ test("install makes no repairs for an earlier install, so a file it did not make
 
 test("the Manager folder's subagent extension is a link to pi's own copy, so it moves with pi's version", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -819,6 +859,7 @@ test("install puts the session activity recorder in the Run pi folder, a real fi
 	// (fac-0r6.5), so every Run node loads the recorder. A real file, so install replaces it
 	// on every run and no Profile entry is needed to keep it.
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -839,6 +880,7 @@ test("install links the activity command where a session's PATH finds it", () =>
 	// The recorder appends by running `activity`, so install puts it beside factory in
 	// ~/.local/bin (fac-0r6.5).
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);

@@ -70,22 +70,28 @@ const makeMac = (): Mac => {
 		BD_LOG: log,
 		BD_LABELS: labelsFile,
 	};
+
 	const labels = (names: string[]) => writeFileSync(labelsFile, `${JSON.stringify([{ id: "fac-1", labels: names }])}\n`);
 	const note = (name: string, text: string) => writeFileSync(join(artifacts, name), text);
 	const close = () => spawnSync(closeBead, ["fac-1", "factory-build"], { cwd: dir, encoding: "utf8", env });
 	const finishRun = () => spawnSync(finish, ["factory-build"], { cwd: dir, encoding: "utf8", env });
+
 	const beadCalls = () => {
 		const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+
 		return text
 			.split("---\n")
 			.filter((record) => record !== "")
 			.map((record) => record.split("\n").slice(0, -1));
 	};
+
 	const notice = () => {
 		const lines = readFileSync(join(home, ".local", "share", "factory", "notices", "pm-calc.md"), "utf8")
 			.split("\n")
 			.filter(Boolean);
+
 		assert.equal(lines.length, 1, "a Run leaves one Notice line");
+
 		return lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
 	};
 
@@ -94,6 +100,7 @@ const makeMac = (): Mac => {
 
 test("a landed Bead with no after-landing label is closed with its Run record, and the Notice says so", () => {
 	const mac = makeMac();
+
 	try {
 		mac.note("landing", `${landing}\n`);
 		mac.labels([]);
@@ -116,6 +123,7 @@ test("a landed Bead with no after-landing label is closed with its Run record, a
 
 test("a landed Bead carrying after-landing is left open for those steps, and the Notice says so", () => {
 	const mac = makeMac();
+
 	try {
 		mac.note("landing", `${landing}\n`);
 		mac.labels(["after-landing"]);
@@ -137,6 +145,7 @@ test("a landed Bead carrying after-landing is left open for those steps, and the
 
 test("a node that finds no landing note fails and leaves the Bead alone", () => {
 	const mac = makeMac();
+
 	try {
 		mac.labels([]);
 

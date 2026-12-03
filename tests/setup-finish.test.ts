@@ -29,6 +29,7 @@ const writeChains = (mac: Mac, chains: unknown): string => {
 	const path = chainsFile(mac);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(chains, null, 2)}\n`);
+
 	return path;
 };
 
@@ -50,6 +51,7 @@ const setup = (mac: Mac, ...args: string[]) => setupWith(mac, mac.env, ...args);
 const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
 	const result = setup(mac, step, "--yes", ...rest);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 
@@ -73,7 +75,9 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 /** A Mac's environment with the provider keys removed, so only its auth.json decides. */
 const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
 	const env = { ...mac.env };
+
 	for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"]) delete env[key];
+
 	return env;
 };
 

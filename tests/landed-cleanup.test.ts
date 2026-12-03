@@ -20,6 +20,7 @@ function step10(): string {
 	assert.ok(start >= 0, "the instructions hold step 10");
 	const rest = instructions.slice(start);
 	const next = rest.slice("10. **Clean up the Run.**".length).search(/\n(?:## |[0-9]+\. \*\*)/);
+
 	return next < 0 ? rest : rest.slice(0, "10. **Clean up the Run.**".length + next);
 }
 

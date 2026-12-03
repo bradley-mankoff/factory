@@ -110,9 +110,11 @@ cat "$ARCHON_FIXTURE"
 	);
 	execFileSync("chmod", ["+x", join(bin, "gh")]);
 	writeFileSync(prFixture, JSON.stringify({}));
+
 	const prs = (map: Record<string, Pr[]>) => {
 		writeFileSync(prFixture, JSON.stringify(map));
 	};
+
 	const runs = (list: Run[]) => {
 		writeFileSync(
 			fixture,
@@ -126,11 +128,13 @@ cat "$ARCHON_FIXTURE"
 			}),
 		);
 	};
+
 	runs([]);
 
 	const worktree = (branch: string) => {
 		const folder = join(dir, branch);
 		git(["worktree", "add", "-q", "-b", branch, folder]);
+
 		return folder;
 	};
 
@@ -151,12 +155,14 @@ cat "$ARCHON_FIXTURE"
 	const rows = (cwd?: string, all = true) => {
 		const result = report({ cwd, json: true, all });
 		assert.equal(result.status, 0, result.stderr);
+
 		return JSON.parse(result.stdout) as Row[];
 	};
 
 	const row = (folder: string) => {
 		const found = rows().find((each) => each.path === realpathSync(folder));
 		assert.ok(found, `the report has a row for ${folder}`);
+
 		return found;
 	};
 
@@ -473,6 +479,7 @@ test("the report writes nothing into the repo's objects", () => {
 	writeFileSync(join(wt, "file.txt"), "one\nunlanded\n");
 	mac.git(["commit", "-qam", "unlanded change"], wt);
 	mac.runs([{ id: "run-16", status: "completed", path: wt, base: "main" }]);
+
 	// The report fetches before judging, so FETCH_HEAD changes: the content test itself must
 	// still leave every object and index file as it was. Filtering FETCH_HEAD out keeps the
 	// test on what the content test could write, not on what the fetch owns.

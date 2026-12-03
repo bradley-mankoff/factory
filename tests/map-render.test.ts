@@ -28,11 +28,13 @@ const render = (paths: string): string => {
 	chmodSync(join(dir, "render"), 0o755);
 	copyFileSync(join(root, "map", "page.html"), join(dir, "page.html"));
 	writeFileSync(join(dir, "paths.txt"), paths);
+
 	return execFileSync("python3", [join(dir, "render"), join(dir, "map.html")], { encoding: "utf8" });
 };
 
 test("map/render checks a tagged path alone, wherever its tag sits", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-tree-"));
+
 	// Every folder here exists, so none of these lines may be reported missing. One line
 	// puts the tag after the note, one puts it before, and one puts two tags in one
 	// bracket before the note, which is where the map's own paths.txt put them.
@@ -41,16 +43,20 @@ test("map/render checks a tagged path alone, wherever its tag sits", () => {
 		"tag-before-note": "  tag-before-note/  [runtime]  — The tag comes before the note",
 		"two-tags-one-bracket": "  two-tags-one-bracket/  [source, installed]  — Two tags in one bracket",
 	};
+
 	for (const name of Object.keys(present)) mkdirSync(join(dir, name));
 	const missingName = "genuinely-missing";
 	const missing = `  ${missingName}/  [runtime]  — No folder here, so it is reported`;
+
 	const out = render(
 		["## Fixture", `${dir}  — The fixture root`, ...Object.values(present), missing, ""].join("\n"),
 	);
+
 	const reported = out
 		.split("\n")
 		.filter((line) => line.startsWith("missing: "))
 		.map((line) => line.slice("missing: ".length));
+
 	// The tag is not part of the path: the path reported is the folder alone, joined to the
 	// fixture root it sits under.
 	assert.deepEqual(reported, [`${join(dir, missingName)}/`]);
@@ -68,10 +74,13 @@ const coreView = (): {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
 	const page = join(dir, "map.html");
 	execFileSync("python3", [join(root, "map", "render"), page], { cwd: root });
+
 	const match = /<script type="application\/json" id="core-data">([\s\S]*?)<\/script>/.exec(
 		readFileSync(page, "utf8"),
 	);
+
 	assert.ok(match, "the page carries the core view");
+
 	return JSON.parse(match[1]);
 };
 
@@ -83,7 +92,9 @@ const counted = (): string[] => {
 	})
 		.trim()
 		.split("\n");
+
 	lines.pop();
+
 	return lines;
 };
 
@@ -91,14 +102,17 @@ test("map/render's core view lists exactly the files scripts/size counts, with t
 	const listed = coreView().areas.flatMap((area) =>
 		area.files.map((file) => `${file.lines}\t${file.path}`),
 	);
+
 	assert.deepEqual(listed.sort(), counted().sort());
 });
 
 test("map/render's core view area totals sum to the total scripts/size prints", () => {
 	const core = coreView();
+
 	const total = Number(
 		execFileSync("python3", [join(root, "scripts", "size")], { encoding: "utf8" }).trim(),
 	);
+
 	const areaTotal = core.areas.reduce((sum, area) => sum + area.lines, 0);
 	assert.equal(core.total, total);
 	assert.equal(areaTotal, total);

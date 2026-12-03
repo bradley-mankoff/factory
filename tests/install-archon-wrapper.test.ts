@@ -35,11 +35,13 @@ const wrapperArgs = (mac: Mac, args: string[], overrides: NodeJS.ProcessEnv = {}
 	const result = spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	const last = logOf(mac.logs.archon).trim().split("\n").at(-1) ?? "";
+
 	return last.slice(last.indexOf("args=") + "args=".length);
 };
 
 test("install replaces a symlinked ~/.local/bin/archon rather than writing through it", () => {
 	const mac = makeMac();
+
 	try {
 		// An earlier Factory on this Mac: its wrapper, reached from ~/.local/bin/archon by a
 		// link, holding its own text so an overwrite through the link is unmistakable.
@@ -63,6 +65,7 @@ test("install replaces a symlinked ~/.local/bin/archon rather than writing throu
 
 test("the archon allowlist entry names the wrapper, not the link FactoryClaw calls", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -83,6 +86,7 @@ test("under the worktree shape the wrapper starts a fresh Run from the Project M
 	// Archon would cut the Run from the project's default branch instead, and the Run would
 	// land there; the Project Manager's branch is the right default (fac-02k).
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -102,6 +106,7 @@ test("under the worktree shape the wrapper starts a fresh Run from the Project M
 
 test("under the worktree shape the wrapper leaves an adopting Run alone, because Archon refuses --base with --adopt", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -121,6 +126,7 @@ test("under the worktree shape the wrapper leaves an adopting Run alone, because
 
 test("under the worktree shape a --base the Project Manager passed is kept, not doubled", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -142,6 +148,7 @@ test("a shell outside the worktree shape gets the wrapper's command unchanged", 
 	// FactoryClaw and the Human's own shells call the same archon; only a Project Manager's
 	// shell names the workspace shape, so only its Runs take the branch default.
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
