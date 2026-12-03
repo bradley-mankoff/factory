@@ -324,13 +324,12 @@ test("a research Run with no findings ends without them", () => {
 	);
 });
 
-// A Run leaves its worktree behind, and nothing else removes it. A squash of two
-// or more commits counts as landed by bin/worktrees' merge-tree plus patch-id proof, but
-// Archon 0.14.0's git-cherry check refuses a bare `archon complete` for it (fac-7ks). The
-// landed Notice therefore never names that bare command; it points the Project Manager at
-// the worktrees report, whose DEAD row carries the exact removal with --force only when
-// its proof earned it.
-test("a landed build's Notice points at the worktrees command instead of a bare archon complete", () => {
+// A landed Run's content is already proven: bin/land put it into the destination
+// seconds earlier, so the Notice names the removal directly and cites that landing
+// as the proof, with no worktrees invocation and no DEAD vocabulary (fac-dpn).
+// Archon 0.14.0 refuses a bare `archon complete` for a squash of two or more
+// commits even after it landed, so the direct command carries --force by construction.
+test("a landed build's Notice names the direct removal and cites the landing as proof", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000020");
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
@@ -338,11 +337,15 @@ test("a landed build's Notice points at the worktrees command instead of a bare 
 	const result = h.run("factory-build");
 
 	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
 	assert.equal(
-		noticeText(h),
+		line,
 		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main. " +
-			"When you no longer need it, remove its worktree with the command ~/.local/share/factory/bin/worktrees gives for factory-build-1795000000020.",
+			"When you no longer need it, remove its worktree: archon complete --force factory-build-1795000000020. " +
+			"The landing above proves its content is in its destination.",
 	);
+	assert.doesNotMatch(line, /worktrees/);
+	assert.doesNotMatch(line, /DEAD/);
 });
 
 test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
