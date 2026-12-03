@@ -327,12 +327,11 @@ const readStatuses = (statusFile: string): Map<string, string> => {
 		if (!line.trim()) continue;
 		const parsed: unknown = JSON.parse(line);
 
-		if (typeof parsed !== "object" || parsed === null) continue;
+		if (!isRecord(parsed)) continue;
 
-		const id = "id" in parsed ? parsed.id : undefined;
-		const status = "status" in parsed ? parsed.status : undefined;
+		const { id, status } = parsed;
 
-		if (typeof id === "string" && typeof status === "string") statuses.set(id, status);
+		if (isString(id) && isString(status)) statuses.set(id, status);
 	}
 
 	return statuses;
