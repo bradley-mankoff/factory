@@ -348,6 +348,76 @@ test("a landed build's Notice names the direct removal and cites the landing as 
 	assert.doesNotMatch(line, /DEAD/);
 });
 
+test("a refused landing's Notice names no force removal and claims no proof", () => {
+	// bin/land writes the landing note even when it refused to land (fac-dpn review):
+	// refuse() leaves "refused to land: ...". That Run never landed, so its Notice
+	// must not hand over the destructive command or claim the landing proves anything.
+	const h = makeHarness();
+	h.branch("factory-build-1795000000030");
+	h.note("landing", "refused to land: the check failed on the squashed tree, so main is not pushed\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.doesNotMatch(line, /--force/);
+	assert.doesNotMatch(line, /proves/);
+});
+
+test("a held pull request's Notice names no force removal and claims no proof", () => {
+	// bin/land --hold leaves both notes: landing "opened ..., which the gate decides"
+	// and held naming the pull request. The gate has not decided, so nothing landed
+	// and the Notice must not hand over the destructive command or claim proof.
+	const h = makeHarness();
+	h.branch("factory-build-1795000000031");
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+
+	const result = h.run("factory-build-gated");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.doesNotMatch(line, /--force/);
+	assert.doesNotMatch(line, /proves/);
+});
+
+test("a held squash's Notice names no force removal and claims no proof", () => {
+	// bin/land --hold under the squash landing leaves landing "squashed onto ... and
+	// checked it, and holds it for the gate". It shares the "squashed onto" opening
+	// with a real squash landing but ends differently, and nothing reached the base.
+	const h = makeHarness();
+	h.branch("factory-build-1795000000032");
+	h.note("held", "the squash onto main, held for the gate\n");
+	h.note("landing", "squashed onto main and checked it, and holds it for the gate\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.doesNotMatch(line, /--force/);
+	assert.doesNotMatch(line, /proves/);
+});
+
+test("a squashed landing's Notice names the direct removal and cites the landing as proof", () => {
+	// The squash landing's success line ends "and pushed it"; it proves the content
+	// into the base just as a merged pull request does, so it earns the same direct
+	// --force removal. This locks the second half of bin/finish's real-landing match.
+	const h = makeHarness();
+	h.branch("factory-build-1795000000033");
+	h.note("landing", "squashed onto main and pushed it\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-build) for Bead fac-1 squashed onto main and pushed it. " +
+			"When you no longer need it, remove its worktree: archon complete --force factory-build-1795000000033. " +
+			"The landing above proves its content is in its destination.",
+	);
+});
+
 test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");

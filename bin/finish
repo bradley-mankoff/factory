@@ -114,10 +114,21 @@ else
 		how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
 	elif [ -n "$landing" ]; then
 		how=$landing
-		landed=1
-		# A landed build's Run closes its own Bead, or leaves it open for the steps the
-		# Project Manager has after the landing (fac-enj).
-		[ -z "$bead_state" ] || how="$how, and $bead_state"
+		# Only a real landing proves the content is in its destination (fac-dpn).
+		# bin/land writes the landing note for refusals ("refused to land: ...") and
+		# for holds ("opened ..., which the gate decides" and "squashed onto ... and
+		# checked it, and holds it for the gate"), and neither landed anything: only
+		# "merged pull request ..." and "squashed onto ... and pushed it" earn the
+		# direct --force removal with its proof claim. Anything else leaves landed
+		# empty, so the Notice falls back to the plain removal with no --force.
+		case "$landing" in
+		"merged pull request "*|squashed\ onto\ *\ and\ pushed\ it)
+			landed=1
+			# A landed build's Run closes its own Bead, or leaves it open for the steps the
+			# Project Manager has after the landing (fac-enj).
+			[ -z "$bead_state" ] || how="$how, and $bead_state"
+			;;
+		esac
 	elif [ -n "$held" ]; then
 		how="held $held and did not land it; $failed_node"
 	else

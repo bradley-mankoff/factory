@@ -53,3 +53,18 @@ test("step 10 keeps the withheld rule to adopt first and never force", () => {
 	const step = step10();
 	assert.match(step, /adopt it first/);
 });
+
+test("step 10 names a direct removal only for the Run's own cleanup, never for unknown worktrees", () => {
+	// The direct `archon complete --force <branch>` belongs to the Run's own cleanup:
+	// a landed Run whose landing is the proof, or an unlanded Run the Manager has
+	// already inspected. A worktree of unknown provenance goes through the report,
+	// so its sentence names only the DEAD row's command, never the direct one.
+	const step = step10();
+	for (const sentence of step.split(/(?<=[.!])\s+/)) {
+		if (/provenance is unknown/.test(sentence)) {
+			assert.doesNotMatch(sentence, /archon complete --force/);
+		assert.match(sentence, /DEAD row/);
+		}
+	}
+	assert.match(step, /For a landed Run.*archon complete --force <branch>/);
+});
