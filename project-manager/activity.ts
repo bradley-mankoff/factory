@@ -47,13 +47,16 @@ function stdoutOf(command: string, args: string[], cwd: string): string | undefi
  * session's model is the fallback when no reply carries one. */
 function modelOf(reply: Reply | undefined, fallback: { provider?: string; id?: string } | undefined): string {
 	if (reply?.provider && reply.model) return `${reply.provider}/${reply.model}`;
+
 	if (fallback?.provider && fallback.id) return `${fallback.provider}/${fallback.id}`;
+
 	return "unknown";
 }
 
 export default function activity(pi: ExtensionAPI): void {
 	pi.on("turn_end", (event, ctx) => {
 		const pane = process.env.FACTORY_PM_AGENT;
+
 		if (process.env.WORKFLOW_ID || !pane) return;
 		const reply = event.message as Reply;
 		stdoutOf(
@@ -65,10 +68,13 @@ export default function activity(pi: ExtensionAPI): void {
 
 	pi.on("agent_settled", (event, ctx) => {
 		const run = process.env.WORKFLOW_ID;
+
 		if (!run) return;
+
 		const replies = ctx.sessionManager
 			.getEntries()
 			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message as Reply] : []));
+
 		const last = replies[replies.length - 1];
 		const cost = replies.reduce((total, reply) => total + (reply.usage?.cost?.total ?? 0), 0);
 		// The Workflow comes from Archon's own record of the Run, and the Bead from the message
@@ -79,6 +85,7 @@ export default function activity(pi: ExtensionAPI): void {
 		let workflow = "unknown";
 		let runMessage = "";
 		let node = "";
+
 		try {
 			const execution = JSON.parse(process.env.ARCHON_NODE_EXECUTION ?? "{}") as { path?: string };
 			node = execution.path ?? "";
@@ -88,6 +95,7 @@ export default function activity(pi: ExtensionAPI): void {
 		} catch {
 			// Nothing here is worth failing a session for; the empty fields say so.
 		}
+
 		const outcome = event.aborted ? "aborted" : last?.stopReason === "error" ? "error" : "completed";
 		stdoutOf(
 			"activity",

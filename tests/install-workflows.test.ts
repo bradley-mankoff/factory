@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const coreGroup = join(root, "workflows", "factory");
+
 // This Mac's Archon, which install.sh puts in the Factory's root: its binary and the
 // provider plugins that `archon workflow test` needs.
 const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", "factory", "archon");
@@ -25,6 +26,7 @@ const makeArchonHome = (): string => {
 	mkdirSync(join(home, "workflows"));
 	symlinkSync(join(macArchon, "bin", "archon"), join(home, "bin", "archon"));
 	symlinkSync(join(macArchon, "plugins"), join(home, "plugins"));
+
 	return home;
 };
 
@@ -34,14 +36,18 @@ const install = (home: string) =>
 /** Every file under a folder, as paths relative to it. */
 const tree = (dir: string): string[] => {
 	const out: string[] = [];
+
 	const walk = (at: string) => {
 		for (const entry of readdirSync(at).sort()) {
 			const path = join(at, entry);
+
 			if (statSync(path).isDirectory()) walk(path);
 			else out.push(relative(dir, path));
 		}
 	};
+
 	walk(dir);
+
 	return out;
 };
 
@@ -67,6 +73,7 @@ const assertCoreWorkflowsLoad = (stdout: string) => {
 
 test("install replaces the core Workflows and leaves the person's own group alone", () => {
 	const home = makeArchonHome();
+
 	try {
 		// The Mac's own Workflows, which install never writes to, and a stale copy of the
 		// core group such as a Workflow removed from this repo leaves behind.
@@ -82,10 +89,12 @@ test("install replaces the core Workflows and leaves the person's own group alon
 
 		// The whole core group is this repo's copy, as real files Archon can read.
 		assert.ok(tree(coreGroup).length > 0, "this repo holds the core Workflows");
+
 		for (const name of coreWorkflows) {
 			assert.equal(existsSync(join(home, "workflows", "factory", name, `${name}.yaml`)), true, `${name} is installed`);
 			assert.ok(readdirSync(join(home, "workflows", "factory", name, "fixtures")).length > 0, `${name} has its fixtures`);
 		}
+
 		for (const flow of [
 			"factory-build/flows/work",
 			"factory-build-gated/flows/work",
@@ -96,11 +105,13 @@ test("install replaces the core Workflows and leaves the person's own group alon
 		]) {
 			assert.equal(existsSync(join(home, "workflows", "factory", flow)), true, `${flow} is installed`);
 		}
+
 		for (const file of tree(coreGroup)) {
 			const at = join(home, "workflows", "factory", file);
 			assert.equal(lstatSync(at).isFile(), true, `${file} is a real file, not a link`);
 			assert.equal(readFileSync(at, "utf8"), readFileSync(join(coreGroup, file), "utf8"), file);
 		}
+
 		assert.deepEqual(tree(join(home, "workflows", "factory")), tree(coreGroup), "the installed group holds this repo's files only");
 		assert.equal(existsSync(stale), false, "the stale core file is gone");
 
@@ -114,8 +125,10 @@ test("install replaces the core Workflows and leaves the person's own group alon
 
 test("the landing Workflows land with bin/land, so this Mac's Profile decides how a Run's work lands", () => {
 	const home = makeArchonHome();
+
 	try {
 		assert.equal(install(home).status, 0);
+
 		for (const name of ["factory-build", "factory-build-gated", "factory-task"]) {
 			const yaml = readFileSync(join(home, "workflows", "factory", name, `${name}.yaml`), "utf8");
 			assert.match(yaml, /"\$HOME\/\.local\/share\/factory\/bin\/land"/, `${name} lands with bin/land`);
@@ -128,6 +141,7 @@ test("the landing Workflows land with bin/land, so this Mac's Profile decides ho
 
 test("the library loads when a person's own group holds build.yaml beside the core", () => {
 	const home = makeArchonHome();
+
 	try {
 		// A Workflow of the person's own, named the way a person names one: its file is
 		// build.yaml, the name Archon refuses when another group's Workflow has it too. The
@@ -161,6 +175,7 @@ test("the library loads when a person's own group holds build.yaml beside the co
 
 test("archon workflow test passes on every core Workflow after install", () => {
 	const home = makeArchonHome();
+
 	try {
 		assert.equal(install(home).status, 0);
 		const result = runArchon(home, ["workflow", "test"]);

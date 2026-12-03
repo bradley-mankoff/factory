@@ -72,7 +72,9 @@ const takeNoticeFile = (): string | undefined => {
 	const processWide = globalThis as typeof globalThis & { [noticeFileKey]?: string };
 	const inherited = process.env.FACTORY_NOTICES_FILE || undefined;
 	delete process.env.FACTORY_NOTICES_FILE;
+
 	if (inherited) processWide[noticeFileKey] = inherited;
+
 	return processWide[noticeFileKey];
 };
 
@@ -91,6 +93,7 @@ const idOf = (line: string): string =>
 /** A file kept beside the Notice file: `pm-calc.md` has `pm-calc.status` and `pm-calc.lock`. */
 const beside = (noticeFile: string, suffix: string): string => {
 	const { dir, name } = parse(noticeFile);
+
 	return join(dir, `${name}${suffix}`);
 };
 
@@ -100,6 +103,7 @@ const beside = (noticeFile: string, suffix: string): string => {
 const wholeLines = (contents: string): string[] => {
 	const lines = contents.split("\n");
 	lines.pop();
+
 	return lines.map((line) => line.replace(/\r$/, "")).filter((text) => text.trim() !== "");
 };
 
@@ -107,20 +111,25 @@ const wholeLines = (contents: string): string[] => {
 const readStatuses = (statusFile: string): Map<string, RecordedStatus> => {
 	const statuses = new Map<string, RecordedStatus>();
 	let contents: string;
+
 	try {
 		contents = readFileSync(statusFile, "utf8");
 	} catch {
 		return statuses;
 	}
+
 	for (const line of contents.split("\n")) {
 		if (!line.trim()) continue;
+
 		try {
 			const { id, status } = JSON.parse(line) as { id?: string; status?: RecordedStatus };
+
 			if (id && (status === "delivered" || status === "acted on")) statuses.set(id, status);
 		} catch {
 			// A record half written is no record; the Notice reads as it did before it.
 		}
 	}
+
 	return statuses;
 };
 
@@ -146,14 +155,17 @@ const record = (statusFile: string, id: string, status: RecordedStatus): void =>
 const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 	if (existsSync(statusFile)) return;
 	let contents = "";
+
 	try {
 		contents = readFileSync(noticeFile, "utf8");
 	} catch {
 		// No Notice file yet: the empty status file still says the pane has been taken.
 	}
+
 	const records = wholeLines(contents)
 		.map((text) => recordLine(idOf(text), "acted on"))
 		.join("");
+
 	try {
 		mkdirSync(dirname(statusFile), { recursive: true });
 		writeFileSync(statusFile, records, { flag: "wx" });
@@ -166,6 +178,7 @@ const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 const alive = (pid: number): boolean => {
 	try {
 		process.kill(pid, 0);
+
 		return true;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
@@ -217,26 +230,35 @@ const holderOf = (lockFile: string): number | undefined => {
  */
 const takeLock = (lockFile: string): boolean => {
 	mkdirSync(dirname(lockFile), { recursive: true });
+
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
 			writeFileSync(lockFile, `${process.pid}\n`, { flag: "wx" });
+
 			return true;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
+
 		const holder = holderOf(lockFile);
+
 		if (holder === undefined) continue; // the holder let go between the two calls
+
 		if (holder === process.pid) {
 			touch(lockFile);
+
 			return true;
 		}
+
 		if (alive(holder) && fresh(lockFile)) return false;
+
 		try {
 			unlinkSync(lockFile); // its holder is gone, or no longer reading: the next turn takes it
 		} catch {
 			// Another session cleared it first, and the next turn of this loop finds out who took it.
 		}
 	}
+
 	return false;
 };
 
@@ -267,6 +289,7 @@ export default function notices(pi: ExtensionAPI): void {
 	pi.on("session_start", async () => {
 		if (timer) clearInterval(timer);
 		timer = undefined;
+
 		if (!noticeFile) return;
 		statusFile = beside(noticeFile, ".status");
 		lockFile = beside(noticeFile, ".lock");
@@ -279,15 +302,19 @@ export default function notices(pi: ExtensionAPI): void {
 		const deliver = (): void => {
 			const statuses = readStatuses(statusFile);
 			let contents: string;
+
 			try {
 				contents = readFileSync(noticeFile, "utf8");
 			} catch {
 				// The file is the Run's to write; until it exists there is nothing to deliver.
 				return;
 			}
+
 			for (const text of wholeLines(contents)) {
 				const id = idOf(text);
+
 				if (sent.has(id) || statuses.get(id) === "acted on") continue;
+
 				try {
 					pi.sendMessage(
 						{ customType: "notice", content: `Notice: ${text}`, display: true },
@@ -298,6 +325,7 @@ export default function notices(pi: ExtensionAPI): void {
 					// the same line again, because nothing says it was delivered.
 					continue;
 				}
+
 				sent.add(id);
 				deliveredInRun.push(id);
 				record(statusFile, id, "delivered");
@@ -338,7 +366,9 @@ export default function notices(pi: ExtensionAPI): void {
 		const failed = runFailed;
 		deliveredInRun = [];
 		runFailed = false;
+
 		if (event.aborted || failed) return;
+
 		for (const id of delivered) {
 			try {
 				record(statusFile, id, "acted on");

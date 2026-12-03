@@ -44,6 +44,7 @@ function makeMachine(): Machine {
 	fs.mkdirSync(home, { recursive: true });
 	const standin = path.join(dir, "standin");
 	fs.mkdirSync(standin);
+
 	return {
 		dir,
 		home,
@@ -70,9 +71,11 @@ function answerArchon(machine: Machine, workflow: string, message: string): void
  * repo's own bin first for the real activity command, then the stand-ins. */
 function environment(machine: Machine, extra: Record<string, string>): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
+
 	// The check itself can run inside a Run or a Project Manager; the sessions it starts
 	// are a plain Mac's, so the Factory variables the harness inherited are removed first.
 	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_PM_AGENT", "ARTIFACTS_DIR"]) delete env[key];
+
 	return {
 		...env,
 		HOME: machine.home,
@@ -99,11 +102,13 @@ type Session = {
  * provider. No skills, prompt templates, context files or MCP load. */
 function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: string[]): Session {
 	const flags = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", "reply-test/reply"];
+
 	const child: ChildProcess = spawn("pi", flags, {
 		cwd: machine.dir,
 		stdio: ["pipe", "pipe", "pipe"],
 		env: environment(machine, extra),
 	});
+
 	const pending = new Map<string, (response: Record<string, unknown>) => void>();
 	let buffer = "";
 	let stderr = "";
@@ -112,13 +117,16 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+
 			if (!line) continue;
 			const record = JSON.parse(line) as Record<string, unknown>;
 			const id = typeof record.id === "string" ? record.id : undefined;
+
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
 				pending.delete(id);
@@ -130,13 +138,16 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 	child.stderr!.on("data", (chunk: string) => {
 		stderr += chunk;
 	});
+
 	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
 		const id = `req-${++nextId}`;
+
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
 			}, 15000);
+
 			pending.set(id, (response) => {
 				clearTimeout(timer);
 				resolve(response);
@@ -144,15 +155,20 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
 		});
 	};
+
 	const idle = async (): Promise<void> => {
 		const start = Date.now();
+
 		for (;;) {
 			const state = (await request({ type: "get_state" })).data as { isStreaming: boolean; pendingMessageCount: number };
+
 			if (!state.isStreaming && state.pendingMessageCount === 0) return;
+
 			if (Date.now() - start > 15000) throw new Error(`the session never finished its turn\n${stderr}`);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 	};
+
 	return {
 		ready: async () => {
 			await request({ type: "get_state" });
@@ -184,6 +200,7 @@ function startManagerSession(machine: Machine, extra: Record<string, string>): S
 function startRunNodeSession(machine: Machine, extra: Record<string, string>): Session {
 	fs.mkdirSync(path.join(machine.agentDir, "extensions"), { recursive: true });
 	fs.copyFileSync(extension, path.join(machine.agentDir, "extensions", "activity.ts"));
+
 	return startPi(machine, extra, []);
 }
 
@@ -199,6 +216,7 @@ function sessions(machine: Machine, args: string[] = []): { status: number | nul
 const readSessions = (machine: Machine, args: string[] = []): Record<string, unknown>[] => {
 	const result = sessions(machine, ["--json", ...args]);
 	assert.equal(result.status, 0, result.stderr);
+
 	return JSON.parse(result.stdout || "[]") as Record<string, unknown>[];
 };
 
@@ -206,9 +224,12 @@ const readSessions = (machine: Machine, args: string[] = []): Record<string, unk
  * finish a moment after the turn or the settle that asked for it. */
 async function waitForRows(machine: Machine, count: number, args: string[] = []): Promise<Record<string, unknown>[]> {
 	const start = Date.now();
+
 	for (;;) {
 		const rows = readSessions(machine, args);
+
 		if (rows.length >= count) return rows;
+
 		if (Date.now() - start > 15000) throw new Error(`the store holds ${rows.length} rows, not ${count}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
@@ -231,6 +252,7 @@ async function seedBothSources(): Promise<Machine> {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-2");
 	const manager = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
+
 	try {
 		await manager.ready();
 		await manager.prompt("one Manager turn");
@@ -238,7 +260,9 @@ async function seedBothSources(): Promise<Machine> {
 	} finally {
 		await manager.stop();
 	}
+
 	const run = startRunNodeSession(machine, { WORKFLOW_ID: "run-456", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "task" }) });
+
 	try {
 		await run.ready();
 		await run.prompt("one Run node");
@@ -246,13 +270,16 @@ async function seedBothSources(): Promise<Machine> {
 	} finally {
 		await run.stop();
 	}
+
 	await waitForRows(machine, 2);
+
 	return machine;
 }
 
 test("a Manager session appends a row for every turn without asking the model for anything", async () => {
 	const machine = makeMachine();
 	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory", REPLY_TEST_COST: "0.25" });
+
 	try {
 		await pi.ready();
 		await pi.prompt("first turn");
@@ -278,11 +305,13 @@ test("a Manager session appends a row for every turn without asking the model fo
 test("a Run node appends its Workflow, Bead, model, outcome and cost", async () => {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-1");
+
 	const pi = startRunNodeSession(machine, {
 		WORKFLOW_ID: "run-123",
 		ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
 		REPLY_TEST_COST: "0.5",
 	});
+
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -308,12 +337,14 @@ test("a Run node whose provider refused its request appends outcome error and th
 	const fail = path.join(machine.dir, "fail");
 	fs.writeFileSync(fail, "");
 	answerArchon(machine, "factory-build", "pm-factory · fac-1");
+
 	const pi = startRunNodeSession(machine, {
 		WORKFLOW_ID: "run-789",
 		ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }),
 		REPLY_TEST_FAIL: fail,
 		REPLY_TEST_COST: "0.25",
 	});
+
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -336,6 +367,7 @@ test("a Run node the Human ended is recorded as aborted rather than completed", 
 	// The reply is held, so the node's turn is still running when the Human ends it.
 	fs.writeFileSync(machine.hold, "");
 	const pi = startRunNodeSession(machine, { WORKFLOW_ID: "run-abc", ARCHON_NODE_EXECUTION: JSON.stringify({ path: "work" }) });
+
 	try {
 		await pi.ready();
 		await pi.prompt("build the Bead");
@@ -354,6 +386,7 @@ test("a Run node the Human ended is recorded as aborted rather than completed", 
 
 test("the timeline lists a Manager turn and a Run node, the older row first", async () => {
 	const machine = await seedBothSources();
+
 	try {
 		assert.deepEqual(readSessions(machine).map((row) => row.source), ["manager", "run"], "both sources are listed, in time order");
 	} finally {
@@ -363,6 +396,7 @@ test("the timeline lists a Manager turn and a Run node, the older row first", as
 
 test("the timeline leaves out the source --source does not name", async () => {
 	const machine = await seedBothSources();
+
 	try {
 		assert.deepEqual(readSessions(machine, ["--source", "manager"]).map((row) => row.source), ["manager"]);
 		assert.deepEqual(readSessions(machine, ["--source", "run"]).map((row) => row.source), ["run"]);
@@ -373,13 +407,16 @@ test("the timeline leaves out the source --source does not name", async () => {
 
 test("the text timeline names each row's source", async () => {
 	const machine = await seedBothSources();
+
 	try {
 		const text = sessions(machine);
 		assert.equal(text.status, 0, text.stderr);
+
 		const sources = text.stdout
 			.trim()
 			.split("\n")
 			.map((line) => line.split("  ")[1]);
+
 		assert.deepEqual(sources, ["manager", "run"], "each line names its source after the time");
 	} finally {
 		removeMachine(machine);
@@ -388,6 +425,7 @@ test("the text timeline names each row's source", async () => {
 
 test("a Mac with no store reads an empty timeline and gains no store", () => {
 	const machine = makeMachine();
+
 	try {
 		const fresh = sessions(machine, ["--json"]);
 		assert.equal(fresh.status, 0, fresh.stderr);
@@ -401,6 +439,7 @@ test("a Mac with no store reads an empty timeline and gains no store", () => {
 test("reading the timeline changes no byte of the store", async () => {
 	const machine = makeMachine();
 	const manager = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
+
 	try {
 		await manager.ready();
 		await manager.prompt("one turn");
@@ -409,6 +448,7 @@ test("reading the timeline changes no byte of the store", async () => {
 	} finally {
 		await manager.stop();
 	}
+
 	try {
 		const bytesBefore = digest(machine.db);
 		const mtimeBefore = fs.statSync(machine.db).mtimeMs;

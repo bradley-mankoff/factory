@@ -45,7 +45,9 @@ function makeHarness(): Harness {
 		execFileSync("git", ["-C", dir, "add", "file.txt"]);
 		execFileSync("git", ["-C", dir, "commit", "-qm", "first"]);
 	};
+
 	const note = (name: string, text = "") => writeFileSync(join(artifacts, name), text);
+
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) =>
 		spawnSync(finish, [workflow], {
 			cwd: dir,
@@ -59,6 +61,7 @@ function makeHarness(): Harness {
 				...extraEnv,
 			},
 		});
+
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
 	return { artifacts, branch, note, run, notice };
@@ -68,6 +71,7 @@ function makeHarness(): Harness {
 function noticeText(h: Harness, pane = "pm-factory"): string {
 	const lines = h.notice(pane).split("\n").filter(Boolean);
 	assert.equal(lines.length, 1, "a Run leaves one Notice line");
+
 	return lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
 }
 
@@ -82,6 +86,7 @@ function withheldNote(workflow: string, id: string): string {
 	assert.ok(node, `${workflow} has a ${id} node`);
 	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
 	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);
+
 	return written[1];
 }
 
@@ -261,10 +266,12 @@ test("a build whose work finished with failed checks ends without a landing, and
 	// comments them on the Bead and fails, so nothing lands; the Notice keeps the Workflows'
 	// sentence for a Run with no landing and the failures stay beside it in the Run's log.
 	const h = makeHarness();
+
 	const failures = [
 		"work: changed-files: the work changed no files; an empty commit does not count.",
 		"work: closing-account: the final message has no closing account; end it with \"Acceptance criteria:\".",
 	].join("\n");
+
 	h.note("flows-failed.txt", `${failures}\n`);
 
 	const result = h.run("factory-build");

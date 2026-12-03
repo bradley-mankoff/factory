@@ -18,10 +18,12 @@ const gate = join(root, "bin", "chains-gate");
 /** Run the gate on a file holding the text, returning its exit code and combined output. */
 const runGate = (text: string): { status: number | null; output: string } => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
+
 	try {
 		const file = join(dir, "chains.json");
 		writeFileSync(file, text);
 		const result = spawnSync(gate, [file], { encoding: "utf8" });
+
 		return { status: result.status, output: `${result.stdout}${result.stderr}` };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
@@ -42,6 +44,7 @@ test("the save gate refuses an invalid chains file with the error shown", () => 
 
 test("the save gate names a missing file in one line", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
+
 	try {
 		const missing = join(dir, "no-such.json");
 		const result = spawnSync(gate, [missing], { encoding: "utf8" });

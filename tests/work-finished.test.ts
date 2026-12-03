@@ -26,6 +26,7 @@ const makeWorkspace = (): Workspace => {
 	mkdirSync(artifacts, { recursive: true });
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(join(bin, "bd"), '#!/bin/sh\nprintf \'%s\\0\' "$@" > "$BD_LOG"\n', { mode: 0o755 });
+
 	return { dir, artifacts, log };
 };
 
@@ -41,6 +42,7 @@ const run = (workspace: Workspace, bead: string): { status: number | null; stdou
 			BD_LOG: workspace.log,
 		},
 	});
+
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 
@@ -50,11 +52,13 @@ const beadCall = (workspace: Workspace): string[] =>
 
 test("failed checks are commented on the Bead and the node fails, so the reviews do not run", () => {
 	const workspace = makeWorkspace();
+
 	try {
 		const failures = [
 			"work: changed-files: the work changed no files; an empty commit does not count.",
 			"work: closing-account: the final message has no closing account; end it with \"Acceptance criteria:\" and one line per criterion, \"- met: <criterion> — <evidence>\" or \"- unmet: <criterion> — <what is missing>\".",
 		].join("\n");
+
 		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
 
 		const result = run(workspace, "fac-qpv.3.3");
@@ -73,6 +77,7 @@ test("failed checks are commented on the Bead and the node fails, so the reviews
 
 test("no failed checks in the artifacts folder lets the node pass without touching the Bead", () => {
 	const workspace = makeWorkspace();
+
 	try {
 		const missing = run(workspace, "fac-qpv.3.3");
 		assert.equal(missing.status, 0, missing.stderr);

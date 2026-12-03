@@ -24,7 +24,9 @@ const workflowPrompts = (workflow: string): Record<string, string> => {
 	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", workflow)], {
 		encoding: "utf8",
 	});
+
 	assert.equal(result.status, 0, result.stderr);
+
 	return JSON.parse(result.stdout) as Record<string, string>;
 };
 
@@ -40,6 +42,7 @@ const workflowNode = (name: string, id: string): string | undefined =>
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
 const linesMatching = (text: string, pattern: RegExp | string): string[] => {
 	const matches = (each: string) => (typeof pattern === "string" ? each.includes(pattern) : pattern.test(each));
+
 	return text.split("\n").filter(matches);
 };
 
@@ -47,6 +50,7 @@ const linesMatching = (text: string, pattern: RegExp | string): string[] => {
 const lineMatching = (text: string, pattern: RegExp | string): string => {
 	const [line] = linesMatching(text, pattern);
 	assert.ok(line, `a line of the prompt matches ${pattern}`);
+
 	return line;
 };
 
@@ -142,6 +146,7 @@ test("the spec review's before-and-after check clones the repo into /tmp rather 
 const throwawayCopy = (paragraph: string, repo: string, copy: string): string => {
 	const [, command = ""] = paragraph.match(/`(git clone <repo> \/tmp\/<task name>\/<name>)`/) ?? [];
 	assert.ok(command, "the paragraph hands the agent a git clone of the repo into /tmp/<task name>");
+
 	return command.replace("<repo>", repo).replace("/tmp/<task name>/<name>", copy);
 };
 
@@ -157,6 +162,7 @@ test("a checkout in the throwaway copy the prompts hand an agent leaves the work
 	// owns it. A cp -R of it copies that file, so a checkout in the copy moves the original's
 	// HEAD; a clone has a .git of its own (fac-iaw.1 review).
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-put-work-down-")));
+
 	try {
 		const repo = join(dir, "repo");
 		const worktree = join(dir, "worktree");
@@ -361,6 +367,7 @@ test("the module guide places a dependency by its category, choosing how to stan
 	for (const category of ["in-process", "local-substitutable", "remote but owned", "true external"]) {
 		assert.match(moduleDesign, new RegExp(category, "i"));
 	}
+
 	assert.match(moduleDesign, /how a test stands in/i);
 	assert.match(moduleDesign, /never whether/);
 	assert.match(moduleDesign, /seam the Spec did not name/);
@@ -397,6 +404,7 @@ test("the test guide chooses the stand-in by the dependency's category, never to
 	for (const category of ["in-process", "local-substitutable", "remote but owned", "true external"]) {
 		assert.match(testDesign, new RegExp(category, "i"));
 	}
+
 	assert.match(testDesign, /never whether/);
 	assert.match(testDesign, /seam the Spec did not name/);
 });
@@ -412,19 +420,24 @@ test("the test guide judges a test as code", () => {
 /** Every prompt and guide file under prompts/, as a Run installs them. */
 const promptAndGuideFiles = (): string[] => {
 	const files: string[] = [];
+
 	const walk = (folder: string): void => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			const path = join(folder, entry.name);
+
 			if (entry.isDirectory()) walk(path);
 			else if (entry.name.endsWith(".md")) files.push(path);
 		}
 	};
+
 	walk(join(root, "prompts"));
+
 	return files;
 };
 
 test("no prompt or guide names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
+
 	for (const file of promptAndGuideFiles()) {
 		assert.doesNotMatch(readFileSync(file, "utf8"), forbidden, `${file} names none of it`);
 	}
@@ -437,6 +450,7 @@ test("the map lists both guides under prompts/", () => {
 	const end = lines.findIndex((candidate, at) => at > start && /^  \S/.test(candidate));
 	const block = lines.slice(start + 1, end < 0 ? undefined : end);
 	assert.ok(block.some((line) => /^    guides\/\s+—/.test(line)), "the prompts entry has a guides/ folder");
+
 	for (const guidePath of [moduleGuide, testGuide]) {
 		const name = basename(guidePath);
 		assert.ok(
@@ -483,6 +497,7 @@ const part = (start: string): string => {
 	const at = lines.findIndex((line) => line.startsWith(start));
 	assert.ok(at >= 0, `the instructions hold ${start}`);
 	const end = lines.findIndex((line, index) => index > at && /^(?:#|\*\*)/.test(line));
+
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
@@ -602,6 +617,7 @@ test("the task prompt carries the same web search rules as the research looks", 
 test("the Scout's tools include the web search tools, so the subagent's --tools allowlist passes them", () => {
 	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
 	const tools = lineMatching(scout, /^tools: /).slice("tools: ".length).split(", ");
+
 	for (const name of ["web_search", "fetch_content", "get_search_content"]) {
 		assert.ok(tools.includes(name), `the Scout's tools name ${name}: ${tools.join(", ")}`);
 	}
