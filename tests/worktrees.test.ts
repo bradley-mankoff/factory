@@ -18,6 +18,11 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const worktreesCommand = join(root, "bin", "worktrees");
 
+/** A guard that checks the report parsed as JSON before the test reads its rows. */
+function isRowList(value: unknown): value is Array<Row> {
+	return Array.isArray(value);
+}
+
 /** One Run as `archon workflow runs --all --json` reports it, cut to the fields the report reads. */
 type Run = { id: string; status: string; path: string; base?: string };
 
@@ -156,7 +161,13 @@ cat "$ARCHON_FIXTURE"
 		const result = report({ cwd, json: true, all });
 		assert.equal(result.status, 0, result.stderr);
 
-		return JSON.parse(result.stdout) as Row[];
+		const parsed: unknown = JSON.parse(result.stdout);
+
+		if (!isRowList(parsed)) {
+			throw new Error("the report did not print a row list");
+		}
+
+		return parsed;
 	};
 
 	const row = (folder: string) => {
@@ -640,11 +651,17 @@ void test("a failed fetch is reported and the report still exits 0 on the last f
 	assert.equal(result.status, 0, "the report exits 0 whatever the fetch does");
 	assert.match(result.stderr, /fetch failed/, "the failure is reported");
 	assert.match(result.stderr, /last fetch/, "the verdicts say they rest on the last fetch");
-	const rows = JSON.parse(result.stdout) as Row[];
+	const parsed: unknown = JSON.parse(result.stdout);
+
+	if (!isRowList(parsed)) {
+		throw new Error("the report did not print a row list");
+	}
+
+	const rows = parsed;
 	const row = rows.find((each) => each.path === realpathSync(wt));
 	assert.ok(row);
-	assert.equal(row!.fetch, "failed");
-	assert.match(row!.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
+	assert.equal(row.fetch, "failed");
+	assert.match(row.reason, /fetch failed/, "the row says its verdict rests on the last fetch");
 });
 
 void test("by default the report names only the worktree it runs in", () => {
@@ -655,7 +672,7 @@ void test("by default the report names only the worktree it runs in", () => {
 
 	const alone = mac.rows(wt, false);
 	assert.equal(alone.length, 1, "the default report names one worktree");
-	assert.equal(alone[0]!.path, realpathSync(wt), "the one row is the worktree the report runs in");
+	assert.equal(alone[0]?.path, realpathSync(wt), "the one row is the worktree the report runs in");
 });
 
 void test("with --all the report names every worktree", () => {
@@ -691,6 +708,6 @@ void test("the --json report carries the pull request state and the reason, and 
 	const text = mac.report({ all: true }).stdout;
 	const line = text.split("\n").find((each) => each.includes("factory-build-1795000000027"));
 	assert.ok(line);
-	assert.match(line!, /#27\/MERGED/, "the text row names the pull request");
-	assert.match(line!, /reason=/, "the text row names the reason");
+	assert.match(line, /#27\/MERGED/, "the text row names the pull request");
+	assert.match(line, /reason=/, "the text row names the reason");
 });

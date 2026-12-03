@@ -98,6 +98,29 @@ type Session = {
 	stop: () => Promise<void>;
 };
 
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a session state before the test reads whether it settled. */
+function isActivityState(value: unknown): value is { isStreaming: boolean; pendingMessageCount: number } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("isStreaming" in value) || !("pendingMessageCount" in value)) {
+		return false;
+	}
+
+	return typeof value.isStreaming === "boolean" && typeof value.pendingMessageCount === "number";
+}
+
+/** A guard that checks a parsed row list before the test reads its rows. */
+function isRecordList(value: unknown): value is Array<Record<string, unknown>> {
+	return Array.isArray(value);
+}
+
 /** One pi session in RPC mode, loading the extension files it is given and the test
  * provider. No skills, prompt templates, context files or MCP load. */
 function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: string[]): Session {
@@ -124,8 +147,15 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			newline = buffer.indexOf("\n");
 
 			if (!line) continue;
-			const record = JSON.parse(line) as Record<string, unknown>;
-			const id = typeof record.id === "string" ? record.id : undefined;
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRecord(parsed)) {
+				continue;
+			}
+
+			const record = parsed;
+			const idValue: unknown = record.id;
+			const id = typeof idValue === "string" ? idValue : undefined;
 
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
@@ -160,7 +190,14 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 		const start = Date.now();
 
 		for (;;) {
-			const state = (await request({ type: "get_state" })).data as { isStreaming: boolean; pendingMessageCount: number };
+			const response = await request({ type: "get_state" });
+			const data: unknown = response.data;
+
+			if (!isActivityState(data)) {
+				throw new Error("pi did not report a session state");
+			}
+
+			const state = data;
 
 			if (!state.isStreaming && state.pendingMessageCount === 0) return;
 
@@ -217,7 +254,13 @@ const readSessions = (machine: Machine, args: string[] = []): Record<string, unk
 	const result = sessions(machine, ["--json", ...args]);
 	assert.equal(result.status, 0, result.stderr);
 
-	return JSON.parse(result.stdout || "[]") as Record<string, unknown>[];
+	const parsed: unknown = JSON.parse(result.stdout || "[]");
+
+	if (!isRecordList(parsed)) {
+		throw new Error("factory sessions did not print a row list");
+	}
+
+	return parsed;
 };
 
 /** Waits for the extension's script call to land: the write is a child process, so it can
