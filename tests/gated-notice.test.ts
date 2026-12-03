@@ -30,10 +30,12 @@ const nodeBash = (id: string): string => {
 	const block = lines.indexOf("    bash: |", start);
 	assert.ok(block > start, `${id} runs a bash block`);
 	const body: string[] = [];
+
 	for (const line of lines.slice(block + 1)) {
 		if (!line.startsWith("      ")) break;
 		body.push(line.slice(6));
 	}
+
 	return body.join("\n");
 };
 
@@ -83,6 +85,7 @@ const makeMac = (profile: string): Mac => {
 	symlinkSync(join(root, "bin"), join(factory, "bin"));
 	writeFileSync(join(home, ".config", "factory", "profile"), profile);
 	writeFileSync(join(artifacts, "held"), "the pull request https://github.com/example/calc/pull/7 into main\n");
+
 	return { dir, home, demos, factory, artifacts };
 };
 
@@ -96,10 +99,12 @@ const runGate = (mac: Mac): Run => {
 		ARGUMENTS: "pm-calc · fac-1",
 		FACTORY_DEMOS: mac.demos,
 	};
+
 	// A DEMOS_URL the test's own shell inherited must not reach the node.
 	delete env.DEMOS_URL;
 	const result = spawnSync("bash", ["-c", nodeBash("ask-human")], { cwd: mac.dir, encoding: "utf8", env });
 	const noticeFile = join(mac.factory, "notices", "pm-calc.md");
+
 	return {
 		dir: mac.dir,
 		status: result.status,
@@ -114,14 +119,16 @@ const runGate = (mac: Mac): Run => {
 const makeRun = (profile: string): Run => {
 	const mac = makeMac(profile);
 	writeFileSync(join(mac.demos, "run-123.mp4"), "the video");
+
 	return runGate(mac);
 };
 
 /** A Run whose demo left no video for the Human to judge. */
 const makeRunWithNoVideo = (profile: string): Run => runGate(makeMac(profile));
 
-test("the Notice before the gate names the video's private link when the Mac names DEMOS_URL", () => {
+void test("the Notice before the gate names the video's private link when the Mac names DEMOS_URL", () => {
 	const run = makeRun("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n");
+
 	try {
 		assert.equal(run.status, 0, run.stderr);
 		assert.match(run.notice(), /https:\/\/mac\.example-tailnet\.ts\.net\/demos\/run-123\.mp4/);
@@ -130,8 +137,9 @@ test("the Notice before the gate names the video's private link when the Mac nam
 	}
 });
 
-test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path for FactoryClaw", () => {
+void test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path for FactoryClaw", () => {
 	const run = makeRun("# This Mac names no DEMOS_URL.\n");
+
 	try {
 		assert.equal(run.status, 0, run.stderr);
 		const notice = run.notice();
@@ -142,8 +150,9 @@ test("a Profile that names no DEMOS_URL leaves the Notice naming the video's pat
 	}
 });
 
-test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
+void test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
 	const run = makeRunWithNoVideo("# This Mac names no DEMOS_URL.\n");
+
 	try {
 		assert.notEqual(run.status, 0, "the node fails, so the Human gate does not open");
 		assert.equal(run.note("demo-failed"), "the demo node failed to record a video\n", "the Run leaves the note bin/finish reads");

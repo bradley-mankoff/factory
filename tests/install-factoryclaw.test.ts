@@ -20,12 +20,14 @@ import { logOf, makeMac, projectRepo, type Mac } from "./fixtures/install-mac.ts
 const installedMac = (): Mac => {
 	const mac = makeMac();
 	const result = mac.install();
+
 	if (result.status !== 0) {
 		// The test's own finally has not started yet, so this path tidies up after a failed
 		// install itself rather than leaving the temporary Mac behind.
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 		assert.fail(result.stderr || result.stdout);
 	}
+
 	return mac;
 };
 
@@ -33,10 +35,12 @@ const installedMac = (): Mac => {
 const instructionFiles = (mac: Mac): { file: string; text: string }[] => {
 	const workspace = join(mac.home, ".openclaw", "workspace-factoryclaw");
 	const files = ["AGENTS.md", "BOOT.md", "HEARTBEAT.md"].map((name) => join(workspace, name));
+
 	for (const skill of readdirSync(join(workspace, "skills"))) {
 		// plain-voice is the Human's skill for writing messages, not FactoryClaw's routing.
 		if (skill !== "plain-voice") files.push(join(workspace, "skills", skill, "SKILL.md"));
 	}
+
 	return files.map((file) => ({ file, text: readFileSync(file, "utf8") }));
 };
 
@@ -45,8 +49,9 @@ const instructionFiles = (mac: Mac): { file: string; text: string }[] => {
  * admitted work, and the old plugin generation staying active is safe (fac-hdc). Install
  * says so and carries on, so the projects after that step are still set up.
  */
-test("a FactoryClaw plugin reload that fails warns and leaves every project set up", () => {
+void test("a FactoryClaw plugin reload that fails warns and leaves every project set up", () => {
 	const mac = makeMac({ pluginReloadFails: true });
+
 	try {
 		const repo = projectRepo(mac);
 		const result = mac.install();
@@ -62,8 +67,9 @@ test("a FactoryClaw plugin reload that fails warns and leaves every project set 
 	}
 });
 
-test("install registers FactoryClaw's model in OpenClaw's catalog with the route OpenCode Go serves it on", () => {
+void test("install registers FactoryClaw's model in OpenClaw's catalog with the route OpenCode Go serves it on", () => {
 	const mac = installedMac();
+
 	try {
 		const config = JSON.parse(readFileSync(join(mac.home, ".openclaw", "openclaw.json"), "utf8"));
 		assert.equal(config.agents.entries.factoryclaw.model, "opencode-go/muse-spark-1.3-contributor", "the registered model is the one the Profile names");
@@ -86,8 +92,9 @@ test("install registers FactoryClaw's model in OpenClaw's catalog with the route
 	}
 });
 
-test("OpenClaw resolves FactoryClaw's model after install, so its turns no longer fail with Unknown model", () => {
+void test("OpenClaw resolves FactoryClaw's model after install, so its turns no longer fail with Unknown model", () => {
 	const mac = installedMac();
+
 	try {
 		const resolved = spawnSync("openclaw", ["models", "list", "--agent", "factoryclaw", "--json"], { encoding: "utf8", env: mac.env });
 		assert.equal(resolved.status, 0, resolved.stderr || resolved.stdout);
@@ -101,10 +108,11 @@ test("OpenClaw resolves FactoryClaw's model after install, so its turns no longe
 	}
 });
 
-test("install keeps a model the Mac already registered under OpenCode Go's account", () => {
+void test("install keeps a model the Mac already registered under OpenCode Go's account", () => {
 	const mac = makeMac();
 	const alreadyRegistered = { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", api: "openai-completions", baseUrl: "https://opencode.ai/zen/go/v1" };
 	writeFileSync(join(mac.home, ".openclaw", "openclaw.json"), JSON.stringify({ models: { providers: { "opencode-go": { models: [alreadyRegistered] } } } }));
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -119,8 +127,9 @@ test("install keeps a model the Mac already registered under OpenCode Go's accou
 const factoryclawAllowlist = (mac: Mac): { pattern: string; argPattern?: string }[] =>
 	JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
 
-test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {
+void test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {
 	const mac = installedMac();
+
 	try {
 		// The four commands, and no Claude usage check among them (fac-vse).
 		const allowed = factoryclawAllowlist(mac);
@@ -135,11 +144,13 @@ test("install gives FactoryClaw exactly the four commands, with no Claude usage 
 	}
 });
 
-test("install leaves no Claude usage helper among the installed helpers", () => {
+void test("install leaves no Claude usage helper among the installed helpers", () => {
 	const mac = installedMac();
+
 	try {
 		const bin = join(mac.home, ".local", "share", "factory", "bin");
 		assert.equal(existsSync(join(bin, "claude-usage")), false, "the Claude usage helper is not installed");
+
 		// The helpers the Workflows and the Project Manager call are installed too, so the check
 		// above is about this one helper rather than an install that copied no helper.
 		for (const helper of ["node-prompts", "land"]) assert.ok(existsSync(join(bin, helper)), `${helper} is installed`);
@@ -148,8 +159,9 @@ test("install leaves no Claude usage helper among the installed helpers", () => 
 	}
 });
 
-test("FactoryClaw's installed instructions say nothing about Claude", () => {
+void test("FactoryClaw's installed instructions say nothing about Claude", () => {
 	const mac = installedMac();
+
 	try {
 		for (const { file, text } of instructionFiles(mac)) {
 			assert.doesNotMatch(text, /claude/i, `${file} says nothing about Claude`);
@@ -163,6 +175,7 @@ test("FactoryClaw's installed instructions say nothing about Claude", () => {
 const skillText = (mac: Mac, skill: string): string => {
 	const found = instructionFiles(mac).find(({ file }) => file.endsWith(join("skills", skill, "SKILL.md")));
 	assert.ok(found, `install puts the ${skill} skill in FactoryClaw's workspace`);
+
 	return found.text;
 };
 
@@ -171,6 +184,7 @@ const skillSection = (text: string, heading: string): string => {
 	const from = text.indexOf(`## ${heading}`);
 	assert.ok(from >= 0, `the skill has a ${heading} section`);
 	const to = text.indexOf("\n## ", from + 1);
+
 	return text.slice(from, to === -1 ? undefined : to);
 };
 
@@ -178,11 +192,13 @@ const skillSection = (text: string, heading: string): string => {
 const stepAt = (text: string, step: string): number => {
 	const at = text.indexOf(step);
 	assert.ok(at >= 0, `the steps name ${step}`);
+
 	return at;
 };
 
-test("the panes skill finds a running Project Manager by its pane label and pi agent in herdr pane list", () => {
+void test("the panes skill finds a running Project Manager by its pane label and pi agent in herdr pane list", () => {
 	const mac = installedMac();
+
 	try {
 		const start = skillSection(skillText(mac, "panes"), "Start");
 		// herdr names an agent only once it has detected pi, which is after the launcher has
@@ -203,8 +219,9 @@ test("the panes skill finds a running Project Manager by its pane label and pi a
 	}
 });
 
-test("the panes skill prompts the Project Manager it found, instead of opening a second for the project", () => {
+void test("the panes skill prompts the Project Manager it found, instead of opening a second for the project", () => {
 	const mac = installedMac();
+
 	try {
 		const start = skillSection(skillText(mac, "panes"), "Start");
 		assert.ok(
@@ -216,8 +233,9 @@ test("the panes skill prompts the Project Manager it found, instead of opening a
 	}
 });
 
-test("the panes skill lists a project as running when its labelled pane has the pi agent", () => {
+void test("the panes skill lists a project as running when its labelled pane has the pi agent", () => {
 	const mac = installedMac();
+
 	try {
 		const list = skillSection(skillText(mac, "panes"), "List");
 		assert.match(list, /herdr pane list/, "List reads herdr pane list");
@@ -237,6 +255,7 @@ test("the panes skill lists a project as running when its labelled pane has the 
  */
 const assertRelayFindsThePane = (skill: string, prompt: string): void => {
 	const mac = installedMac();
+
 	try {
 		const text = skillText(mac, skill);
 		assert.match(text, /herdr pane list/, `${skill} reads herdr pane list`);
@@ -251,18 +270,19 @@ const assertRelayFindsThePane = (skill: string, prompt: string): void => {
 	}
 };
 
-test("relay-idea finds the Project Manager's pane by its label in herdr pane list", () => {
+void test("relay-idea finds the Project Manager's pane by its label in herdr pane list", () => {
 	// The Idea goes into the pane the project runs in.
 	assertRelayFindsThePane("relay-idea", "herdr agent prompt <pane id>");
 });
 
-test("relay-message finds the Project Manager's pane by its label in herdr pane list", () => {
+void test("relay-message finds the Project Manager's pane by its label in herdr pane list", () => {
 	// The Human's answer goes back into the pane that asked, found the same way.
 	assertRelayFindsThePane("relay-message", "herdr agent prompt <pane id>");
 });
 
-test("FactoryClaw's installed instructions never look a Project Manager up by an agent name", () => {
+void test("FactoryClaw's installed instructions never look a Project Manager up by an agent name", () => {
 	const mac = installedMac();
+
 	try {
 		for (const { file, text } of instructionFiles(mac)) {
 			// herdr gives an agent a name only once it has detected pi, after the launcher has
@@ -276,8 +296,9 @@ test("FactoryClaw's installed instructions never look a Project Manager up by an
 	}
 });
 
-test("FactoryClaw's installed instructions name no herdr session", () => {
+void test("FactoryClaw's installed instructions name no herdr session", () => {
 	const mac = installedMac();
+
 	try {
 		for (const { file, text } of instructionFiles(mac)) {
 			assert.doesNotMatch(
@@ -301,8 +322,9 @@ const answerSteps = (mac: Mac): string =>
  * that state lands on a question that is gone (fac-auj). A Human gate lives in the Run's
  * attention queue, which Archon lists in the project's repo.
  */
-test("relay-message checks a Human gate is still open before it types the answer into the pane", () => {
+void test("relay-message checks a Human gate is still open before it types the answer into the pane", () => {
 	const mac = installedMac();
+
 	try {
 		const answer = answerSteps(mac);
 		assert.match(answer, /archon workflow attention --json/, "the answer step names the attention queue's command");
@@ -319,8 +341,9 @@ test("relay-message checks a Human gate is still open before it types the answer
 
 /** Every Ask but a gate is held by its Bead's label, which `factory answer` swaps and the
  * Project Manager removes once it has acted (fac-3mz.6). */
-test("relay-message checks an Ask is still open on its Bead's label before it types the answer into the pane", () => {
+void test("relay-message checks an Ask is still open on its Bead's label before it types the answer into the pane", () => {
 	const mac = installedMac();
+
 	try {
 		const answer = answerSteps(mac);
 		assert.match(answer, /bd -C <repo> show/, "the answer step reads the Bead");
@@ -336,8 +359,9 @@ test("relay-message checks an Ask is still open on its Bead's label before it ty
 });
 
 /** An item answered before means the answer is already in the record, so nothing is relayed. */
-test("relay-message tells the Human where an answered item was answered instead of typing into the pane", () => {
+void test("relay-message tells the Human where an answered item was answered instead of typing into the pane", () => {
 	const mac = installedMac();
+
 	try {
 		const answer = answerSteps(mac);
 		assert.match(answer, /type nothing into the pane/, "the answer step types no answer for an item already answered");
@@ -355,11 +379,13 @@ test("relay-message tells the Human where an answered item was answered instead 
 const agentsRules = (mac: Mac): string => {
 	const agents = instructionFiles(mac).find(({ file }) => file.endsWith("AGENTS.md"));
 	assert.ok(agents, "install puts AGENTS.md in FactoryClaw's workspace");
+
 	return skillSection(agents.text, "Rules");
 };
 
-test("FactoryClaw's instructions never tell the Human an answer is queued", () => {
+void test("FactoryClaw's instructions never tell the Human an answer is queued", () => {
 	const mac = installedMac();
+
 	try {
 		const rules = agentsRules(mac);
 		assert.match(rules, /never tell the Human that a message or an answer is queued/i, "the rules forbid calling an answer queued");
@@ -370,8 +396,9 @@ test("FactoryClaw's instructions never tell the Human an answer is queued", () =
 });
 
 /** A pane that cannot be reached means nothing was delivered, so the Human must hear it. */
-test("FactoryClaw's instructions say so plainly when a Project Manager's pane cannot be reached", () => {
+void test("FactoryClaw's instructions say so plainly when a Project Manager's pane cannot be reached", () => {
 	const mac = installedMac();
+
 	try {
 		const rules = agentsRules(mac);
 		assert.match(rules, /`→ <Product>: I could not reach its Project Manager/, "the rules give the line that says the pane was not reached");
@@ -382,8 +409,9 @@ test("FactoryClaw's instructions say so plainly when a Project Manager's pane ca
 });
 
 /** FactoryClaw can look at the queue that says whether a gate still waits, and nothing more of it. */
-test("install lets FactoryClaw read a Run's attention queue but not answer a gate itself", () => {
+void test("install lets FactoryClaw read a Run's attention queue but not answer a gate itself", () => {
 	const mac = installedMac();
+
 	try {
 		const allowed = factoryclawAllowlist(mac);
 		const archon = allowed.find(({ pattern }) => pattern === realpathSync(join(mac.home, ".local", "bin", "archon")));
@@ -396,8 +424,9 @@ test("install lets FactoryClaw read a Run's attention queue but not answer a gat
 });
 
 /** The instructions and the allowlist are two halves of one contract, so both name the check. */
-test("FactoryClaw's instructions name the attention queue among the commands it may run", () => {
+void test("FactoryClaw's instructions name the attention queue among the commands it may run", () => {
 	const mac = installedMac();
+
 	try {
 		assert.match(agentsRules(mac), /archon workflow[^.]*attention/, "the rules let FactoryClaw read the attention queue its answer check needs");
 	} finally {
@@ -406,8 +435,9 @@ test("FactoryClaw's instructions name the attention queue among the commands it 
 });
 
 /** A check that could not be made is not the same as an item that was answered. */
-test("relay-message says it could not check when the attention queue fails, rather than calling a gate answered", () => {
+void test("relay-message says it could not check when the attention queue fails, rather than calling a gate answered", () => {
 	const mac = installedMac();
+
 	try {
 		const answer = answerSteps(mac);
 		assert.match(answer, /could not check/, "the answer step says when the check itself failed");

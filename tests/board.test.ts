@@ -43,6 +43,7 @@ const starts = (mac: Mac): Start[] =>
 		.filter(Boolean)
 		.map((line) => {
 			const [folder, args = ""] = line.split("\t");
+
 			return { folder, args: args.split(" ") };
 		});
 
@@ -52,6 +53,7 @@ const portOf = (start: Start): string => start.args[start.args.indexOf("--port")
 const runJobStarts = (mac: Mac): Start[] => {
 	const before = starts(mac).length;
 	runJob(mac);
+
 	return starts(mac).slice(before);
 };
 
@@ -78,17 +80,20 @@ const boots = (mac: Mac): string[] =>
 /** A project repo as install expects one: git, its check command, and Beads unless the test leaves it out. */
 const makeProject = (mac: Mac, name: string, options: { beads?: boolean } = {}): string => {
 	const repo = join(mac.home, "Developer", name);
+
 	if (options.beads !== false) mkdirSync(join(repo, ".beads"), { recursive: true });
 	execFileSync("git", ["init", "-q", repo]);
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_CHECK=true\n");
+
 	return repo;
 };
 
 const projectsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "projects");
 
-test("install writes a launchd job that starts the board at login and registers every project with it", () => {
+void test("install writes a launchd job that starts the board at login and registers every project with it", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const one = makeProject(mac, "one");
 		const two = makeProject(mac, "two");
@@ -111,6 +116,7 @@ test("install writes a launchd job that starts the board at login and registers 
 		const jobStarts = runJobStarts(mac);
 		assert.deepEqual([...new Set(jobStarts.map(portOf))], ["3917"], "the job starts the board on the Profile's port");
 		const folders = foldersOf(jobStarts);
+
 		for (const repo of [one, two]) assert.ok(folders.includes(repo), `the job registers ${repo} with the board`);
 		assert.deepEqual(workspaces(mac), [one, two], "the board knows each project once");
 	} finally {
@@ -118,8 +124,9 @@ test("install writes a launchd job that starts the board at login and registers 
 	}
 });
 
-test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
+void test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		// A fresh browser tab shows the board's current project, so the server has to boot
 		// in a project that holds Beads: the first one in the list with a database, not one
@@ -148,8 +155,9 @@ test("the board boots in the first project that has a Beads database, not in a f
 	}
 });
 
-test("with no project holding a Beads database the board starts in the home folder", () => {
+void test("with no project holding a Beads database the board starts in the home folder", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const bare = makeProject(mac, "bare", { beads: false });
 		assert.equal(mac.install().status, 0);
@@ -163,16 +171,19 @@ test("with no project holding a Beads database the board starts in the home fold
 	}
 });
 
-test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
+void test("the board starts on the port the Mac's Profile names, and on 3917 when it names none", () => {
 	// This Mac's Profile was written before the key existed, so it names no port.
 	const nameless = makeMac({ profile: shippedProfile() });
 	const named = makeMac({ profile: shippedProfile(), profileExtra: "BOARD_PORT=4400\n" });
+
 	try {
 		writeFileSync(nameless.profile, shippedProfile().replace(/^BOARD_PORT=.*$/m, ""));
+
 		for (const mac of [nameless, named]) {
 			const result = mac.install();
 			assert.equal(result.status, 0, result.stderr || result.stdout);
 		}
+
 		assert.deepEqual([...new Set(starts(nameless).map(portOf))], ["3917"], "with no port in the Profile the board is on 3917");
 		assert.deepEqual([...new Set(starts(named).map(portOf))], ["4400"], "the board is on the Port the Profile names");
 
@@ -183,8 +194,9 @@ test("the board starts on the port the Mac's Profile names, and on 3917 when it 
 	}
 });
 
-test("rerunning install changes nothing when the job and the registrations are in place", () => {
+void test("rerunning install changes nothing when the job and the registrations are in place", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const one = makeProject(mac, "one");
 		const two = makeProject(mac, "two");
@@ -196,6 +208,7 @@ test("rerunning install changes nothing when the job and the registrations are i
 			boots: boots(mac),
 			workspaces: workspaces(mac),
 		};
+
 		const again = mac.install();
 		assert.equal(again.status, 0, again.stderr || again.stdout);
 

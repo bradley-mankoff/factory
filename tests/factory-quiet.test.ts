@@ -72,8 +72,11 @@ function makeMachine(state: State = {}): Machine {
 			`${JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: state.attention ?? [] })}\n`,
 	);
 	fs.writeFileSync(runs, `${JSON.stringify({ runs: state.runs ?? [] })}\n`);
+
 	if (state.bdStatus) fs.writeFileSync(bdStatus, `${state.bdStatus}\n`);
+
 	if (state.archonStatus) fs.writeFileSync(archonStatus, `${state.archonStatus}\n`);
+
 	if (state.runsStatus) fs.writeFileSync(runsStatus, `${state.runsStatus}\n`);
 
 	// The stand-in answers the Ask read from its fixture and every other bd verb with an
@@ -90,6 +93,7 @@ esac
 `,
 		{ mode: 0o755 },
 	);
+
 	if (!state.withoutArchon) {
 		// The stand-in answers the two Archon reads by their subcommand, in the folder it
 		// ran in, and exits with the status the test asked for.
@@ -123,9 +127,12 @@ esac
 		QUIET_RUNS: runs,
 		QUIET_RUNS_STATUS: runsStatus,
 	};
+
 	const run = () => spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
+
 	const lines = (file: string): string[] =>
 		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
 	return {
 		repo,
 		run,
@@ -134,7 +141,7 @@ esac
 	};
 }
 
-test("a running Run with nothing waiting is quiet", () => {
+void test("a running Run with nothing waiting is quiet", () => {
 	const machine = makeMachine({ runs: RUNNING_RUN });
 
 	const result = machine.run();
@@ -143,7 +150,7 @@ test("a running Run with nothing waiting is quiet", () => {
 	assert.equal(result.stdout, "", "quiet says nothing");
 });
 
-test("an open Ask is not quiet", () => {
+void test("an open Ask is not quiet", () => {
 	const machine = makeMachine({ asks: [{ id: "fac-1" }], runs: RUNNING_RUN });
 
 	const result = machine.run();
@@ -152,7 +159,7 @@ test("an open Ask is not quiet", () => {
 	assert.match(result.stderr, /an Ask waits on the Human in project/);
 });
 
-test("a Run paused at an attention wait is not quiet", () => {
+void test("a Run paused at an attention wait is not quiet", () => {
 	// A wait `factory asks` does not list on a Bead: a Human gate, or a wait for a plain
 	// answer. Archon's queue holds both, and either one waits on the Human.
 	const machine = makeMachine({
@@ -166,7 +173,7 @@ test("a Run paused at an attention wait is not quiet", () => {
 	assert.match(result.stderr, /a Run of project waits in Archon's attention queue/);
 });
 
-test("a project with no running Run is not quiet", () => {
+void test("a project with no running Run is not quiet", () => {
 	const machine = makeMachine();
 
 	const result = machine.run();
@@ -175,7 +182,7 @@ test("a project with no running Run is not quiet", () => {
 	assert.match(result.stderr, /no Run of project is running/);
 });
 
-test("without archon the answer is not quiet", () => {
+void test("without archon the answer is not quiet", () => {
 	const machine = makeMachine({ runs: RUNNING_RUN, withoutArchon: true });
 
 	const result = machine.run();
@@ -184,7 +191,7 @@ test("without archon the answer is not quiet", () => {
 	assert.match(result.stderr, /could not read project's attention queue/);
 });
 
-test("an archon read that fails is not quiet", () => {
+void test("an archon read that fails is not quiet", () => {
 	const machine = makeMachine({ runs: RUNNING_RUN, archonStatus: 1 });
 
 	const result = machine.run();
@@ -193,7 +200,7 @@ test("an archon read that fails is not quiet", () => {
 	assert.match(result.stderr, /could not read project's attention queue/);
 });
 
-test("a bd read that fails is not quiet", () => {
+void test("a bd read that fails is not quiet", () => {
 	// The project's Asks cannot be read, so nothing may be held on a guess. The running Run
 	// beside it is there to show the read alone decides the answer.
 	const machine = makeMachine({ runs: RUNNING_RUN, bdStatus: 1 });
@@ -204,7 +211,7 @@ test("a bd read that fails is not quiet", () => {
 	assert.match(result.stderr, /could not read project's open Asks/);
 });
 
-test("each read asks about the project the caller names", () => {
+void test("each read asks about the project the caller names", () => {
 	// A surface runs quiet from anywhere, and Archon answers for the folder its command
 	// runs in, so both Archon reads and the bd read must name the project, not the caller.
 	const machine = makeMachine({ runs: RUNNING_RUN });
@@ -216,7 +223,7 @@ test("each read asks about the project the caller names", () => {
 	assert.ok(askRead?.includes(project), `the Ask read names the project: ${askRead}`);
 });
 
-test("a failed read of the running Runs is not quiet", () => {
+void test("a failed read of the running Runs is not quiet", () => {
 	const machine = makeMachine({ runs: RUNNING_RUN, runsStatus: 1 });
 
 	const result = machine.run();
@@ -225,7 +232,7 @@ test("a failed read of the running Runs is not quiet", () => {
 	assert.match(result.stderr, /could not read project's running Runs/);
 });
 
-test("an attention answer that is not its list is not quiet", () => {
+void test("an attention answer that is not its list is not quiet", () => {
 	// An answer the check cannot read is no answer: it may not be mistaken for "nothing
 	// waits", so the pane plays rather than being held on a shape the check did not expect.
 	const machine = makeMachine({ attentionAnswer: "[]\n", runs: RUNNING_RUN });

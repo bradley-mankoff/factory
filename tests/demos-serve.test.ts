@@ -42,6 +42,7 @@ const freePort = (): Promise<number> =>
 		listener.on("error", reject);
 		listener.listen(0, "127.0.0.1", () => {
 			const address = listener.address();
+
 			if (address === null || typeof address === "string") return reject(new Error("the kernel named no port"));
 			listener.close(() => resolve(address.port));
 		});
@@ -51,6 +52,7 @@ const freePort = (): Promise<number> =>
 const listening = (port: number): Promise<void> =>
 	new Promise((resolve, reject) => {
 		const deadline = Date.now() + 5000;
+
 		const attempt = () => {
 			const socket = connect({ host: "127.0.0.1", port });
 			socket.on("connect", () => {
@@ -62,6 +64,7 @@ const listening = (port: number): Promise<void> =>
 				else setTimeout(attempt, 25);
 			});
 		};
+
 		attempt();
 	});
 
@@ -76,12 +79,15 @@ const start = async (): Promise<Running> => {
 	const port = await freePort();
 	const server = spawn(join(repoRoot, "bin", "demos-serve"), [folder, String(port)], { stdio: "ignore" });
 	await listening(port);
+
 	return {
 		port,
 		ask: (options) =>
 			new Promise((resolve, reject) => {
 				const headers: Record<string, string> = {};
+
 				if (options.range) headers.Range = options.range;
+
 				const ask = request(
 					{ host: "127.0.0.1", port, path: options.path, method: options.method ?? "GET", headers },
 					(answer) => {
@@ -90,6 +96,7 @@ const start = async (): Promise<Running> => {
 						answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks) }));
 					},
 				);
+
 				ask.on("error", reject);
 				ask.end();
 			}),
@@ -114,7 +121,7 @@ const start = async (): Promise<Running> => {
 	};
 };
 
-test("the demo server answers a request for a video with the file's bytes", async (t) => {
+void test("the demo server answers a request for a video with the file's bytes", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -124,7 +131,7 @@ test("the demo server answers a request for a video with the file's bytes", asyn
 	assert.equal(answer.headers["accept-ranges"], "bytes", "it says it takes Range requests");
 });
 
-test("the demo server answers Safari's Range request with 206 and the whole video", async (t) => {
+void test("the demo server answers Safari's Range request with 206 and the whole video", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -136,7 +143,7 @@ test("the demo server answers Safari's Range request with 206 and the whole vide
 	assert.equal(answer.body.toString(), video);
 });
 
-test("the demo server answers a Range request with 206 and only that part of the video", async (t) => {
+void test("the demo server answers a Range request with 206 and only that part of the video", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -148,7 +155,7 @@ test("the demo server answers a Range request with 206 and only that part of the
 	assert.equal(answer.body.toString(), "2345");
 });
 
-test("the demo server refuses to write to the demo folder", async (t) => {
+void test("the demo server refuses to write to the demo folder", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -158,7 +165,7 @@ test("the demo server refuses to write to the demo folder", async (t) => {
 	assert.equal(read.body.toString(), video, "the video is unchanged");
 });
 
-test("the demo server serves no file outside the demo folder", async (t) => {
+void test("the demo server serves no file outside the demo folder", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -169,7 +176,7 @@ test("the demo server serves no file outside the demo folder", async (t) => {
 	assert.doesNotMatch(answer.body.toString(), /beside the demo folder/);
 });
 
-test("the demo server answers on the loopback address only", async (t) => {
+void test("the demo server answers on the loopback address only", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -178,11 +185,12 @@ test("the demo server answers on the loopback address only", async (t) => {
 	const other = Object.values(networkInterfaces())
 		.flat()
 		.find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
+
 	if (other === undefined) return t.skip("this Mac has no address besides the loopback one");
 	assert.equal(await server.refusedAt(other.address), true, `nothing answers at ${other.address}:${server.port}`);
 });
 
-test("the demo server refuses a range that starts past the video's end", async (t) => {
+void test("the demo server refuses a range that starts past the video's end", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 
@@ -193,7 +201,7 @@ test("the demo server refuses a range that starts past the video's end", async (
 	assert.equal(answer.headers["content-range"], "bytes */10");
 });
 
-test("the demo server answers a HEAD request with the video's headers and no body", async (t) => {
+void test("the demo server answers a HEAD request with the video's headers and no body", async (t) => {
 	const server = await start();
 	t.after(server.stop);
 

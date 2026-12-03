@@ -29,6 +29,7 @@ const writeChains = (mac: Mac, chains: unknown): string => {
 	const path = chainsFile(mac);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(chains, null, 2)}\n`);
+
 	return path;
 };
 
@@ -50,6 +51,7 @@ const setup = (mac: Mac, ...args: string[]) => setupWith(mac, mac.env, ...args);
 const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
 	const result = setup(mac, step, "--yes", ...rest);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 
@@ -73,11 +75,13 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 /** A Mac's environment with the provider keys removed, so only its auth.json decides. */
 const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
 	const env = { ...mac.env };
+
 	for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"]) delete env[key];
+
 	return env;
 };
 
-test("the models step sends a person with no sign-in to pi's own /login", () => {
+void test("the models step sends a person with no sign-in to pi's own /login", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setupWith(mac, withoutApiKeys(mac), "models", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -86,7 +90,7 @@ test("the models step sends a person with no sign-in to pi's own /login", () => 
 	});
 });
 
-test("an API key in the shell is not a sign-in, since a Manager that launchd starts may not have it", () => {
+void test("an API key in the shell is not a sign-in, since a Manager that launchd starts may not have it", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setupWith(mac, { ...withoutApiKeys(mac), OPENAI_API_KEY: "test-key" }, "models", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -94,7 +98,7 @@ test("an API key in the shell is not a sign-in, since a Manager that launchd sta
 	});
 });
 
-test("the models step explains each role with its model and the file that sets them", () => {
+void test("the models step explains each role with its model and the file that sets them", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, testChains);
 		signIn(mac);
@@ -119,7 +123,7 @@ test("the models step explains each role with its model and the file that sets t
 	});
 });
 
-test("the models step says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+void test("the models step says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, testChains);
 		signIn(mac);
@@ -135,7 +139,7 @@ test("the models step says Claude runs only through the bridge after a Claude Co
 	});
 });
 
-test("a fresh setup's Chains name Claude only through the bridge, never pi's own anthropic route", () => {
+void test("a fresh setup's Chains name Claude only through the bridge, never pi's own anthropic route", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		const chains = JSON.parse(readFileSync(chainsFile(mac), "utf8"));
@@ -148,7 +152,7 @@ test("a fresh setup's Chains name Claude only through the bridge, never pi's own
 	});
 });
 
-test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
+void test("a sign-in made after the Factory installed reaches its Managers and Runs", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		signIn(mac);
@@ -164,7 +168,7 @@ test("a sign-in made after the Factory installed reaches its Managers and Runs",
 	});
 });
 
-test("the models step offers to open the Chains file for editing", () => {
+void test("the models step offers to open the Chains file for editing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const path = writeChains(mac, testChains);
 		signIn(mac);
@@ -179,7 +183,7 @@ test("the models step offers to open the Chains file for editing", () => {
 	});
 });
 
-test("the projects step suggests and makes ~/Projects", () => {
+void test("the projects step suggests and makes ~/Projects", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "projects");
 		assert.ok(existsSync(join(mac.home, "Projects")), "the suggested folder is made");
@@ -188,7 +192,7 @@ test("the projects step suggests and makes ~/Projects", () => {
 	});
 });
 
-test("the projects step takes the folder the person picks, spaces and all", () => {
+void test("the projects step takes the folder the person picks, spaces and all", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const picked = join(mac.home, "work", "my projects");
 		setupWithYes(mac, "projects", "--path", picked);
@@ -197,7 +201,7 @@ test("the projects step takes the folder the person picks, spaces and all", () =
 	});
 });
 
-test("the add-ons step shows the Factory's add-ons ticked and the vetted ones unticked", () => {
+void test("the add-ons step shows the Factory's add-ons ticked and the vetted ones unticked", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "addons");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
@@ -209,7 +213,7 @@ test("the add-ons step shows the Factory's add-ons ticked and the vetted ones un
 	});
 });
 
-test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
+void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
 		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar bead-preview", "the Factory's add-ons are ticked");
@@ -217,7 +221,7 @@ test("the add-ons step records every Factory add-on and no vetted extension by d
 	});
 });
 
-test("the add-ons step records the ticks and unticks the person asks for", () => {
+void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
 		assert.equal(profile(mac, "FACTORY_ADDONS"), "bead-preview", "the Factory add-on the person unticked is off");
@@ -225,7 +229,7 @@ test("the add-ons step records the ticks and unticks the person asks for", () =>
 	});
 });
 
-test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
+void test("a fresh setup's install ships a Profile with no phone, so none is inherited from the example", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
@@ -234,7 +238,7 @@ test("a fresh setup's install ships a Profile with no phone, so none is inherite
 	});
 });
 
-test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
+void test("the phone step after a fresh setup leaves the phone off by default and names the command for later", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		const printed = setupWithYes(mac, "phone");
@@ -246,7 +250,7 @@ test("the phone step after a fresh setup leaves the phone off by default and nam
 	});
 });
 
-test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
+void test("the phone step without a yes offers Heeler with its reason and changes nothing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		const result = setup(mac, "phone");
@@ -255,7 +259,7 @@ test("the phone step without a yes offers Heeler with its reason and changes not
 	});
 });
 
-test("the phone step without a choice keeps the phone the Profile already names", () => {
+void test("the phone step without a choice keeps the phone the Profile already names", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		mkdirSync(dirname(mac.profile), { recursive: true });
 		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\nCONNECTORS=factoryclaw\n");
@@ -265,7 +269,7 @@ test("the phone step without a choice keeps the phone the Profile already names"
 	});
 });
 
-test("the phone step with --none turns the phone off on a Mac that had Telegram", () => {
+void test("the phone step with --none turns the phone off on a Mac that had Telegram", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		mkdirSync(dirname(mac.profile), { recursive: true });
 		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\nCONNECTORS=factoryclaw\n");
@@ -275,7 +279,7 @@ test("the phone step with --none turns the phone off on a Mac that had Telegram"
 	});
 });
 
-test("the phone step prints the Heeler guide for Heeler", () => {
+void test("the phone step prints the Heeler guide for Heeler", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "phone", "--heeler");
 		assert.equal(profile(mac, "PHONE"), "heeler", "the Profile records Heeler");
@@ -286,7 +290,7 @@ test("the phone step prints the Heeler guide for Heeler", () => {
 	});
 });
 
-test("the phone step prints the Telegram guide for Telegram", () => {
+void test("the phone step prints the Telegram guide for Telegram", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "phone", "--telegram");
 		assert.equal(profile(mac, "PHONE"), "telegram", "the Profile records Telegram");
@@ -297,7 +301,7 @@ test("the phone step prints the Telegram guide for Telegram", () => {
 	});
 });
 
-test("the phone step prints both guides when both are asked for", () => {
+void test("the phone step prints both guides when both are asked for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "phone", "--both");
 		assert.equal(profile(mac, "PHONE"), "both", "the Profile records both");
@@ -306,7 +310,7 @@ test("the phone step prints both guides when both are asked for", () => {
 	});
 });
 
-test("the factory step finishes when herdr's pi integration fails", () => {
+void test("the factory step finishes when herdr's pi integration fails", () => {
 	onMac(makeMac({ bare: true, herdrIntegrationFails: true }), (mac) => {
 		setupWithYes(mac, "herdr");
 		const result = setup(mac, "factory", "--yes");
@@ -316,7 +320,7 @@ test("the factory step finishes when herdr's pi integration fails", () => {
 	});
 });
 
-test("SETUP.md sends an unsigned-in person to pi's own /login and points at the Chains", () => {
+void test("SETUP.md sends an unsigned-in person to pi's own /login and points at the Chains", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup models --yes"), "SETUP.md runs the models step only after the yes");
 	assert.match(guide, /`\/login`/, "SETUP.md names pi's own sign-in");
@@ -326,14 +330,14 @@ test("SETUP.md sends an unsigned-in person to pi's own /login and points at the 
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 
-test("SETUP.md says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+void test("SETUP.md says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /Claude runs only through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
 	assert.match(guide, /claude auth login/, "SETUP.md names the Claude Code sign-in");
 	assert.match(guide, /Claude is simply not used/, "SETUP.md says skipping the sign-in leaves Claude unused");
 });
 
-test("SETUP.md asks for the projects folder, Projects suggested, and the two add-on lists", () => {
+void test("SETUP.md asks for the projects folder, Projects suggested, and the two add-on lists", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup projects --yes"), "SETUP.md runs the projects step");
 	assert.match(guide, /`~\/Projects`/, "SETUP.md suggests Projects");
@@ -342,17 +346,17 @@ test("SETUP.md asks for the projects folder, Projects suggested, and the two add
 	assert.match(guide, /all unticked/, "SETUP.md says the vetted extensions start unticked");
 });
 
-test("SETUP.md says the add-on choice is recorded now and acted on later", () => {
+void test("SETUP.md says the add-on choice is recorded now and acted on later", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /recorded now and acted on later/, "SETUP.md says the choice waits for the Factory to act on it");
 });
 
-test("SETUP.md keeps herdr from blocking the start", () => {
+void test("SETUP.md keeps herdr from blocking the start", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /prints a note and finishes/, "SETUP.md says a herdr integration failure does not stop install");
 });
 
-test("SETUP.md offers Heeler with a reason and a yes, and names the command for later on a no", () => {
+void test("SETUP.md offers Heeler with a reason and a yes, and names the command for later on a no", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /Heeler shows each Project Manager on your phone/, "SETUP.md gives Heeler's one-line reason");
 	assert.ok(guide.includes("scripts/setup phone --yes --heeler"), "a yes runs the Heeler step");
@@ -360,7 +364,7 @@ test("SETUP.md offers Heeler with a reason and a yes, and names the command for 
 	assert.match(guide, /add Heeler later/, "SETUP.md says how a no is changed later");
 });
 
-test("SETUP.md sets Telegram only when asked for it by name", () => {
+void test("SETUP.md sets Telegram only when asked for it by name", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup phone --yes --telegram"), "SETUP.md runs the Telegram guide");
 	assert.match(guide, /set up only when they ask/, "SETUP.md does not offer Telegram unasked");

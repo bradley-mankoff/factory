@@ -20,10 +20,12 @@ const skillNames = ["tdd", "codebase-design"];
 
 /** One temporary Mac, installed once: every test below reads what install left there. */
 const mac = makeMac({ profile: squashProfile });
+
 before(() => {
 	const result = mac.install();
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 });
+
 after(() => rmSync(dirname(mac.home), { recursive: true, force: true }));
 
 /** One skill as the installed Factory holds it, which is what a session loads. */
@@ -48,24 +50,27 @@ const holdsEntry = (folder: string, name: string): boolean =>
 const lineContaining = (text: string, needle: string): string => {
 	const line = text.split("\n").find((each) => each.includes(needle));
 	assert.ok(line, `a line of the skill contains ${needle}`);
+
 	return line;
 };
 
-test("each engineering skill names only files that install puts in place", () => {
+void test("each engineering skill names only files that install puts in place", () => {
 	for (const name of skillNames) {
 		const named = namedFactoryFiles(installedSkill(name));
 		assert.ok(named.length > 0, `${name} names a fuller file by absolute path`);
+
 		for (const path of named) assert.ok(existsSync(path), `${relative(mac.home, path)}, named by ${name}, is installed`);
 	}
 });
 
-test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
+void test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
 	assert.equal(holdsEntry(join(mac.home, ".agents", "skills"), "code-review"), false, "~/.agents/skills holds no code-review entry");
 	assert.equal(holdsEntry(join(mac.home, ".local", "share", "factory", "skills"), "code-review"), false, "the installed Factory holds no code-review skill");
 });
 
-test("install removes the code-review link an earlier install left in ~/.agents/skills", () => {
+void test("install removes the code-review link an earlier install left in ~/.agents/skills", () => {
 	const old = makeMac({ profile: squashProfile });
+
 	try {
 		const installed = join(old.home, ".local", "share", "factory", "skills", "code-review");
 		mkdirSync(installed, { recursive: true });
@@ -80,8 +85,9 @@ test("install removes the code-review link an earlier install left in ~/.agents/
 	}
 });
 
-test("install leaves a person's own code-review copy alone", () => {
+void test("install leaves a person's own code-review copy alone", () => {
 	const own = makeMac({ profile: squashProfile });
+
 	try {
 		const copy = join(own.home, ".agents", "skills", "code-review", "SKILL.md");
 		mkdirSync(dirname(copy), { recursive: true });
@@ -94,7 +100,7 @@ test("install leaves a person's own code-review copy alone", () => {
 	}
 });
 
-test("install keeps both review prompts, which a Run's review nodes read", () => {
+void test("install keeps both review prompts, which a Run's review nodes read", () => {
 	for (const prompt of ["review_spec.md", "review_standards.md"]) {
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "prompts", prompt)), `the installed Factory holds ${prompt}`);
 	}
@@ -103,44 +109,45 @@ test("install keeps both review prompts, which a Run's review nodes read", () =>
 /** The planning skills that put questions to the Human (fac-3mz.6): grilling and to-spec
  * reach the Human through factory, on the Idea's Epic, so every round and every review is
  * an Ask that every screen can show. */
-test("the grilling skill opens the Idea's Epic before the first round", () => {
+void test("the grilling skill opens the Idea's Epic before the first round", () => {
 	const line = lineContaining(installedSkill("grilling"), "bd create --type=epic");
 	assert.match(line, /before the first round/);
 });
 
-test("the grilling skill puts each round on the Epic with factory ask", () => {
+void test("the grilling skill puts each round on the Epic with factory ask", () => {
 	assert.match(lineContaining(installedSkill("grilling"), "factory ask"), /factory ask <epic id> grilling/);
 });
 
-test("the grilling skill frames a round so one word answers it", () => {
+void test("the grilling skill frames a round so one word answers it", () => {
 	const line = lineContaining(installedSkill("grilling"), "one word answers it");
 	assert.match(line, /yes/);
 });
 
-test("the grilling skill records the round's answer with factory answer", () => {
+void test("the grilling skill records the round's answer with factory answer", () => {
 	assert.match(lineContaining(installedSkill("grilling"), "factory answer"), /factory answer <epic id>/);
 });
 
-test("the to-spec skill writes the Spec into the Epic the grilling opened", () => {
+void test("the to-spec skill writes the Spec into the Epic the grilling opened", () => {
 	const text = installedSkill("to-spec");
 	const line = lineContaining(text, "Write the Spec into the Epic's description");
 	assert.match(line, /rather than making another/);
 });
 
-test("the to-spec skill creates no new Epic", () => {
+void test("the to-spec skill creates no new Epic", () => {
 	assert.doesNotMatch(installedSkill("to-spec"), /bd create --type=epic/);
 });
 
-test("the to-spec skill creates a repo's Beads with the maintainer role, so a fork reads its own Beads", () => {
+void test("the to-spec skill creates a repo's Beads with the maintainer role, so a fork reads its own Beads", () => {
 	assert.match(lineContaining(installedSkill("to-spec"), "bd init"), /bd init --role maintainer/);
 });
 
-test("the to-spec skill puts the Spec review on the Epic as an Ask", () => {
+void test("the to-spec skill puts the Spec review on the Epic as an Ask", () => {
 	assert.match(lineContaining(installedSkill("to-spec"), "factory ask"), /factory ask <epic id> spec-review/);
 });
 
-test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
+void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
+
 	for (const name of skillNames) assert.doesNotMatch(installedSkill(name), forbidden, `${name} names none of it`);
 });
 
@@ -153,7 +160,7 @@ const factorySkillNames = (): string[] =>
 		.filter((entry) => entry.isDirectory())
 		.map(({ name }) => name);
 
-test("install links each Factory skill into the Manager's pi folder, pointing at the Factory's copy", () => {
+void test("install links each Factory skill into the Manager's pi folder, pointing at the Factory's copy", () => {
 	for (const name of factorySkillNames()) {
 		const link = join(managerPiFolder, "skills", name);
 		assert.ok(lstatSync(link).isSymbolicLink(), `${name} is a link in the Manager's pi folder`);
@@ -165,14 +172,15 @@ test("install links each Factory skill into the Manager's pi folder, pointing at
 	}
 });
 
-test("install links no Factory skill into the person's shared skills folder", () => {
+void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
 	}
 });
 
-test("install leaves a raw copy of a Factory skill in the person's shared skills folder alone", () => {
+void test("install leaves a raw copy of a Factory skill in the person's shared skills folder alone", () => {
 	const raw = makeMac({ profile: squashProfile });
+
 	try {
 		const copy = join(raw.home, ".agents", "skills", "tdd", "SKILL.md");
 		mkdirSync(dirname(copy), { recursive: true });
@@ -205,9 +213,11 @@ const shippedSkills = (): ShippedSkill[] =>
 // session (fac-6a7.5's first release, seen as a plain pi session's Skill conflicts). install
 // copies each folder whole, so the shipped file is the one a session loads. Node has no YAML
 // parser, so the test borrows Bun's, which Archon needs anyway.
-test("every Factory skill's front matter parses as YAML with a name and a description", () => {
+void test("every Factory skill's front matter parses as YAML with a name and a description", () => {
 	const shipped = shippedSkills();
+
 	for (const folder of skillFolders) assert.ok(shipped.some((each) => each.folder === folder), `${folder} ships a skill`);
+
 	for (const { folder, skill, file } of shipped) {
 		const frontMatter = readFileSync(file, "utf8").split(/^---$/m)[1];
 		const parsed = spawnSync("bun", ["-e", "const m = Bun.YAML.parse(await Bun.stdin.text()); console.log(JSON.stringify(m))"], { input: frontMatter, encoding: "utf8" });

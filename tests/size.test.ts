@@ -15,10 +15,12 @@ const size = path.join(repoRoot, "scripts", "size");
 const fixtureRepo = (files: Record<string, string>): string => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-size-"));
 	execFileSync("git", ["init", "-q", "-b", "main", root]);
+
 	for (const [name, text] of Object.entries(files)) {
 		fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
 		fs.writeFileSync(path.join(root, name), text);
 	}
+
 	return root;
 };
 
@@ -30,9 +32,11 @@ const run = (root: string, ...flags: string[]): string =>
 const countedByFile = (root: string): Record<string, number> => {
 	const lines = run(root, "--by-file").split("\n");
 	lines.pop();
+
 	return Object.fromEntries(
 		lines.map((line) => {
 			const [count, file] = line.split("\t");
+
 			return [file, Number(count)];
 		}),
 	);
@@ -74,13 +78,13 @@ echo hi
 `,
 };
 
-test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
+void test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
 	const root = fixtureRepo(counted);
 	// hello.py 4 (def, message lines, return) + hello.js 1 + hello.md 2 + hello.sh 1.
 	assert.equal(run(root), "8");
 });
 
-test("scripts/size counts what install copies or links into place, and only that", () => {
+void test("scripts/size counts what install copies or links into place, and only that", () => {
 	const root = fixtureRepo({
 		// Maintainers' reading and tooling, none of which ships to someone who pulls the
 		// Factory: the spec, the repo's rules, the READMEs (except the Workflows page a
@@ -119,6 +123,7 @@ test("scripts/size counts what install copies or links into place, and only that
 		".beads/a-record": "a Bead\n",
 		".agents/skills/beads/SKILL.md": "Beads from pi\n",
 	});
+
 	const byFile = countedByFile(root);
 	assert.deepEqual(byFile, {
 		"GLOSSARY.md": 1,

@@ -32,6 +32,7 @@ const projectRepo = (mac: Mac): string => {
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_CHECK=true\n");
 	writeFileSync(join(mac.home, ".config", "factory", "projects"), `${repo}\n`);
+
 	return repo;
 };
 
@@ -49,8 +50,9 @@ const envValue = (repo: string, key: string): string | undefined =>
 		.find((line) => line.startsWith(`${key}=`))
 		?.slice(key.length + 1);
 
-test("install copies the one example Profile when none exists and never overwrites it", () => {
+void test("install copies the one example Profile when none exists and never overwrites it", () => {
 	const mac = makeMac();
+
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -67,8 +69,9 @@ test("install copies the one example Profile when none exists and never overwrit
 	}
 });
 
-test("install copies the example Chains when a Mac has none and never overwrites the Chains it has", () => {
+void test("install copies the example Chains when a Mac has none and never overwrites the Chains it has", () => {
 	const mac = makeMac();
+
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
@@ -90,10 +93,11 @@ test("install copies the example Chains when a Mac has none and never overwrites
 	}
 });
 
-test("install skips a listed project whose folder is gone and still sets up the ones after it", () => {
+void test("install skips a listed project whose folder is gone and still sets up the ones after it", () => {
 	// The squash Profile, because the stand-in Mac cannot answer FactoryClaw's project setup;
 	// the loop that skips the folder is the same under either Profile.
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const repo = projectRepo(mac);
 		const gone = join(mac.home, "gone");
@@ -107,8 +111,9 @@ test("install skips a listed project whose folder is gone and still sets up the 
 	}
 });
 
-test("with the example Profile install writes FactoryClaw's files and uses the default Archon home", () => {
+void test("with the example Profile install writes FactoryClaw's files and uses the default Archon home", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -138,9 +143,10 @@ test("with the example Profile install writes FactoryClaw's files and uses the d
 	}
 });
 
-test("a Mac whose Profile chooses the squash landing installs no FactoryClaw or OpenClaw file and puts Archon's home and library where the Profile says", () => {
+void test("a Mac whose Profile chooses the squash landing installs no FactoryClaw or OpenClaw file and puts Archon's home and library where the Profile says", () => {
 	const extra = "LIBRARY=$HOME/factory-local/library\n";
 	const mac = makeMac({ profile: squashProfile, profileExtra: extra });
+
 	try {
 		assert.equal(readFileSync(mac.profile, "utf8"), squashProfile + extra, "install leaves the Mac's own Profile as it is");
 		const result = mac.install();
@@ -178,8 +184,9 @@ test("a Mac whose Profile chooses the squash landing installs no FactoryClaw or 
 	}
 });
 
-test("install makes the Factory's demo folder, names it in the project's .env, and links FactoryClaw's workspace demos to it", () => {
+void test("install makes the Factory's demo folder, names it in the project's .env, and links FactoryClaw's workspace demos to it", () => {
 	const mac = makeMac();
+
 	try {
 		const repo = projectRepo(mac);
 		const result = mac.install();
@@ -196,8 +203,9 @@ test("install makes the Factory's demo folder, names it in the project's .env, a
 	}
 });
 
-test("install over the folder an earlier install made moves its videos to the Factory's folder and links the workspace demos there", () => {
+void test("install over the folder an earlier install made moves its videos to the Factory's folder and links the workspace demos there", () => {
 	const mac = makeMac();
+
 	try {
 		const old = join(mac.home, ".openclaw", "workspace-factoryclaw", "demos");
 		mkdirSync(old, { recursive: true });
@@ -221,8 +229,9 @@ test("install over the folder an earlier install made moves its videos to the Fa
  */
 const demosPort = pinnedValue("demos_port");
 
-test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the demo server over the demo folder at the pinned port", () => {
+void test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the demo server over the demo folder at the pinned port", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -232,6 +241,7 @@ test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the demo
 				encoding: "utf8",
 			}),
 		);
+
 		assert.equal(job.Label, "factory.demos");
 		assert.equal(job.RunAtLoad, true, "the server starts at login");
 		assert.deepEqual(
@@ -244,8 +254,9 @@ test("a Profile with DEMOS_SERVE=tailscale starts a login job that runs the demo
 	}
 });
 
-test("a Profile with DEMOS_SERVE=tailscale publishes the demo folder at /demos, forwarded to the local server", () => {
+void test("a Profile with DEMOS_SERVE=tailscale publishes the demo folder at /demos, forwarded to the local server", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -258,8 +269,9 @@ test("a Profile with DEMOS_SERVE=tailscale publishes the demo folder at /demos, 
 	}
 });
 
-test("a second install leaves one demo job and one tailnet entry", () => {
+void test("a second install leaves one demo job and one tailnet entry", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "DEMOS_SERVE=tailscale\n" });
+
 	try {
 		assert.equal(mac.install().status, 0);
 		const afterFirst = logOf(mac.logs.launchctl);
@@ -275,8 +287,9 @@ test("a second install leaves one demo job and one tailnet entry", () => {
 	}
 });
 
-test("without DEMOS_SERVE install starts no demo job and publishes nothing", () => {
+void test("without DEMOS_SERVE install starts no demo job and publishes nothing", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -289,14 +302,15 @@ test("without DEMOS_SERVE install starts no demo job and publishes nothing", () 
 	}
 });
 
-test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside the other choices", () => {
+void test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside the other choices", () => {
 	const profile = shippedProfile();
 	assert.match(profile, /^# DEMOS_URL=/m, "the example shows how DEMOS_URL is written");
 	assert.match(profile, /^# DEMOS_SERVE=tailscale$/m, "the example shows how DEMOS_SERVE is written");
 });
 
-test("on a Mac whose Profile chooses the squash landing, setting up a project needs no FactoryClaw and keeps demo videos in the Factory's root", () => {
+void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no FactoryClaw and keeps demo videos in the Factory's root", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const repo = projectRepo(mac);
 
@@ -314,9 +328,10 @@ test("on a Mac whose Profile chooses the squash landing, setting up a project ne
 	}
 });
 
-test("project setup writes the Profile's commit identity into the project's .env and its repo", () => {
+void test("project setup writes the Profile's commit identity into the project's .env and its repo", () => {
 	const identity = [`GIT_NAME='${gitName}'`, `GIT_EMAIL='${gitEmail}'`].join("\n");
 	const mac = makeMac({ profile: squashProfile + identity + "\n" });
+
 	try {
 		const repo = projectRepo(mac);
 
@@ -337,11 +352,13 @@ test("project setup writes the Profile's commit identity into the project's .env
 		// A commit made with the project's env, as a Run's nodes have it, carries that identity.
 		writeFileSync(join(repo, "work.txt"), "work\n");
 		execFileSync("git", ["-C", repo, "add", "work.txt"]);
+
 		const commit = spawnSync(
 			"sh",
 			["-c", 'set -a; . "$1"; set +a; git -C "$2" commit -q -m work', "sh", join(repo, ".archon", ".env"), repo],
 			{ encoding: "utf8" },
 		);
+
 		assert.equal(commit.status, 0, commit.stderr);
 		assert.equal(
 			execFileSync("git", ["-C", repo, "log", "-1", "--format=%an <%ae> | %cn <%ce>"], { encoding: "utf8" }).trim(),
@@ -352,11 +369,12 @@ test("project setup writes the Profile's commit identity into the project's .env
 	}
 });
 
-test("project setup gives the project's repo the maintainer Beads role, so a fork reads its own Beads", () => {
+void test("project setup gives the project's repo the maintainer Beads role, so a fork reads its own Beads", () => {
 	// `bd init` in a repo that has an `upstream` remote (a fork) leaves beads.role=contributor,
 	// and bd then reads the empty contributor planning store instead of the repo's own .beads,
 	// so `bd ready` shows no work (fac-3zx). The role bd reads is the repo's local git config.
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const repo = projectRepo(mac);
 		execFileSync("git", ["-C", repo, "remote", "add", "origin", "git@github.com:bradley-mankoff/thing.git"]);
@@ -372,8 +390,9 @@ test("project setup gives the project's repo the maintainer Beads role, so a for
 	}
 });
 
-test("a Profile that names no commit identity leaves the project's repo as it is", () => {
+void test("a Profile that names no commit identity leaves the project's repo as it is", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const repo = projectRepo(mac);
 		execFileSync("git", ["-C", repo, "config", "user.name", "The repo's own name"]);
@@ -390,8 +409,9 @@ test("a Profile that names no commit identity leaves the project's repo as it is
 	}
 });
 
-test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
+void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -408,9 +428,10 @@ test("install links the factory command that puts and lists Asks into ~/.local/b
 	}
 });
 
-test("install accepts a Profile that names no CONNECTORS, as one written before the key does", () => {
+void test("install accepts a Profile that names no CONNECTORS, as one written before the key does", () => {
 	// An existing Profile is never overwritten, so the key has to be optional.
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -419,10 +440,11 @@ test("install accepts a Profile that names no CONNECTORS, as one written before 
 	}
 });
 
-test("the one shipped Profile names the personal Mac's choices", () => {
+void test("the one shipped Profile names the personal Mac's choices", () => {
 	const mac = makeMac();
 	const example = join(root, "config", "profile");
 	const value = (key: string) => profileValue(mac.home, example, key);
+
 	try {
 		assert.deepEqual(
 			{ landing: value("LANDING"), outer: value("OUTER_LAYER"), workspace: value("WORKSPACE"), connectors: value("CONNECTORS") },

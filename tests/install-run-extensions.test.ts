@@ -17,6 +17,7 @@ const extensionFile = (mac: Mac, name: string): string => {
 	const path = join(mac.home, "work", "extensions", name);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, "// this Mac's own extension\n");
+
 	return path;
 };
 
@@ -40,6 +41,7 @@ const extensionsBefore = (mac: Mac): ExtensionsBefore => {
 	const target = extensionFile(mac, "chatgpt-seats.ts");
 	const link = join(extensions, "chatgpt-seats.ts");
 	symlinkSync(target, link);
+
 	return { own, target, link };
 };
 
@@ -50,8 +52,9 @@ const assertExtensionsAsTheyWere = (before: ExtensionsBefore): void => {
 	assert.equal(readlinkSync(before.link), before.target, "the folder's link still points where it did");
 };
 
-test("a Profile that names an extra pi extension links it into the Factory's pi folder", () => {
+void test("a Profile that names an extra pi extension links it into the Factory's pi folder", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=$HOME/work/extensions/chatgpt-seats.ts\n" });
+
 	try {
 		const extension = extensionFile(mac, "chatgpt-seats.ts");
 
@@ -68,11 +71,12 @@ test("a Profile that names an extra pi extension links it into the Factory's pi 
 	}
 });
 
-test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIONS is removed", () => {
+void test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIONS is removed", () => {
 	const mac = makeMac({
 		profile: squashProfile,
 		profileExtra: 'RUN_EXTENSIONS="$HOME/work/extensions/chatgpt-seats.ts $HOME/work/extensions/old-seats.ts"\n',
 	});
+
 	try {
 		const kept = extensionFile(mac, "chatgpt-seats.ts");
 		const dropped = extensionFile(mac, "old-seats.ts");
@@ -92,8 +96,9 @@ test("a link in the Factory's pi folder to a path dropped from RUN_EXTENSIONS is
 	}
 });
 
-test("with RUN_EXTENSIONS unset, install leaves the extensions folder as it is", () => {
+void test("with RUN_EXTENSIONS unset, install leaves the extensions folder as it is", () => {
 	const mac = makeMac({ profile: squashProfile });
+
 	try {
 		const before = extensionsBefore(mac);
 
@@ -106,8 +111,9 @@ test("with RUN_EXTENSIONS unset, install leaves the extensions folder as it is",
 	}
 });
 
-test("with RUN_EXTENSIONS empty, install leaves the extensions folder as it is", () => {
+void test("with RUN_EXTENSIONS empty, install leaves the extensions folder as it is", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=\n" });
+
 	try {
 		const before = extensionsBefore(mac);
 

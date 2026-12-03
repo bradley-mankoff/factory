@@ -18,12 +18,25 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The prompt key of a node, which spells the node's dashes as underscores. */
 const markerKey = (node: string) => `marker_${node.replace(/-/g, "_")}`;
 
-/** A marker read back out of the script's output. */
-const marker = (prompts: Record<string, string>, node: string) =>
-	JSON.parse(prompts[markerKey(node)].slice("FLOWS ".length)) as Record<string, string>;
+/** A guard that checks parsed prompts before the test reads their markers. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
-test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
+/** A marker read back out of the script's output. */
+const marker = (prompts: Record<string, string>, node: string): Record<string, string> => {
+	const parsed: unknown = JSON.parse(prompts[markerKey(node)].slice("FLOWS ".length));
+
+	if (!isStringRecord(parsed)) {
+		throw new Error("node-prompts did not print a marker map");
+	}
+
+	return parsed;
+};
+
+void test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-node-prompts-"));
+
 	try {
 		const workflow = join(dir, "workflows", "factory", "build");
 		const flows = join(workflow, "flows");
@@ -33,6 +46,7 @@ test("bin/node-prompts puts a marker naming the node, folders and check in each 
 		writeFileSync(join(workflow, "build.yaml"), "nodes:\n  - id: work\n  - id: spec\n");
 		writeFileSync(join(flows, "work"), "changed-files\n");
 		writeFileSync(join(flows, "spec"), "check-passes\n");
+
 		const result = spawnSync(join(root, "bin", "node-prompts"), [workflow], {
 			encoding: "utf8",
 			env: {
@@ -42,8 +56,15 @@ test("bin/node-prompts puts a marker naming the node, folders and check in each 
 				FACTORY_CHECK: "python3 -m unittest",
 			},
 		});
+
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(
 			{
 				marker_work: marker(prompts, "work"),
@@ -78,7 +99,9 @@ const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 	const flows = join(workflow, "flows");
 	mkdirSync(flows, { recursive: true });
 	writeFileSync(join(workflow, "build.yaml"), yaml);
+
 	for (const [name, checks] of Object.entries(flowsFiles)) writeFileSync(join(flows, name), checks);
+
 	return { dir, workflow };
 };
 
@@ -92,15 +115,22 @@ const runNodePrompts = (workflow: string, env: NodeJS.ProcessEnv = {}) =>
 /** The marker prompt keys the script printed, which a session outside a Run gets none of. */
 const markersOf = (prompts: Record<string, string>) => Object.keys(prompts).filter((key) => key.startsWith("marker_"));
 
-test("a call outside a Run prints no marker and says why, so the package leaves the session alone", () => {
+void test("a call outside a Run prints no marker and says why, so the package leaves the session alone", () => {
 	// A Run names its artifacts folder in the environment, always as an absolute path. Without
 	// one this is not a Run's prompt, and a marker would keep a start tree in a folder outside
 	// any Run, or run a node's checks against nothing (fac-3xv).
 	const folder = makeWorkflow("nodes:\n  - id: work\n  - id: spec\n", { work: "changed-files\n", spec: "check-passes\n" });
+
 	try {
 		const result = runNodePrompts(folder.workflow, { ARTIFACTS_DIR: "" });
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(markersOf(prompts), [], "no node outside a Run carries a marker");
 		assert.match(result.stderr, /no marker/, "the node says why it printed none");
 	} finally {
@@ -108,10 +138,11 @@ test("a call outside a Run prints no marker and says why, so the package leaves 
 	}
 });
 
-test("a relative artifacts folder fails the prompts node, naming it, rather than print a marker naming a folder outside the Run", () => {
+void test("a relative artifacts folder fails the prompts node, naming it, rather than print a marker naming a folder outside the Run", () => {
 	// The bug's own input: a session that read a placeholder marker took `...` for the Run's
 	// artifacts folder and kept a start tree in a folder named `...` (fac-3xv).
 	const folder = makeWorkflow("nodes:\n  - id: work\n", { work: "changed-files\n" });
+
 	try {
 		const result = runNodePrompts(folder.workflow, { ARTIFACTS_DIR: "..." });
 		assert.notEqual(result.status, 0, "the node fails rather than print a marker naming a folder outside the Run");
@@ -121,8 +152,9 @@ test("a relative artifacts folder fails the prompts node, naming it, rather than
 	}
 });
 
-test("bin/node-prompts fails, naming the flows file, when a flows file names no node", () => {
+void test("bin/node-prompts fails, naming the flows file, when a flows file names no node", () => {
 	const folder = makeWorkflow("nodes:\n  - id: look-a\n", { looks: "changed-files\n" });
+
 	try {
 		const result = runNodePrompts(folder.workflow);
 		assert.notEqual(result.status, 0, "the prompts node fails rather than let the node run with no checks");
@@ -132,10 +164,11 @@ test("bin/node-prompts fails, naming the flows file, when a flows file names no 
 	}
 });
 
-test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a marker no flows file produces", () => {
+void test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a marker no flows file produces", () => {
 	const folder = makeWorkflow("nodes:\n  - id: work\n    prompt: |\n      $prompts.output.marker_works\n", {
 		work: "changed-files\n",
 	});
+
 	try {
 		const result = runNodePrompts(folder.workflow);
 		assert.notEqual(result.status, 0, "the prompts node fails rather than leave the prompt's marker empty");
@@ -145,11 +178,12 @@ test("bin/node-prompts fails, naming the Workflow file, when a prompt asks for a
 	}
 });
 
-test("bin/node-prompts fails when a prompt names its marker with a dash", () => {
+void test("bin/node-prompts fails when a prompt names its marker with a dash", () => {
 	const folder = makeWorkflow("nodes:\n  - id: work\n  - id: look-a\n    prompt: |\n      $prompts.output.marker_look-a\n", {
 		work: "changed-files\n",
 		"look-a": "changed-files\n",
 	});
+
 	try {
 		const result = runNodePrompts(folder.workflow);
 		assert.notEqual(result.status, 0, "a dash-spelled marker key does not exist, so the prompts node fails");
@@ -159,15 +193,22 @@ test("bin/node-prompts fails when a prompt names its marker with a dash", () => 
 	}
 });
 
-test("bin/node-prompts matches a flows file to a node spelled with an underscore", () => {
+void test("bin/node-prompts matches a flows file to a node spelled with an underscore", () => {
 	const folder = makeWorkflow("nodes:\n  - id: look-a\n    prompt: |\n      $prompts.output.marker_look_a\n", {
 		look_a: "changed-files\n",
 	});
+
 	try {
 		const result = runNodePrompts(folder.workflow);
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
-		assert.equal((marker(prompts, "look-a") as { node: string }).node, "look_a");
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
+		assert.equal(marker(prompts, "look-a").node, "look_a");
 	} finally {
 		rmSync(folder.dir, { recursive: true, force: true });
 	}
@@ -187,13 +228,20 @@ const corePrompts = (name: string, adoptedDir = ""): Record<string, string> => {
 	const env: NodeJS.ProcessEnv = { ...process.env, ADOPTED_RUN_DIR: adoptedDir };
 	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", name)], { encoding: "utf8", env });
 	assert.equal(result.status, 0, result.stderr);
-	return JSON.parse(result.stdout) as Record<string, string>;
+
+	const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+	if (!isStringRecord(parsedPrompts)) {
+		throw new Error("node-prompts did not print a prompt map");
+	}
+
+	return parsedPrompts;
 };
 
 /** An adopting Run's work prompt as one line: a prompt wraps its lines, so a sentence may break. */
 const adoptedWork = (name: string): string => corePrompts(name, adoptedRunDir).work.replace(/\s+/g, " ");
 
-test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
+void test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /This is a second pass/, `${name}'s work prompt names the pass`);
@@ -203,7 +251,7 @@ test("an adopting build Run's work prompt says it is a second pass and sends the
 	}
 });
 
-test("an adopting build Run's work prompt sends a finding it judges wrong to a Bead comment and the final message, not a commit message", () => {
+void test("an adopting build Run's work prompt sends a finding it judges wrong to a Bead comment and the final message, not a commit message", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		// A pass that changes no file makes no commit, so a reason kept for a commit message is lost.
@@ -216,7 +264,7 @@ test("an adopting build Run's work prompt sends a finding it judges wrong to a B
 	}
 });
 
-test("an adopting build Run's work prompt says a pass whose findings are all wrong changes no files and ends at work-finished", () => {
+void test("an adopting build Run's work prompt says a pass whose findings are all wrong changes no files and ends at work-finished", () => {
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /When every finding is wrong, change no files and say so/, `${name}'s work prompt lets an all-wrong pass change nothing`);
@@ -224,14 +272,15 @@ test("an adopting build Run's work prompt says a pass whose findings are all wro
 	}
 });
 
-test("a build Run without --adopt gets the work prompt as it was before, the work convention alone", () => {
+void test("a build Run without --adopt gets the work prompt as it was before, the work convention alone", () => {
 	const convention = readFileSync(join(root, "prompts", "work.md"), "utf8");
+
 	for (const name of builds) {
 		assert.equal(corePrompts(name).work, convention, `${name}'s work prompt carries no second-pass words`);
 	}
 });
 
-test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
+void test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
 	for (const name of builds) {
 		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
 		const work = yaml.split(/\n(?=  - id: )/).find((node) => node.startsWith("  - id: work\n"));
@@ -240,7 +289,7 @@ test("both build Workflows' work nodes take their prompt from the prompts node, 
 	}
 });
 
-test("every core Workflow's marker names the node Archon runs", () => {
+void test("every core Workflow's marker names the node Archon runs", () => {
 	// The checked nodes of each core Workflow, as its YAML declares them (fac-wtw).
 	const checkedNodes: Record<string, string[]> = {
 		"factory-build": ["work"],
@@ -248,11 +297,19 @@ test("every core Workflow's marker names the node Archon runs", () => {
 		"factory-research": ["combine", "look-a", "look-b"],
 		"factory-task": ["task"],
 	};
+
 	for (const [name, nodes] of Object.entries(checkedNodes)) {
 		const result = runNodePrompts(join(root, "workflows", "factory", name));
 		assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(markersOf(prompts).sort(), nodes.map(markerKey).sort(), `${name}'s markers`);
+
 		for (const node of nodes) {
 			assert.equal(marker(prompts, node).node, node, `${name}'s marker names the node Archon runs`);
 		}

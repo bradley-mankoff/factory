@@ -23,14 +23,16 @@ const mapLabel = "wayfinder:map";
 const bd = (cwd: string, args: string[]): string => {
 	const result = spawnSync("bd", args, { cwd, encoding: "utf8" });
 	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
+
 	return result.stdout;
 };
 
 /** The labels bd shows for one Bead or Epic. */
 const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
 
-test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
+void test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-wayfinder-"));
+
 	try {
 		const clone = join(root, "clone");
 		spawnSync("git", ["init", "-q", clone]);
@@ -45,11 +47,13 @@ test("a map Bead wayfinder makes under its Map carries none of the Map's wayfind
 		const skill = readFileSync(join(repoRoot, "skills", "wayfinder", "SKILL.md"), "utf8");
 		const inline = skill.match(/`(bd create --silent --type=spike --parent=<map id>[^`]*)`/)?.[1];
 		assert.ok(inline, "the wayfinder skill gives an inline bd create command for a map Bead");
+
 		const command = inline
 			.replace("<map id>", map)
 			.replace("wayfinder:<kind>", "wayfinder:grilling")
 			.replace('"<the question in a few words>"', '"Is it settled"')
 			.concat(" <<'BEAD'\nWhether the Idea holds.\nBEAD");
+
 		const made = spawnSync("bash", ["-c", command], { cwd: clone, encoding: "utf8" });
 		assert.equal(made.status, 0, made.stderr || made.stdout);
 

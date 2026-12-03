@@ -37,6 +37,7 @@ const setup = (mac: Mac, ...args: string[]) =>
 const setupWithYes = (mac: Mac, step: string): string => {
 	const result = setup(mac, step, "--yes");
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 
@@ -59,25 +60,27 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 };
 
 for (const [step, reason] of Object.entries(reasons)) {
-	test(`the ${step} step prints its one-line reason, then installs`, () => {
+	void test(`the ${step} step prints its one-line reason, then installs`, () => {
 		onMac(makeMac({ bare: true }), (mac) => {
 			assert.ok(setupWithYes(mac, step).includes(reason), `${step} prints its one-line reason before installing`);
 		});
 	});
 }
 
-test("the archon step installs the Archon release the Factory pins", () => {
+void test("the archon step installs the Archon release the Factory pins", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "archon");
+
 		const archon = execFileSync(join(factoryRoot(mac.home), "archon", "bin", "archon"), ["--version"], {
 			encoding: "utf8",
 			env: mac.env,
 		});
+
 		assert.match(archon, /archon v0\.14\.0/, "the Archon install is the pinned release");
 	});
 });
 
-test("the beads, gh and herdr steps install their formulae with Homebrew", () => {
+void test("the beads, gh and herdr steps install their formulae with Homebrew", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "beads");
 		setupWithYes(mac, "gh");
@@ -90,7 +93,7 @@ test("the beads, gh and herdr steps install their formulae with Homebrew", () =>
 	});
 });
 
-test("the factory step installs the Factory core the four tools are for", () => {
+void test("the factory step installs the Factory core the four tools are for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "factory");
 		assert.ok(existsSync(join(factoryRoot(mac.home), "bin", "factory")), "the Factory's commands are installed");
@@ -98,7 +101,7 @@ test("the factory step installs the Factory core the four tools are for", () => 
 	});
 });
 
-test("the beads step without the person's yes installs nothing", () => {
+void test("the beads step without the person's yes installs nothing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const result = setup(mac, "beads");
 		assert.notEqual(result.status, 0, "setup stops when there is no yes");
@@ -108,7 +111,7 @@ test("the beads step without the person's yes installs nothing", () => {
 	});
 });
 
-test("the first run leaves the person's own pi and its folder as they were", () => {
+void test("the first run leaves the person's own pi and its folder as they were", () => {
 	onMac(makeMac({ bare: true, personalPiVersion: "1.2.0" }), (mac) => {
 		const personalSettings = join(mac.home, ".pi", "agent", "settings.json");
 		writeFileSync(personalSettings, '{"packages":["npm:their-own"]}\n');
@@ -120,15 +123,17 @@ test("the first run leaves the person's own pi and its folder as they were", () 
 			'{"packages":["npm:their-own"]}\n',
 			"the person's pi folder is unchanged",
 		);
+
 		const installs = logOf(mac.logs.npm)
 			.split("\n")
 			.filter((line) => line.startsWith("install "))
 			.join("\n");
+
 		assert.doesNotMatch(installs, /(^|\s)(-g|--global)(\s|$)/m, "npm never installs a pi the person's PATH finds");
 	});
 });
 
-test("the first run pins the Factory's own pi 1.7.0 in the Factory root", () => {
+void test("the first run pins the Factory's own pi 1.7.0 in the Factory root", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		firstRun(mac);
 		assert.equal(
@@ -146,14 +151,14 @@ test("the first run pins the Factory's own pi 1.7.0 in the Factory root", () => 
 });
 
 for (const [step, reason] of Object.entries(reasons)) {
-	test(`SETUP.md gives the ${step} step its reason and its yes-gated command`, () => {
+	void test(`SETUP.md gives the ${step} step its reason and its yes-gated command`, () => {
 		const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 		assert.ok(guide.includes(reason), `SETUP.md gives ${step}'s one-line reason`);
 		assert.ok(guide.includes(`scripts/setup ${step} --yes`), `SETUP.md runs ${step}'s install only after the yes`);
 	});
 }
 
-test("SETUP.md asks the person for a yes before each install", () => {
+void test("SETUP.md asks the person for a yes before each install", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /ask[^\n]*\byes\b/i, "SETUP.md asks the person for a yes before each install");
 });
