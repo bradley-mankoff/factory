@@ -35,6 +35,11 @@ type Running = {
 	stop: () => void;
 };
 
+/** A guard that checks the kernel's listener address before the test reads its port. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** A port the kernel gave a listener this test closed again. */
 const freePort = (): Promise<number> =>
 	new Promise((resolve, reject) => {
@@ -43,7 +48,7 @@ const freePort = (): Promise<number> =>
 		listener.listen(0, "127.0.0.1", () => {
 			const address = listener.address();
 
-			if (address === null || typeof address === "string") return reject(new Error("the kernel named no port"));
+			if (address === null || isString(address)) return reject(new Error("the kernel named no port"));
 			listener.close(() => resolve(address.port));
 		});
 	});

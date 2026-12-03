@@ -24,6 +24,11 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A guard that checks a pattern before the test matches a line against it. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** The prompts a Workflow's AI nodes read, as bin/node-prompts prints them. */
 const workflowPrompts = (workflow: string): Record<string, string> => {
 	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", workflow)], {
@@ -52,7 +57,7 @@ const workflowNode = (name: string, id: string): string | undefined =>
 
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
 const linesMatching = (text: string, pattern: RegExp | string): string[] => {
-	const matches = (each: string) => (typeof pattern === "string" ? each.includes(pattern) : pattern.test(each));
+	const matches = (each: string) => (isString(pattern) ? each.includes(pattern) : pattern.test(each));
 
 	return text.split("\n").filter(matches);
 };
