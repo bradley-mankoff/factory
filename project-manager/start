@@ -101,6 +101,12 @@ export PI_SKIP_VERSION_CHECK=1
 PI_CODING_AGENT_DIR=$factory/pm-agent
 export PI_CODING_AGENT_DIR
 export FACTORY_PM_AGENT="$pane"
+# The pane's own chains file, so a scoped edit reaches only this pane (fac-tue.2,
+# Human decision option (a)). pi-chains reads PI_CHAINS_FILE with a fall-through to
+# the Mac-wide file when it is missing, so a pane starts on the shared routing and
+# diverges alone after its first scoped save.
+PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
+export PI_CHAINS_FILE
 # The Notices extension reads the file bin/tell-pm writes, named after this pane, and
 # pi-links makes each Bead id a link to the board on the port the Profile names (fac-qpv.2.1,
 # fac-qpv.8.1). The variable is the Factory's own, so the pi-notices package a Mac installed
