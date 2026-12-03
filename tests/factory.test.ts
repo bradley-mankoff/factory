@@ -24,6 +24,21 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const factoryCommand = join(root, "bin", "factory");
 
+/** A guard that checks parsed bd calls before the test reads them as rows. */
+function isStringListList(value: unknown): value is Array<Array<string>> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks parsed Archon calls before the test reads their folders. */
+function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks parsed connector calls before the test reads their Asks. */
+function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: Record<string, unknown> }> {
+	return Array.isArray(value);
+}
+
 /** What the stand-in bd answers for one project: its Beads, each one's comments in the
  * shape `bd comments --json` prints and each one's labels in the shape `bd label list
  * --json` prints. `list` filters by the `--label` it is given from `labels`, so a labelled
@@ -327,10 +342,42 @@ process.stdin.on("end", () => {
 	const run = (args: string[], cwd = home, options: { timeout?: number } = {}) =>
 		spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
 
-	const calls = () => readRecords(log) as string[][];
-	const archonCalls = () => readRecords(archonLog) as { args: string[]; cwd: string }[];
-	const connectorCalls = () => readRecords(connectorLog) as { name: string; ask: Record<string, unknown> }[];
-	const openclawCalls = () => readRecords(openclawLog) as string[][];
+	const calls = () => {
+		const parsed: unknown = readRecords(log);
+
+		if (!isStringListList(parsed)) {
+			throw new Error("bd did not record a call list");
+		}
+
+		return parsed;
+	};
+	const archonCalls = () => {
+		const parsed: unknown = readRecords(archonLog);
+
+		if (!isArchonCallList(parsed)) {
+			throw new Error("archon did not record a call list");
+		}
+
+		return parsed;
+	};
+	const connectorCalls = () => {
+		const parsed: unknown = readRecords(connectorLog);
+
+		if (!isConnectorCallList(parsed)) {
+			throw new Error("the connectors did not record a call list");
+		}
+
+		return parsed;
+	};
+	const openclawCalls = () => {
+		const parsed: unknown = readRecords(openclawLog);
+
+		if (!isStringListList(parsed)) {
+			throw new Error("openclaw did not record a call list");
+		}
+
+		return parsed;
+	};
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 
 	const notice = (pane: string) => {

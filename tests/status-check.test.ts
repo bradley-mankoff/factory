@@ -24,6 +24,52 @@ type Request = { messages: string[] };
 
 type ProtocolRecord = { type: string; [key: string]: unknown };
 
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a field before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a parsed request before the test reads its messages. */
+function isRequest(value: unknown): value is Request {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed protocol record before the test reads its type. */
+function isProtocolRecord(value: unknown): value is ProtocolRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks session data before the test reads its session id. */
+function isSessionData(value: unknown): value is { sessionId: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("sessionId" in value)) {
+		return false;
+	}
+
+	return typeof value.sessionId === "string";
+}
+
+/** A guard that checks response data before the test reads its disposition. */
+function isDispositionData(value: unknown): value is { disposition: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("disposition" in value)) {
+		return false;
+	}
+
+	return typeof value.disposition === "string";
+}
+
 type Machine = { dir: string; home: string; agentDir: string; log: string };
 
 /** One temporary machine for one test: a home folder, a pi folder and the provider's log. */
@@ -45,7 +91,15 @@ const readRequests = (log: string): Request[] => {
 		.readFileSync(log, "utf8")
 		.split("\n")
 		.filter(Boolean)
-		.map((line) => JSON.parse(line) as Request);
+		.map((line) => {
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRequest(parsed)) {
+				throw new Error("the provider did not record a request");
+			}
+
+			return parsed;
+		});
 };
 
 /** A pi session in RPC mode: commands out, protocol records back. Only the extension under
@@ -100,8 +154,15 @@ function startPi(machine: Machine) {
 			newline = buffer.indexOf("\n");
 
 			if (!line) continue;
-			const record = JSON.parse(line) as ProtocolRecord;
-			const id = typeof record.id === "string" ? record.id : undefined;
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isProtocolRecord(parsed)) {
+				continue;
+			}
+
+			const record = parsed;
+			const idValue: unknown = record.id;
+			const id = isString(idValue) ? idValue : undefined;
 
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
@@ -138,8 +199,13 @@ function startPi(machine: Machine) {
 	/** The session id `get_state` reports: a new session starts a different one. */
 	const sessionId = async (): Promise<string> => {
 		const { data } = await request({ type: "get_state" });
+		const sessionData: unknown = data;
 
-		return (data as { sessionId: string }).sessionId;
+		if (!isSessionData(sessionData)) {
+			throw new Error("pi did not report a session id");
+		}
+
+		return sessionData.sessionId;
 	};
 
 	const stop = async (): Promise<void> => {
@@ -186,9 +252,14 @@ void test("/status-check sends the check's text in the session it runs in", asyn
 	try {
 		const before = await pi.sessionId();
 		const response = await pi.request({ type: "prompt", message: "/status-check" });
+		const responseData: unknown = response.data;
+
+		if (!isDispositionData(responseData)) {
+			throw new Error("the command did not report a disposition");
+		}
 
 		assert.equal(
-			(response.data as { disposition: string }).disposition,
+			responseData.disposition,
 			"handled",
 			"the command answers the prompt itself, so no model run starts from the slash command",
 		);
@@ -207,9 +278,14 @@ void test("/new-and-status-check starts a new session with the check's text as i
 	try {
 		const before = await pi.sessionId();
 		const response = await pi.request({ type: "prompt", message: "/new-and-status-check" });
+		const responseData: unknown = response.data;
+
+		if (!isDispositionData(responseData)) {
+			throw new Error("the command did not report a disposition");
+		}
 
 		assert.equal(
-			(response.data as { disposition: string }).disposition,
+			responseData.disposition,
 			"handled",
 			"the command answers the prompt itself, so no model run starts from the slash command",
 		);

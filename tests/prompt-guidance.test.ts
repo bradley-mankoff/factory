@@ -19,6 +19,11 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** A guard that checks parsed prompts before the test reads their text. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The prompts a Workflow's AI nodes read, as bin/node-prompts prints them. */
 const workflowPrompts = (workflow: string): Record<string, string> => {
 	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", workflow)], {
@@ -27,7 +32,13 @@ const workflowPrompts = (workflow: string): Record<string, string> => {
 
 	assert.equal(result.status, 0, result.stderr);
 
-	return JSON.parse(result.stdout) as Record<string, string>;
+	const parsed: unknown = JSON.parse(result.stdout);
+
+	if (!isStringRecord(parsed)) {
+		throw new Error("node-prompts did not print a prompt map");
+	}
+
+	return parsed;
 };
 
 /** The two core build Workflows, which carry the review nodes checked below. */

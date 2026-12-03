@@ -77,9 +77,13 @@ type Machine = {
 	fixtures: Fixtures;
 };
 
+/** A guard that checks an Ask parsed as JSON before the test reads its status. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The Asks of the fixture that are still open, which is what `factory asks --open` lists. */
-const openOf = (asks: unknown[]): unknown[] =>
-	asks.filter((ask) => (ask as { status: string }).status === "open");
+const openOf = (asks: unknown[]): unknown[] => asks.filter((ask) => isRecord(ask) && ask.status === "open");
 
 /** Writes the open Asks where the stand-in for `factory` prints them from. */
 function writeAsks(file: string, asks: unknown[]): void {
@@ -283,7 +287,9 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 
 			if (!line) continue;
 
-			if ((JSON.parse(line) as { type?: string }).type === "agent_settled") settled += 1;
+			const parsed: unknown = JSON.parse(line);
+
+			if (isRecord(parsed) && parsed.type === "agent_settled") settled += 1;
 		}
 	});
 	child.stderr!.setEncoding("utf8");
