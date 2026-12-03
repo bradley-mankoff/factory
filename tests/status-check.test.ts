@@ -21,6 +21,7 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provid
 
 /** One model request the test provider answered: the text of each message it was sent. */
 type Request = { messages: string[] };
+
 type ProtocolRecord = { type: string; [key: string]: unknown };
 
 type Machine = { dir: string; home: string; agentDir: string; log: string };
@@ -32,12 +33,14 @@ function makeMachine(): Machine {
 	const agentDir = path.join(dir, "pi-agent");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(agentDir, { recursive: true });
+
 	return { dir, home, agentDir, log: path.join(dir, "requests.jsonl") };
 }
 
 /** The requests the test provider has answered so far, oldest first. */
 const readRequests = (log: string): Request[] => {
 	if (!fs.existsSync(log)) return [];
+
 	return fs
 		.readFileSync(log, "utf8")
 		.split("\n")
@@ -90,19 +93,23 @@ function startPi(machine: Machine) {
 	child.stdout!.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
+
 		while (newline >= 0) {
 			const line = buffer.slice(0, newline).replace(/\r$/, "");
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+
 			if (!line) continue;
 			const record = JSON.parse(line) as ProtocolRecord;
 			const id = typeof record.id === "string" ? record.id : undefined;
+
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
 				pending.delete(id);
 				resolve(record);
 				continue;
 			}
+
 			events.push(record);
 		}
 	});
@@ -113,11 +120,13 @@ function startPi(machine: Machine) {
 
 	const request = (command: Record<string, unknown>): Promise<ProtocolRecord> => {
 		const id = `req-${++nextId}`;
+
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}\n${JSON.stringify(events)}`));
 			}, 15000);
+
 			pending.set(id, (response) => {
 				clearTimeout(timer);
 				resolve(response);
@@ -129,6 +138,7 @@ function startPi(machine: Machine) {
 	/** The session id `get_state` reports: a new session starts a different one. */
 	const sessionId = async (): Promise<string> => {
 		const { data } = await request({ type: "get_state" });
+
 		return (data as { sessionId: string }).sessionId;
 	};
 
@@ -139,6 +149,7 @@ function startPi(machine: Machine) {
 				child.kill("SIGKILL");
 				resolve();
 			}, 5000);
+
 			child.once("exit", () => {
 				clearTimeout(timer);
 				resolve();
@@ -152,12 +163,16 @@ function startPi(machine: Machine) {
 /** Wait until the test provider has answered `count` requests, then return them all. */
 async function waitForRequests(log: string, count: number, timeoutMs = 15000): Promise<Request[]> {
 	const start = Date.now();
+
 	for (;;) {
 		const requests = readRequests(log);
+
 		if (requests.length >= count) return requests;
+
 		if (Date.now() - start > timeoutMs) {
 			throw new Error(`the test provider saw ${requests.length} requests, not ${count}`);
 		}
+
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 }
@@ -167,6 +182,7 @@ const conversation = (request: Request): string => request.messages.join("\n");
 test("/status-check sends the check's text in the session it runs in", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
+
 	try {
 		const before = await pi.sessionId();
 		const response = await pi.request({ type: "prompt", message: "/status-check" });
@@ -187,6 +203,7 @@ test("/status-check sends the check's text in the session it runs in", async () 
 test("/new-and-status-check starts a new session with the check's text as its first message", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
+
 	try {
 		const before = await pi.sessionId();
 		const response = await pi.request({ type: "prompt", message: "/new-and-status-check" });
@@ -208,6 +225,7 @@ test("/new-and-status-check starts a new session with the check's text as its fi
 test("/status-check sends a check that lists the project's answered Asks not yet acted on", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
+
 	try {
 		await pi.request({ type: "prompt", message: "/status-check" });
 		const [request] = await waitForRequests(machine.log, 1);
@@ -223,6 +241,7 @@ test("/status-check sends a check that lists the project's answered Asks not yet
 test("/status-check sends a check that runs the worktree report", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
+
 	try {
 		await pi.request({ type: "prompt", message: "/status-check" });
 		const [request] = await waitForRequests(machine.log, 1);

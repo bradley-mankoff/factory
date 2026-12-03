@@ -72,8 +72,11 @@ function makeMachine(state: State = {}): Machine {
 			`${JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: state.attention ?? [] })}\n`,
 	);
 	fs.writeFileSync(runs, `${JSON.stringify({ runs: state.runs ?? [] })}\n`);
+
 	if (state.bdStatus) fs.writeFileSync(bdStatus, `${state.bdStatus}\n`);
+
 	if (state.archonStatus) fs.writeFileSync(archonStatus, `${state.archonStatus}\n`);
+
 	if (state.runsStatus) fs.writeFileSync(runsStatus, `${state.runsStatus}\n`);
 
 	// The stand-in answers the Ask read from its fixture and every other bd verb with an
@@ -90,6 +93,7 @@ esac
 `,
 		{ mode: 0o755 },
 	);
+
 	if (!state.withoutArchon) {
 		// The stand-in answers the two Archon reads by their subcommand, in the folder it
 		// ran in, and exits with the status the test asked for.
@@ -123,9 +127,12 @@ esac
 		QUIET_RUNS: runs,
 		QUIET_RUNS_STATUS: runsStatus,
 	};
+
 	const run = () => spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
+
 	const lines = (file: string): string[] =>
 		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
 	return {
 		repo,
 		run,

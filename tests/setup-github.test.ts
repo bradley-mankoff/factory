@@ -21,6 +21,7 @@ const ghReason = "The GitHub command line tool connects your account and makes a
 
 /** The account the stand-in gh answers for: id 4242, login test-newcomer, and this name. */
 const accountName = "Test Newcomer";
+
 /**
  * GitHub's private address for that account, written out as GitHub documents it: the account's
  * id, a plus, its login, and the domain. A worked example, so a wrong formula in setup fails.
@@ -35,6 +36,7 @@ const setup = (mac: Mac, ...args: string[]) =>
 const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
 	const result = setup(mac, step, "--yes", ...rest);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result.stdout;
 };
 

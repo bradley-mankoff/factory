@@ -31,6 +31,7 @@ const connectedMac = (): Mac => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
 	const installed = mac.install();
 	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+
 	return mac;
 };
 
@@ -49,6 +50,7 @@ case "$1 $2" in
 esac
 exit 0`,
 	);
+
 	return { dir, log };
 };
 
@@ -88,6 +90,7 @@ test("every commit the project starts with carries the Profile's identity, never
 	onMac(connectedMac(), (mac) => {
 		assert.equal(newProject(mac, [name]).status, 0);
 		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
+
 		for (const author of authors) assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");
 	});
 });

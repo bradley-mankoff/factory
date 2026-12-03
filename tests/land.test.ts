@@ -77,18 +77,24 @@ const makeMac = (options: {
 	mkdirSync(bin, { recursive: true });
 	mkdirSync(ghFolder, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
+
 	if (adoptedDir) mkdirSync(adoptedDir, { recursive: true });
+
 	if (options.adopted) {
 		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
 		// that reads it is `archon workflow get <id> --json`, the interface the Factory has.
 		const adopted = options.adopted;
+
 		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
+
 		const records: RunRecord[] = [
 			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
 			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
 		];
+
 		const runRecord = ({ run, base, adoptedFrom }: RunRecord) =>
 			JSON.stringify({ id: run, adopted_from_run_id: adoptedFrom, metadata: { dispatch: { base_branch: base } } });
+
 		const answers = records.map((record) => `${record.run}) printf '%s\\n' '${runRecord(record)}' ;;`).join("\n");
 		writeFileSync(
 			join(bin, "archon"),
@@ -196,14 +202,18 @@ exit 0
 	execFileSync("git", ["-C", main, "commit", "-qm", "start"]);
 	execFileSync("git", ["init", "-q", "--bare", remote]);
 	execFileSync("git", ["-C", main, "remote", "add", "origin", options.origin ?? remote]);
+
 	if (options.origin) execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);
+
 	if (options.upstream) execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);
 	execFileSync("git", ["-C", main, "push", "-q", "origin", "main"]);
+
 	// The other branches the Mac may land on, all from the starting commit.
 	for (const branch of ["develop", "pm/branch"]) {
 		execFileSync("git", ["-C", main, "branch", branch, "main"]);
 		execFileSync("git", ["-C", main, "push", "-q", "origin", branch]);
 	}
+
 	// The Run works in its own worktree, on its own branch, and commits there.
 	execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", "run-1", run, options.base]);
 	writeFileSync(join(run, "squash.txt"), "landed by the Run\n");
@@ -229,6 +239,7 @@ exit 0
 		GH_HEAD: ghHead,
 		REMOTE: remote,
 	};
+
 	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
 	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
 	// test shaped, which adopts nothing unless it says so (fac-02k).
@@ -265,6 +276,7 @@ const subject = (mac: Mac, branch: string): string =>
 const commitInRun = (mac: Mac, content: string): string => {
 	writeFileSync(join(mac.run, "squash.txt"), content);
 	execFileSync("git", ["-C", mac.run, "commit", "-qam", "Refine squash.txt again"]);
+
 	return execFileSync("git", ["-C", mac.run, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 };
 
@@ -281,6 +293,7 @@ const ghArguments = (mac: Mac): string[][] =>
 /** The value one recorded gh call gave a flag, or undefined when it gave none. */
 const flagValue = (call: string[], flag: string): string | undefined => {
 	const at = call.indexOf(flag);
+
 	return at < 0 ? undefined : call[at + 1];
 };
 
@@ -288,6 +301,7 @@ const flagValue = (call: string[], flag: string): string | undefined => {
 const assertEveryGhCallNamesRepo = (mac: Mac, repo: string): void => {
 	const calls = ghArguments(mac);
 	assert.ok(calls.length > 0, "gh was asked about a pull request");
+
 	for (const call of calls) {
 		assert.equal(flagValue(call, "--repo"), repo, `gh ${call.join(" ")} names the repo behind origin`);
 	}
@@ -302,12 +316,15 @@ const assertPullRequestHead = (mac: Mac, head: string): void => {
 /** A note bin/land leaves in the Run's artifacts, or an empty string. */
 const noteIn = (mac: Mac, name: string): string => {
 	const path = join(mac.artifacts, name);
+
 	return existsSync(path) ? readFileSync(path, "utf8") : "";
 };
+
 const landingNote = (mac: Mac): string => noteIn(mac, "landing");
 
 test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
 	try {
 		const before = { main: ref(mac, "main"), develop: ref(mac, "develop"), branch: ref(mac, "pm/branch") };
 
@@ -336,6 +353,7 @@ test("under the squash landing a Run's commits are squashed onto the Project Man
 test("a branch the Profile protects is refused before anything moves, and the refusal says why", () => {
 	for (const base of ["main", "develop"]) {
 		const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
 		try {
 			const before = { main: ref(mac, "main"), develop: ref(mac, "develop"), branch: ref(mac, "pm/branch") };
 
@@ -356,6 +374,7 @@ test("a branch the Profile protects is refused before anything moves, and the re
 
 test("under the squash landing a repo the Profile does not name is refused, and the refusal says why", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "unlisted", base: "pm/branch" });
+
 	try {
 		const before = { main: ref(mac, "main"), branch: ref(mac, "pm/branch") };
 
@@ -373,6 +392,7 @@ test("under the squash landing a repo the Profile does not name is refused, and 
 
 test("under the squash landing a failing check is reported and the base branch is not pushed", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: 'echo "2 tests failed" >&2; exit 1' });
+
 	try {
 		const before = ref(mac, "pm/branch");
 
@@ -390,6 +410,7 @@ test("under the squash landing a failing check is reported and the base branch i
 
 test("a Run whose shell has launchd's bare PATH still lands its pull request, finding gh in the person's own folder", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", ghInOwnFolder: true, barePath: true });
+
 	try {
 		const before = ref(mac, "main");
 
@@ -406,6 +427,7 @@ test("a Run whose shell has launchd's bare PATH still lands its pull request, fi
 
 test("a Run that already finds gh on its PATH lands with that gh, not one in the person's own folder", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
 	try {
 		// A second gh in the person's own folder fails loudly, so a landing that reached it fails.
 		mkdirSync(join(mac.home, ".local", "bin"), { recursive: true });
@@ -427,6 +449,7 @@ test("a Run that already finds gh on its PATH lands with that gh, not one in the
 
 test("under the pull-request landing a Run's work lands on main through a pull request, so the work rule cannot leak here", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
 	try {
 		const before = { main: ref(mac, "main"), develop: ref(mac, "develop") };
 
@@ -449,6 +472,7 @@ test("a fork whose origin is an https address lands its pull request on origin's
 		origin: "https://github.com/bradley-mankoff/habit_breaker.git",
 		upstream: "https://github.com/Szalikko/NailGuard.git",
 	});
+
 	try {
 		const result = mac.land();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -465,6 +489,7 @@ test("a fork whose origin is an ssh address lands its pull request on origin's r
 		origin: "git@github.com:bradley-mankoff/habit_breaker.git",
 		upstream: "git@github.com:Szalikko/NailGuard.git",
 	});
+
 	try {
 		const result = mac.land();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -481,6 +506,7 @@ test("a fork's gated landing finds the pull request it held and merges that one,
 		origin: "https://github.com/bradley-mankoff/habit_breaker.git",
 		upstream: "https://github.com/Szalikko/NailGuard.git",
 	});
+
 	try {
 		const before = ref(mac, "main");
 
@@ -506,6 +532,7 @@ test("a fork's gated landing finds the pull request it held and merges that one,
 
 test("the pull-request landing holds the merge for a Human gate, then merges the one pull request it opened", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
 	try {
 		const before = ref(mac, "main");
 
@@ -531,6 +558,7 @@ test("the pull-request landing holds the merge for a Human gate, then merges the
 
 test("under the pull-request landing an adopting Run's new commits reach the pull request the gate already holds", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
 	try {
 		const held = mac.land(["--hold"]);
 		assert.equal(held.status, 0, held.stderr || held.stdout);
@@ -571,6 +599,7 @@ test("an adopting Run lands on the base its chain chose, not the project's defau
 		baseBranch: "main",
 		adopted: { run: "adopting-run", base: "main", adoptedFrom: { run: "origin-run", base: "pm/branch" } },
 	});
+
 	try {
 		const before = { main: ref(mac, "main"), develop: ref(mac, "develop"), branch: ref(mac, "pm/branch") };
 
@@ -590,6 +619,7 @@ test("an adopting Run whose chain names no base is refused, naming the adopted R
 	// The Profile protects no branch, so a landing on the default branch would go through;
 	// the refusal has to come from the missing base itself, not the Profile.
 	const profile = ["LANDING=squash", 'PROTECTED_TARGETS="myrepo"', "ARCHON_HOME=$HOME/factory-local/.archon"].join("\n") + "\n";
+
 	const mac = makeMac({
 		profile,
 		repo: "myrepo",
@@ -597,6 +627,7 @@ test("an adopting Run whose chain names no base is refused, naming the adopted R
 		baseBranch: "main",
 		adopted: { run: "adopting-run", base: "" },
 	});
+
 	try {
 		const before = { main: ref(mac, "main"), branch: ref(mac, "pm/branch") };
 
@@ -613,6 +644,7 @@ test("an adopting Run whose chain names no base is refused, naming the adopted R
 
 test("under the pull-request landing a pull request whose head is not the worktree's HEAD is refused at merge, and nothing merges", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
 	try {
 		const held = mac.land(["--hold"]);
 		assert.equal(held.status, 0, held.stderr || held.stdout);
@@ -642,6 +674,7 @@ test("under the pull-request landing a pull request whose head is not the worktr
 
 test("the squash landing holds for a Human gate, and no branch moves until the gate is answered", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
 	try {
 		const before = { main: ref(mac, "main"), develop: ref(mac, "develop"), branch: ref(mac, "pm/branch") };
 
@@ -663,6 +696,7 @@ test("the squash landing holds for a Human gate, and no branch moves until the g
 
 test("under the squash landing a Run whose work is already on the base is refused with a reason, and nothing moves", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
 	try {
 		// The base already carries what the Run did, as a re-run after a landing would find it.
 		const main = join(mac.dir, "myrepo");

@@ -24,6 +24,7 @@ const versionSection = (): string => {
 	const start = spec.indexOf("### Versions it is built against");
 	const end = spec.indexOf("No session runs in Claude Code");
 	assert.ok(start >= 0 && end > start, "the spec keeps its Versions section before the Claude Code decision");
+
 	return spec.slice(start, end);
 };
 
@@ -64,6 +65,7 @@ test("the spec's version section names the build set and the Manager set", () =>
 
 test("the spec's version section names each pin the installer reads", () => {
 	const section = versionSection();
+
 	for (const name of ["archon_version", "build_pi_version", "manager_pi_version", "bridge"]) {
 		assert.match(section, new RegExp(`\`${name}\``), `the spec names the ${name} pin`);
 	}

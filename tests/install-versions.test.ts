@@ -40,6 +40,7 @@ const receiptTag = (home: string): string =>
 
 test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
 	const mac = makeMac({ archonVersion: "v0.12.1" });
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -54,6 +55,7 @@ test("install moves a Mac on the previous Archon release to the pinned one and i
 
 test("install on a Mac already at the pinned set downloads nothing", () => {
 	const mac = makeMac();
+
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);

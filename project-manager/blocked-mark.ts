@@ -39,6 +39,7 @@ function openAsks(repo: string): Promise<Ask[] | undefined> {
 			{ encoding: "utf8" },
 			(error, stdout) => {
 				if (error) return resolve(undefined);
+
 				try {
 					const asks: unknown = JSON.parse(stdout);
 					resolve(Array.isArray(asks) ? (asks as Ask[]) : undefined);
@@ -67,10 +68,13 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	async function check(repo: string): Promise<void> {
 		const thisCheck = ++newestCheck;
 		const asks = await openAsks(repo);
+
 		// A later check has begun: its read is the later truth about the project, so this
 		// one's answer, which may already be stale, must not move the mark.
 		if (thisCheck !== newestCheck) return;
+
 		if (asks === undefined) return;
+
 		if (asks.length > 0) {
 			if (marked) return;
 			marked = true;

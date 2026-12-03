@@ -17,6 +17,7 @@ const chainsFile = join(root, "config", "chains.json");
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 type Entry = { model: string; thinking: string; seats?: string[] };
+
 type Chains = Record<string, Entry[]>;
 
 /** The Chains file install copies to the path the Profile names. */
@@ -27,8 +28,10 @@ test("every role the Factory names has a Chain of models and thinking levels", (
 	// standards agents, and the Scout.
 	const chains = readChains();
 	assert.deepEqual(Object.keys(chains).sort(), ["pm", "scout", "spec-review", "work"]);
+
 	for (const [role, entries] of Object.entries(chains)) {
 		assert.ok(Array.isArray(entries) && entries.length > 0, `${role} is an ordered list of entries`);
+
 		for (const entry of entries) {
 			assert.match(entry.model, /^[a-z0-9-]+\/[A-Za-z0-9.-]+$/, `${role}'s model is provider/model`);
 			assert.ok(levels.includes(entry.thinking), `${role}'s thinking level is one pi offers`);
@@ -45,14 +48,17 @@ test("the shipped Chains reach Claude through the bridge, with maximum as its mo
 	// model: Muse Spark 1.3 tops out at xhigh (its catalog entry maps max to null), and DeepSeek
 	// v4.1 Flash offers max. Work and Scout fall back to Haiku when opencode-go fails (fac-mfc).
 	const shipped = readChains();
+
 	const pm = [
 		{ model: "claude-bridge/claude-opus-5-5", thinking: "medium" },
 		{ model: "opencode-go/muse-spark-1.3-contributor", thinking: "xhigh" },
 	];
+
 	const workAndScout = [
 		{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
 		{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
 	];
+
 	assert.deepEqual(shipped, {
 		pm,
 		"spec-review": pm,
@@ -67,9 +73,11 @@ test("every Claude entry in the shipped Chains goes through the bridge, and none
 	const entries = Object.values(readChains()).flat();
 	const claude = entries.filter((entry) => entry.model.includes("claude"));
 	assert.ok(claude.length > 0, "the Chains name at least one Claude model");
+
 	for (const entry of claude) {
 		assert.ok(entry.model.startsWith("claude-bridge/"), `${entry.model} goes through the bridge`);
 	}
+
 	assert.ok(
 		entries.every((entry) => !entry.model.startsWith("anthropic/")),
 		"no entry names pi's own anthropic/ route",

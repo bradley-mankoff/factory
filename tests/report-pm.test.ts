@@ -84,6 +84,7 @@ exit 0
 				STATUS_FILE: statusFile,
 			},
 		});
+
 		return { status: result.status, stderr: result.stderr };
 	}
 
