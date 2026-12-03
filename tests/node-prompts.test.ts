@@ -18,9 +18,21 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The prompt key of a node, which spells the node's dashes as underscores. */
 const markerKey = (node: string) => `marker_${node.replace(/-/g, "_")}`;
 
+/** A guard that checks parsed prompts before the test reads their markers. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A marker read back out of the script's output. */
-const marker = (prompts: Record<string, string>, node: string) =>
-	JSON.parse(prompts[markerKey(node)].slice("FLOWS ".length)) as Record<string, string>;
+const marker = (prompts: Record<string, string>, node: string): Record<string, string> => {
+	const parsed: unknown = JSON.parse(prompts[markerKey(node)].slice("FLOWS ".length));
+
+	if (!isStringRecord(parsed)) {
+		throw new Error("node-prompts did not print a marker map");
+	}
+
+	return parsed;
+};
 
 void test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-node-prompts-"));
@@ -46,7 +58,13 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 		});
 
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(
 			{
 				marker_work: marker(prompts, "work"),
@@ -106,7 +124,13 @@ void test("a call outside a Run prints no marker and says why, so the package le
 	try {
 		const result = runNodePrompts(folder.workflow, { ARTIFACTS_DIR: "" });
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(markersOf(prompts), [], "no node outside a Run carries a marker");
 		assert.match(result.stderr, /no marker/, "the node says why it printed none");
 	} finally {
@@ -177,8 +201,14 @@ void test("bin/node-prompts matches a flows file to a node spelled with an under
 	try {
 		const result = runNodePrompts(folder.workflow);
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
-		assert.equal((marker(prompts, "look-a") as { node: string }).node, "look_a");
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
+		assert.equal(marker(prompts, "look-a").node, "look_a");
 	} finally {
 		rmSync(folder.dir, { recursive: true, force: true });
 	}
@@ -199,7 +229,13 @@ const corePrompts = (name: string, adoptedDir = ""): Record<string, string> => {
 	const result = spawnSync(join(root, "bin", "node-prompts"), [join(root, "workflows", "factory", name)], { encoding: "utf8", env });
 	assert.equal(result.status, 0, result.stderr);
 
-	return JSON.parse(result.stdout) as Record<string, string>;
+	const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+	if (!isStringRecord(parsedPrompts)) {
+		throw new Error("node-prompts did not print a prompt map");
+	}
+
+	return parsedPrompts;
 };
 
 /** An adopting Run's work prompt as one line: a prompt wraps its lines, so a sentence may break. */
@@ -265,7 +301,13 @@ void test("every core Workflow's marker names the node Archon runs", () => {
 	for (const [name, nodes] of Object.entries(checkedNodes)) {
 		const result = runNodePrompts(join(root, "workflows", "factory", name));
 		assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		const prompts = parsedPrompts;
 		assert.deepEqual(markersOf(prompts).sort(), nodes.map(markerKey).sort(), `${name}'s markers`);
 
 		for (const node of nodes) {

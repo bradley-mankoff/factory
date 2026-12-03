@@ -20,8 +20,21 @@ type Entry = { model: string; thinking: string; seats?: string[] };
 
 type Chains = Record<string, Entry[]>;
 
+/** A guard that checks the Chains file parsed as JSON before the test reads its roles. */
+function isChains(value: unknown): value is Chains {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The Chains file install copies to the path the Profile names. */
-const readChains = (): Chains => JSON.parse(readFileSync(chainsFile, "utf8")) as Chains;
+const readChains = (): Chains => {
+	const parsed: unknown = JSON.parse(readFileSync(chainsFile, "utf8"));
+
+	if (!isChains(parsed)) {
+		throw new Error("the Chains file did not print a role map");
+	}
+
+	return parsed;
+};
 
 void test("every role the Factory names has a Chain of models and thinking levels", () => {
 	// The roles the Factory names: the Project Manager, the spec review, the work and

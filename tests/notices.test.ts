@@ -64,15 +64,49 @@ const writeNotice = (machine: Machine, line: string): void => {
 	fs.appendFileSync(machine.noticeFile, `${line}\n`);
 };
 
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed request before the test reads its messages. */
+function isRequest(value: unknown): value is Request {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a session state before the test reads whether it settled. */
+function isActivityState(value: unknown): value is { isStreaming: boolean; pendingMessageCount: number } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("isStreaming" in value) || !("pendingMessageCount" in value)) {
+		return false;
+	}
+
+	return typeof value.isStreaming === "boolean" && typeof value.pendingMessageCount === "number";
+}
+
 /** The requests the test provider has answered so far, oldest first. */
-const readRequests = (log: string): Request[] =>
-	fs.existsSync(log)
-		? fs
-				.readFileSync(log, "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as Request)
-		: [];
+const readRequests = (log: string): Request[] => {
+	if (!fs.existsSync(log)) {
+		return [];
+	}
+
+	return fs
+		.readFileSync(log, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRequest(parsed)) {
+				throw new Error("the provider did not record a request");
+			}
+
+			return parsed;
+		});
+};
 
 /** A pi session in RPC mode with the Notices extension and the test provider, and nothing
  * else loaded: no skills, prompt templates, context files or MCP. `log` defaults to the
@@ -136,8 +170,15 @@ function startPi(
 			newline = buffer.indexOf("\n");
 
 			if (!line) continue;
-			const record = JSON.parse(line) as Record<string, unknown>;
-			const id = typeof record.id === "string" ? record.id : undefined;
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRecord(parsed)) {
+				continue;
+			}
+
+			const record = parsed;
+			const idValue: unknown = record.id;
+			const id = typeof idValue === "string" ? idValue : undefined;
 
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
@@ -196,7 +237,14 @@ function startPi(
 		const start = Date.now();
 
 		for (;;) {
-			const state = (await request({ type: "get_state" })).data as { isStreaming: boolean; pendingMessageCount: number };
+			const response = await request({ type: "get_state" });
+			const data: unknown = response.data;
+
+			if (!isActivityState(data)) {
+				throw new Error("pi did not report a session state");
+			}
+
+			const state = data;
 
 			if (!state.isStreaming && state.pendingMessageCount === 0) return;
 

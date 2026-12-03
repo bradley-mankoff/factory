@@ -57,6 +57,27 @@ const replyModel = {
 	maxTokens: 4096,
 };
 
+/** A guard that checks a value parsed as JSON before the fixture reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a field before the fixture reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** The request messages the fixture recorded, or nothing when the context names none. */
+function requestMessages(context: unknown): Array<unknown> {
+	if (!isRecord(context)) {
+		return [];
+	}
+
+	const messages: unknown = context.messages;
+
+	return Array.isArray(messages) ? messages : [];
+}
+
 const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	role: "assistant",
 	content: [{ type: "text", text }],
@@ -80,7 +101,7 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 		appendFileSync(
 			log,
 			`${JSON.stringify({
-				messages: ((context as { messages?: unknown[] }).messages ?? []).map(textOf),
+				messages: requestMessages(context).map(textOf),
 			})}\n`,
 		);
 		const stream = createAssistantMessageEventStream();
@@ -138,10 +159,11 @@ const textOf = (message: unknown): string => {
 
 	return content
 		.flatMap((part) => {
-			if (typeof part !== "object" || part === null) return [];
-			const { type, text } = part as { type?: unknown; text?: unknown };
+			if (!isRecord(part)) return [];
+			const typeValue: unknown = part.type;
+			const textValue: unknown = part.text;
 
-			return type === "text" && typeof text === "string" ? [text] : [];
+			return typeValue === "text" && isString(textValue) ? [textValue] : [];
 		})
 		.join("\n");
 };

@@ -49,9 +49,37 @@ const runArchon = (home: string, args: string[]): string => {
 const runRoles = (home: string) =>
 	spawnSync(helper, [], { encoding: "utf8", env: { ...process.env, ARCHON_HOME: home } });
 
+/** A guard that checks a parsed Archon answer before the test reads its list. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed list before the test reads its entries. */
+function isAliasList(value: unknown): value is Array<Alias> {
+	return Array.isArray(value);
+}
+
+/** A guard that checks a parsed tier list before the test reads its entries. */
+function isTierList(value: unknown): value is Array<{ tier: string; effective: Role }> {
+	return Array.isArray(value);
+}
+
 /** The aliases Archon holds, each with the role it resolves to at install scope and user scope. */
-const listAliases = (home: string): Alias[] =>
-	JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"])).aliases as Alias[];
+const listAliases = (home: string): Alias[] => {
+	const parsed: unknown = JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"]));
+
+	if (!isRecord(parsed)) {
+		throw new Error("archon did not print an alias map");
+	}
+
+	const aliases: unknown = parsed.aliases;
+
+	if (!isAliasList(aliases)) {
+		throw new Error("archon did not print an alias list");
+	}
+
+	return aliases;
+};
 
 void test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
 	const home = makeArchonHome();
@@ -69,10 +97,19 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 			["@work", { provider: "pi", model: "chain/work" }],
 		]);
 
-		const tiers = (JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"])).tiers as Array<{
-			tier: string;
-			effective: Role;
-		}>).map((tier) => [tier.tier, tier.effective] as [string, Role]);
+		const tierParsed: unknown = JSON.parse(runArchon(home, ["ai", "tier", "list", "--json"]));
+
+		if (!isRecord(tierParsed)) {
+			throw new Error("archon did not print a tier map");
+		}
+
+		const tierValue: unknown = tierParsed.tiers;
+
+		if (!isTierList(tierValue)) {
+			throw new Error("archon did not print a tier list");
+		}
+
+		const tiers = tierValue.map((tier) => [tier.tier, tier.effective] as [string, Role]);
 
 		tiers.sort((a, b) => a[0].localeCompare(b[0]));
 		assert.deepEqual(tiers, [

@@ -23,6 +23,16 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** A guard that checks a parsed marker before the scan reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a marker field before the scan reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** Folders that hold no file this repo ships: git's own, the Beads database, vendors. */
 const skipped = new Set([".git", ".beads", "node_modules"]);
 
@@ -55,12 +65,12 @@ const markerLine = (text: string): number | undefined => {
 		return undefined;
 	}
 
-	if (typeof parsed !== "object" || parsed === null) return undefined;
-	const { node, flows, artifacts } = parsed as Record<string, unknown>;
+	if (!isRecord(parsed)) return undefined;
+	const { node, flows, artifacts } = parsed;
 
-	if (![node, flows, artifacts].every((field) => typeof field === "string")) return undefined;
+	if (!isString(node) || !isString(flows) || !isString(artifacts)) return undefined;
 
-	return isAbsolute(artifacts as string) ? index + 1 : undefined;
+	return isAbsolute(artifacts) ? index + 1 : undefined;
 };
 
 /** Each file pi-flows would read a marker in, as `<file>:<line>` relative to the folder. */

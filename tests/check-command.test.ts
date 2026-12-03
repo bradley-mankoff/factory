@@ -79,9 +79,33 @@ const scopedCheckEnv = (workflow: string, command: string): Record<string, strin
 	return { INPUTS_CHECK_COMMAND: command };
 };
 
+/** A guard that checks a parsed marker before the test reads its check. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a marker field before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks parsed prompts before the test reads their markers. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The check a Run's Flows marker names for one node, as that node's agent reads it. */
-const markerCheck = (prompts: Record<string, string>, node: string): string | undefined =>
-	(JSON.parse(prompts[`marker_${node}`].slice("FLOWS ".length)) as { check?: string }).check;
+const markerCheck = (prompts: Record<string, string>, node: string): string | undefined => {
+	const parsed: unknown = JSON.parse(prompts[`marker_${node}`].slice("FLOWS ".length));
+
+	if (!isRecord(parsed)) {
+		return undefined;
+	}
+
+	const check: unknown = parsed.check;
+
+	return isString(check) ? check : undefined;
+};
 
 /** A check command that writes down that it ran, so a test tells the scoped check from the ambient one. */
 const checkCommand = (word: string, log: string) => `printf '%s' ${word} >> '${log}'`;
@@ -194,7 +218,13 @@ void test("every core Workflow's prompts node names the command --input check_co
 		try {
 			const result = run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, "printf scoped") });
 			assert.equal(result.status, 0, `${workflow}'s prompts node: ${result.stderr}`);
-			const prompts = JSON.parse(result.stdout) as Record<string, string>;
+			const parsed: unknown = JSON.parse(result.stdout);
+
+			if (!isStringRecord(parsed)) {
+				throw new Error(`${workflow}'s prompts did not print a prompt map`);
+			}
+
+			const prompts = parsed;
 			assert.equal(markerCheck(prompts, node), "printf scoped", `${workflow}'s marker names the scoped check`);
 		} finally {
 			run.remove();
@@ -219,7 +249,13 @@ void test("a factory-task Run with no check_command input uses the ambient FACTO
 	try {
 		const result = run.node("factory-task", "prompts", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "" });
 		assert.equal(result.status, 0, result.stderr);
-		const prompts = JSON.parse(result.stdout) as Record<string, string>;
+		const parsed: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsed)) {
+			throw new Error("the prompts did not print a prompt map");
+		}
+
+		const prompts = parsed;
 		assert.equal(markerCheck(prompts, "task"), "printf ambient", "the marker names the ambient check when no input scopes it");
 	} finally {
 		run.remove();
