@@ -78,7 +78,7 @@ const readRequests = (log: string): Request[] =>
  * machine's, and a test that runs two sessions gives each its own. */
 function startPi(
 	machine: Machine,
-	options: { deadChangeNotification?: boolean; log?: string; replyFail?: string } = {},
+	options: { deadChangeNotification?: boolean; log?: string; replyFail?: string; noticesMax?: number; noticesTtlMs?: number } = {},
 ) {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -92,6 +92,8 @@ function startPi(
 		DEAD_CHANGE_LOG: machine.deadWatchLog,
 		REPLY_TEST_HOLD: machine.replyHold,
 		REPLY_TEST_FAIL: options.replyFail ?? "",
+		FACTORY_NOTICES_MAX_PER_READ: options.noticesMax === undefined ? "" : String(options.noticesMax),
+		FACTORY_NOTICES_DELIVERED_TTL_MS: options.noticesTtlMs === undefined ? "" : String(options.noticesTtlMs),
 	};
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
@@ -497,6 +499,76 @@ test("a Notice whose turn ends in a provider error is delivered again to the nex
 		const [request] = await waitForRequests(nextLog, 1);
 
 		assert.ok(conversation(request).includes(line), `the Notice the failed turn never acted on arrives again: ${conversation(request)}`);
+	} finally {
+		await next.stop();
+	}
+});
+
+test("a session restart delivers only a small bounded batch, oldest first", async () => {
+	// A pane closed with five Notices pending must not wake to five turns at once: the session
+	// restarting into a backlog delivers a small batch, oldest first, and leaves the rest for
+	// later reads rather than replaying the whole file in one trigger (fac-1qi).
+	const machine = makeMachine();
+	const first = startPi(machine, { log: logFile(machine, "first") });
+	await first.ready();
+	await first.stop();
+
+	const lines = [
+		"2026-11-19 10:00 Run 11111111 (factory-build) for Bead fac-20 ended merged.",
+		"2026-11-19 10:01 Run 22222222 (factory-build) for Bead fac-21 ended merged.",
+		"2026-11-19 10:02 Run 33333333 (factory-build) for Bead fac-22 ended merged.",
+		"2026-11-19 10:03 Run 44444444 (factory-build) for Bead fac-23 ended merged.",
+		"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
+	];
+	for (const line of lines) writeNotice(machine, line);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog });
+	try {
+		await next.ready();
+		await waitForRequests(nextLog, 1);
+		// One read of the file happens each second, so a short wait after the first turn
+		// still holds only what a single trigger delivered: the second read is a second away.
+		await sleep(300);
+		const requests = readRequests(nextLog);
+		const delivered = requests.map(conversation).join("\n");
+		assert.ok(requests.length <= 3, `one trigger delivers at most a small batch, not the whole backlog: saw ${requests.length} turns`);
+		assert.ok(delivered.includes(lines[0]), "the oldest pending Notice is in the first batch");
+		assert.ok(!delivered.includes(lines[3]), "the backlog past the first batch waits for a later read");
+		assert.ok(!delivered.includes(lines[4]), "the newest pending Notice is not in the first batch");
+	} finally {
+		await next.stop();
+	}
+});
+
+test("a delivered Notice stranded past its retry window is not delivered again", async () => {
+	// A Notice whose turn never settled stays at delivered so the next session retries it, but
+	// a delivered record days old is a handled Notice the retry already covered: once past its
+	// retry window it reads as acted on rather than starting another turn on it (fac-1qi).
+	const machine = makeMachine();
+	const firstLog = logFile(machine, "first");
+	const stranded = "2026-11-19 10:05 Run 61bf65f6 (factory-build) for Bead fac-25 ended merged.";
+	fs.writeFileSync(machine.replyHold, "");
+	const first = startPi(machine, { log: firstLog });
+	await first.ready();
+	writeNotice(machine, stranded);
+	await waitForRequests(firstLog, 1);
+	await first.crash();
+	fs.rmSync(machine.replyHold);
+	// The stranded delivery ages past the retry window the next session allows.
+	await sleep(1500);
+
+	const fresh = "2026-11-19 10:20 Run 61bf65f6 (factory-build) for Bead fac-26 ended failed.";
+	writeNotice(machine, fresh);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog, noticesTtlMs: 1000 });
+	try {
+		await next.ready();
+
+		await waitForRequests(nextLog, 1);
+		await sleep(QUIET_MS);
+		const delivered = readRequests(nextLog).map(conversation).join("\n");
+		assert.ok(delivered.includes(fresh), "the next session delivers the pending Notice, so it is reading the file");
+		assert.ok(!delivered.includes(stranded), "the Notice stranded past its retry window was not sent again");
 	} finally {
 		await next.stop();
 	}
