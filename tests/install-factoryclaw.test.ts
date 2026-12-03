@@ -49,7 +49,7 @@ const instructionFiles = (mac: Mac): { file: string; text: string }[] => {
  * admitted work, and the old plugin generation staying active is safe (fac-hdc). Install
  * says so and carries on, so the projects after that step are still set up.
  */
-test("a FactoryClaw plugin reload that fails warns and leaves every project set up", () => {
+void test("a FactoryClaw plugin reload that fails warns and leaves every project set up", () => {
 	const mac = makeMac({ pluginReloadFails: true });
 
 	try {
@@ -67,7 +67,7 @@ test("a FactoryClaw plugin reload that fails warns and leaves every project set 
 	}
 });
 
-test("install registers FactoryClaw's model in OpenClaw's catalog with the route OpenCode Go serves it on", () => {
+void test("install registers FactoryClaw's model in OpenClaw's catalog with the route OpenCode Go serves it on", () => {
 	const mac = installedMac();
 
 	try {
@@ -92,7 +92,7 @@ test("install registers FactoryClaw's model in OpenClaw's catalog with the route
 	}
 });
 
-test("OpenClaw resolves FactoryClaw's model after install, so its turns no longer fail with Unknown model", () => {
+void test("OpenClaw resolves FactoryClaw's model after install, so its turns no longer fail with Unknown model", () => {
 	const mac = installedMac();
 
 	try {
@@ -108,7 +108,7 @@ test("OpenClaw resolves FactoryClaw's model after install, so its turns no longe
 	}
 });
 
-test("install keeps a model the Mac already registered under OpenCode Go's account", () => {
+void test("install keeps a model the Mac already registered under OpenCode Go's account", () => {
 	const mac = makeMac();
 	const alreadyRegistered = { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", api: "openai-completions", baseUrl: "https://opencode.ai/zen/go/v1" };
 	writeFileSync(join(mac.home, ".openclaw", "openclaw.json"), JSON.stringify({ models: { providers: { "opencode-go": { models: [alreadyRegistered] } } } }));
@@ -127,7 +127,7 @@ test("install keeps a model the Mac already registered under OpenCode Go's accou
 const factoryclawAllowlist = (mac: Mac): { pattern: string; argPattern?: string }[] =>
 	JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
 
-test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {
+void test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {
 	const mac = installedMac();
 
 	try {
@@ -144,7 +144,7 @@ test("install gives FactoryClaw exactly the four commands, with no Claude usage 
 	}
 });
 
-test("install leaves no Claude usage helper among the installed helpers", () => {
+void test("install leaves no Claude usage helper among the installed helpers", () => {
 	const mac = installedMac();
 
 	try {
@@ -159,7 +159,7 @@ test("install leaves no Claude usage helper among the installed helpers", () => 
 	}
 });
 
-test("FactoryClaw's installed instructions say nothing about Claude", () => {
+void test("FactoryClaw's installed instructions say nothing about Claude", () => {
 	const mac = installedMac();
 
 	try {
@@ -196,7 +196,7 @@ const stepAt = (text: string, step: string): number => {
 	return at;
 };
 
-test("the panes skill finds a running Project Manager by its pane label and pi agent in herdr pane list", () => {
+void test("the panes skill finds a running Project Manager by its pane label and pi agent in herdr pane list", () => {
 	const mac = installedMac();
 
 	try {
@@ -219,7 +219,7 @@ test("the panes skill finds a running Project Manager by its pane label and pi a
 	}
 });
 
-test("the panes skill prompts the Project Manager it found, instead of opening a second for the project", () => {
+void test("the panes skill prompts the Project Manager it found, instead of opening a second for the project", () => {
 	const mac = installedMac();
 
 	try {
@@ -233,7 +233,7 @@ test("the panes skill prompts the Project Manager it found, instead of opening a
 	}
 });
 
-test("the panes skill lists a project as running when its labelled pane has the pi agent", () => {
+void test("the panes skill lists a project as running when its labelled pane has the pi agent", () => {
 	const mac = installedMac();
 
 	try {
@@ -270,17 +270,17 @@ const assertRelayFindsThePane = (skill: string, prompt: string): void => {
 	}
 };
 
-test("relay-idea finds the Project Manager's pane by its label in herdr pane list", () => {
+void test("relay-idea finds the Project Manager's pane by its label in herdr pane list", () => {
 	// The Idea goes into the pane the project runs in.
 	assertRelayFindsThePane("relay-idea", "herdr agent prompt <pane id>");
 });
 
-test("relay-message finds the Project Manager's pane by its label in herdr pane list", () => {
+void test("relay-message finds the Project Manager's pane by its label in herdr pane list", () => {
 	// The Human's answer goes back into the pane that asked, found the same way.
 	assertRelayFindsThePane("relay-message", "herdr agent prompt <pane id>");
 });
 
-test("FactoryClaw's installed instructions never look a Project Manager up by an agent name", () => {
+void test("FactoryClaw's installed instructions never look a Project Manager up by an agent name", () => {
 	const mac = installedMac();
 
 	try {
@@ -296,7 +296,7 @@ test("FactoryClaw's installed instructions never look a Project Manager up by an
 	}
 });
 
-test("FactoryClaw's installed instructions name no herdr session", () => {
+void test("FactoryClaw's installed instructions name no herdr session", () => {
 	const mac = installedMac();
 
 	try {
@@ -322,7 +322,7 @@ const answerSteps = (mac: Mac): string =>
  * that state lands on a question that is gone (fac-auj). A Human gate lives in the Run's
  * attention queue, which Archon lists in the project's repo.
  */
-test("relay-message checks a Human gate is still open before it types the answer into the pane", () => {
+void test("relay-message checks a Human gate is still open before it types the answer into the pane", () => {
 	const mac = installedMac();
 
 	try {
@@ -341,7 +341,7 @@ test("relay-message checks a Human gate is still open before it types the answer
 
 /** Every Ask but a gate is held by its Bead's label, which `factory answer` swaps and the
  * Project Manager removes once it has acted (fac-3mz.6). */
-test("relay-message checks an Ask is still open on its Bead's label before it types the answer into the pane", () => {
+void test("relay-message checks an Ask is still open on its Bead's label before it types the answer into the pane", () => {
 	const mac = installedMac();
 
 	try {
@@ -359,7 +359,7 @@ test("relay-message checks an Ask is still open on its Bead's label before it ty
 });
 
 /** An item answered before means the answer is already in the record, so nothing is relayed. */
-test("relay-message tells the Human where an answered item was answered instead of typing into the pane", () => {
+void test("relay-message tells the Human where an answered item was answered instead of typing into the pane", () => {
 	const mac = installedMac();
 
 	try {
@@ -383,7 +383,7 @@ const agentsRules = (mac: Mac): string => {
 	return skillSection(agents.text, "Rules");
 };
 
-test("FactoryClaw's instructions never tell the Human an answer is queued", () => {
+void test("FactoryClaw's instructions never tell the Human an answer is queued", () => {
 	const mac = installedMac();
 
 	try {
@@ -396,7 +396,7 @@ test("FactoryClaw's instructions never tell the Human an answer is queued", () =
 });
 
 /** A pane that cannot be reached means nothing was delivered, so the Human must hear it. */
-test("FactoryClaw's instructions say so plainly when a Project Manager's pane cannot be reached", () => {
+void test("FactoryClaw's instructions say so plainly when a Project Manager's pane cannot be reached", () => {
 	const mac = installedMac();
 
 	try {
@@ -409,7 +409,7 @@ test("FactoryClaw's instructions say so plainly when a Project Manager's pane ca
 });
 
 /** FactoryClaw can look at the queue that says whether a gate still waits, and nothing more of it. */
-test("install lets FactoryClaw read a Run's attention queue but not answer a gate itself", () => {
+void test("install lets FactoryClaw read a Run's attention queue but not answer a gate itself", () => {
 	const mac = installedMac();
 
 	try {
@@ -424,7 +424,7 @@ test("install lets FactoryClaw read a Run's attention queue but not answer a gat
 });
 
 /** The instructions and the allowlist are two halves of one contract, so both name the check. */
-test("FactoryClaw's instructions name the attention queue among the commands it may run", () => {
+void test("FactoryClaw's instructions name the attention queue among the commands it may run", () => {
 	const mac = installedMac();
 
 	try {
@@ -435,7 +435,7 @@ test("FactoryClaw's instructions name the attention queue among the commands it 
 });
 
 /** A check that could not be made is not the same as an item that was answered. */
-test("relay-message says it could not check when the attention queue fails, rather than calling a gate answered", () => {
+void test("relay-message says it could not check when the attention queue fails, rather than calling a gate answered", () => {
 	const mac = installedMac();
 
 	try {

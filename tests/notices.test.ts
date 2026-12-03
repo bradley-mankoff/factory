@@ -243,7 +243,7 @@ const conversation = (request: Request): string => request.messages.join("\n");
  * that runs two sessions can tell them apart. */
 const logFile = (machine: Machine, name: string): string => path.join(machine.dir, `${name}.jsonl`);
 
-test("a Notice arrives even when the platform tells the session nothing changed", async () => {
+void test("a Notice arrives even when the platform tells the session nothing changed", async () => {
 	// The watcher pi-notices used went silent in one pane with nothing to show it, and three
 	// Notices never arrived (fac-8xl). The line below is written while the platform's change
 	// notification is broken, so only a reader that looks at the file itself can find it.
@@ -268,7 +268,7 @@ test("a Notice arrives even when the platform tells the session nothing changed"
 	}
 });
 
-test("a Notice that arrives while a turn is running waits for that turn to end", async () => {
+void test("a Notice that arrives while a turn is running waits for that turn to end", async () => {
 	const machine = makeMachine();
 	// The reply waits for this file to go, the way a model that takes time holds its turn open.
 	fs.writeFileSync(machine.replyHold, "");
@@ -294,7 +294,7 @@ test("a Notice that arrives while a turn is running waits for that turn to end",
 	}
 });
 
-test("Notices already in the file when the Factory first takes a pane are not delivered", async () => {
+void test("Notices already in the file when the Factory first takes a pane are not delivered", async () => {
 	// An install finds a pane's file holding Notices from Runs handled long ago. The status
 	// file has just been made, so its absence is no sign that those are pending: the first
 	// session records them as acted on rather than working through them again (fac-618).
@@ -323,7 +323,7 @@ test("Notices already in the file when the Factory first takes a pane are not de
 	}
 });
 
-test("a Notice written while no session was open is delivered when the session starts", async () => {
+void test("a Notice written while no session was open is delivered when the session starts", async () => {
 	// The Project Manager's pane can be closed when a Run ends, and the Notice is the Run's
 	// ending: the session pulls what is still pending on its way up rather than leaving the
 	// Run to the status check.
@@ -350,7 +350,7 @@ test("a Notice written while no session was open is delivered when the session s
 	}
 });
 
-test("a Notice a session acted on is not delivered again to the next session", async () => {
+void test("a Notice a session acted on is not delivered again to the next session", async () => {
 	// A Notice that reached a turn is in the conversation, and the session after it resuming the
 	// pane must not record the same Run twice (fac-618, fac-c94).
 	const machine = makeMachine();
@@ -384,7 +384,7 @@ test("a Notice a session acted on is not delivered again to the next session", a
 	}
 });
 
-test("a Notice a session was killed before acting on is delivered again to the next session", async () => {
+void test("a Notice a session was killed before acting on is delivered again to the next session", async () => {
 	// The turn that carried a Notice never settled, so nothing says the Project Manager did
 	// what a Notice asks: the Notice is pulled again rather than lost with the process.
 	const machine = makeMachine();
@@ -413,7 +413,7 @@ test("a Notice a session was killed before acting on is delivered again to the n
 	}
 });
 
-test("two sessions under one pane name deliver each Notice once", async () => {
+void test("two sessions under one pane name deliver each Notice once", async () => {
 	// Two Project Manager sessions have run under one pane name and both acted on every Notice
 	// (2026-11-11). Only the session that holds the pane's lock takes them.
 	const machine = makeMachine();
@@ -445,7 +445,7 @@ test("two sessions under one pane name deliver each Notice once", async () => {
 	}
 });
 
-test("the same Notice line written twice reaches the Project Manager once", async () => {
+void test("the same Notice line written twice reaches the Project Manager once", async () => {
 	// Two identical lines are one event, named by the hash of the text. A retry that lands in a
 	// later minute writes a new date into the line and so a second event; its Bead's record is
 	// what keeps the Project Manager from acting on one ending twice (fac-c94).
@@ -467,7 +467,7 @@ test("the same Notice line written twice reaches the Project Manager once", asyn
 	}
 });
 
-test("a Notice whose turn the Human ended early is delivered again to the next session", async () => {
+void test("a Notice whose turn the Human ended early is delivered again to the next session", async () => {
 	// Esc ends the turn the Notice started, so nothing says the Project Manager did what the
 	// Notice asks; the next session pulls it rather than leaving the Run unrecorded.
 	const machine = makeMachine();
@@ -498,7 +498,7 @@ test("a Notice whose turn the Human ended early is delivered again to the next s
 	}
 });
 
-test("a Notice whose turn ends in a provider error is delivered again to the next session", async () => {
+void test("a Notice whose turn ends in a provider error is delivered again to the next session", async () => {
 	// The provider refuses the request the Notice started, so the Project Manager did nothing
 	// with the Notice: the next session pulls it rather than leaving the Run unrecorded.
 	const machine = makeMachine();
@@ -528,7 +528,7 @@ test("a Notice whose turn ends in a provider error is delivered again to the nex
 	}
 });
 
-test("the session that was holding back takes the pane when the session holding it goes", async () => {
+void test("the session that was holding back takes the pane when the session holding it goes", async () => {
 	// A second session leaves the Notices to the one holding the pane's lock, and it must not
 	// stay deaf for good: when the holder stops, the waiting session takes the pane over.
 	const machine = makeMachine();

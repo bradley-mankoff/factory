@@ -39,7 +39,7 @@ const wrapperArgs = (mac: Mac, args: string[], overrides: NodeJS.ProcessEnv = {}
 	return last.slice(last.indexOf("args=") + "args=".length);
 };
 
-test("install replaces a symlinked ~/.local/bin/archon rather than writing through it", () => {
+void test("install replaces a symlinked ~/.local/bin/archon rather than writing through it", () => {
 	const mac = makeMac();
 
 	try {
@@ -63,7 +63,7 @@ test("install replaces a symlinked ~/.local/bin/archon rather than writing throu
 	}
 });
 
-test("the archon allowlist entry names the wrapper, not the link FactoryClaw calls", () => {
+void test("the archon allowlist entry names the wrapper, not the link FactoryClaw calls", () => {
 	const mac = makeMac();
 
 	try {
@@ -82,7 +82,7 @@ test("the archon allowlist entry names the wrapper, not the link FactoryClaw cal
 	}
 });
 
-test("under the worktree shape the wrapper starts a fresh Run from the Project Manager's branch", () => {
+void test("under the worktree shape the wrapper starts a fresh Run from the Project Manager's branch", () => {
 	// Archon would cut the Run from the project's default branch instead, and the Run would
 	// land there; the Project Manager's branch is the right default (fac-02k).
 	const mac = makeMac();
@@ -104,7 +104,7 @@ test("under the worktree shape the wrapper starts a fresh Run from the Project M
 	}
 });
 
-test("under the worktree shape the wrapper leaves an adopting Run alone, because Archon refuses --base with --adopt", () => {
+void test("under the worktree shape the wrapper leaves an adopting Run alone, because Archon refuses --base with --adopt", () => {
 	const mac = makeMac();
 
 	try {
@@ -124,7 +124,7 @@ test("under the worktree shape the wrapper leaves an adopting Run alone, because
 	}
 });
 
-test("under the worktree shape a --base the Project Manager passed is kept, not doubled", () => {
+void test("under the worktree shape a --base the Project Manager passed is kept, not doubled", () => {
 	const mac = makeMac();
 
 	try {
@@ -144,7 +144,7 @@ test("under the worktree shape a --base the Project Manager passed is kept, not 
 	}
 });
 
-test("a shell outside the worktree shape gets the wrapper's command unchanged", () => {
+void test("a shell outside the worktree shape gets the wrapper's command unchanged", () => {
 	// FactoryClaw and the Human's own shells call the same archon; only a Project Manager's
 	// shell names the workspace shape, so only its Runs take the branch default.
 	const mac = makeMac();

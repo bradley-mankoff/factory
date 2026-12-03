@@ -180,14 +180,14 @@ const assertScopedCheckRuns = (workflow: string, node: string) => {
 	}
 };
 
-test("every core Workflow's check nodes run the command --input check_command gives it, not FACTORY_CHECK", () => {
+void test("every core Workflow's check nodes run the command --input check_command gives it, not FACTORY_CHECK", () => {
 	for (const [workflow, nodes] of Object.entries(checkNodes)) for (const node of nodes) assertScopedCheckRuns(workflow, node);
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
 const markerNodes: Record<string, string> = { "factory-task": "task", "factory-build": "work", "factory-build-gated": "work" };
 
-test("every core Workflow's prompts node names the command --input check_command gives it in the checked node's marker", () => {
+void test("every core Workflow's prompts node names the command --input check_command gives it in the checked node's marker", () => {
 	for (const [workflow, node] of Object.entries(markerNodes)) {
 		const run = makeRun();
 
@@ -209,11 +209,11 @@ const landingNodes: Record<string, string[]> = {
 	"factory-build-gated": ["land-hold", "land"],
 };
 
-test("every core Workflow's landing checks the command --input check_command gives it, not FACTORY_CHECK", () => {
+void test("every core Workflow's landing checks the command --input check_command gives it, not FACTORY_CHECK", () => {
 	for (const [workflow, nodes] of Object.entries(landingNodes)) for (const node of nodes) assertScopedCheckRuns(workflow, node);
 });
 
-test("a factory-task Run with no check_command input uses the ambient FACTORY_CHECK at every check site", () => {
+void test("a factory-task Run with no check_command input uses the ambient FACTORY_CHECK at every check site", () => {
 	const run = makeRun();
 
 	try {

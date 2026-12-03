@@ -53,7 +53,7 @@ const runRoles = (home: string) =>
 const listAliases = (home: string): Alias[] =>
 	JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"])).aliases as Alias[];
 
-test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
+void test("every role Archon names runs on a Chain, and a second run changes nothing", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -90,7 +90,7 @@ test("every role Archon names runs on a Chain, and a second run changes nothing"
 	}
 });
 
-test("an install-scope alias the roles do not set is unset", () => {
+void test("an install-scope alias the roles do not set is unset", () => {
 	const home = makeArchonHome();
 
 	try {
@@ -113,7 +113,7 @@ test("an install-scope alias the roles do not set is unset", () => {
 	}
 });
 
-test("a user-scope alias the roles do not set is kept", () => {
+void test("a user-scope alias the roles do not set is kept", () => {
 	const home = makeArchonHome();
 
 	try {

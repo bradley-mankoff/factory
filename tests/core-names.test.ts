@@ -37,7 +37,7 @@ const keptOnTheWorkMac = [
 const literal = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const pattern = keptOnTheWorkMac.map(literal).join("|");
 
-test("the core's files name nothing of the work Mac", () => {
+void test("the core's files name nothing of the work Mac", () => {
 	const result = spawnSync("git", ["grep", "-i", "-n", "-E", pattern, "--", ".", ":(exclude).beads/*"], {
 		cwd: root,
 		encoding: "utf8",
@@ -51,7 +51,7 @@ test("the core's files name nothing of the work Mac", () => {
 	assert.equal(existsSync(join(root, "config", hidden("profile", "work"))), false, "no work Profile ships in this repo");
 });
 
-test("the shipped Profile is the personal Mac's, and its comments offer the other choices generically", () => {
+void test("the shipped Profile is the personal Mac's, and its comments offer the other choices generically", () => {
 	const profile = shippedProfile();
 
 	for (const value of ["LANDING=pull-request", "OUTER_LAYER=factoryclaw", "WORKSPACE=project", "PROTECTED_TARGETS="]) {

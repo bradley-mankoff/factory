@@ -126,7 +126,7 @@ const makeRun = (profile: string): Run => {
 /** A Run whose demo left no video for the Human to judge. */
 const makeRunWithNoVideo = (profile: string): Run => runGate(makeMac(profile));
 
-test("the Notice before the gate names the video's private link when the Mac names DEMOS_URL", () => {
+void test("the Notice before the gate names the video's private link when the Mac names DEMOS_URL", () => {
 	const run = makeRun("DEMOS_URL=https://mac.example-tailnet.ts.net/demos\n");
 
 	try {
@@ -137,7 +137,7 @@ test("the Notice before the gate names the video's private link when the Mac nam
 	}
 });
 
-test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path for FactoryClaw", () => {
+void test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path for FactoryClaw", () => {
 	const run = makeRun("# This Mac names no DEMOS_URL.\n");
 
 	try {
@@ -150,7 +150,7 @@ test("a Profile that names no DEMOS_URL leaves the Notice naming the video's pat
 	}
 });
 
-test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
+void test("a gate whose demo left no video ends the Run with a demo-failed note, instead of asking the Human", () => {
 	const run = makeRunWithNoVideo("# This Mac names no DEMOS_URL.\n");
 
 	try {

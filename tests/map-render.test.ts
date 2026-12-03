@@ -32,7 +32,7 @@ const render = (paths: string): string => {
 	return execFileSync("python3", [join(dir, "render"), join(dir, "map.html")], { encoding: "utf8" });
 };
 
-test("map/render checks a tagged path alone, wherever its tag sits", () => {
+void test("map/render checks a tagged path alone, wherever its tag sits", () => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-tree-"));
 
 	// Every folder here exists, so none of these lines may be reported missing. One line
@@ -98,7 +98,7 @@ const counted = (): string[] => {
 	return lines;
 };
 
-test("map/render's core view lists exactly the files scripts/size counts, with their lines", () => {
+void test("map/render's core view lists exactly the files scripts/size counts, with their lines", () => {
 	const listed = coreView().areas.flatMap((area) =>
 		area.files.map((file) => `${file.lines}\t${file.path}`),
 	);
@@ -106,7 +106,7 @@ test("map/render's core view lists exactly the files scripts/size counts, with t
 	assert.deepEqual(listed.sort(), counted().sort());
 });
 
-test("map/render's core view area totals sum to the total scripts/size prints", () => {
+void test("map/render's core view area totals sum to the total scripts/size prints", () => {
 	const core = coreView();
 
 	const total = Number(

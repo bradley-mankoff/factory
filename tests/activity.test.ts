@@ -276,7 +276,7 @@ async function seedBothSources(): Promise<Machine> {
 	return machine;
 }
 
-test("a Manager session appends a row for every turn without asking the model for anything", async () => {
+void test("a Manager session appends a row for every turn without asking the model for anything", async () => {
 	const machine = makeMachine();
 	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory", REPLY_TEST_COST: "0.25" });
 
@@ -302,7 +302,7 @@ test("a Manager session appends a row for every turn without asking the model fo
 	}
 });
 
-test("a Run node appends its Workflow, Bead, model, outcome and cost", async () => {
+void test("a Run node appends its Workflow, Bead, model, outcome and cost", async () => {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-1");
 
@@ -332,7 +332,7 @@ test("a Run node appends its Workflow, Bead, model, outcome and cost", async () 
 	}
 });
 
-test("a Run node whose provider refused its request appends outcome error and the cost it spent", async () => {
+void test("a Run node whose provider refused its request appends outcome error and the cost it spent", async () => {
 	const machine = makeMachine();
 	const fail = path.join(machine.dir, "fail");
 	fs.writeFileSync(fail, "");
@@ -361,7 +361,7 @@ test("a Run node whose provider refused its request appends outcome error and th
 	}
 });
 
-test("a Run node the Human ended is recorded as aborted rather than completed", async () => {
+void test("a Run node the Human ended is recorded as aborted rather than completed", async () => {
 	const machine = makeMachine();
 	answerArchon(machine, "factory-build", "pm-factory · fac-3");
 	// The reply is held, so the node's turn is still running when the Human ends it.
@@ -384,7 +384,7 @@ test("a Run node the Human ended is recorded as aborted rather than completed", 
 	}
 });
 
-test("the timeline lists a Manager turn and a Run node, the older row first", async () => {
+void test("the timeline lists a Manager turn and a Run node, the older row first", async () => {
 	const machine = await seedBothSources();
 
 	try {
@@ -394,7 +394,7 @@ test("the timeline lists a Manager turn and a Run node, the older row first", as
 	}
 });
 
-test("the timeline leaves out the source --source does not name", async () => {
+void test("the timeline leaves out the source --source does not name", async () => {
 	const machine = await seedBothSources();
 
 	try {
@@ -405,7 +405,7 @@ test("the timeline leaves out the source --source does not name", async () => {
 	}
 });
 
-test("the text timeline names each row's source", async () => {
+void test("the text timeline names each row's source", async () => {
 	const machine = await seedBothSources();
 
 	try {
@@ -423,7 +423,7 @@ test("the text timeline names each row's source", async () => {
 	}
 });
 
-test("a Mac with no store reads an empty timeline and gains no store", () => {
+void test("a Mac with no store reads an empty timeline and gains no store", () => {
 	const machine = makeMachine();
 
 	try {
@@ -436,7 +436,7 @@ test("a Mac with no store reads an empty timeline and gains no store", () => {
 	}
 });
 
-test("reading the timeline changes no byte of the store", async () => {
+void test("reading the timeline changes no byte of the store", async () => {
 	const machine = makeMachine();
 	const manager = startManagerSession(machine, { FACTORY_PM_AGENT: "pm-factory" });
 
