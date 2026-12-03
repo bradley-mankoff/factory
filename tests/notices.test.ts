@@ -71,6 +71,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A guard that checks a parsed id before the test reads which response it answers. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** A guard that checks a parsed request before the test reads its messages. */
 function isRequest(value: unknown): value is Request {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -191,7 +196,7 @@ function startPi(
 
 			const record = parsed;
 			const idValue: unknown = record.id;
-			const id = typeof idValue === "string" ? idValue : undefined;
+			const id = isString(idValue) ? idValue : undefined;
 
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;

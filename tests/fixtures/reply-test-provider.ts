@@ -150,10 +150,10 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 
 /** The text a message carries (copied from pi-flows, so this fixture stands alone). */
 const textOf = (message: unknown): string => {
-	if (typeof message !== "object" || message === null) return "";
-	const { content } = message as { content?: unknown };
+	if (!isRecord(message)) return "";
+	const content: unknown = message.content;
 
-	if (typeof content === "string") return content;
+	if (isString(content)) return content;
 
 	if (!Array.isArray(content)) return "";
 
