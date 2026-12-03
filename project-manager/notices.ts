@@ -103,9 +103,16 @@ const wholeLines = (contents: string): string[] => {
 	return lines.map((line) => line.replace(/\r$/, "")).filter((text) => text.trim() !== "");
 };
 
+/** What the status file says about one Notice: its status and when that status was recorded,
+ * so a delivery stranded by a crashed turn can age out instead of replaying forever. A record
+ * written before the time was kept has none, and reads as recorded at the epoch, which is
+ * older than any retry window: the backlog stranded by earlier versions is reaped rather than
+ * replayed (fac-1qi). */
+type StatusRecord = { status: RecordedStatus; at: number };
+
 /** The statuses recorded beside the Notice file, by id: the last record for an id wins. */
-const readStatuses = (statusFile: string): Map<string, RecordedStatus> => {
-	const statuses = new Map<string, RecordedStatus>();
+const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
+	const statuses = new Map<string, StatusRecord>();
 	let contents: string;
 	try {
 		contents = readFileSync(statusFile, "utf8");
@@ -115,8 +122,9 @@ const readStatuses = (statusFile: string): Map<string, RecordedStatus> => {
 	for (const line of contents.split("\n")) {
 		if (!line.trim()) continue;
 		try {
-			const { id, status } = JSON.parse(line) as { id?: string; status?: RecordedStatus };
-			if (id && (status === "delivered" || status === "acted on")) statuses.set(id, status);
+			const { id, status, at } = JSON.parse(line) as { id?: string; status?: RecordedStatus; at?: number };
+			if (id && (status === "delivered" || status === "acted on"))
+				statuses.set(id, { status, at: typeof at === "number" ? at : 0 });
 		} catch {
 			// A record half written is no record; the Notice reads as it did before it.
 		}
@@ -124,9 +132,19 @@ const readStatuses = (statusFile: string): Map<string, RecordedStatus> => {
 	return statuses;
 };
 
-/** One record's line in the status file: an id and its status. */
+/** One record's line in the status file: an id, its status and when it was recorded. */
 const recordLine = (id: string, status: RecordedStatus): string =>
-	`${JSON.stringify({ id, status })}\n`;
+	`${JSON.stringify({ id, status, at: Date.now() })}\n`;
+
+/** Reads a positive whole number from the environment, or the fallback when it is missing or
+ * malformed: an operator or a test can tighten the batch or the retry window without a code
+ * change, and a typo never silences delivery. */
+const readPositiveInt = (name: string, fallback: number): number => {
+	const raw = process.env[name];
+	if (!raw) return fallback;
+	const parsed = Number(raw);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
 
 /** Appends one record to the status file, so a status is never rewritten over one a reader
  * may be halfway through. */
@@ -275,7 +293,27 @@ export default function notices(pi: ExtensionAPI): void {
 		runFailed = false;
 		markExistingActedOn(statusFile, noticeFile);
 
-		/** Delivers every whole line whose Notice is not yet `acted on`. */
+		/**
+		 * How many Notices one read delivers at most: a session that restarts into a backlog,
+		 * or one whose sends start succeeding after a failing stretch, wakes to a small batch
+		 * instead of a turn for every stranded line at once (fac-1qi). The rest wait for later
+		 * reads rather than being dropped, so nothing pending is lost, only paced.
+		 */
+		const maxPerRead = readPositiveInt("FACTORY_NOTICES_MAX_PER_READ", 3);
+
+		/**
+		 * How long a `delivered` record stays retryable: a Notice whose turn never settled
+		 * stays at `delivered` so the next session retries it, but a delivery stranded days
+		 * ago is a handled Notice whose retry already ran, and retrying it again replays work
+		 * the Project Manager has done (fac-1qi). Past this window the record reads as
+		 * `acted on`, and the reaping is written back so it stays reaped. A day keeps an
+		 * overnight crash retryable while a days-old backlog never replays; the status check
+		 * and the Asks list are the backstop for the rare Notice reaped before it was handled.
+		 */
+		const deliveredTtlMs = readPositiveInt("FACTORY_NOTICES_DELIVERED_TTL_MS", 24 * 60 * 60 * 1000);
+
+		/** Delivers at most a small bounded batch of the oldest whole lines whose Notices are
+		 * not yet `acted on`: the file is append-only, so file order is oldest first. */
 		const deliver = (): void => {
 			const statuses = readStatuses(statusFile);
 			let contents: string;
@@ -285,9 +323,30 @@ export default function notices(pi: ExtensionAPI): void {
 				// The file is the Run's to write; until it exists there is nothing to deliver.
 				return;
 			}
+			const now = Date.now();
+			for (const [id, record] of statuses) {
+				if (record.status === "delivered" && now - record.at > deliveredTtlMs) {
+					// Stranded past its retry window: a handled Notice whose retry already ran.
+				// Written back as acted on so a longer window later never replays it.
+				try {
+					record(statusFile, id, "acted on");
+				} catch {
+					// No record, so the next read reaps it again.
+				}
+				statuses.set(id, { status: "acted on", at: now });
+			}
+			}
+			const batch: string[] = [];
+			const batched = new Set<string>();
 			for (const text of wholeLines(contents)) {
+				if (batch.length >= maxPerRead) break;
 				const id = idOf(text);
-				if (sent.has(id) || statuses.get(id) === "acted on") continue;
+				if (sent.has(id) || batched.has(id) || statuses.get(id)?.status === "acted on") continue;
+				batched.add(id);
+				batch.push(text);
+			}
+			for (const text of batch) {
+				const id = idOf(text);
 				try {
 					pi.sendMessage(
 						{ customType: "notice", content: `Notice: ${text}`, display: true },
