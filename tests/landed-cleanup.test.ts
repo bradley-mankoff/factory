@@ -33,14 +33,9 @@ test("step 10 removes a landed Run's worktree directly, citing the landing as pr
 test("step 10 never routes a landed Run's own cleanup through the worktrees report", () => {
 	const step = step10();
 	assert.match(step, /Never run `bin\/worktrees` for a landed Run/);
-	for (const sentence of step.split(/(?<=[.!])\s+/)) {
-		if (/^Never run/.test(sentence)) continue;
-		assert.doesNotMatch(sentence, /with the command .*bin\/worktrees gives for/);
-		assert.doesNotMatch(sentence, /only a DEAD row's command removes/);
-		if (/landed Run/.test(sentence)) {
-			assert.doesNotMatch(sentence, /run `[^`]*worktrees[^`]*` in this repo and run the command it gives/);
-		}
-	}
+	assert.match(step, /For a landed Run.*archon complete --force <branch>/);
+	assert.doesNotMatch(step, /with the command .*bin\/worktrees gives for/);
+	assert.doesNotMatch(step, /only a DEAD row's command removes/);
 });
 
 test("step 10 keeps the full report for worktrees whose provenance is unknown", () => {
@@ -60,11 +55,9 @@ test("step 10 names a direct removal only for the Run's own cleanup, never for u
 	// already inspected. A worktree of unknown provenance goes through the report,
 	// so its sentence names only the DEAD row's command, never the direct one.
 	const step = step10();
-	for (const sentence of step.split(/(?<=[.!])\s+/)) {
-		if (/provenance is unknown/.test(sentence)) {
-			assert.doesNotMatch(sentence, /archon complete --force/);
-		assert.match(sentence, /DEAD row/);
-		}
-	}
+	const unknown = step.match(/For any other worktree[\s\S]*?DEAD row[^;]*;/);
+	assert.ok(unknown, "step 10 names the unknown-provenance worktree");
+	assert.doesNotMatch(unknown[0], /archon complete --force/);
+	assert.match(unknown[0], /DEAD row/);
 	assert.match(step, /For a landed Run.*archon complete --force <branch>/);
 });

@@ -122,7 +122,7 @@ else
 		# direct --force removal with its proof claim. Anything else leaves landed
 		# empty, so the Notice falls back to the plain removal with no --force.
 		case "$landing" in
-		"merged pull request "*|squashed\ onto\ *\ and\ pushed\ it)
+		"merged pull request "*|"squashed onto "*" and pushed it")
 			landed=1
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
 			# Project Manager has after the landing (fac-enj).
