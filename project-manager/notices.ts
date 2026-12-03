@@ -294,10 +294,10 @@ export default function notices(pi: ExtensionAPI): void {
 		markExistingActedOn(statusFile, noticeFile);
 
 		/**
-		 * How many Notices one read delivers at most: a session that restarts into a backlog,
+		 * How many Notices one batch delivers at most: a session that restarts into a backlog,
 		 * or one whose sends start succeeding after a failing stretch, wakes to a small batch
 		 * instead of a turn for every stranded line at once (fac-1qi). The rest wait for later
-		 * reads rather than being dropped, so nothing pending is lost, only paced.
+		 * runs rather than being dropped, so nothing pending is lost, only paced.
 		 */
 		const maxPerRead = readPositiveInt("FACTORY_NOTICES_MAX_PER_READ", 3);
 
@@ -313,8 +313,12 @@ export default function notices(pi: ExtensionAPI): void {
 		const deliveredTtlMs = readPositiveInt("FACTORY_NOTICES_DELIVERED_TTL_MS", 24 * 60 * 60 * 1000);
 
 		/** Delivers at most a small bounded batch of the oldest whole lines whose Notices are
-		 * not yet `acted on`: the file is append-only, so file order is oldest first. */
+		 * not yet `acted on`: the file is append-only, so file order is oldest first. One batch
+		 * per run: while the run carrying the last batch has not settled, later reads deliver
+		 * nothing, so a backlog paces itself one batch per turn instead of filling the queue
+		 * with a turn for every stranded line at once (fac-1qi). */
 		const deliver = (): void => {
+			if (deliveredInRun.length > 0) return;
 			const statuses = readStatuses(statusFile);
 			let contents: string;
 			try {
@@ -324,17 +328,17 @@ export default function notices(pi: ExtensionAPI): void {
 				return;
 			}
 			const now = Date.now();
-			for (const [id, record] of statuses) {
-				if (record.status === "delivered" && now - record.at > deliveredTtlMs) {
+			for (const [id, entry] of statuses) {
+				if (entry.status === "delivered" && now - entry.at > deliveredTtlMs) {
 					// Stranded past its retry window: a handled Notice whose retry already ran.
-				// Written back as acted on so a longer window later never replays it.
-				try {
-					record(statusFile, id, "acted on");
-				} catch {
-					// No record, so the next read reaps it again.
+					// Written back as acted on so a longer window later never replays it.
+					try {
+						record(statusFile, id, "acted on");
+					} catch {
+						// No record, so the next read reaps it again.
+					}
+					statuses.set(id, { status: "acted on", at: now });
 				}
-				statuses.set(id, { status: "acted on", at: now });
-			}
 			}
 			const batch: string[] = [];
 			const batched = new Set<string>();
