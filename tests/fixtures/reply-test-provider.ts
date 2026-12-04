@@ -37,10 +37,10 @@ const cost = Number(process.env.REPLY_TEST_COST ?? 0);
 /** Waits for the hold file to go, so a turn stays open while a test watches it; false when
  * the session aborted the request instead. */
 const released = async (signal?: AbortSignal): Promise<boolean> => {
-	if (!hold) return true;
+	if (!hold) {return true;}
 
 	while (existsSync(hold)) {
-		if (signal?.aborted) return false;
+		if (signal?.aborted) {return false;}
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 
@@ -150,16 +150,16 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 
 /** The text a message carries (copied from pi-flows, so this fixture stands alone). */
 const textOf = (message: unknown): string => {
-	if (!isRecord(message)) return "";
+	if (!isRecord(message)) {return "";}
 	const content: unknown = message.content;
 
-	if (isString(content)) return content;
+	if (isString(content)) {return content;}
 
-	if (!Array.isArray(content)) return "";
+	if (!Array.isArray(content)) {return "";}
 
 	return content
 		.flatMap((part) => {
-			if (!isRecord(part)) return [];
+			if (!isRecord(part)) {return [];}
 			const typeValue: unknown = part.type;
 			const textValue: unknown = part.text;
 

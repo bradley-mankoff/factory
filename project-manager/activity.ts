@@ -56,9 +56,9 @@ function isString(value: unknown): value is string {
  * to request, so the answer's own provider and model are what was really used; the
  * session's model is the fallback when no reply carries one. */
 function modelOf(reply: Reply | undefined, fallback: { provider?: string; id?: string } | undefined): string {
-	if (reply?.provider && reply.model) return `${reply.provider}/${reply.model}`;
+	if (reply?.provider && reply.model) {return `${reply.provider}/${reply.model}`;}
 
-	if (fallback?.provider && fallback.id) return `${fallback.provider}/${fallback.id}`;
+	if (fallback?.provider && fallback.id) {return `${fallback.provider}/${fallback.id}`;}
 
 	return "unknown";
 }
@@ -67,7 +67,7 @@ export default function activity(pi: ExtensionAPI): void {
 	pi.on("turn_end", (event, ctx) => {
 		const pane = process.env.FACTORY_PM_AGENT;
 
-		if (process.env.WORKFLOW_ID || !pane) return;
+		if (process.env.WORKFLOW_ID || !pane) {return;}
 		// SAFETY: Reply's every field is optional, so branding the turn's message never claims a field is present; modelOf, the timestamp and the usage all fall back when a field is missing.
 		const reply = event.message as Reply;
 		stdoutOf(
@@ -80,7 +80,7 @@ export default function activity(pi: ExtensionAPI): void {
 	pi.on("agent_settled", (event, ctx) => {
 		const run = process.env.WORKFLOW_ID;
 
-		if (!run) return;
+		if (!run) {return;}
 
 		const replies = ctx.sessionManager
 			.getEntries()

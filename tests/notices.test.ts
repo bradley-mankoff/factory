@@ -150,7 +150,7 @@ function startPi(
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
 
-	if (options.deadChangeNotification) env.NODE_OPTIONS = `--require ${deadChangeNotification}`;
+	if (options.deadChangeNotification) {env.NODE_OPTIONS = `--require ${deadChangeNotification}`;}
 
 	const child: ChildProcess = spawn(
 		"pi",
@@ -187,7 +187,7 @@ function startPi(
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
 
-			if (!line) continue;
+			if (!line) {continue;}
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isRecord(parsed)) {
@@ -233,7 +233,7 @@ function startPi(
 
 	/** Waits for the session to exit, the way a pane closing ends it. */
 	const exited = async (): Promise<void> => {
-		if (child.exitCode !== null || child.signalCode !== null) return;
+		if (child.exitCode !== null || child.signalCode !== null) {return;}
 		await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 	};
 
@@ -264,9 +264,9 @@ function startPi(
 
 			const state = data;
 
-			if (!state.isStreaming && state.pendingMessageCount === 0) return;
+			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
-			if (Date.now() - start > 15000) throw new Error(`the session never finished its turns\n${stderr}`);
+			if (Date.now() - start > 15000) {throw new Error(`the session never finished its turns\n${stderr}`);}
 			await sleep(20);
 		}
 	};
@@ -282,7 +282,7 @@ async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Ar
 	for (;;) {
 		const requests = logs.flatMap(readRequests);
 
-		if (requests.length >= count) return requests;
+		if (requests.length >= count) {return requests;}
 
 		if (Date.now() - start > 15000) {
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
@@ -321,17 +321,17 @@ const statusFileOf = (machine: Machine): string => {
 const readStatuses = (statusFile: string): Map<string, string> => {
 	const statuses = new Map<string, string>();
 
-	if (!fs.existsSync(statusFile)) return statuses;
+	if (!fs.existsSync(statusFile)) {return statuses;}
 
 	for (const line of fs.readFileSync(statusFile, "utf8").split("\n")) {
-		if (!line.trim()) continue;
+		if (!line.trim()) {continue;}
 		const parsed: unknown = JSON.parse(line);
 
-		if (!isRecord(parsed)) continue;
+		if (!isRecord(parsed)) {continue;}
 
 		const { id, status } = parsed;
 
-		if (isString(id) && isString(status)) statuses.set(id, status);
+		if (isString(id) && isString(status)) {statuses.set(id, status);}
 	}
 
 	return statuses;
@@ -644,7 +644,7 @@ void test("a session restart delivers only a small bounded batch, oldest first",
 		"2026-11-19 10:04 Run 55555555 (factory-build) for Bead fac-24 ended merged.",
 	];
 
-	for (const line of lines) writeNotice(machine, line);
+	for (const line of lines) {writeNotice(machine, line);}
 	// The reply is held, so the first batch's run never settles while later reads happen.
 	fs.writeFileSync(machine.replyHold, "");
 	const nextLog = logFile(machine, "next");
@@ -661,17 +661,17 @@ void test("a session restart delivers only a small bounded batch, oldest first",
 		const statuses = readStatuses(statusFileOf(machine));
 
 		for (const line of lines.slice(0, 3))
-			assert.equal(statuses.get(idOf(line)), "delivered", `the first batch is recorded delivered: ${line}`);
+			{assert.equal(statuses.get(idOf(line)), "delivered", `the first batch is recorded delivered: ${line}`);}
 
 		for (const line of lines.slice(3))
-			assert.equal(statuses.has(idOf(line)), false, `the rest waits undelivered until the run settles: ${line}`);
+			{assert.equal(statuses.has(idOf(line)), false, `the rest waits undelivered until the run settles: ${line}`);}
 
 		// Once the run settles the rest arrives in a later batch: paced, not dropped.
 		fs.rmSync(machine.replyHold);
 		await waitForRequests(nextLog, 5);
 		const all = readRequests(nextLog).map(conversation).join("\n");
 
-		for (const line of lines) assert.ok(all.includes(line), `the paced Notice still arrives: ${line}`);
+		for (const line of lines) {assert.ok(all.includes(line), `the paced Notice still arrives: ${line}`);}
 	} finally {
 		fs.rmSync(machine.replyHold, { force: true });
 		await next.stop();

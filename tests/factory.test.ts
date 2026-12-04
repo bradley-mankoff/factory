@@ -322,8 +322,8 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	const connector = (name: string, options: { failure?: string; hang?: boolean } = {}) => {
 		let ending = "";
 
-		if (options.failure) ending = `process.stderr.write(${JSON.stringify(`${options.failure}\n`)}); process.exit(1);`;
-		else if (options.hang) ending = "setInterval(() => {}, 1000);";
+		if (options.failure) {ending = `process.stderr.write(${JSON.stringify(`${options.failure}\n`)}); process.exit(1);`;}
+		else if (options.hang) {ending = "setInterval(() => {}, 1000);";}
 		writeFileSync(
 			join(bin, `factory-connector-${name}`),
 			`#!/usr/bin/env node

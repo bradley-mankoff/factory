@@ -27,7 +27,7 @@ export const pinnedValue = (name: string): string => {
 		.split("\n")
 		.find((each) => each.startsWith(`${name}=`));
 
-	if (!line) throw new Error(`scripts/install.sh pins no ${name}`);
+	if (!line) {throw new Error(`scripts/install.sh pins no ${name}`);}
 
 	return line.slice(name.length + 1);
 };
@@ -150,7 +150,7 @@ export const makeMac = (options: {
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
 
-	if (options.profile) writeFileSync(profile, options.profile + (options.profileExtra ?? ""));
+	if (options.profile) {writeFileSync(profile, options.profile + (options.profileExtra ?? ""));}
 	// The Human's skill folders, where install links the Factory's skills.
 	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
@@ -425,9 +425,9 @@ esac
 exit 0`,
 	);
 
-	if (options.ghSignedIn) writeFileSync(ghState, "");
+	if (options.ghSignedIn) {writeFileSync(ghState, "");}
 
-	if (!options.bare) symlinkSync(ghStandin, join(bin, "gh"));
+	if (!options.bare) {symlinkSync(ghStandin, join(bin, "gh"));}
 
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
 	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
@@ -446,7 +446,7 @@ esac
 exit 0`,
 	);
 
-	if (!options.bare) symlinkSync(herdrStandin, join(bin, "herdr"));
+	if (!options.bare) {symlinkSync(herdrStandin, join(bin, "herdr"));}
 	// brew, as far as setup can tell: each install is logged, and the three formulae put
 	// their command in Homebrew's folder, which the fake Mac's PATH holds.
 	stub(
@@ -528,7 +528,7 @@ exit 0`,
 		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew"]);
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
-			if (!folder) continue;
+			if (!folder) {continue;}
 			let names: Array<string>;
 
 			try {
@@ -538,7 +538,7 @@ exit 0`,
 			}
 
 			for (const name of names) {
-				if (absent.has(name) || existsSync(join(real, name))) continue;
+				if (absent.has(name) || existsSync(join(real, name))) {continue;}
 
 				try {
 					symlinkSync(join(folder, name), join(real, name));
@@ -577,9 +577,9 @@ exit 0`,
 		TAILSCALE_LOG: logs.tailscale,
 	};
 
-	if (options.pluginReloadFails) env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";
+	if (options.pluginReloadFails) {env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";}
 
-	if (options.herdrIntegrationFails) env.HERDR_INTEGRATION_FAILS = "1";
+	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	delete env.ARCHON_HOME;
 	delete env.LIBRARY;

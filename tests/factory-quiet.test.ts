@@ -73,11 +73,11 @@ function makeMachine(state: State = {}): Machine {
 	);
 	fs.writeFileSync(runs, `${JSON.stringify({ runs: state.runs ?? [] })}\n`);
 
-	if (state.bdStatus) fs.writeFileSync(bdStatus, `${state.bdStatus}\n`);
+	if (state.bdStatus) {fs.writeFileSync(bdStatus, `${state.bdStatus}\n`);}
 
-	if (state.archonStatus) fs.writeFileSync(archonStatus, `${state.archonStatus}\n`);
+	if (state.archonStatus) {fs.writeFileSync(archonStatus, `${state.archonStatus}\n`);}
 
-	if (state.runsStatus) fs.writeFileSync(runsStatus, `${state.runsStatus}\n`);
+	if (state.runsStatus) {fs.writeFileSync(runsStatus, `${state.runsStatus}\n`);}
 
 	// The stand-in answers the Ask read from its fixture and every other bd verb with an
 	// empty list; a test can make it fail instead, the way a Beads database bd cannot read does.

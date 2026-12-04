@@ -78,7 +78,7 @@ const makeMac = (options: {
 	mkdirSync(ghFolder, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 
-	if (adoptedDir) mkdirSync(adoptedDir, { recursive: true });
+	if (adoptedDir) {mkdirSync(adoptedDir, { recursive: true });}
 
 	if (options.adopted) {
 		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
@@ -203,9 +203,9 @@ exit 0
 	execFileSync("git", ["init", "-q", "--bare", remote]);
 	execFileSync("git", ["-C", main, "remote", "add", "origin", options.origin ?? remote]);
 
-	if (options.origin) execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);
+	if (options.origin) {execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);}
 
-	if (options.upstream) execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);
+	if (options.upstream) {execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);}
 	execFileSync("git", ["-C", main, "push", "-q", "origin", "main"]);
 
 	// The other branches the Mac may land on, all from the starting commit.
@@ -243,7 +243,7 @@ exit 0
 	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
 	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
 	// test shaped, which adopts nothing unless it says so (fac-02k).
-	if (!adoptedDir) delete env.ADOPTED_RUN_DIR;
+	if (!adoptedDir) {delete env.ADOPTED_RUN_DIR;}
 	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
 
 	return { dir, home, run, remote, artifacts, ghLog, land };
