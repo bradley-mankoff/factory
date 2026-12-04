@@ -15,7 +15,7 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 
 /** The prompt key of a node, which spells the node's dashes as underscores. */
-const markerKey = (node: string) => `marker_${node.replace(/-/g, "_")}`;
+const markerKey = (node: string) => `marker_${node.replaceAll("-", "_")}`;
 
 /** A guard that checks parsed prompts before the test reads their markers. */
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -238,7 +238,7 @@ const corePrompts = (name: string, adoptedDir = ""): Record<string, string> => {
 };
 
 /** An adopting Run's work prompt as one line: a prompt wraps its lines, so a sentence may break. */
-const adoptedWork = (name: string): string => corePrompts(name, adoptedRunDir).work.replace(/\s+/g, " ");
+const adoptedWork = (name: string): string => corePrompts(name, adoptedRunDir).work.replaceAll(/\s+/g, " ");
 
 void test("an adopting build Run's work prompt says it is a second pass and sends the agent to the withholding review on the Bead", () => {
 	for (const name of builds) {
@@ -282,7 +282,7 @@ void test("a build Run without --adopt gets the work prompt as it was before, th
 void test("both build Workflows' work nodes take their prompt from the prompts node, so an adopting Run's second-pass words reach the agent", () => {
 	for (const name of builds) {
 		const yaml = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8");
-		const work = yaml.split(/\n(?=  - id: )/).find((node) => node.startsWith("  - id: work\n"));
+		const work = yaml.split(/\n(?= {2}- id: )/).find((node) => node.startsWith("  - id: work\n"));
 		assert.ok(work, `${name} has a work node`);
 		assert.match(work, /\$prompts\.output\.work/, `${name}'s work node prompt starts from the work convention`);
 	}

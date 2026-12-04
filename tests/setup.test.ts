@@ -77,7 +77,7 @@ void test("the archon step installs the Archon release the Factory pins", () => 
 			env: mac.env,
 		});
 
-		assert.match(archon, new RegExp(`archon v${pinnedValue("archon_version").replace(/\./g, "\\.")}`), "the Archon install is the pinned release");
+		assert.match(archon, new RegExp(`archon v${pinnedValue("archon_version").replaceAll(".", String.raw`\.`)}`), "the Archon install is the pinned release");
 	});
 });
 
