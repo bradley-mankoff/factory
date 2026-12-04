@@ -307,7 +307,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 		while (settled < count) {
 			if (child.exitCode !== null) {throw new Error(`pi exited before the turn ended\n${stderr}`);}
 
-			if (Date.now() - start > 20000) {throw new Error(`pi's turn never settled\n${stderr}`);}
+			if (Date.now() - start > 20_000) {throw new Error(`pi's turn never settled\n${stderr}`);}
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 	};
@@ -349,7 +349,7 @@ const eventOf = (line: string): unknown => JSON.parse(line) as unknown;
 const events = (file: string): Array<unknown> => lines(file).map(eventOf);
 
 /** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
-async function waitForLines(file: string, count: number, timeoutMs = 15000): Promise<Array<string>> {
+async function waitForLines(file: string, count: number, timeoutMs = 15_000): Promise<Array<string>> {
 	const start = Date.now();
 
 	for (;;) {

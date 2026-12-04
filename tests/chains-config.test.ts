@@ -13,7 +13,7 @@ const root = join(import.meta.dirname, "..");
 const chainsFile = join(root, "config", "chains.json");
 
 /** The thinking levels pi accepts, from its own `--thinking` list. */
-const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const levels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 type Entry = { model: string; thinking: string; seats?: Array<string> };
 
@@ -46,7 +46,7 @@ void test("every role the Factory names has a Chain of models and thinking level
 
 		for (const entry of entries) {
 			assert.match(entry.model, /^[a-z0-9-]+\/[A-Za-z0-9.-]+$/, `${role}'s model is provider/model`);
-			assert.ok(levels.includes(entry.thinking), `${role}'s thinking level is one pi offers`);
+			assert.ok(levels.has(entry.thinking), `${role}'s thinking level is one pi offers`);
 		}
 	}
 });

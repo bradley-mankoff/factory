@@ -181,7 +181,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
-			}, 15000);
+			}, 15_000);
 
 			pending.set(id, (response) => {
 				clearTimeout(timer);
@@ -206,7 +206,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 
 			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
-			if (Date.now() - start > 15000) {throw new Error(`the session never finished its turn\n${stderr}`);}
+			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turn\n${stderr}`);}
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 	};
@@ -251,7 +251,7 @@ function sessions(machine: Machine, args: Array<string> = []): { status: number 
 	return spawnSync(factory, ["sessions", ...args], {
 		encoding: "utf8",
 		env: environment(machine, {}),
-		timeout: 15000,
+		timeout: 15_000,
 	});
 }
 
@@ -278,7 +278,7 @@ async function waitForRows(machine: Machine, count: number, args: Array<string> 
 
 		if (rows.length >= count) {return rows;}
 
-		if (Date.now() - start > 15000) {throw new Error(`the store holds ${rows.length} rows, not ${count}`);}
+		if (Date.now() - start > 15_000) {throw new Error(`the store holds ${rows.length} rows, not ${count}`);}
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 }

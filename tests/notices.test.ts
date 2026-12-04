@@ -218,7 +218,7 @@ function startPi(
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
-			}, 15000);
+			}, 15_000);
 
 			pending.set(id, (response) => {
 				clearTimeout(timer);
@@ -266,7 +266,7 @@ function startPi(
 
 			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
-			if (Date.now() - start > 15000) {throw new Error(`the session never finished its turns\n${stderr}`);}
+			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turns\n${stderr}`);}
 			await sleep(20);
 		}
 	};
@@ -284,7 +284,7 @@ async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Ar
 
 		if (requests.length >= count) {return requests;}
 
-		if (Date.now() - start > 15000) {
+		if (Date.now() - start > 15_000) {
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
 		}
 
