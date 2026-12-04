@@ -529,7 +529,7 @@ exit 0`,
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) continue;
-			let names: string[];
+			let names: Array<string>;
 
 			try {
 				names = readdirSync(folder);

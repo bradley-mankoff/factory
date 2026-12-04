@@ -27,7 +27,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
  * The parse stays total over those lines (folder "", command the probe), because
  * trimming the log would eat the leading tab that marks the empty folder and leave a
  * line with no command to read (fac-8rq). */
-const piCalls = (log: string): { folder: string; command: string }[] =>
+const piCalls = (log: string): Array<{ folder: string; command: string }> =>
 	log
 		.split("\n")
 		.filter((line) => line !== "")
@@ -44,13 +44,13 @@ const runPiFolder = (home: string): string => join(home, ".local", "share", "fac
 const managerPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pm-agent");
 
 /** The pi commands install ran for one folder, in the order pi received them. */
-const commandsFor = (log: string, folder: string): string[] =>
+const commandsFor = (log: string, folder: string): Array<string> =>
 	piCalls(log)
 		.filter((call) => call.folder === folder)
 		.map((call) => call.command);
 
 /** The settings a pi folder loads, as pi wrote and install merged them. */
-const settings = (folder: string): { packages: string[]; cacheWarming?: string } =>
+const settings = (folder: string): { packages: Array<string>; cacheWarming?: string } =>
 	JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1): the bridge a
@@ -68,7 +68,7 @@ const neededManagerPackages = [
 ];
 
 /** A list of package sources as the pi commands that install them. */
-const installCommands = (sources: string[]): string[] => sources.map((source) => `install ${source}`);
+const installCommands = (sources: Array<string>): Array<string> => sources.map((source) => `install ${source}`);
 
 /** The packages the personal Mac's Managers loaded while they ran in his own ~/.pi/agent,
  * in that folder's order: his own pi-plain-voice, pi-draft-stash, pi-image-paste,
@@ -117,7 +117,7 @@ const neededRunPackages = [
 
 /** Every path under a folder with the file's contents, so a test says a whole tree is
  * untouched, not just its top; a link or a folder carries no contents. */
-const treeContents = (folder: string): string[] =>
+const treeContents = (folder: string): Array<string> =>
 	existsSync(folder)
 		? readdirSync(folder, { recursive: true, encoding: "utf8" })
 			.map((path) => `${path}:${lstatSync(join(folder, path)).isFile() ? readFileSync(join(folder, path), "utf8") : ""}`)

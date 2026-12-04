@@ -35,7 +35,7 @@ const makeArchonHome = (): string => {
 	return home;
 };
 
-const runArchon = (home: string, args: string[]): string => {
+const runArchon = (home: string, args: Array<string>): string => {
 	const result = spawnSync(join(home, "bin", "archon"), args, {
 		encoding: "utf8",
 		env: { ...process.env, ARCHON_HOME: home },
@@ -65,7 +65,7 @@ function isTierList(value: unknown): value is Array<{ tier: string; effective: R
 }
 
 /** The aliases Archon holds, each with the role it resolves to at install scope and user scope. */
-const listAliases = (home: string): Alias[] => {
+const listAliases = (home: string): Array<Alias> => {
 	const parsed: unknown = JSON.parse(runArchon(home, ["ai", "alias", "list", "--json"]));
 
 	if (!isRecord(parsed)) {

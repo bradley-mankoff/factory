@@ -16,9 +16,9 @@ const chainsFile = join(root, "config", "chains.json");
 /** The thinking levels pi accepts, from its own `--thinking` list. */
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-type Entry = { model: string; thinking: string; seats?: string[] };
+type Entry = { model: string; thinking: string; seats?: Array<string> };
 
-type Chains = Record<string, Entry[]>;
+type Chains = Record<string, Array<Entry>>;
 
 /** A guard that checks the Chains file parsed as JSON before the test reads its roles. */
 function isChains(value: unknown): value is Chains {

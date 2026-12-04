@@ -116,7 +116,7 @@ const beside = (noticeFile: string, suffix: string): string => {
 /** The whole lines of the Notice file's contents: a line with no newline after it is one still
  * being written, not a Notice, and a blank line is nothing. The first reading of the file and
  * every read after it go by this one rule. */
-const wholeLines = (contents: string): string[] => {
+const wholeLines = (contents: string): Array<string> => {
 	const lines = contents.split("\n");
 	lines.pop();
 
@@ -363,7 +363,7 @@ export default function notices(pi: ExtensionAPI): void {
 	let sent = new Set<string>();
 	/** The ids this session delivered in the run that is going on, which are `acted on` when
 	 * that run settles. */
-	let deliveredInRun: string[] = [];
+	let deliveredInRun: Array<string> = [];
 	/** Whether the run that is ending ended in a provider error, which pi's settled event does
 	 * not say. */
 	let runFailed = false;
@@ -432,7 +432,7 @@ export default function notices(pi: ExtensionAPI): void {
 				}
 			}
 
-			const batch: { id: string; text: string }[] = [];
+			const batch: Array<{ id: string; text: string }> = [];
 
 			for (const text of wholeLines(contents)) {
 				if (batch.length >= maxPerRead) break;

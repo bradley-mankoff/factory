@@ -54,7 +54,7 @@ function isAskList(value: unknown): value is Array<Ask> {
  * The command runs without a shell and its answer comes back to a callback, never by
  * waiting on it, so pi's own turn is not held up for the length of the call.
  */
-function openAsks(repo: string): Promise<Ask[] | undefined> {
+function openAsks(repo: string): Promise<Array<Ask> | undefined> {
 	return new Promise((resolve) => {
 		execFile(
 			"factory",

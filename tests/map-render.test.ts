@@ -69,7 +69,7 @@ void test("map/render checks a tagged path alone, wherever its tag sits", () => 
  */
 const coreView = (): {
 	total: number;
-	areas: { lines: number; files: { path: string; lines: number }[] }[];
+	areas: Array<{ lines: number; files: Array<{ path: string; lines: number }> }>;
 } => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
 	const page = join(dir, "map.html");
@@ -86,7 +86,7 @@ const coreView = (): {
 
 // scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
 // the total, which names no file and so is dropped: what remains is the expected listing.
-const counted = (): string[] => {
+const counted = (): Array<string> => {
 	const lines = execFileSync("python3", [join(root, "scripts", "size"), "--by-file"], {
 		encoding: "utf8",
 	})

@@ -22,7 +22,7 @@ const video = "0123456789";
 
 type Reply = {
 	status: number;
-	headers: Record<string, string | string[] | undefined>;
+	headers: Record<string, string | Array<string> | undefined>;
 	body: Buffer;
 };
 
@@ -96,7 +96,7 @@ const start = async (): Promise<Running> => {
 				const ask = request(
 					{ host: "127.0.0.1", port, path: options.path, method: options.method ?? "GET", headers },
 					(answer) => {
-						const chunks: Buffer[] = [];
+						const chunks: Array<Buffer> = [];
 						answer.on("data", (chunk: Buffer) => chunks.push(chunk));
 						answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks) }));
 					},

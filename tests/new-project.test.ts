@@ -55,7 +55,7 @@ exit 0`,
 };
 
 /** Run `factory new` with the Mac's environment, a herdr stand-in first on PATH, and the log it writes. */
-const newProject = (mac: Mac, args: string[], herdr = herdrStub(mac)) =>
+const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =>
 	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", ...args], {
 		cwd: mac.home,
 		encoding: "utf8",
@@ -63,7 +63,7 @@ const newProject = (mac: Mac, args: string[], herdr = herdrStub(mac)) =>
 	});
 
 /** Read one git fact of a project's repo, as git prints it. */
-const git = (folder: string, ...args: string[]): string =>
+const git = (folder: string, ...args: Array<string>): string =>
 	execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
 
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
