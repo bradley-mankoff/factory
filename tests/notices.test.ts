@@ -234,7 +234,9 @@ function startPi(
 	/** Waits for the session to exit, the way a pane closing ends it. */
 	const exited = async (): Promise<void> => {
 		if (child.exitCode !== null || child.signalCode !== null) {return;}
-		await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+		await new Promise<void>((resolve) => {
+			child.once("exit", () => resolve());
+		});
 	};
 
 	const stop = async (): Promise<void> => {
@@ -288,7 +290,9 @@ async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Ar
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
 		}
 
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
 	}
 }
 
@@ -301,7 +305,10 @@ async function waitForRequests(log: string, count: number): Promise<Array<Reques
  * second, so two reads pass in this window. */
 const QUIET_MS = 1500;
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> =>
+	new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
 
 const conversation = (request: Request): string => request.messages.join("\n");
 
@@ -379,7 +386,9 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
 
 		const line = "2026-11-19 10:05 Run 61bf65f6 (factory-build) for Bead fac-2 ended merged.";
 		writeNotice(machine, line);
-		await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+		await new Promise((resolve) => {
+			setTimeout(resolve, QUIET_MS);
+		});
 		assert.equal(readRequests(machine.log).length, 1, "the running turn never saw the Notice");
 
 		fs.rmSync(machine.replyHold);
