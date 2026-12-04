@@ -6,13 +6,15 @@ pi runs in its pane (fac-61f).
 
 A Notice that reaches a Project Manager's file before its session starts is lost: the first
 session a pane has records the Notices already in the file as acted on (project-manager/
-notices.ts, markExistingActedOn), so the Project Manager never reads it. This command finds the
-project's pane, pm-<folder>, and when no pi runs in it, opens the Project Manager in a new herdr
-space that takes no focus, waits until pi's footer shows pm and then until the Project Manager's
-session has taken its pane's Notices, and only then leaves the Notice with bin/tell-pm. pi
-draws the footer before its session_start runs, so the footer alone is not enough. When the
-Project Manager does not start, nothing is left and the command says so, so a report is never
-recorded as delivered when it was not.
+notices.ts, markExistingActedOn), so the Project Manager never reads it. This command resolves the
+given folder to its repo top folder, the folder project-manager/start runs in, names the pane from
+that top folder with bin/pm-pane, and refuses a folder in no git repo. When no pi runs in the pane,
+it opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer shows
+pm and then until the Project Manager's session has taken its pane's Notices, and only then leaves
+the Notice with bin/tell-pm. Only a status file written after the open counts, so one an earlier
+session left never ends the wait. pi draws the footer before its session_start runs, so the footer
+alone is not enough. When the Project Manager does not start, nothing is left and the command says
+so, so a report is never recorded as delivered when it was not.
 
 The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
 line names. bin/factory's open_manager makes the same herdr calls for a new project; it
@@ -55,6 +57,15 @@ def herdr_json(*args):
         raise NotStarted(f"herdr {' '.join(args[:2])} did not print JSON")
 
 
+def project_top(folder):
+    """The repo top folder start would run in, or None when the folder is no project."""
+    done = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True)
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
 def pane_name(folder):
     """The project's pane name, from the one rule in bin/pm-pane."""
     done = subprocess.run([os.path.join(BIN, "pm-pane"), folder], capture_output=True, text=True)
@@ -72,13 +83,20 @@ def manager_running(pane):
     )
 
 
-def wait_for_session(pane):
+def wait_for_session(pane, after):
     """Waits until the Project Manager's session has taken its pane's Notices. project-manager/notices.ts
     records the Notices already in the file as acted on, then creates the status file beside the
-    Notice file; a Notice left before that is one it marks acted on. Raises NotStarted on timeout."""
+    Notice file; a Notice left before that is one it marks acted on. Only a status file written
+    after the open counts, so one an earlier session left never ends the wait. Raises NotStarted
+    on timeout."""
     status = os.path.join(NOTICES, f"{pane}.status")
     deadline = time.monotonic() + SESSION_TIMEOUT
-    while not os.path.exists(status):
+    while True:
+        try:
+            if os.path.getmtime(status) > after:
+                return
+        except OSError:
+            pass
         if time.monotonic() > deadline:
             raise NotStarted(f"its session did not take its Notices within {SESSION_TIMEOUT} seconds")
         time.sleep(0.2)
@@ -88,6 +106,7 @@ def open_manager(folder, pane):
     """Opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer
     shows the Project Manager's model and then until its session has taken the pane's Notices. Returns
     once the Project Manager is ready, and raises NotStarted if not."""
+    opened_at = time.time()
     created = herdr_json("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus")
     try:
         pane_id = created["result"]["root_pane"]["pane_id"]
@@ -95,7 +114,7 @@ def open_manager(folder, pane):
         raise NotStarted(f"herdr workspace create named no pane for {pane}")
     herdr("pane", "run", pane_id, START)
     herdr("pane", "wait-output", pane_id, "--match", "pm •", "--timeout", "60000")
-    wait_for_session(pane)
+    wait_for_session(pane, opened_at)
 
 
 def main(argv):
@@ -104,6 +123,10 @@ def main(argv):
     folder = os.path.abspath(os.path.expanduser(argv[0]))
     if not os.path.isdir(folder):
         sys.exit(f"report-pm: {argv[0]} is not a folder")
+    top = project_top(folder)
+    if top is None:
+        sys.exit(f"report-pm: {argv[0]} is not a project (no git repo top folder found for it)")
+    folder = top
     pane = pane_name(folder)
     try:
         if not manager_running(pane):
