@@ -186,7 +186,7 @@ function startPi(machine: Machine) {
 			const timer = setTimeout(() => {
 				pending.delete(id);
 				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}\n${JSON.stringify(events)}`));
-			}, 15000);
+			}, 15_000);
 
 			pending.set(id, (response) => {
 				clearTimeout(timer);
@@ -227,7 +227,7 @@ function startPi(machine: Machine) {
 }
 
 /** Wait until the test provider has answered `count` requests, then return them all. */
-async function waitForRequests(log: string, count: number, timeoutMs = 15000): Promise<Array<Request>> {
+async function waitForRequests(log: string, count: number, timeoutMs = 15_000): Promise<Array<Request>> {
 	const start = Date.now();
 
 	for (;;) {
