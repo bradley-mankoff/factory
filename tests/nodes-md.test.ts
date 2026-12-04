@@ -42,7 +42,7 @@ const snippets = (): Array<{ ids: Array<string>; yaml: string }> => {
 	const out: Array<{ ids: Array<string>; yaml: string }> = [];
 
 	for (const match of readFileSync(nodesMd, "utf8").matchAll(/^```ya?ml\n([\s\S]*?)^```$/gm)) {
-		if (!/^  - id: \S+/.test(match[1])) {continue;}
+		if (!/^ {2}- id: \S+/.test(match[1])) {continue;}
 		out.push({ ids: nodeIds(match[1]), yaml: match[1] });
 	}
 

@@ -24,7 +24,7 @@ const fixtureRepo = (files: Record<string, string>): string => {
 };
 
 const run = (root: string, ...flags: Array<string>): string =>
-	execFileSync("python3", [size, root, ...flags], { encoding: "utf-8" }).trim();
+	execFileSync("python3", [size, root, ...flags], { encoding: "utf8" }).trim();
 
 // scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
 // the total, which names no file and so is dropped.

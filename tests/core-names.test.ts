@@ -33,7 +33,7 @@ const keptOnTheWorkMac = [
 ];
 
 /** The names as one regular expression, each matched as a literal rather than a pattern. */
-const literal = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const literal = (name: string): string => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 const pattern = keptOnTheWorkMac.map(literal).join("|");
 
 void test("the core's files name nothing of the work Mac", () => {
