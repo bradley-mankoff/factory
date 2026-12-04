@@ -171,7 +171,8 @@ install_manager_archon_skill() {
 	python3 - "$pm_dir/skills/archon-cli/SKILL.md" <<'EOF'
 import re, sys
 path = sys.argv[1]
-text = open(path).read()
+original = open(path).read()
+text = original
 stamp = (
     "> <!-- FACTORY-START: stamped by scripts/install.sh on every install; do not edit between these markers -->\n"
     "> A paused Human gate is answered only with `factory answer`, never with `archon approve`, `respond` or `answer`,"
@@ -184,14 +185,15 @@ marked = re.compile(r"> <!-- FACTORY-START.*?FACTORY-END -->", re.DOTALL)
 # loaded with no name. It is re-inserted after the frontmatter below.
 text = marked.sub("", text).lstrip("\n")
 # Mirror pi's own parseFrontmatter: the frontmatter block runs from the opening ---
-# to the first \n--- after it, so the stamp must sit after that closing line.
-end = text.find("\n---", 3) if text.startswith("---") else -1
-if end != -1:
-    rest = text[end + 4 :].lstrip()
-    new = text[: end + 4] + "\n\n" + stamp + ("\n\n" + rest if rest else "\n")
+# to the first \n--- after it, so the stamp must sit after that closing line. A leading
+# \n--- cannot match the opening line, which has no newline before it.
+close = text.find("\n---") if text.startswith("---") else -1
+if close != -1:
+    rest = text[close + 4 :].lstrip()
+    new = text[: close + 4] + "\n\n" + stamp + ("\n\n" + rest if rest else "\n")
 else:
     new = stamp + "\n\n" + text
-if new != open(path).read():
+if new != original:
     open(path, "w").write(new)
 EOF
 }
