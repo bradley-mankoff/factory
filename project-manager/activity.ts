@@ -34,7 +34,7 @@ type Reply = {
 
 /** One command's stdout, or undefined when it could not run or exited nonzero. The write
  * is best effort, so every failure takes the same path: record nothing, break nothing. */
-function stdoutOf(command: string, args: string[], cwd: string): string | undefined {
+function stdoutOf(command: string, args: Array<string>, cwd: string): string | undefined {
 	try {
 		return execFileSync(command, args, { cwd, timeout: 5000, encoding: "utf8", maxBuffer: 1024 * 1024 });
 	} catch {

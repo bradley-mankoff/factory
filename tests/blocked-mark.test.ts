@@ -41,7 +41,7 @@ const ANSWERED_ASK = [{ ...OPEN_ASK[0], status: "answered" }];
 
 type Fixtures = {
 	/** The project's Asks, as `factory asks --json` lists them; `--open` leaves the answered ones out. */
-	asks: unknown[];
+	asks: Array<unknown>;
 	/** What the stand-in for `factory` prints instead of the Asks, raw: a failed read. */
 	prints?: string;
 	/** What the stand-in for `factory` exits with, when a test wants it to fail. */
@@ -83,10 +83,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** The Asks of the fixture that are still open, which is what `factory asks --open` lists. */
-const openOf = (asks: unknown[]): unknown[] => asks.filter((ask) => isRecord(ask) && ask.status === "open");
+const openOf = (asks: Array<unknown>): Array<unknown> => asks.filter((ask) => isRecord(ask) && ask.status === "open");
 
 /** Writes the open Asks where the stand-in for `factory` prints them from. */
-function writeAsks(file: string, asks: unknown[]): void {
+function writeAsks(file: string, asks: Array<unknown>): void {
 	fs.writeFileSync(file, `${JSON.stringify(openOf(asks))}\n`);
 }
 
@@ -166,7 +166,7 @@ printf '%s\\n' "$out"
 }
 
 /** Rewrites the project's Asks, as an answer or a new Ask would, for the stand-in to print. */
-function setAsks(machine: Machine, asks: unknown[]): void {
+function setAsks(machine: Machine, asks: Array<unknown>): void {
 	writeAsks(machine.asksFile, asks);
 }
 
@@ -339,17 +339,17 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 }
 
 /** The lines a stand-in wrote, or none when it was never called. */
-const lines = (file: string): string[] =>
+const lines = (file: string): Array<string> =>
 	fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 /** One event, as the stand-in integration wrote it down. */
 const eventOf = (line: string): unknown => JSON.parse(line) as unknown;
 
 /** The `herdr:blocked` events the stand-in integration wrote down, in the order they came. */
-const events = (file: string): unknown[] => lines(file).map(eventOf);
+const events = (file: string): Array<unknown> => lines(file).map(eventOf);
 
 /** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
-async function waitForLines(file: string, count: number, timeoutMs = 15000): Promise<string[]> {
+async function waitForLines(file: string, count: number, timeoutMs = 15000): Promise<Array<string>> {
 	const start = Date.now();
 
 	for (;;) {
@@ -367,7 +367,7 @@ async function waitForLines(file: string, count: number, timeoutMs = 15000): Pro
 
 /** Wait until the stand-in integration has written `count` events, so a test reads one that
  * is on its way. */
-async function waitForEvents(file: string, count: number): Promise<unknown[]> {
+async function waitForEvents(file: string, count: number): Promise<Array<unknown>> {
 	return (await waitForLines(file, count)).map(eventOf);
 }
 
@@ -378,7 +378,7 @@ const QUIET_MS = 1000;
 
 /** Waits that window out, then returns the events herdr's integration would have been told,
  * for a test that expects none. */
-async function quietEvents(machine: Machine): Promise<unknown[]> {
+async function quietEvents(machine: Machine): Promise<Array<unknown>> {
 	await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
 
 	return events(machine.blockedLog);

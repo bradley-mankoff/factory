@@ -28,7 +28,7 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provid
 const deadChangeNotification = path.join(repoRoot, "tests", "fixtures", "dead-change-notification.cjs");
 
 /** One model request the test provider answered: the text of each message it was sent. */
-type Request = { messages: string[] };
+type Request = { messages: Array<string> };
 
 type Machine = {
 	dir: string;
@@ -95,7 +95,7 @@ function isActivityState(value: unknown): value is { isStreaming: boolean; pendi
 }
 
 /** The requests the test provider has answered so far, oldest first. */
-const readRequests = (log: string): Request[] => {
+const readRequests = (log: string): Array<Request> => {
 	if (!fs.existsSync(log)) {
 		return [];
 	}
@@ -276,7 +276,7 @@ function startPi(
 
 /** Wait until the test provider has answered `count` requests across `logs`, each log's own
  * in the order it arrived, then return them all. */
-async function waitForRequestsIn(logs: string[], count: number): Promise<Request[]> {
+async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Array<Request>> {
 	const start = Date.now();
 
 	for (;;) {
@@ -293,7 +293,7 @@ async function waitForRequestsIn(logs: string[], count: number): Promise<Request
 }
 
 /** Wait until the test provider has answered `count` requests, then return them all. */
-async function waitForRequests(log: string, count: number): Promise<Request[]> {
+async function waitForRequests(log: string, count: number): Promise<Array<Request>> {
 	return waitForRequestsIn([log], count);
 }
 

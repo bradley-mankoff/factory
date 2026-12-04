@@ -32,7 +32,7 @@ const installedMac = (): Mac => {
 };
 
 /** FactoryClaw's own instruction files: its three files and the skills install copies beside them. */
-const instructionFiles = (mac: Mac): { file: string; text: string }[] => {
+const instructionFiles = (mac: Mac): Array<{ file: string; text: string }> => {
 	const workspace = join(mac.home, ".openclaw", "workspace-factoryclaw");
 	const files = ["AGENTS.md", "BOOT.md", "HEARTBEAT.md"].map((name) => join(workspace, name));
 
@@ -73,7 +73,7 @@ void test("install registers FactoryClaw's model in OpenClaw's catalog with the 
 	try {
 		const config = JSON.parse(readFileSync(join(mac.home, ".openclaw", "openclaw.json"), "utf8"));
 		assert.equal(config.agents.entries.factoryclaw.model, "opencode-go/muse-spark-1.3-contributor", "the registered model is the one the Profile names");
-		const models: { id: string }[] = config.models.providers["opencode-go"].models;
+		const models: Array<{ id: string }> = config.models.providers["opencode-go"].models;
 		// The route is the one OpenCode Go publishes for Muse Spark 1.3 Contributor: an OpenAI
 		// Responses model on its Go endpoint, with reasoning on so the Profile's high level
 		// still applies (fac-s0q).
@@ -98,7 +98,7 @@ void test("OpenClaw resolves FactoryClaw's model after install, so its turns no 
 	try {
 		const resolved = spawnSync("openclaw", ["models", "list", "--agent", "factoryclaw", "--json"], { encoding: "utf8", env: mac.env });
 		assert.equal(resolved.status, 0, resolved.stderr || resolved.stdout);
-		const listed: { key: string }[] = JSON.parse(resolved.stdout).models;
+		const listed: Array<{ key: string }> = JSON.parse(resolved.stdout).models;
 		assert.ok(
 			listed.some((model) => model.key === "opencode-go/muse-spark-1.3-contributor"),
 			"the model FactoryClaw runs is among those OpenClaw resolves for it",
@@ -116,7 +116,7 @@ void test("install keeps a model the Mac already registered under OpenCode Go's 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		const models: { id: string }[] = JSON.parse(readFileSync(join(mac.home, ".openclaw", "openclaw.json"), "utf8")).models.providers["opencode-go"].models;
+		const models: Array<{ id: string }> = JSON.parse(readFileSync(join(mac.home, ".openclaw", "openclaw.json"), "utf8")).models.providers["opencode-go"].models;
 		assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash", "muse-spark-1.3-contributor"]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -124,7 +124,7 @@ void test("install keeps a model the Mac already registered under OpenCode Go's 
 });
 
 /** The allowlist install sends OpenClaw for FactoryClaw: the four commands it may run, and nothing else. */
-const factoryclawAllowlist = (mac: Mac): { pattern: string; argPattern?: string }[] =>
+const factoryclawAllowlist = (mac: Mac): Array<{ pattern: string; argPattern?: string }> =>
 	JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
 
 void test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {

@@ -56,7 +56,7 @@ const workflowNode = (name: string, id: string): string | undefined =>
 		.find((node) => node.startsWith(`  - id: ${id}\n`));
 
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
-const linesMatching = (text: string, pattern: RegExp | string): string[] => {
+const linesMatching = (text: string, pattern: RegExp | string): Array<string> => {
 	const matches = (each: string) => (isString(pattern) ? each.includes(pattern) : pattern.test(each));
 
 	return text.split("\n").filter(matches);
@@ -166,7 +166,7 @@ const throwawayCopy = (paragraph: string, repo: string, copy: string): string =>
 	return command.replace("<repo>", repo).replace("/tmp/<task name>/<name>", copy);
 };
 
-const git = (repo: string, args: string[]): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+const git = (repo: string, args: Array<string>): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
 
 const commit = (repo: string, message: string): void => {
 	git(repo, ["add", "-A"]);
@@ -434,8 +434,8 @@ void test("the test guide judges a test as code", () => {
 });
 
 /** Every prompt and guide file under prompts/, as a Run installs them. */
-const promptAndGuideFiles = (): string[] => {
-	const files: string[] = [];
+const promptAndGuideFiles = (): Array<string> => {
+	const files: Array<string> = [];
 
 	const walk = (folder: string): void => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {

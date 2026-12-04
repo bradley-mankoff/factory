@@ -37,7 +37,7 @@ function isString(value: unknown): value is string {
 const skipped = new Set([".git", ".beads", "node_modules"]);
 
 /** Every file under a folder, silently skipping the folders above, in one order whatever the disk says. */
-const files = (folder: string): string[] =>
+const files = (folder: string): Array<string> =>
 	readdirSync(folder, { withFileTypes: true })
 		.sort((a, b) => a.name.localeCompare(b.name))
 		.flatMap((entry) => {
@@ -74,7 +74,7 @@ const markerLine = (text: string): number | undefined => {
 };
 
 /** Each file pi-flows would read a marker in, as `<file>:<line>` relative to the folder. */
-const markerLines = (folder: string): string[] =>
+const markerLines = (folder: string): Array<string> =>
 	files(folder).flatMap((path) => {
 		const line = markerLine(readFileSync(path, "utf8"));
 

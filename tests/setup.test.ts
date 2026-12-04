@@ -30,7 +30,7 @@ const factoryRoot = (home: string): string => join(home, ".local", "share", "fac
 const factoryPi = (home: string): string => join(factoryRoot(home), "pi", "node_modules", ".bin", "pi");
 
 /** One setup step, as the agent runs it. */
-const setup = (mac: Mac, ...args: string[]) =>
+const setup = (mac: Mac, ...args: Array<string>) =>
 	spawnSync(join(repoRoot, "scripts", "setup"), args, { cwd: mac.home, encoding: "utf8", env: mac.env });
 
 /** One step with the person's yes, which must succeed; a test reads what it printed. */

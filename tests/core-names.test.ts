@@ -15,7 +15,7 @@ import { shippedProfile } from "./fixtures/install-mac.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** One work name, written in pieces so this file holds nothing the search below matches. */
-const hidden = (...pieces: string[]): string => pieces.join("");
+const hidden = (...pieces: Array<string>): string => pieces.join("");
 
 /**
  * The names a work Mac keeps to itself: the work login's folders, its provider logins and

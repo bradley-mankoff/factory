@@ -15,7 +15,7 @@ import { logOf, type Mac, makeMac, shippedProfile, squashProfile } from "./fixtu
 type Job = {
 	Label: string;
 	RunAtLoad: boolean;
-	ProgramArguments: string[];
+	ProgramArguments: Array<string>;
 	EnvironmentVariables: Record<string, string>;
 };
 
@@ -34,10 +34,10 @@ const runJob = (mac: Mac): void => {
 };
 
 /** One start the board was asked for: the folder it ran in and its arguments. */
-type Start = { folder: string; args: string[] };
+type Start = { folder: string; args: Array<string> };
 
 /** Every start the board was asked for, read from its stand-in's log. */
-const starts = (mac: Mac): Start[] =>
+const starts = (mac: Mac): Array<Start> =>
 	logOf(mac.logs.bdui)
 		.split("\n")
 		.filter(Boolean)
@@ -50,7 +50,7 @@ const starts = (mac: Mac): Start[] =>
 const portOf = (start: Start): string => start.args[start.args.indexOf("--port") + 1];
 
 /** Runs the job the way launchd would, and answers the starts it made. */
-const runJobStarts = (mac: Mac): Start[] => {
+const runJobStarts = (mac: Mac): Array<Start> => {
 	const before = starts(mac).length;
 	runJob(mac);
 
@@ -60,19 +60,19 @@ const runJobStarts = (mac: Mac): Start[] => {
 /** The folder the board's server boots in: beads-ui starts its server in the folder of the
 first start that finds it down and only registers later starts, so the job's first start is
 the boot. */
-const bootFolder = (jobStarts: Start[]): string | undefined => jobStarts.at(0)?.folder;
+const bootFolder = (jobStarts: Array<Start>): string | undefined => jobStarts.at(0)?.folder;
 
 /** The folder the job's last start runs in, which leaves the board up. */
-const boardFolder = (jobStarts: Start[]): string | undefined => jobStarts.at(-1)?.folder;
+const boardFolder = (jobStarts: Array<Start>): string | undefined => jobStarts.at(-1)?.folder;
 
 /** The folders the job started the board in, each once. */
-const foldersOf = (jobStarts: Start[]): string[] => [...new Set(jobStarts.map((start) => start.folder))];
+const foldersOf = (jobStarts: Array<Start>): Array<string> => [...new Set(jobStarts.map((start) => start.folder))];
 
 /** The projects the board knows, as beads-ui keeps them: one line per workspace. */
-const workspaces = (mac: Mac): string[] => logOf(mac.logs.registered).split("\n").filter(Boolean).sort();
+const workspaces = (mac: Mac): Array<string> => logOf(mac.logs.registered).split("\n").filter(Boolean).sort();
 
 /** The jobs install loaded or booted out: what tells a second install from the first. */
-const boots = (mac: Mac): string[] =>
+const boots = (mac: Mac): Array<string> =>
 	logOf(mac.logs.launchctl)
 		.split("\n")
 		.filter((line) => line.startsWith("bootstrap ") || line.startsWith("bootout "));

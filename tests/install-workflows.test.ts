@@ -34,8 +34,8 @@ const install = (home: string) =>
 	spawnSync(join(root, "scripts", "install-workflows"), [join(home, "workflows")], { encoding: "utf8" });
 
 /** Every file under a folder, as paths relative to it. */
-const tree = (dir: string): string[] => {
-	const out: string[] = [];
+const tree = (dir: string): Array<string> => {
+	const out: Array<string> = [];
 
 	const walk = (at: string) => {
 		for (const entry of readdirSync(at).sort()) {
@@ -51,7 +51,7 @@ const tree = (dir: string): string[] => {
 	return out;
 };
 
-const runArchon = (home: string, args: string[]) =>
+const runArchon = (home: string, args: Array<string>) =>
 	spawnSync(join(home, "bin", "archon"), args, {
 		cwd: home,
 		encoding: "utf8",
@@ -174,7 +174,7 @@ void test("the library loads when a person's own group holds build.yaml beside t
 });
 
 void test("no core Workflow uses the removed outcome_field or returns.final, which fail to load since Archon 0.15/0.16", () => {
-	const offenders: string[] = [];
+	const offenders: Array<string> = [];
 
 	for (const file of tree(coreGroup)) {
 		if (!file.endsWith(".yaml")) continue;
