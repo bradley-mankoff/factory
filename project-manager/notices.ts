@@ -67,8 +67,24 @@ const readEveryMs = 1000;
  */
 const noticeFileKey = Symbol.for("factory.notices.file");
 
+/** A guard that checks a value is an object with readable fields before the Notices reader reads them. */
+function isObject(value: unknown): value is object {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed field before the Notices reader reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a parsed field before the Notices reader reads it as a time. */
+function isNumber(value: unknown): value is number {
+	return typeof value === "number";
+}
+
 /** The file `FACTORY_NOTICES_FILE` names, or the one an earlier load in this process kept. */
 const takeNoticeFile = (): string | undefined => {
+	// SAFETY: noticeFileKey is a module-private symbol, so this slot can only have been written by takeNoticeFile in this process; branding the shared global never claims another field.
 	const processWide = globalThis as typeof globalThis & { [noticeFileKey]?: string };
 	const inherited = process.env.FACTORY_NOTICES_FILE || undefined;
 	delete process.env.FACTORY_NOTICES_FILE;
@@ -114,6 +130,32 @@ const wholeLines = (contents: string): string[] => {
  * replayed (fac-1qi). */
 type StatusRecord = { status: RecordedStatus; at: number };
 
+/** A guard that checks a parsed status before the reader records it as delivered or acted on. */
+function isRecordedStatus(value: unknown): value is RecordedStatus {
+	return value === "delivered" || value === "acted on";
+}
+
+/** A guard that checks one parsed status-file line before the reader records its id, status and time. */
+function isStatusLine(value: unknown): value is { id?: string; status?: RecordedStatus; at?: number } {
+	if (!isObject(value)) {
+		return false;
+	}
+
+	if ("id" in value && value.id !== undefined && !isString(value.id)) {
+		return false;
+	}
+
+	if ("status" in value && value.status !== undefined && !isRecordedStatus(value.status)) {
+		return false;
+	}
+
+	if ("at" in value && value.at !== undefined && !isNumber(value.at)) {
+		return false;
+	}
+
+	return true;
+}
+
 /** The statuses recorded beside the Notice file, by id: the last record for an id wins. */
 const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
 	const statuses = new Map<string, StatusRecord>();
@@ -129,10 +171,17 @@ const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
 		if (!line.trim()) continue;
 
 		try {
-			const { id, status, at } = JSON.parse(line) as { id?: string; status?: RecordedStatus; at?: number };
+			const parsed: unknown = JSON.parse(line);
 
-			if (id && (status === "delivered" || status === "acted on"))
-				statuses.set(id, { status, at: typeof at === "number" ? at : 0 });
+			if (!isStatusLine(parsed)) {
+				continue;
+			}
+
+			const { id, status, at } = parsed;
+
+			if (id && (status === "delivered" || status === "acted on")) {
+				statuses.set(id, { status, at: at ?? 0 });
+			}
 		} catch {
 			// A record half written is no record; the Notice reads as it did before it.
 		}
@@ -194,6 +243,19 @@ const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 	}
 };
 
+/** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
+function isErrno(error: unknown): error is { code?: string } {
+	if (!isObject(error)) {
+		return false;
+	}
+
+	if (!("code" in error)) {
+		return false;
+	}
+
+	return error.code === undefined || isString(error.code);
+}
+
 /** Whether a process is still running: `kill(pid, 0)` reports ESRCH only for one that is gone. */
 const alive = (pid: number): boolean => {
 	try {
@@ -201,7 +263,7 @@ const alive = (pid: number): boolean => {
 
 		return true;
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
+		return isErrno(error) && error.code === "EPERM";
 	}
 };
 
@@ -257,7 +319,7 @@ const takeLock = (lockFile: string): boolean => {
 
 			return true;
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (!isErrno(error) || error.code !== "EEXIST") throw error;
 		}
 
 		const holder = holderOf(lockFile);

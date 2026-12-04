@@ -42,6 +42,16 @@ function stdoutOf(command: string, args: string[], cwd: string): string | undefi
 	}
 }
 
+/** A guard that checks a value is an object with readable fields before the extension reads them. */
+function isObject(value: unknown): value is object {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed field before the extension reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** The model that answered, as `provider/model`. A Chain can change the model from request
  * to request, so the answer's own provider and model are what was really used; the
  * session's model is the fallback when no reply carries one. */
@@ -58,6 +68,7 @@ export default function activity(pi: ExtensionAPI): void {
 		const pane = process.env.FACTORY_PM_AGENT;
 
 		if (process.env.WORKFLOW_ID || !pane) return;
+		// SAFETY: Reply's every field is optional, so branding the turn's message never claims a field is present; modelOf, the timestamp and the usage all fall back when a field is missing.
 		const reply = event.message as Reply;
 		stdoutOf(
 			"activity",
@@ -73,7 +84,7 @@ export default function activity(pi: ExtensionAPI): void {
 
 		const replies = ctx.sessionManager
 			.getEntries()
-			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message as Reply] : []));
+			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []));
 
 		const last = replies[replies.length - 1];
 		const cost = replies.reduce((total, reply) => total + (reply.usage?.cost?.total ?? 0), 0);
@@ -87,11 +98,31 @@ export default function activity(pi: ExtensionAPI): void {
 		let node = "";
 
 		try {
-			const execution = JSON.parse(process.env.ARCHON_NODE_EXECUTION ?? "{}") as { path?: string };
-			node = execution.path ?? "";
-			const runRecord = JSON.parse(stdoutOf("archon", ["workflow", "get", run, "--json"], ctx.cwd) ?? "{}") as { workflow_name?: string; user_message?: string };
-			workflow = runRecord.workflow_name || workflow;
-			runMessage = runRecord.user_message ?? "";
+			const executionParsed: unknown = JSON.parse(process.env.ARCHON_NODE_EXECUTION ?? "{}");
+
+			if (isObject(executionParsed) && "path" in executionParsed && isString(executionParsed.path)) {
+				node = executionParsed.path;
+			}
+
+			const runParsed: unknown = JSON.parse(stdoutOf("archon", ["workflow", "get", run, "--json"], ctx.cwd) ?? "{}");
+
+			if (isObject(runParsed)) {
+				if ("workflow_name" in runParsed) {
+					const name: unknown = runParsed.workflow_name;
+
+					if (isString(name) && name) {
+						workflow = name;
+					}
+				}
+
+				if ("user_message" in runParsed) {
+					const message: unknown = runParsed.user_message;
+
+					if (isString(message)) {
+						runMessage = message;
+					}
+				}
+			}
 		} catch {
 			// Nothing here is worth failing a session for; the empty fields say so.
 		}
