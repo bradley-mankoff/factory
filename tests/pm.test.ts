@@ -343,10 +343,11 @@ void test("in a herdr pane, pm renames the pane pm-<folder> and names the Projec
 	assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-repo");
 });
 
-void test("an inherited live pane id never reaches herdr: only an explicit pane id does, and only to the stub", () => {
+void test("an inherited live pane id never reaches herdr", () => {
 	// A Run started from a Project Manager's pane inherits that pane's HERDR_PANE_ID. The
 	// child's environment must carry none of it: start renames the pane it is given, so an
 	// inherited id with a real herdr on PATH would rename the live Manager's pane (fac-v8yg).
+	// The neighbouring test covers an explicit pane id reaching the stand-in.
 	const savedPane = process.env.HERDR_PANE_ID;
 	const savedEnv = process.env.HERDR_ENV;
 	process.env.HERDR_PANE_ID = "w9:p9-live-canary";
@@ -356,7 +357,7 @@ void test("an inherited live pane id never reaches herdr: only an explicit pane 
 		const h = makeHarness();
 		const stub = path.join(h.root, "bin", "herdr");
 		const which = spawnSync("sh", ["-c", "command -v herdr"], { encoding: "utf8", env: h.childEnv({}) });
-		assert.equal(which.stdout.trim(), stub, "the child's herdr is the stub, never one outside it");
+		assert.equal(which.stdout.trim(), stub, "the child's herdr is the stand-in, never one outside it");
 		const implicit = h.run(path.join(repoRoot, "project-manager", "start"));
 		assert.equal(implicit.status, 0, implicit.stderr);
 		assert.equal(
@@ -364,11 +365,6 @@ void test("an inherited live pane id never reaches herdr: only an explicit pane 
 			"",
 			"no inherited pane id reaches herdr",
 		);
-		const explicit = h.run(path.join(repoRoot, "project-manager", "start"), {
-			env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" },
-		});
-		assert.equal(explicit.status, 0, explicit.stderr);
-		assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-repo");
 	} finally {
 		if (savedPane === undefined) {delete process.env.HERDR_PANE_ID;}
 		else {process.env.HERDR_PANE_ID = savedPane;}

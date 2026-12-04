@@ -79,10 +79,10 @@ exit 0
 		const result = spawnSync(reportPm, [folder, line], {
 			cwd: home,
 			encoding: "utf8",
-		env: {
+			env: {
 				...base,
 				HOME: home,
-				PATH: `${bin}:${process.env.PATH}`,
+				PATH: `${bin}:${process.env.PATH ?? ""}`,
 				HERDR_LOG: herdrLog,
 				HERDR_PANES: JSON.stringify(options.panes ?? []),
 				HERDR_CREATE_EXIT: String(options.createExit ?? 0),

@@ -28,15 +28,15 @@ const runPiFolder = (home: string): string => join(home, ".local", "share", "fac
 /** The installed archon-cli skill as a Manager loads it. */
 const installedSkill = (home: string): string => join(managerPiFolder(home), "skills", "archon-cli", "SKILL.md");
 
-/** A logging herdr stub first on PATH, the way tests/pm.test.ts stands in for herdr. */
-function stubHerdr(bin: string, herdrLog: string): void {
+/** A logging herdr stand-in first on PATH, the way tests/pm.test.ts stands in for herdr. */
+function standInHerdr(bin: string): void {
 	writeFileSync(join(bin, "herdr"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`);
 	chmodSync(join(bin, "herdr"), 0o755);
 }
 
 /**
  * The child environment for running project-manager/start: no inherited HERDR_ variables
- * and the stub herdr first on PATH. A Run started from a Project Manager's pane inherits
+ * and the stand-in herdr first on PATH. A Run started from a Project Manager's pane inherits
  * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
  * with through the real herdr (fac-v8yg).
  */
@@ -47,7 +47,7 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 		if (key.startsWith("HERDR_")) {delete base[key];}
 	}
 
-	return { ...base, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture, HERDR_LOG: herdrLog };
+	return { ...base, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, CAPTURE: capture, HERDR_LOG: herdrLog };
 }
 
 void test("the installed archon-cli still parses with pi's own frontmatter reader", () => {
@@ -208,7 +208,7 @@ void test("a Profile without the key starts a Manager as before", () => {
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\n");
 	const herdrLog = join(root, "herdr.log");
-	stubHerdr(bin, herdrLog);
+	standInHerdr(bin);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
@@ -241,7 +241,7 @@ void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=\n");
 	const emptyHerdrLog = join(root, "herdr.log");
-	stubHerdr(bin, emptyHerdrLog);
+	standInHerdr(bin);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
@@ -274,7 +274,7 @@ void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), `PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=${root}/missing\n`);
 	const missingHerdrLog = join(root, "herdr.log");
-	stubHerdr(bin, missingHerdrLog);
+	standInHerdr(bin);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
