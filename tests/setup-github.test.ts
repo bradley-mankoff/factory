@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot, type Mac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, repoRoot } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The one-line reason SETUP.md gives before installing the GitHub command line tool. */
 const ghReason = "The GitHub command line tool connects your account and makes a project's repo.";

@@ -11,14 +11,14 @@
  * a stub `herdr` first on PATH catches any pane report the extension might still run.
  */
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const blockedMark = path.join(repoRoot, "project-manager", "blocked-mark.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const herdrIntegration = path.join(repoRoot, "tests", "fixtures", "herdr-blocked-log.ts");

@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { type Mac, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** A pi extension file on the Mac, outside the Factory, as a Mac's own extension is. */
 const extensionFile = (mac: Mac, name: string): string => {

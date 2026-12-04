@@ -12,7 +12,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, type Mac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
 const identity = "GIT_NAME='Test Newcomer'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n";

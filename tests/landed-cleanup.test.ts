@@ -7,11 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(import.meta.dirname, "..");
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
 
 /** Step 10's text, from its heading to the next heading or bold step. */
