@@ -28,6 +28,28 @@ const runPiFolder = (home: string): string => join(home, ".local", "share", "fac
 /** The installed archon-cli skill as a Manager loads it. */
 const installedSkill = (home: string): string => join(managerPiFolder(home), "skills", "archon-cli", "SKILL.md");
 
+/** A logging herdr stub first on PATH, the way tests/pm.test.ts stands in for herdr. */
+function stubHerdr(bin: string, herdrLog: string): void {
+	writeFileSync(join(bin, "herdr"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`);
+	chmodSync(join(bin, "herdr"), 0o755);
+}
+
+/**
+ * The child environment for running project-manager/start: no inherited HERDR_ variables
+ * and the stub herdr first on PATH. A Run started from a Project Manager's pane inherits
+ * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
+ * with through the real herdr (fac-v8yg).
+ */
+function startEnv(home: string, bin: string, capture: string, herdrLog: string): NodeJS.ProcessEnv {
+	const base: NodeJS.ProcessEnv = { ...process.env };
+
+	for (const key of Object.keys(base)) {
+		if (key.startsWith("HERDR_")) {delete base[key];}
+	}
+
+	return { ...base, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture, HERDR_LOG: herdrLog };
+}
+
 void test("the installed archon-cli still parses with pi's own frontmatter reader", () => {
 	// The gate stamp once went before the frontmatter block, so pi's parseFrontmatter
 	// found no frontmatter and the skill loaded with no name (fac-2oty). The seam is
@@ -185,15 +207,18 @@ void test("a Profile without the key starts a Manager as before", () => {
 	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\n");
+	const herdrLog = join(root, "herdr.log");
+	stubHerdr(bin, herdrLog);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
 			cwd: repo,
 			encoding: "utf8",
-			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+			env: startEnv(home, bin, capture, herdrLog),
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
+		assert.equal(existsSync(herdrLog), false, "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -215,15 +240,18 @@ void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=\n");
+	const emptyHerdrLog = join(root, "herdr.log");
+	stubHerdr(bin, emptyHerdrLog);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
 			cwd: repo,
 			encoding: "utf8",
-			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+			env: startEnv(home, bin, capture, emptyHerdrLog),
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
+		assert.equal(existsSync(emptyHerdrLog), false, "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -245,15 +273,18 @@ void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
 	chmodSync(pi, 0o755);
 	writeFileSync(join(home, ".config", "factory", "profile"), `PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=${root}/missing\n`);
+	const missingHerdrLog = join(root, "herdr.log");
+	stubHerdr(bin, missingHerdrLog);
 
 	try {
 		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
 			cwd: repo,
 			encoding: "utf8",
-			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+			env: startEnv(home, bin, capture, missingHerdrLog),
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
+		assert.equal(existsSync(missingHerdrLog), false, "no inherited pane id reaches herdr");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

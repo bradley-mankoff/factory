@@ -113,7 +113,9 @@ esac
 	}
 
 	// Only the stand-ins, the system's own python3 for bin/factory, and nothing else: no
-	// Mac `bd`, `archon` or `factory` can answer a read the test left out.
+	// Mac `bd`, `archon` or `factory` can answer a read the test left out. No inherited
+	// HERDR_ variable reaches bin/factory either: a Run inherits its Project Manager's
+	// pane id, and factory new calls herdr itself (fac-v8yg).
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		PATH: [bin, "/usr/bin", "/bin"].join(":"),
@@ -126,6 +128,10 @@ esac
 		QUIET_RUNS: runs,
 		QUIET_RUNS_STATUS: runsStatus,
 	};
+
+	for (const key of Object.keys(env)) {
+		if (key.startsWith("HERDR_")) {delete env[key];}
+	}
 
 	const run = () => spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
 

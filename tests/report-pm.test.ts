@@ -67,11 +67,20 @@ exit 0
 	fs.chmodSync(herdr, 0o755);
 
 	function run(line: string, folder = project): { status: number | null; stderr: string } {
+		// No inherited HERDR_ variables reach the command: a Run started from a Project
+		// Manager's pane inherits that pane's id, and report-pm calls herdr itself (fac-v8yg).
+		// The test's own HERDR_ control variables for the stub are added back below.
+		const base: NodeJS.ProcessEnv = { ...process.env };
+
+		for (const key of Object.keys(base)) {
+			if (key.startsWith("HERDR_")) {delete base[key];}
+		}
+
 		const result = spawnSync(reportPm, [folder, line], {
 			cwd: home,
 			encoding: "utf8",
-			env: {
-				...process.env,
+		env: {
+				...base,
 				HOME: home,
 				PATH: `${bin}:${process.env.PATH}`,
 				HERDR_LOG: herdrLog,
