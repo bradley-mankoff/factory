@@ -8,7 +8,7 @@ A Notice that reaches a Project Manager's file before its session starts is lost
 session a pane has records the Notices already in the file as acted on (project-manager/
 notices.ts, markExistingActedOn), so the Project Manager never reads it. This command resolves the
 given folder to its repo top folder, the folder project-manager/start runs in, names the pane from
-that top folder with bin/pm-pane, and refuses a folder in no git repo. When no pi runs in the pane,
+that top folder with bin/pm-pane, and refuses a folder that is in no git repo. When no pi runs in the pane,
 it opens the Project Manager in a new herdr space that takes no focus, waits until pi's footer shows
 pm and then until the Project Manager's session has taken its pane's Notices, and only then leaves
 the Notice with bin/tell-pm. Only a status file written after the open counts, so one an earlier
@@ -59,8 +59,11 @@ def herdr_json(*args):
 
 def project_top(folder):
     """The repo top folder start would run in, or None when the folder is no project."""
-    done = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"],
-                            capture_output=True, text=True)
+    done = subprocess.run(
+        ["git", "-C", folder, "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
     if done.returncode != 0:
         return None
     return done.stdout.strip()
@@ -83,9 +86,9 @@ def manager_running(pane):
     )
 
 
-def wait_for_session(pane, after):
+def wait_for_session(pane, opened_at):
     """Waits until the Project Manager's session has taken its pane's Notices. project-manager/notices.ts
-    records the Notices already in the file as acted on, then creates the status file beside the
+    records the Notices already in the file as acted on, then refreshes the status file beside the
     Notice file; a Notice left before that is one it marks acted on. Only a status file written
     after the open counts, so one an earlier session left never ends the wait. Raises NotStarted
     on timeout."""
@@ -93,7 +96,7 @@ def wait_for_session(pane, after):
     deadline = time.monotonic() + SESSION_TIMEOUT
     while True:
         try:
-            if os.path.getmtime(status) > after:
+            if os.path.getmtime(status) > opened_at:
                 return
         except OSError:
             pass
