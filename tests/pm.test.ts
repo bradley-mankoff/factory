@@ -23,6 +23,21 @@ type Result = {
 	capture: string;
 };
 
+function readLaunch(capture: string): Launch {
+	const launch: Launch = { cwd: "", args: [], env: {} };
+
+	for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
+		if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
+		else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
+		else if (line.startsWith("env.")) {
+			const [key, ...rest] = line.slice("env.".length).split("=");
+			launch.env[key] = rest.join("=");
+		}
+	}
+
+	return launch;
+}
+
 function makeHarness(options: { shippedSettings?: boolean; profile?: string; worktree?: boolean } = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-"));
 	const home = path.join(root, "home");
@@ -156,21 +171,6 @@ exit 0
 			stderr: result.stderr,
 			capture,
 		};
-	}
-
-	function readLaunch(capture: string): Launch {
-		const launch: Launch = { cwd: "", args: [], env: {} };
-
-		for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
-			if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
-			else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
-			else if (line.startsWith("env.")) {
-				const [key, ...rest] = line.slice("env.".length).split("=");
-				launch.env[key] = rest.join("=");
-			}
-		}
-
-		return launch;
 	}
 
 	return { root, home, repo, worktree, herdrLog, archonLog, childEnv, run, readLaunch };

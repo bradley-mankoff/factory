@@ -86,7 +86,7 @@ export default function activity(pi: ExtensionAPI): void {
 			.getEntries()
 			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []));
 
-		const last = replies[replies.length - 1];
+		const last = replies.at(-1);
 		const cost = replies.reduce((total, reply) => total + (reply.usage?.cost?.total ?? 0), 0);
 		// The Workflow comes from Archon's own record of the Run, and the Bead from the message
 		// it recorded, which bin/activity reads through bin/bead, so a Run row means the same

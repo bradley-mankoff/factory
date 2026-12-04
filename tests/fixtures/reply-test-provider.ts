@@ -91,48 +91,48 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	timestamp: Date.now(),
 });
 
+const streamSimple = (requested: Model<Api>, context: unknown, options?: SimpleStreamOptions) => {
+	appendFileSync(
+		log,
+		`${JSON.stringify({
+			messages: requestMessages(context).map(textOf),
+		})}\n`,
+	);
+	const stream = createAssistantMessageEventStream();
+	const text = "answered";
+	const reply = message(requested, text);
+	void (async () => {
+		if (!(await released(options?.signal))) {
+			stream.push({ type: "error", reason: "aborted", error: { ...reply, stopReason: "aborted" } });
+
+			return;
+		}
+
+		if (fail && existsSync(fail)) {
+			// A message pi does not retry, so the turn ends in the error and the session settles.
+			const error = {
+				...reply,
+				content: [],
+				stopReason: "error" as const,
+				errorMessage: "invalid request: the reply test provider was told to fail",
+			};
+
+			stream.push({ type: "error", reason: "error", error });
+
+			return;
+		}
+
+		stream.push({ type: "start", partial: reply });
+		stream.push({ type: "text_start", contentIndex: 0, partial: reply });
+		stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
+		stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
+		stream.push({ type: "done", reason: "stop", message: reply });
+	})();
+
+	return stream;
+};
+
 export default function replyTestProvider(pi: ExtensionAPI): void {
-	const streamSimple = (requested: Model<Api>, context: unknown, options?: SimpleStreamOptions) => {
-		appendFileSync(
-			log,
-			`${JSON.stringify({
-				messages: requestMessages(context).map(textOf),
-			})}\n`,
-		);
-		const stream = createAssistantMessageEventStream();
-		const text = "answered";
-		const reply = message(requested, text);
-		void (async () => {
-			if (!(await released(options?.signal))) {
-				stream.push({ type: "error", reason: "aborted", error: { ...reply, stopReason: "aborted" } });
-
-				return;
-			}
-
-			if (fail && existsSync(fail)) {
-				// A message pi does not retry, so the turn ends in the error and the session settles.
-				const error = {
-					...reply,
-					content: [],
-					stopReason: "error" as const,
-					errorMessage: "invalid request: the reply test provider was told to fail",
-				};
-
-				stream.push({ type: "error", reason: "error", error });
-
-				return;
-			}
-
-			stream.push({ type: "start", partial: reply });
-			stream.push({ type: "text_start", contentIndex: 0, partial: reply });
-			stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
-			stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
-			stream.push({ type: "done", reason: "stop", message: reply });
-		})();
-
-		return stream;
-	};
-
 	pi.registerProvider("reply-test", {
 		name: "Reply test provider",
 		api,

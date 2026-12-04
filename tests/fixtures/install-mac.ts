@@ -107,6 +107,26 @@ export const profileValue = (home: string, path: string, key: string): string =>
  * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
  * command line tool is already signed in, as one that connected on an earlier run.
  */
+/** pi, as the tests' stand-in: it logs its agent folder and arguments, reports the version
+ * it was made with, and records an install in the agent folder's settings.json. */
+const piStub = (version: string): string => `const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
+if (args[0] === "--version") process.stdout.write("${version}\\n");
+// pi install records the source in the agent folder's settings.json, as pi does, so a test
+// reads the list a session there loads and not only the call install made.
+if (args[0] === "install") {
+	const dir = process.env.PI_CODING_AGENT_DIR;
+	const file = path.join(dir, "settings.json");
+	const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+	const packages = settings.packages ?? [];
+	if (!packages.includes(args[1])) packages.push(args[1]);
+	settings.packages = packages;
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
+}`;
+
 export const makeMac = (options: {
 	profile?: string;
 	profileExtra?: string;
@@ -268,26 +288,6 @@ esac`,
 	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
-
-	/** pi, as the tests' stand-in: it logs its agent folder and arguments, reports the version
-	 * it was made with, and records an install in the agent folder's settings.json. */
-	const piStub = (version: string): string => `const fs = require("node:fs");
-const path = require("node:path");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
-if (args[0] === "--version") process.stdout.write("${version}\\n");
-// pi install records the source in the agent folder's settings.json, as pi does, so a test
-// reads the list a session there loads and not only the call install made.
-if (args[0] === "install") {
-	const dir = process.env.PI_CODING_AGENT_DIR;
-	const file = path.join(dir, "settings.json");
-	const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-	const packages = settings.packages ?? [];
-	if (!packages.includes(args[1])) packages.push(args[1]);
-	settings.packages = packages;
-	fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\\n");
-}`;
 
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
 	// in the Factory's own folder when a Mac has none.
