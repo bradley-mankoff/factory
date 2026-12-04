@@ -164,7 +164,10 @@ install_manager_archon_skill() {
 	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
 	# answered only with factory answer, never with archon approve, respond or answer,
 	# with one line why. The Project Manager's instructions keep the authoritative rule;
-	# the stamp is the reminder where the wrong verb would otherwise be read first.
+	# the stamp sits after the frontmatter block, never before it: pi's parseFrontmatter
+	# reads frontmatter only at the top of the file, so a stamp on top loads the skill
+	# with no name (fac-2oty). The stamp is the reminder where the wrong verb would
+	# otherwise be read first.
 	python3 - "$pm_dir/skills/archon-cli/SKILL.md" <<'EOF'
 import re, sys
 path = sys.argv[1]
@@ -176,11 +179,19 @@ stamp = (
     "> <!-- FACTORY-END -->"
 )
 marked = re.compile(r"> <!-- FACTORY-START.*?FACTORY-END -->", re.DOTALL)
-if marked.search(text):
-    new = marked.sub(lambda _: stamp, text, count=1)
+# Drop any stamp an earlier install left, wherever it sat: a pre-fix install put it
+# before the frontmatter block, which pi's parseFrontmatter then missed, so the skill
+# loaded with no name. It is re-inserted after the frontmatter below.
+text = marked.sub("", text).lstrip("\n")
+# Mirror pi's own parseFrontmatter: the frontmatter block runs from the opening ---
+# to the first \n--- after it, so the stamp must sit after that closing line.
+end = text.find("\n---", 3) if text.startswith("---") else -1
+if end != -1:
+    rest = text[end + 4 :].lstrip()
+    new = text[: end + 4] + "\n\n" + stamp + ("\n\n" + rest if rest else "\n")
 else:
     new = stamp + "\n\n" + text
-if new != text:
+if new != open(path).read():
     open(path, "w").write(new)
 EOF
 }
