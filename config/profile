@@ -94,6 +94,16 @@ PM_PACKAGES="git:github.com/bradley-mankoff/pi-plain-voice git:github.com/bradle
 # (fac-0r6.1).
 PM_EXTENSIONS="$HOME/.pi/agent/extensions/file-links.ts $HOME/.pi/agent/extensions/hide-tool-calls.ts"
 
+# A folder of this Mac's own Factory skills, as directories holding SKILL.md. install
+# links each into the Project Managers' pi folder alone, so a Manager loads it and
+# nothing else does: no Run, no screen and no other Mac. A skill here is something this
+# public repo must not hold, such as a Mac's own workflow help or a private client's
+# conventions. A skill with the same name as a Factory skill wins for this Mac's
+# Managers. A Mac whose Managers need no skill of their own leaves this unset and loses
+# nothing; a folder this Mac does not have is reported and links nothing. This example
+# leaves it unset (fac-w58).
+# PM_SKILLS_DIR=$HOME/.config/factory/pm-skills
+
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
 # not a Chain. It is used only when OUTER_LAYER is factoryclaw. install writes the model
 # into OpenClaw's own catalog when it knows that model's route, which today is the one
