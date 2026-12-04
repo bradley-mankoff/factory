@@ -26,7 +26,7 @@ type Mac = {
 	remote: string;
 	artifacts: string;
 	ghLog: string;
-	land: (args?: string[]) => { status: number | null; stdout: string; stderr: string };
+	land: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
 };
 
 /**
@@ -87,7 +87,7 @@ const makeMac = (options: {
 
 		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
 
-		const records: RunRecord[] = [
+		const records: Array<RunRecord> = [
 			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
 			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
 		];
@@ -244,7 +244,7 @@ exit 0
 	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
 	// test shaped, which adopts nothing unless it says so (fac-02k).
 	if (!adoptedDir) delete env.ADOPTED_RUN_DIR;
-	const land = (args: string[] = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
+	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
 
 	return { dir, home, run, remote, artifacts, ghLog, land };
 };
@@ -284,14 +284,14 @@ const commitInRun = (mac: Mac, content: string): string => {
 const ghCalls = (mac: Mac): string => (existsSync(mac.ghLog) ? readFileSync(mac.ghLog, "utf8") : "");
 
 /** Each gh call the stand-in recorded, its arguments split apart. */
-const ghArguments = (mac: Mac): string[][] =>
+const ghArguments = (mac: Mac): Array<Array<string>> =>
 	ghCalls(mac)
 		.split("\n")
 		.filter((call) => call !== "")
 		.map((call) => call.split(" "));
 
 /** The value one recorded gh call gave a flag, or undefined when it gave none. */
-const flagValue = (call: string[], flag: string): string | undefined => {
+const flagValue = (call: Array<string>, flag: string): string | undefined => {
 	const at = call.indexOf(flag);
 
 	return at < 0 ? undefined : call[at + 1];

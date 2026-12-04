@@ -33,7 +33,7 @@ const installedSkill = (name: string): string =>
 	readFileSync(join(mac.home, ".local", "share", "factory", "skills", name, "SKILL.md"), "utf8");
 
 /** Every absolute path under the Factory's root that a skill names, as this Mac reads it. */
-const namedFactoryFiles = (text: string): string[] =>
+const namedFactoryFiles = (text: string): Array<string> =>
 	[...text.matchAll(/~\/\.local\/share\/factory\/[^\s`'"),]+/g)].map(([path]) =>
 		join(mac.home, path.slice("~/".length)),
 	);
@@ -155,7 +155,7 @@ void test("no engineering skill names Pocock's own setup: no issue tracker, setu
 const managerPiFolder = join(mac.home, ".local", "share", "factory", "pm-agent");
 
 /** Every skill the Factory ships, by the names pi loads them under. */
-const factorySkillNames = (): string[] =>
+const factorySkillNames = (): Array<string> =>
 	readdirSync(join(repoRoot, "skills"), { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
 		.map(({ name }) => name);
@@ -201,7 +201,7 @@ const skillFolders = ["skills", "factoryclaw/skills"];
 type ShippedSkill = { folder: string; skill: string; file: string };
 
 /** Every skill the Factory ships in either folder, so one loop checks them all and names each failure. */
-const shippedSkills = (): ShippedSkill[] =>
+const shippedSkills = (): Array<ShippedSkill> =>
 	skillFolders.flatMap((folder) =>
 		readdirSync(join(repoRoot, folder), { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())

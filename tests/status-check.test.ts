@@ -20,7 +20,7 @@ const statusCheckText = fs.readFileSync(path.join(repoRoot, "project-manager", "
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 
 /** One model request the test provider answered: the text of each message it was sent. */
-type Request = { messages: string[] };
+type Request = { messages: Array<string> };
 
 type ProtocolRecord = { type: string; [key: string]: unknown };
 
@@ -84,7 +84,7 @@ function makeMachine(): Machine {
 }
 
 /** The requests the test provider has answered so far, oldest first. */
-const readRequests = (log: string): Request[] => {
+const readRequests = (log: string): Array<Request> => {
 	if (!fs.existsSync(log)) return [];
 
 	return fs
@@ -137,7 +137,7 @@ function startPi(machine: Machine) {
 		},
 	);
 
-	const events: ProtocolRecord[] = [];
+	const events: Array<ProtocolRecord> = [];
 	const pending = new Map<string, (response: ProtocolRecord) => void>();
 	let buffer = "";
 	let stderr = "";
@@ -227,7 +227,7 @@ function startPi(machine: Machine) {
 }
 
 /** Wait until the test provider has answered `count` requests, then return them all. */
-async function waitForRequests(log: string, count: number, timeoutMs = 15000): Promise<Request[]> {
+async function waitForRequests(log: string, count: number, timeoutMs = 15000): Promise<Array<Request>> {
 	const start = Date.now();
 
 	for (;;) {

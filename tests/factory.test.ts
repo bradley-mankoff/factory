@@ -46,10 +46,10 @@ function isConnectorCallList(value: unknown): value is Array<{ name: string; ask
  * `--all` is given, as bd does. A project carrying a warning has bd print that line on
  * stdout instead of its JSON, as a bd with a broken setup does. */
 type Project = {
-	list: { id: string }[];
-	comments: Record<string, { text: string }[]>;
-	labels?: Record<string, string[]>;
-	closed?: string[];
+	list: Array<{ id: string }>;
+	comments: Record<string, Array<{ text: string }>>;
+	labels?: Record<string, Array<string>>;
+	closed?: Array<string>;
 	warning?: string;
 };
 
@@ -69,43 +69,43 @@ type Gate = { run: { id: string; workflow?: string }; message: string; pausedAt:
 
 type ArchonRun = { user_message: string };
 
-type ArchonProject = { items: Gate[]; runs?: Record<string, ArchonRun> };
+type ArchonProject = { items: Array<Gate>; runs?: Record<string, ArchonRun> };
 
 type Mac = {
 	dir: string;
 	project: (name: string) => string;
-	projects: (repos: string[]) => void;
+	projects: (repos: Array<string>) => void;
 	/** Writes a project's uncommitted `.archon/.env`, one KEY=value line per entry. */
-	projectEnv: (repo: string, lines: string[]) => void;
+	projectEnv: (repo: string, lines: Array<string>) => void;
 	beads: (fixture: Record<string, Project>) => void;
 	/** Writes what the stand-in Archon answers for each project: its paused gates and the
 	 * Runs behind them, keyed the way the stand-in resolves the folder it runs in. */
 	archon: (fixture: Record<string, ArchonProject>) => void;
 	/** Makes the stand-in bd refuse these verbs, as bd refuses a Bead it cannot find. */
-	failOn: (verbs: string[]) => void;
+	failOn: (verbs: Array<string>) => void;
 	/** Writes the Mac's Profile, the file install ships and factory reads. */
-	profile: (lines: string[]) => void;
+	profile: (lines: Array<string>) => void;
 	/** Writes a stub connector program on PATH, which records the Ask it is given and then
 	 * accepts it, or refuses with `failure`, or hangs until factory ask gives up on it. */
 	connector: (name: string, options?: { failure?: string; hang?: boolean }) => void;
 	/** Sets an environment variable for every factory command run from now on. */
 	setEnv: (values: Record<string, string>) => void;
 	run: (
-		args: string[],
+		args: Array<string>,
 		cwd?: string,
 		options?: { timeout?: number },
 	) => { status: number | null; stdout: string; stderr: string };
-	calls: () => string[][];
+	calls: () => Array<Array<string>>;
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
-	archonCalls: () => { args: string[]; cwd: string }[];
+	archonCalls: () => Array<{ args: Array<string>; cwd: string }>;
 	/** Every Ask the stub connector programs were given. */
-	connectorCalls: () => { name: string; ask: Record<string, unknown> }[];
+	connectorCalls: () => Array<{ name: string; ask: Record<string, unknown> }>;
 	/** Every call the stand-in openclaw answered. */
-	openclawCalls: () => string[][];
+	openclawCalls: () => Array<Array<string>>;
 	/** One Project Manager's Notice file as written, or nothing when it has none. */
 	notice: (pane: string) => string;
 	/** The Notice files the Mac holds, by Project Manager. */
-	notices: () => string[];
+	notices: () => Array<string>;
 };
 
 /** The calls that write to Beads, as opposed to the calls that read them. */
@@ -120,7 +120,7 @@ const writeFixture = (file: string, fixture: Record<string, unknown>) => {
 };
 
 /** Runs git in a folder, and fails the test with git's own words when it refuses. */
-const git = (folder: string, ...args: string[]) => {
+const git = (folder: string, ...args: Array<string>) => {
 	const result = spawnSync("git", ["-C", folder, ...args], { encoding: "utf8" });
 	assert.equal(result.status, 0, result.stderr);
 };
@@ -294,9 +294,9 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		return repo;
 	};
 
-	const projects = (repos: string[]) => writeFileSync(join(home, ".config", "factory", "projects"), `${repos.join("\n")}\n`);
+	const projects = (repos: Array<string>) => writeFileSync(join(home, ".config", "factory", "projects"), `${repos.join("\n")}\n`);
 
-	const projectEnv = (repo: string, lines: string[]) => {
+	const projectEnv = (repo: string, lines: Array<string>) => {
 		mkdirSync(join(repo, ".archon"), { recursive: true });
 		writeFileSync(join(repo, ".archon", ".env"), `${lines.join("\n")}\n`);
 	};
@@ -311,11 +311,11 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		writeFixture(archonFixture, fixture);
 	};
 
-	const failOn = (verbs: string[]) => {
+	const failOn = (verbs: Array<string>) => {
 		env.BD_FAIL = verbs.join(",");
 	};
 
-	const profile = (lines: string[]) => {
+	const profile = (lines: Array<string>) => {
 		writeFileSync(join(home, ".config", "factory", "profile"), `${lines.join("\n")}\n`);
 	};
 
@@ -341,7 +341,7 @@ process.stdin.on("end", () => {
 
 	const setEnv = (values: Record<string, string>) => Object.assign(env, values);
 
-	const run = (args: string[], cwd = home, options: { timeout?: number } = {}) =>
+	const run = (args: Array<string>, cwd = home, options: { timeout?: number } = {}) =>
 		spawnSync(factoryCommand, args, { cwd, encoding: "utf8", env, ...options });
 
 	const calls = () => {

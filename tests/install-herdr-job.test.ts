@@ -18,7 +18,7 @@ import { type Mac, makeMac, stub } from "./fixtures/install-mac.ts";
 type Job = {
 	Label: string;
 	RunAtLoad: boolean;
-	ProgramArguments: string[];
+	ProgramArguments: Array<string>;
 	EnvironmentVariables: Record<string, string>;
 };
 

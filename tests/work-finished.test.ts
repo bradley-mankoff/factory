@@ -47,7 +47,7 @@ const run = (workspace: Workspace, bead: string): { status: number | null; stdou
 };
 
 /** What the stand-in `bd` was called with, one entry per argument. */
-const beadCall = (workspace: Workspace): string[] =>
+const beadCall = (workspace: Workspace): Array<string> =>
 	existsSync(workspace.log) ? readFileSync(workspace.log, "utf8").split("\0").slice(0, -1) : [];
 
 void test("failed checks are commented on the Bead and the node fails, so the reviews do not run", () => {

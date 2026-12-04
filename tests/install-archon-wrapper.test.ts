@@ -27,7 +27,7 @@ const installedWrapper = (mac: Mac): string => join(mac.home, ".local", "share",
  * it: the wrapper's own lines, then the ones this test sets. Archon is the temporary Mac's
  * stand-in, which writes down every call it gets.
  */
-const wrapperArgs = (mac: Mac, args: string[], overrides: NodeJS.ProcessEnv = {}): string => {
+const wrapperArgs = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv = {}): string => {
 	const env: NodeJS.ProcessEnv = { ...mac.env };
 	delete env.WORKSPACE;
 	delete env.FACTORY_PM_BRANCH;
@@ -70,7 +70,7 @@ void test("the archon allowlist entry names the wrapper, not the link FactoryCla
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const allowed: { pattern: string; argPattern?: string }[] = JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
+		const allowed: Array<{ pattern: string; argPattern?: string }> = JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
 		const archon = allowed.filter((entry) => entry.argPattern?.startsWith("^workflow "));
 		assert.equal(archon.length, 1, "FactoryClaw has one archon entry");
 		// OpenClaw resolves ~/.local/bin/archon before matching, so an entry naming that path

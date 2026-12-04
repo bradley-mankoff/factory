@@ -26,7 +26,7 @@ const nodesMd = join(coreGroup, "NODES.md");
 const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", "factory", "archon");
 
 /** The core Workflows' folder names. */
-const workflowNames = (): string[] =>
+const workflowNames = (): Array<string> =>
 	readdirSync(coreGroup, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => entry.name)
@@ -36,11 +36,11 @@ const workflowNames = (): string[] =>
 const workflowFile = (name: string): string => join(coreGroup, name, `${name}.yaml`);
 
 /** The node ids a Workflow declares, in order. */
-const nodeIds = (yaml: string): string[] => [...yaml.matchAll(/^\s*- id: (\S+)\s*$/gm)].map((match) => match[1]);
+const nodeIds = (yaml: string): Array<string> => [...yaml.matchAll(/^\s*- id: (\S+)\s*$/gm)].map((match) => match[1]);
 
 /** The YAML node snippets in NODES.md: fenced blocks that begin with a node. */
-const snippets = (): { ids: string[]; yaml: string }[] => {
-	const out: { ids: string[]; yaml: string }[] = [];
+const snippets = (): Array<{ ids: Array<string>; yaml: string }> => {
+	const out: Array<{ ids: Array<string>; yaml: string }> = [];
 
 	for (const match of readFileSync(nodesMd, "utf8").matchAll(/^```ya?ml\n([\s\S]*?)^```$/gm)) {
 		if (!/^  - id: \S+/.test(match[1])) continue;
@@ -78,7 +78,7 @@ const makeArchonHome = (): string => {
  * replaced by the snippet, the other nodes the snippet replaces are dropped, and the copy is
  * named so Archon can report on it alone.
  */
-const pasteInto = (workflow: string, name: string, snippet: string, ids: string[]): string => {
+const pasteInto = (workflow: string, name: string, snippet: string, ids: Array<string>): string => {
 	const lines = readFileSync(workflowFile(workflow), "utf8").split("\n");
 
 	const startOf = (id: string): number => {
@@ -103,7 +103,7 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: string[
 
 	const first = Math.min(...ranges.map(([start]) => start));
 	const snippetLines = snippet.replace(/\n$/, "").split("\n");
-	const out: string[] = [];
+	const out: Array<string> = [];
 	lines.forEach((line, at) => {
 		const range = ranges.find(([start, end]) => at >= start && at < end);
 
@@ -115,14 +115,14 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: string[
 };
 
 /** The nodes a snippet names as its dependencies, which its Workflow must have too. */
-const dependsOn = (yaml: string): string[] =>
+const dependsOn = (yaml: string): Array<string> =>
 	[...yaml.matchAll(/^\s*depends_on:\s*\[([^\]]*)\]/gm)].flatMap((match) => match[1].split(",").map((id) => id.trim())).filter(Boolean);
 
 void test("every snippet passes archon workflow test when pasted into a Workflow that has its nodes", () => {
 	const home = makeArchonHome();
 
 	try {
-		const cases: string[] = [];
+		const cases: Array<string> = [];
 		snippets().forEach((snippet, index) => {
 			const needed = [...snippet.ids, ...dependsOn(snippet.yaml)];
 

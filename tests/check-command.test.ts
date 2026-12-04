@@ -35,7 +35,7 @@ const nodeBash = (workflow: string, id: string): string => {
 	const scalar = lines[bash].slice("    bash:".length).trim();
 
 	if (scalar !== "|") return scalar.replace(/^'/, "").replace(/'$/, "");
-	const body: string[] = [];
+	const body: Array<string> = [];
 
 	// A block's blank lines are empty rather than indented, so only a line with text at or
 	// left of the Workflow's own level ends it.
@@ -52,12 +52,12 @@ const nodeBash = (workflow: string, id: string): string => {
  * them into `INPUTS_<NAME>` for the Run's shell nodes, and an input the block does not
  * name never reaches a node: that is how factory-task dropped check_command in silence.
  */
-const declaredInputs = (workflow: string): string[] => {
+const declaredInputs = (workflow: string): Array<string> => {
 	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
 	const start = lines.indexOf("inputs:");
 
 	if (start < 0) return [];
-	const names: string[] = [];
+	const names: Array<string> = [];
 
 	for (const line of lines.slice(start + 1)) {
 		if (!line.startsWith("  ")) break;
@@ -110,7 +110,7 @@ const markerCheck = (prompts: Record<string, string>, node: string): string | un
 /** A check command that writes down that it ran, so a test tells the scoped check from the ambient one. */
 const checkCommand = (word: string, log: string) => `printf '%s' ${word} >> '${log}'`;
 
-const git = (repo: string, args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
 
 type Run = {
 	checkLog: string;
@@ -180,7 +180,7 @@ const makeRun = (): Run => {
 };
 
 /** Every core Workflow's shell nodes that run the check: the checks node, and the builds' recheck. */
-const checkNodes: Record<string, string[]> = {
+const checkNodes: Record<string, Array<string>> = {
 	"factory-task": ["checks"],
 	"factory-build": ["checks", "recheck"],
 	"factory-build-gated": ["checks", "recheck"],
@@ -233,7 +233,7 @@ void test("every core Workflow's prompts node names the command --input check_co
 });
 
 /** Every core Workflow's landing nodes, which check the change again before it lands. */
-const landingNodes: Record<string, string[]> = {
+const landingNodes: Record<string, Array<string>> = {
 	"factory-task": ["land"],
 	"factory-build": ["land"],
 	"factory-build-gated": ["land-hold", "land"],

@@ -13,7 +13,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 type Launch = {
 	cwd: string;
-	args: string[];
+	args: Array<string>;
 	env: Record<string, string>;
 };
 
@@ -139,7 +139,7 @@ exit 0
 	type RunOptions = {
 		env?: Record<string, string>;
 		cwd?: string;
-		args?: string[];
+		args?: Array<string>;
 	};
 
 	function run(file: string, { env = {}, cwd = repo, args = [] }: RunOptions = {}): Result {
@@ -178,7 +178,7 @@ exit 0
 }
 
 /** The Archon calls a launcher made: the folder each ran in, then its arguments. */
-const archonCalls = (log: string): string[] => {
+const archonCalls = (log: string): Array<string> => {
 	const text = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim() : "";
 
 	return text === "" ? [] : text.split("\n");

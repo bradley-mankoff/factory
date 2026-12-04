@@ -22,7 +22,7 @@ const startLauncher = path.join(repoRoot, "project-manager", "start");
 /** A pane as herdr lists it: a Project Manager's pane carries the pi agent, a stopped one carries none. */
 type Pane = { label: string; agent?: string; pane_id: string };
 
-type Options = { panes?: Pane[]; createExit?: number; waitExit?: number; statusLag?: number };
+type Options = { panes?: Array<Pane>; createExit?: number; waitExit?: number; statusLag?: number };
 
 function makeHarness(options: Options = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-report-pm-"));
@@ -88,8 +88,8 @@ exit 0
 		return { status: result.status, stderr: result.stderr };
 	}
 
-	const calls = (): string[] => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : []);
-	const notices = (): string[] => (fs.existsSync(noticeFile) ? fs.readFileSync(noticeFile, "utf8").split("\n").filter(Boolean) : []);
+	const calls = (): Array<string> => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : []);
+	const notices = (): Array<string> => (fs.existsSync(noticeFile) ? fs.readFileSync(noticeFile, "utf8").split("\n").filter(Boolean) : []);
 
 	return { root, project, run, calls, notices };
 }

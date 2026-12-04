@@ -29,11 +29,11 @@ const accountName = "Test Newcomer";
 const noreply = "4242+test-newcomer@users.noreply.github.com";
 
 /** One setup step, as the newcomer's agent runs it. */
-const setup = (mac: Mac, ...args: string[]) =>
+const setup = (mac: Mac, ...args: Array<string>) =>
 	spawnSync(join(repoRoot, "scripts", "setup"), args, { cwd: mac.home, encoding: "utf8", env: mac.env });
 
 /** One step with the person's yes, which must succeed; a test reads what it printed. */
-const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
+const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string => {
 	const result = setup(mac, step, "--yes", ...rest);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
@@ -41,7 +41,7 @@ const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
 };
 
 /** Each gh call this Mac made, one command line each. */
-const ghCalls = (mac: Mac): string[] => logOf(mac.logs.gh).trim().split("\n").filter(Boolean);
+const ghCalls = (mac: Mac): Array<string> => logOf(mac.logs.gh).trim().split("\n").filter(Boolean);
 
 /** The Profile's commit email, read the way install reads it. */
 const commitEmail = (mac: Mac): string => profileValue(mac.home, mac.profile, "GIT_EMAIL");

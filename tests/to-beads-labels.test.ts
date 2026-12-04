@@ -20,7 +20,7 @@ import { repoRoot } from "./fixtures/install-mac.ts";
 const askLabels = ["waiting-on-human", "answered", "connector-failed"];
 
 /** Runs bd in a folder and returns its output, failing the test when bd exits non-zero. */
-const bd = (cwd: string, args: string[]): string => {
+const bd = (cwd: string, args: Array<string>): string => {
 	const result = spawnSync("bd", args, { cwd, encoding: "utf8" });
 	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
 
@@ -28,7 +28,7 @@ const bd = (cwd: string, args: string[]): string => {
 };
 
 /** The labels bd shows for one Bead or Epic. */
-const labelsOf = (cwd: string, id: string): string[] => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
+const labelsOf = (cwd: string, id: string): Array<string> => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
 
 void test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-"));

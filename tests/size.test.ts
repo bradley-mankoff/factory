@@ -24,7 +24,7 @@ const fixtureRepo = (files: Record<string, string>): string => {
 	return root;
 };
 
-const run = (root: string, ...flags: string[]): string =>
+const run = (root: string, ...flags: Array<string>): string =>
 	execFileSync("python3", [size, root, ...flags], { encoding: "utf-8" }).trim();
 
 // scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then

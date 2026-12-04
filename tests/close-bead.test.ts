@@ -25,11 +25,11 @@ const landing = "merged pull request https://github.com/example/calc/pull/7 into
 
 type Mac = {
 	dir: string;
-	labels: (labels: string[]) => void;
+	labels: (labels: Array<string>) => void;
 	note: (name: string, text: string) => void;
 	close: () => { status: number | null; stdout: string; stderr: string };
 	finish: () => { status: number | null; stdout: string; stderr: string };
-	beadCalls: () => string[][];
+	beadCalls: () => Array<Array<string>>;
 	notice: () => string;
 };
 
@@ -71,7 +71,7 @@ const makeMac = (): Mac => {
 		BD_LABELS: labelsFile,
 	};
 
-	const labels = (names: string[]) => writeFileSync(labelsFile, `${JSON.stringify([{ id: "fac-1", labels: names }])}\n`);
+	const labels = (names: Array<string>) => writeFileSync(labelsFile, `${JSON.stringify([{ id: "fac-1", labels: names }])}\n`);
 	const note = (name: string, text: string) => writeFileSync(join(artifacts, name), text);
 	const close = () => spawnSync(closeBead, ["fac-1", "factory-build"], { cwd: dir, encoding: "utf8", env });
 	const finishRun = () => spawnSync(finish, ["factory-build"], { cwd: dir, encoding: "utf8", env });

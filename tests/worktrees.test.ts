@@ -34,15 +34,15 @@ type Row = {
 	path: string;
 	branch: string | null;
 	verdict: "KEEP" | "REVIEW" | "LANE" | "DEAD";
-	destinations: string[];
+	destinations: Array<string>;
 	run: { id: string; status: string } | null;
 	dirty: number | null;
 	ignored: number | null;
-	ignored_files: string[];
+	ignored_files: Array<string>;
 	unpushed: number | null;
 	content: "landed" | "unlanded" | "unknown";
 	command: string;
-	pull_requests: { number: number; state: string; base: string; url: string }[];
+	pull_requests: Array<{ number: number; state: string; base: string; url: string }>;
 	reason: string;
 	fetch: "ok" | "failed";
 };
@@ -50,17 +50,17 @@ type Row = {
 type Mac = {
 	dir: string;
 	main: string;
-	git: (args: string[], cwd?: string) => string;
+	git: (args: Array<string>, cwd?: string) => string;
 	/** Adds a linked worktree on a new branch cut from main, and returns its folder. */
 	worktree: (branch: string) => string;
 	/** The Runs the stand-in Archon reports. */
-	runs: (runs: Run[]) => void;
+	runs: (runs: Array<Run>) => void;
 	/** The pull requests the stand-in gh reports, by head branch. */
-	prs: (prs: Record<string, Pr[]>) => void;
+	prs: (prs: Record<string, Array<Pr>>) => void;
 	/** Runs bin/worktrees in a folder of the Mac, as a person or Project Manager would. */
 	report: (options?: { cwd?: string; json?: boolean; all?: boolean }) => { status: number; stdout: string; stderr: string };
 	/** The rows of a --json --all report, run in the main checkout unless a folder is named. */
-	rows: (cwd?: string, all?: boolean) => Row[];
+	rows: (cwd?: string, all?: boolean) => Array<Row>;
 	/** The one row for a worktree in the main checkout's --all report. */
 	row: (folder: string) => Row;
 };
@@ -77,7 +77,7 @@ function makeMac(): Mac {
 	mkdirSync(home, { recursive: true });
 	mkdirSync(bin, { recursive: true });
 
-	const git = (args: string[], cwd = main) =>
+	const git = (args: Array<string>, cwd = main) =>
 		execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
@@ -116,11 +116,11 @@ cat "$ARCHON_FIXTURE"
 	execFileSync("chmod", ["+x", join(bin, "gh")]);
 	writeFileSync(prFixture, JSON.stringify({}));
 
-	const prs = (map: Record<string, Pr[]>) => {
+	const prs = (map: Record<string, Array<Pr>>) => {
 		writeFileSync(prFixture, JSON.stringify(map));
 	};
 
-	const runs = (list: Run[]) => {
+	const runs = (list: Array<Run>) => {
 		writeFileSync(
 			fixture,
 			JSON.stringify({

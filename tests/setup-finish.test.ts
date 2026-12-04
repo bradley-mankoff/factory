@@ -41,14 +41,14 @@ const signIn = (mac: Mac): void => {
 };
 
 /** One setup step, as the agent runs it, with the environment the test gives it. */
-const setupWith = (mac: Mac, env: NodeJS.ProcessEnv, ...args: string[]) =>
+const setupWith = (mac: Mac, env: NodeJS.ProcessEnv, ...args: Array<string>) =>
 	spawnSync(join(repoRoot, "scripts", "setup"), args, { cwd: mac.home, encoding: "utf8", env });
 
 /** One setup step with the Mac's own environment. */
-const setup = (mac: Mac, ...args: string[]) => setupWith(mac, mac.env, ...args);
+const setup = (mac: Mac, ...args: Array<string>) => setupWith(mac, mac.env, ...args);
 
 /** One step with the person's yes, which must succeed; a test reads what it printed. */
-const setupWithYes = (mac: Mac, step: string, ...rest: string[]): string => {
+const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string => {
 	const result = setup(mac, step, "--yes", ...rest);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
@@ -143,7 +143,7 @@ void test("a fresh setup's Chains name Claude only through the bridge, never pi'
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		const chains = JSON.parse(readFileSync(chainsFile(mac), "utf8"));
-		const models: string[] = Object.values(chains).flat().map((entry: { model: string }) => entry.model);
+		const models: Array<string> = Object.values(chains).flat().map((entry: { model: string }) => entry.model);
 		assert.ok(models.includes("claude-bridge/claude-opus-5-5"), "Claude is named through the bridge, which uses the Claude Code sign-in");
 		assert.ok(
 			models.every((model) => !model.startsWith("anthropic/")),

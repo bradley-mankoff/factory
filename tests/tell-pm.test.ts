@@ -58,7 +58,7 @@ function makeHarness() {
 
 	const noticeFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.md`);
 
-	const noticeLines = (pane: string): string[] =>
+	const noticeLines = (pane: string): Array<string> =>
 		fs.readFileSync(noticeFile(pane), "utf8").split("\n").filter(Boolean);
 
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");

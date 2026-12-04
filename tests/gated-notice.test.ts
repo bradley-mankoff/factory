@@ -29,7 +29,7 @@ const nodeBash = (id: string): string => {
 	assert.ok(start >= 0, `${id} is a node of the Workflow`);
 	const block = lines.indexOf("    bash: |", start);
 	assert.ok(block > start, `${id} runs a bash block`);
-	const body: string[] = [];
+	const body: Array<string> = [];
 
 	for (const line of lines.slice(block + 1)) {
 		if (!line.startsWith("      ")) break;

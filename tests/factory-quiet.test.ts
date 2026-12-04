@@ -23,13 +23,13 @@ const RUNNING_RUN = [{ id: "run-b", status: "running" }];
 
 type State = {
 	/** The project's Beads carrying `waiting-on-human`, as `bd list --label` lists them. */
-	asks?: unknown[];
+	asks?: Array<unknown>;
 	/** The project's paused Runs, as `archon workflow attention --json` lists them. */
-	attention?: unknown[];
+	attention?: Array<unknown>;
 	/** The whole answer the attention read gives, when a test wants another shape. */
 	attentionAnswer?: string;
 	/** The project's Runs still moving, as `archon workflow runs --status running` lists them. */
-	runs?: unknown[];
+	runs?: Array<unknown>;
 	/** What the stand-in for `bd` exits with, when a test wants its read to fail. */
 	bdStatus?: number;
 	/** What the stand-in for `archon` exits with, when a test wants its reads to fail. */
@@ -45,9 +45,9 @@ type Machine = {
 	/** Runs `factory quiet --project <the test's repo>`, as any surface would. */
 	run: () => { status: number | null; stdout: string; stderr: string };
 	/** Every `bd` call, in the words the stand-in was given. */
-	bdCalls: () => string[];
+	bdCalls: () => Array<string>;
 	/** The folder each `archon` call ran in, in the order the calls came. */
-	archonFolders: () => string[];
+	archonFolders: () => Array<string>;
 };
 
 /** One temporary Mac for one test: a project repo and the two stand-ins on PATH. */
@@ -130,7 +130,7 @@ esac
 
 	const run = () => spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
 
-	const lines = (file: string): string[] =>
+	const lines = (file: string): Array<string> =>
 		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 	return {

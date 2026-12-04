@@ -15,8 +15,8 @@ import { test } from "node:test";
 import { logOf, makeMac, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 
 /** Every file under a folder, as paths relative to it, so a write shows up as a new entry. */
-const filesUnder = (dir: string): string[] => {
-	const out: string[] = [];
+const filesUnder = (dir: string): Array<string> => {
+	const out: Array<string> = [];
 
 	const walk = (at: string) => {
 		for (const entry of readdirSync(at).sort()) {

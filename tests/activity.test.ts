@@ -128,7 +128,7 @@ function isRecordList(value: unknown): value is Array<Record<string, unknown>> {
 
 /** One pi session in RPC mode, loading the extension files it is given and the test
  * provider. No skills, prompt templates, context files or MCP load. */
-function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: string[]): Session {
+function startPi(machine: Machine, extra: Record<string, string>, extensionFlags: Array<string>): Session {
 	const flags = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp", ...extensionFlags, "-e", testProvider, "--model", "reply-test/reply"];
 
 	const child: ChildProcess = spawn("pi", flags, {
@@ -247,7 +247,7 @@ function startRunNodeSession(machine: Machine, extra: Record<string, string>): S
 }
 
 /** `factory sessions` on the temporary Mac: the one read interface the timeline has. */
-function sessions(machine: Machine, args: string[] = []): { status: number | null; stdout: string; stderr: string } {
+function sessions(machine: Machine, args: Array<string> = []): { status: number | null; stdout: string; stderr: string } {
 	return spawnSync(factory, ["sessions", ...args], {
 		encoding: "utf8",
 		env: environment(machine, {}),
@@ -255,7 +255,7 @@ function sessions(machine: Machine, args: string[] = []): { status: number | nul
 	});
 }
 
-const readSessions = (machine: Machine, args: string[] = []): Record<string, unknown>[] => {
+const readSessions = (machine: Machine, args: Array<string> = []): Array<Record<string, unknown>> => {
 	const result = sessions(machine, ["--json", ...args]);
 	assert.equal(result.status, 0, result.stderr);
 
@@ -270,7 +270,7 @@ const readSessions = (machine: Machine, args: string[] = []): Record<string, unk
 
 /** Waits for the extension's script call to land: the write is a child process, so it can
  * finish a moment after the turn or the settle that asked for it. */
-async function waitForRows(machine: Machine, count: number, args: string[] = []): Promise<Record<string, unknown>[]> {
+async function waitForRows(machine: Machine, count: number, args: Array<string> = []): Promise<Array<Record<string, unknown>>> {
 	const start = Date.now();
 
 	for (;;) {
@@ -283,7 +283,7 @@ async function waitForRows(machine: Machine, count: number, args: string[] = [])
 	}
 }
 
-const readRequests = (machine: Machine): unknown[] =>
+const readRequests = (machine: Machine): Array<unknown> =>
 	fs.existsSync(machine.providerLog)
 		? fs.readFileSync(machine.providerLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
 		: [];
