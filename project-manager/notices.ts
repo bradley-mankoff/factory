@@ -379,6 +379,17 @@ export default function notices(pi: ExtensionAPI): void {
 		deliveredInRun = [];
 		runFailed = false;
 		markExistingActedOn(statusFile, noticeFile);
+		// Every session refreshes the status file's write time at start, even when the
+		// file already exists and there is nothing pending to record. bin/report-pm waits
+		// for a status file written after it opened the Project Manager, so without this
+		// a file an earlier session left would either end the wait at once (before the
+		// fix) or never end it, because no record is written for an empty start.
+		try {
+			const now = new Date();
+			utimesSync(statusFile, now, now);
+		} catch {
+			// No marker, so a report waits for the next read's records instead.
+		}
 
 		/**
 		 * How many Notices one batch delivers at most: a session that restarts into a backlog,

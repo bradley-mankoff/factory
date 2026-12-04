@@ -53,14 +53,17 @@ case "$1 $2" in
 		;;
 	"pane wait-output")
 		printf 'notice lines when ready: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
-		# The Project Manager's session_start records the Notices already in the file, then creates the
-		# status file beside it. pi draws the footer, showing pm, before it runs session_start, so
-		# the status file comes HERDR_STATUS_LAG seconds after pm shows.
+		# The Project Manager's session_start records the Notices already in the file, then refreshes
+		# the status file beside it, touching it even when the file already exists and there is
+		# nothing to record, the way project-manager/notices.ts does. pi draws the footer, showing
+		# pm, before it runs session_start, so the fresh write comes HERDR_STATUS_LAG seconds after
+		# pm shows. touch creates the file when it is missing and refreshes it when it is not,
+		# never truncating the records beside it.
 		if [ "$HERDR_WAIT_EXIT" = 0 ]; then
 			( sleep "$HERDR_STATUS_LAG"
 			  printf 'notice lines when the session took the pane: %s\\n' "$(cat "$NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
 			  mkdir -p "$(dirname "$STATUS_FILE")"
-			  : > "$STATUS_FILE" ) >/dev/null 2>&1 &
+			  touch "$STATUS_FILE" ) >/dev/null 2>&1 &
 		fi
 		exit "$HERDR_WAIT_EXIT"
 		;;

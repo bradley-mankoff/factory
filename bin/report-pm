@@ -122,10 +122,10 @@ def main(argv):
         sys.exit(USAGE)
     folder = os.path.abspath(os.path.expanduser(argv[0]))
     if not os.path.isdir(folder):
-        sys.exit(f"report-pm: {argv[0]} is not a folder")
+        sys.exit(f"report-pm: {folder} is not a folder")
     top = project_top(folder)
     if top is None:
-        sys.exit(f"report-pm: {argv[0]} is not a project (no git repo top folder found for it)")
+        sys.exit(f"report-pm: {folder} is not a project (no git repo top folder found for it)")
     folder = top
     pane = pane_name(folder)
     try:
