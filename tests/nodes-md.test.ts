@@ -94,7 +94,7 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: Array<s
 		const start = startOf(id);
 		let end = start + 1;
 
-		while (end < lines.length && (lines[end].startsWith('    ') || lines[end].trim() === "")) {end++;}
+		while (end < lines.length && (lines[end].startsWith("    ") || lines[end].trim() === "")) {end++;}
 
 		while (end > start + 1 && lines[end - 1].trim() === "") {end--;}
 
