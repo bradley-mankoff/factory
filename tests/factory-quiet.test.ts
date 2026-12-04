@@ -49,6 +49,10 @@ type Machine = {
 	archonFolders: () => Array<string>;
 };
 
+/** The JSON lines one stand-in wrote, as the lines it recorded. */
+const lines = (file: string): Array<string> =>
+	fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
 /** One temporary Mac for one test: a project repo and the two stand-ins on PATH. */
 function makeMachine(state: State = {}): Machine {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-quiet-"));
@@ -128,9 +132,6 @@ esac
 	};
 
 	const run = () => spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
-
-	const lines = (file: string): Array<string> =>
-		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 	return {
 		repo,

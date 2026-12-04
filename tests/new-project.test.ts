@@ -143,8 +143,8 @@ void test("a blank Project Manager opens in a herdr workspace in the project's f
 		const herdr = herdrStub(mac);
 		assert.equal(newProject(mac, [name], herdr).status, 0);
 		const calls = logOf(herdr.log).split("\n");
-		const create = calls.findIndex((call) => call === `workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
-		const start = calls.findIndex((call) => call === `pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
+		const create = calls.indexOf(`workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
+		const start = calls.indexOf(`pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
 		const wait = calls.findIndex((call) => call.startsWith("pane wait-output w1-1 --match"));
 		assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
 		assert.ok(start > create, "the Manager starts in that workspace's pane");

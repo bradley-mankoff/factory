@@ -158,6 +158,12 @@ const readRecords = (file: string) => {
 		.map((record) => JSON.parse(record) as unknown);
 };
 
+/** Writes the project's .archon/.env, the one place a pane is named. */
+const projectEnv = (repo: string, lines: Array<string>) => {
+	mkdirSync(join(repo, ".archon"), { recursive: true });
+	writeFileSync(join(repo, ".archon", ".env"), lines.join("\n") + "\n");
+};
+
 /**
  * One temporary Mac: a HOME holding the projects file, project folders, and a stand-in
  * `bd` that records every call, answers `list`, `comments` and `label list` from the
@@ -294,11 +300,6 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	};
 
 	const projects = (repos: Array<string>) => writeFileSync(join(home, ".config", "factory", "projects"), `${repos.join("\n")}\n`);
-
-	const projectEnv = (repo: string, lines: Array<string>) => {
-		mkdirSync(join(repo, ".archon"), { recursive: true });
-		writeFileSync(join(repo, ".archon", ".env"), `${lines.join("\n")}\n`);
-	};
 
 	// The keys are resolved the way the stand-in bd resolves the folder it is asked about,
 	// which is the real path on a Mac whose /var is a link to /private/var.
