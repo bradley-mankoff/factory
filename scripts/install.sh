@@ -903,10 +903,10 @@ EOF
 
 # Sourcing defines the functions above and returns without running any step, so an agent or
 # a test can load one function alone (fac-a6c). Only running this file as a command installs.
-case "${0##*/}" in
-install.sh) ;;
-*) return 0 2>/dev/null || exit 0 ;;
-esac
+# The return probe tells sourced from executed no matter how the command was invoked: run
+# through an interpreter (sh scripts/install.sh) $0 names the interpreter, so a $0 check
+# would mistake the run for a source and exit without installing.
+if return 0 2>/dev/null; then return 0; fi
 
 # The Archon step of the guided first run (SETUP.md, fac-amz.1): install only the pinned
 # Archon and the Factory's own pi, so a newcomer's both arrive before the rest. It

@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { logOf, makeMac, repoRoot, squashProfile } from "./fixtures/install-mac.ts";
 
 /** Every file under a folder, as paths relative to it, so a write shows up as a new entry. */
-const tree = (dir: string): string[] => {
+const filesUnder = (dir: string): string[] => {
 	const out: string[] = [];
 
 	const walk = (at: string) => {
@@ -30,14 +30,14 @@ const tree = (dir: string): string[] => {
 	try {
 		walk(dir);
 	} catch {
-		// A HOME with no files yet has no tree.
+		// A HOME with no files yet lists nothing.
 	}
 
 	return out;
 };
 
 /** Source the script in a shell whose HOME is the temporary Mac's, then report what held. */
-const sourceScript = (macHome: string, env: NodeJS.ProcessEnv, args: string): string =>
+const sourceScript = (macHome: string, env: NodeJS.ProcessEnv, args = ""): string =>
 	spawnSync("bash", ["-c", `source "${join(repoRoot, "scripts", "install.sh")}" ${args} 2>&1; printf '\\nSOURCED_MARKER functions=%s archon_home=%s\\n' "$(type -t install_factory)" "\${ARCHON_HOME-}"`], {
 		cwd: macHome,
 		encoding: "utf8",
@@ -49,17 +49,12 @@ void test("sourcing defines its functions and runs no install step", () => {
 	const sentinel = join(dirname(mac.home), "sentinel-archon");
 
 	try {
-		const before = tree(mac.home);
+		const before = filesUnder(mac.home);
 		const env = { ...mac.env, ARCHON_HOME: sentinel };
-		const result = spawnSync(
-			"bash",
-			["-c", `source "${join(repoRoot, "scripts", "install.sh")}"; printf 'functions=%s\\narchon_home=%s\\n' "$(type -t install_factory)" "$ARCHON_HOME"`],
-			{ cwd: mac.home, encoding: "utf8", env },
-		);
+		const out = sourceScript(mac.home, env);
 
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(result.stdout, /functions=function/, "install_factory is defined for the caller");
-		assert.ok(result.stdout.includes(`archon_home=${sentinel}`), "read_profile never ran, so the caller's ARCHON_HOME is untouched");
+		assert.ok(out.includes("functions=function"), "install_factory is defined for the caller");
+		assert.ok(out.includes(`archon_home=${sentinel}`), "read_profile never ran, so the caller's ARCHON_HOME is untouched");
 		assert.equal(logOf(mac.logs.archon), "", "Archon was never called");
 		assert.equal(logOf(mac.logs.curl), "", "the release was never downloaded");
 		assert.equal(logOf(mac.logs.pi), "", "pi never installed a package");
@@ -67,7 +62,7 @@ void test("sourcing defines its functions and runs no install step", () => {
 		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw was never called");
 		assert.equal(logOf(mac.logs.launchctl), "", "no login job was written");
 		assert.equal(logOf(mac.logs.bdui), "", "the board never started");
-		assert.deepEqual(tree(mac.home), before, "no file in the temporary HOME changed");
+		assert.deepEqual(filesUnder(mac.home), before, "no file in the temporary HOME changed");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -77,7 +72,7 @@ void test("sourcing with arguments still runs no install step", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
-		const before = tree(mac.home);
+		const before = filesUnder(mac.home);
 		const outVersions = sourceScript(mac.home, mac.env, "--versions");
 		assert.ok(outVersions.includes("functions=function"), "sourcing with --versions still only defines functions");
 
@@ -87,7 +82,7 @@ void test("sourcing with arguments still runs no install step", () => {
 		assert.equal(logOf(mac.logs.archon), "", "Archon was never called");
 		assert.equal(logOf(mac.logs.curl), "", "the release was never downloaded");
 		assert.equal(logOf(mac.logs.pi), "", "pi never installed a package");
-		assert.deepEqual(tree(mac.home), before, "no file in the temporary HOME changed");
+		assert.deepEqual(filesUnder(mac.home), before, "no file in the temporary HOME changed");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -99,7 +94,7 @@ void test("running as a command still installs the Factory on a temporary HOME",
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.ok(tree(mac.home).some((path) => path === ".local/share/factory/bin/factory"), "the Factory's commands are installed");
+		assert.ok(filesUnder(mac.home).some((path) => path === ".local/share/factory/bin/factory"), "the Factory's commands are installed");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
