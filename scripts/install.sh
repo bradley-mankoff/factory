@@ -129,6 +129,59 @@ link_login() {
 	ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
 }
 
+# Archon's own archon-cli skill, taken from the pinned Archon into the Managers' pi
+# folder, so the skill always matches the installed version and adds no lines to the
+# Factory (fac-w58). `archon skill add` writes .agents/skills and .claude/skills under the
+# path it is given; a Manager loads <agent>/skills, so the skill is promoted there and
+# archon's own drop is removed. The call needs the pinned archon binary install_versions
+# puts in place, so a Mac without one stops here naming Archon as the missing
+# prerequisite, never silently skipping the Managers' skill; the step stays out of the
+# --versions mode, which returns before install_factory. Re-running converges: the skill
+# is promoted whole and the stamp below is replaced, so an Archon upgrade cannot drop it.
+install_manager_archon_skill() {
+	archon_bin=${ARCHON_HOME-}/bin/archon
+	if [ ! -x "$archon_bin" ]; then
+		echo "error: no Archon at $archon_bin, so the Managers' archon-cli skill is not installed; run scripts/install.sh --versions first" >&2
+		return 1
+	fi
+	"$archon_bin" skill add "$pm_dir" >/dev/null || {
+		echo "error: archon skill add into $pm_dir failed, so the Managers have no archon-cli skill" >&2
+		return 1
+	}
+	archon_drop=$pm_dir/.agents/skills/archon-cli
+	if [ ! -f "$archon_drop/SKILL.md" ]; then
+		echo "error: archon skill add left no $archon_drop/SKILL.md, so the Managers have no archon-cli skill" >&2
+		return 1
+	fi
+	rm -rf "$pm_dir/skills/archon-cli"
+	mkdir -p "$pm_dir/skills"
+	cp -R "$archon_drop" "$pm_dir/skills/archon-cli"
+	rm -rf "$pm_dir/.agents/skills/archon-cli" "$pm_dir/.claude/skills/archon-cli"
+	rmdir -p "$pm_dir/.agents/skills" "$pm_dir/.claude/skills" 2>/dev/null || true
+	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
+	# answered only with factory answer, never with archon approve, respond or answer,
+	# with one line why. The Project Manager's instructions keep the authoritative rule;
+	# the stamp is the reminder where the wrong verb would otherwise be read first.
+	python3 - "$pm_dir/skills/archon-cli/SKILL.md" <<'EOF'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+stamp = (
+    "> <!-- FACTORY-START: stamped by scripts/install.sh on every install; do not edit between these markers -->\n"
+    "> A paused Human gate is answered only with `factory answer`, never with `archon approve`, `respond` or `answer`,"
+    " because only `factory answer` records the Human's words on the Run's Bead and leaves the Notice its Project Manager reads.\n"
+    "> <!-- FACTORY-END -->"
+)
+marked = re.compile(r"> <!-- FACTORY-START.*?FACTORY-END -->", re.DOTALL)
+if marked.search(text):
+    new = marked.sub(lambda _: stamp, text, count=1)
+else:
+    new = stamp + "\n\n" + text
+if new != text:
+    open(path, "w").write(new)
+EOF
+}
+
 # The extension files a Profile names for one pi folder's extensions/, as a Mac's Chains may
 # need a registration this public repo must not hold (fac-pbg). $1 is the pi folder, $2 the
 # Profile's list and $3 the key it came from, which the note for a missing path names. Each
@@ -272,6 +325,32 @@ WRAPPER
 	for skill in "$src/skills"/*; do
 		ln -sfn "$factory/skills/$(basename "$skill")" "$pm_dir/skills/$(basename "$skill")"
 	done
+	# Archon's own skill for Managers, from the pinned Archon with the Factory's gate
+	# stamp, so a Manager's archon-cli always matches the installed Archon (fac-w58).
+	install_manager_archon_skill
+	# The Mac's own Factory skills, from the folder the Profile's PM_SKILLS_DIR names.
+	# Each skill there is linked into the Managers' pi folder alone, so a Manager loads
+	# it and nothing else does: no Run, no screen and no other Mac. A Mac's own skill of
+	# the same name as a Factory one wins, because that Mac's file is the one its Human
+	# edits. A Profile that names none, or a folder this Mac does not have, leaves the
+	# Managers as they are, so a one-Mac Profile loses nothing. A link into a skill the
+	# folder no longer holds is removed, so dropping one undoes it at the next install.
+	if [ -n "${PM_SKILLS_DIR-}" ]; then
+		if [ -d "$PM_SKILLS_DIR" ]; then
+			for skill in "$PM_SKILLS_DIR"/*; do
+				[ -d "$skill" ] || continue
+				ln -sfn "$skill" "$pm_dir/skills/$(basename "$skill")"
+			done
+			for link in "$pm_dir/skills"/*; do
+				[ -L "$link" ] || continue
+				target=$(readlink "$link")
+				case "$target" in "$PM_SKILLS_DIR"/*)
+					[ -e "$target" ] || rm -f "$link" ;; esac
+				done
+		else
+			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
+		fi
+	fi
 	# The four extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1) and the recorder that appends each
 	# turn to the session activity store (fac-0r6.5), linked from the installed
@@ -350,16 +429,21 @@ WRAPPER
 	# person's own and install never writes to it.
 	"$src/scripts/install-workflows" "$LIBRARY"
 	cp "$src/GLOSSARY.md" "$factory/GLOSSARY.md"
-	# The code-review skill is retired: review happens in Runs, whose review prompts stay
-	# under prompts/ (fac-0r6.3). Remove the link an earlier install left in the shared
-	# skills folder when it points at the Factory's copy; a person's own copy or link is
-	# left alone, as for every skill the Factory does not ship. The other Factory skills are
-	# no longer linked here (fac-0r6.1): a Manager reads them from the Manager pi folder's
-	# skills/, and install writes nothing here otherwise.
-	retired=$HOME/.agents/skills/code-review
-	if [ -L "$retired" ] && [ "$(readlink "$retired")" = "$factory/skills/code-review" ]; then
-		rm -f "$retired"
-	fi
+	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
+	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
+	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
+	# Remove the link an earlier install left in the shared skills folder when it points
+	# at the Factory's copy; a person's own copy, link or real skill folder is left alone,
+	# as for every skill the Factory does not ship. The shared manage-run and archon
+	# folders the person keeps are removed by hand once the installed archon-cli loads.
+	# The other Factory skills are no longer linked here (fac-0r6.1): a Manager reads them
+	# from the Manager pi folder's skills/, and install writes nothing here otherwise.
+	for retired in code-review manage-run archon; do
+		link=$HOME/.agents/skills/$retired
+		if [ -L "$link" ]; then
+			case "$(readlink "$link")" in "$factory"/*) rm -f "$link" ;; esac
+		fi
+	done
 	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
 	# own Chrome (channel 'chrome'), so no browser is downloaded.
 	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
