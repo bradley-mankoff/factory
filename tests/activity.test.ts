@@ -13,15 +13,15 @@
  * of the store.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(import.meta.dirname, "..");
 const extension = path.join(root, "project-manager", "activity.ts");
 const testProvider = path.join(root, "tests", "fixtures", "reply-test-provider.ts");
 const factory = path.join(root, "bin", "factory");

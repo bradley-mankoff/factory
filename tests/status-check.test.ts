@@ -7,14 +7,14 @@
  * arrive, and `get_state` says which session it arrived in.
  */
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const statusCheckExtension = path.join(repoRoot, "project-manager", "status-check.ts");
 const statusCheckText = fs.readFileSync(path.join(repoRoot, "project-manager", "status-check.md"), "utf8").trim();
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");

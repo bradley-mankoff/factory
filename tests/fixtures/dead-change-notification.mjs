@@ -5,12 +5,12 @@
  * queue, the way the Notices watcher went silent and lost three Notices in one pane (fac-8xl).
  *
  * It stands in only for the operating system's edge: every other file-system call is the
- * real one. It loads through NODE_OPTIONS=--require, so the pi process under test is the
+ * real one. It loads through NODE_OPTIONS=--import, so the pi process under test is the
  * broken one. DEAD_CHANGE_LOG gets a line when this file loads and a line for each watch it
  * breaks, so a test can prove the edge was in place.
  */
-const fs = require("node:fs");
-const path = require("node:path");
+import fs from "node:fs";
+import path from "node:path";
 
 const realWatch = fs.watch;
 

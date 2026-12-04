@@ -10,7 +10,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, type Mac, makeMac, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
 	Label: string;

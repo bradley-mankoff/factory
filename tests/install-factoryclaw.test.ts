@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, projectRepo, type Mac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, projectRepo } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Install into a fresh Mac with the example Profile, which names FactoryClaw as the outer layer. */
 const installedMac = (): Mac => {
