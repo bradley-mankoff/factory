@@ -51,7 +51,7 @@ const buildWorkflows = ["factory-build", "factory-build-gated"];
 /** One node's block of a core Workflow's YAML, from its id line to the next node's. */
 const workflowNode = (name: string, id: string): string | undefined =>
 	readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8")
-		.split(/\n(?=  - id: )/)
+		.split(/\n(?= {2}- id: )/)
 		.find((node) => node.startsWith(`  - id: ${id}\n`));
 
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
@@ -460,16 +460,16 @@ void test("no prompt or guide names Pocock's own setup: no issue tracker, setup 
 
 void test("the map lists both guides under prompts/", () => {
 	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
-	const start = lines.findIndex((line) => /^  prompts\/\s/.test(line));
+	const start = lines.findIndex((line) => /^ {2}prompts\/\s/.test(line));
 	assert.ok(start >= 0, "the map has a prompts/ entry");
-	const end = lines.findIndex((candidate, at) => at > start && /^  \S/.test(candidate));
+	const end = lines.findIndex((candidate, at) => at > start && /^ {2}\S/.test(candidate));
 	const block = lines.slice(start + 1, end < 0 ? undefined : end);
-	assert.ok(block.some((line) => /^    guides\/\s+—/.test(line)), "the prompts entry has a guides/ folder");
+	assert.ok(block.some((line) => /^ {4}guides\/\s+—/.test(line)), "the prompts entry has a guides/ folder");
 
 	for (const guidePath of [moduleGuide, testGuide]) {
 		const name = basename(guidePath);
 		assert.ok(
-			block.some((line) => new RegExp(`^      ${name.replace(".", "\\.")}\\s+—`).test(line)),
+			block.some((line) => new RegExp(`^      ${name.replace(".", String.raw`\.`)}\\s+—`).test(line)),
 			`the map lists ${name}`,
 		);
 	}
@@ -601,7 +601,7 @@ void test("the Project Manager hands a report to another project with report-pm,
 
 /** The web search rules a research, task or scout agent carries, read as one paragraph: a line break in a prompt may split a rule, and the rule is what the agent must follow (fac-691). */
 const assertWebSearchRules = (prompt: string): void => {
-	const flat = prompt.replace(/\s+/g, " ");
+	const flat = prompt.replaceAll(/\s+/g, " ");
 	assert.match(flat, /search the web with the `web_search` tool/, "the agent searches with web_search");
 	assert.match(flat, /read pages with `fetch_content` or `curl`/, "the agent reads a page with fetch_content or curl");
 	assert.match(flat, /cite each result's URL/, "the agent cites the URL of each result");

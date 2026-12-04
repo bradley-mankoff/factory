@@ -47,7 +47,7 @@ void test("install moves a Mac on the previous Archon release to the pinned one 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
-		assert.match(version, new RegExp(`archon ${pinned.replace(/\./g, "\\.")}`), "the binary at the Archon home reports the pinned release");
+		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home reports the pinned release");
 		assert.equal(receiptTag(mac.home), pinned, "the provider installed with that binary is the same release's");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

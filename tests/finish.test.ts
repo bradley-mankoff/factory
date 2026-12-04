@@ -81,7 +81,7 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
  */
 function withheldNote(workflow: string, id: string): string {
 	const yaml = readFileSync(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8");
-	const node = yaml.split(/\n(?=  - id: )/).find((block) => block.startsWith(`  - id: ${id}\n`));
+	const node = yaml.split(/\n(?= {2}- id: )/).find((block) => block.startsWith(`  - id: ${id}\n`));
 	assert.ok(node, `${workflow} has a ${id} node`);
 	const written = node.match(/"([^"]+)" >"\$ARTIFACTS_DIR\/withheld"/);
 	assert.ok(written, `${workflow}'s ${id} leaves the withheld note bin/finish reads`);

@@ -136,8 +136,8 @@ void test("install gives FactoryClaw exactly the four commands, with no Claude u
 		const allowed = factoryclawAllowlist(mac);
 		assert.deepEqual(allowed, [
 			{ pattern: "herdr" },
-			{ pattern: "launchctl", argPattern: "^start factory\\.herdr$" },
-			{ pattern: "bd", argPattern: "^-C \\S+ (show|list|ready|comments)( |$)" },
+			{ pattern: "launchctl", argPattern: String.raw`^start factory\.herdr$` },
+			{ pattern: "bd", argPattern: String.raw`^-C \S+ (show|list|ready|comments)( |$)` },
 			{ pattern: realpathSync(join(mac.home, ".local", "bin", "archon")), argPattern: "^workflow (status|runs|attention)( |$)" },
 		]);
 	} finally {

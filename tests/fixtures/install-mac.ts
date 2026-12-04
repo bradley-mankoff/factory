@@ -464,7 +464,7 @@ esac
 exit 0`,
 	);
 	// tailscale, as far as install can tell: each serve call is logged and accepted.
-	stub(join(bin, "tailscale"), 'printf "%s\\n" "$*" >> "$TAILSCALE_LOG"');
+	stub(join(bin, "tailscale"), String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"`);
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
 	// again. The log is what install asked; the state file is what the Mac has loaded.

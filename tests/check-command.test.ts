@@ -60,7 +60,7 @@ const declaredInputs = (workflow: string): Array<string> => {
 
 	for (const line of lines.slice(start + 1)) {
 		if (!line.startsWith("  ")) {break;}
-		const declared = line.match(/^  ([\w-]+):/);
+		const declared = line.match(/^ {2}([\w-]+):/);
 
 		if (declared) {names.push(declared[1]);}
 	}

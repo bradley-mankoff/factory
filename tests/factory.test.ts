@@ -1130,7 +1130,7 @@ void test("factory asks shows a gate's video link in its text so the Human can t
 		const result = mac.run(["asks"]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /^  Video: https:\/\/mac\.example-tailnet\.ts\.net\/demos\/f0a1\.mp4$/m);
+		assert.match(result.stdout, /^ {2}Video: https:\/\/mac\.example-tailnet\.ts\.net\/demos\/f0a1\.mp4$/m);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

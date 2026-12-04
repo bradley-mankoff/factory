@@ -51,8 +51,8 @@ const makeMac = (): Mac => {
 		join(bin, "bd"),
 		[
 			"#!/bin/sh",
-			'for arg in "$@"; do printf \'%s\\n\' "$arg"; done >> "$BD_LOG"',
-			"printf -- '---\\n' >> \"$BD_LOG\"",
+			String.raw`for arg in "$@"; do printf '%s\n' "$arg"; done >> "$BD_LOG"`,
+			String.raw`printf -- '---\n' >> "$BD_LOG"`,
 			'if [ "$1" = show ]; then cat "$BD_LABELS"; fi',
 			"",
 		].join("\n"),
