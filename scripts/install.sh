@@ -139,9 +139,9 @@ link_login() {
 # --versions mode, which returns before install_factory. Re-running converges: the skill
 # is promoted whole and the stamp below is replaced, so an Archon upgrade cannot drop it.
 install_manager_archon_skill() {
-	archon_bin=${ARCHON_HOME-}/bin/archon
-	if [ ! -x "$archon_bin" ]; then
-		echo "error: no Archon at $archon_bin, so the Managers' archon-cli skill is not installed; run scripts/install.sh --versions first" >&2
+	archon_bin=${ARCHON_HOME:+$ARCHON_HOME/bin/archon}
+	if [ -z "${archon_bin-}" ] || [ ! -x "$archon_bin" ]; then
+		echo "error: no Archon at ${ARCHON_HOME-<unset>}/bin/archon, so the Managers' archon-cli skill is not installed; run scripts/install.sh --versions first" >&2
 		return 1
 	fi
 	"$archon_bin" skill add "$pm_dir" >/dev/null || {
@@ -157,7 +157,10 @@ install_manager_archon_skill() {
 	mkdir -p "$pm_dir/skills"
 	cp -R "$archon_drop" "$pm_dir/skills/archon-cli"
 	rm -rf "$pm_dir/.agents/skills/archon-cli" "$pm_dir/.claude/skills/archon-cli"
-	rmdir -p "$pm_dir/.agents/skills" "$pm_dir/.claude/skills" 2>/dev/null || true
+	rmdir "$pm_dir/.agents/skills" 2>/dev/null || true
+	rmdir "$pm_dir/.agents" 2>/dev/null || true
+	rmdir "$pm_dir/.claude/skills" 2>/dev/null || true
+	rmdir "$pm_dir/.claude" 2>/dev/null || true
 	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
 	# answered only with factory answer, never with archon approve, respond or answer,
 	# with one line why. The Project Manager's instructions keep the authoritative rule;

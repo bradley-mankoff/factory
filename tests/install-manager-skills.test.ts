@@ -4,12 +4,13 @@
  * it always matches the installed version and adds no lines to the Factory, and a Mac's
  * own Factory skills from the folder its Profile names. The seam is installation:
  * scripts/install.sh runs on a temporary HOME with stand-ins at the system's edges, and
- * the test reads back the files install leaves on that Mac. Nothing here looks inside
- * install.sh.
+ * the test reads back the files install leaves on that Mac. One test loads
+ * install_manager_archon_skill alone to check its loud stop with no Archon;
+ * the rest run install whole.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -145,9 +146,9 @@ void test("dropping a Mac's own skill removes its link at the next install", () 
 });
 
 void test("a Profile without the key starts a Manager as before", () => {
-	// project-manager/start with a temporary HOME: a git repo, a Profile and a stand-in
-	// pi on PATH. Each Profile below names no Mac's own skills, and start still execs pi
-	// in the Managers' pi folder either way.
+	// project-manager/start with a temporary HOME: a git repo, a Profile naming no Mac's
+	// own skills, and a stand-in pi on PATH. Start still execs pi in the Managers' pi
+	// folder.
 	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-"));
 	const home = join(root, "home");
 	const repo = join(root, "repo");
@@ -159,23 +160,77 @@ void test("a Profile without the key starts a Manager as before", () => {
 	spawnSync("git", ["init", "-q", "-b", "main", repo]);
 	const pi = join(bin, "pi");
 	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
-	spawnSync("chmod", ["+x", pi]);
+	chmodSync(pi, 0o755);
+	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\n");
 
 	try {
-		for (const key of ["", "PM_SKILLS_DIR=\n", `PM_SKILLS_DIR=${root}/missing\n`]) {
-			writeFileSync(join(home, ".config", "factory", "profile"), `PM_MODEL=test-provider/chosen-model\n${key}`);
-			const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
-				cwd: repo,
-				encoding: "utf8",
-				env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
-			});
-			assert.equal(result.status, 0, `key ${JSON.stringify(key)}: start still execs pi: ${result.stderr}`);
-			assert.equal(
-				readFileSync(capture, "utf8"),
-				`${realpathSync(repo)}|${repoRoot}/pm-agent`,
-				`key ${JSON.stringify(key)}: pi starts in the Managers' pi folder`,
-			);
-		}
+		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
+			cwd: repo,
+			encoding: "utf8",
+			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+		});
+		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
+		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
+	// The same stand-in Mac, with the Profile naming an empty key. Start still execs pi
+	// in the Managers' pi folder.
+	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-empty-"));
+	const home = join(root, "home");
+	const repo = join(root, "repo");
+	const bin = join(root, "bin");
+	const capture = join(root, "capture");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	mkdirSync(repo, { recursive: true });
+	mkdirSync(bin, { recursive: true });
+	spawnSync("git", ["init", "-q", "-b", "main", repo]);
+	const pi = join(bin, "pi");
+	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
+	chmodSync(pi, 0o755);
+	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=\n");
+
+	try {
+		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
+			cwd: repo,
+			encoding: "utf8",
+			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+		});
+		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
+		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
+	// The same stand-in Mac, with the Profile naming a folder this Mac does not have.
+	// Start still execs pi in the Managers' pi folder.
+	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-missing-"));
+	const home = join(root, "home");
+	const repo = join(root, "repo");
+	const bin = join(root, "bin");
+	const capture = join(root, "capture");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	mkdirSync(repo, { recursive: true });
+	mkdirSync(bin, { recursive: true });
+	spawnSync("git", ["init", "-q", "-b", "main", repo]);
+	const pi = join(bin, "pi");
+	writeFileSync(pi, "#!/bin/sh\nprintf '%s|%s' \"$PWD\" \"\${PI_CODING_AGENT_DIR-<unset>}\" > \"$CAPTURE\"\nexit 0\n");
+	chmodSync(pi, 0o755);
+	writeFileSync(join(home, ".config", "factory", "profile"), `PM_MODEL=test-provider/chosen-model\nPM_SKILLS_DIR=${root}/missing\n`);
+
+	try {
+		const result = spawnSync(join(repoRoot, "project-manager", "start"), [], {
+			cwd: repo,
+			encoding: "utf8",
+			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CAPTURE: capture },
+		});
+		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
+		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
