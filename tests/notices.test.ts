@@ -448,6 +448,37 @@ void test("a Notice written while no session was open is delivered when the sess
 	}
 });
 
+void test("a session that starts when the status file already exists refreshes it, so a report can wait for the new session", async () => {
+	// bin/report-pm waits for a status file written after it opened the Project Manager.
+	// An earlier session's file with no pending Notices would otherwise leave nothing for
+	// the new session to record, so the wait would never end: every start refreshes the
+	// file's write time, even with nothing to deliver.
+	const machine = makeMachine();
+	const first = startPi(machine, { log: logFile(machine, "first") });
+	await first.ready();
+	await first.stop();
+	const statusFile = statusFileOf(machine);
+	assert.ok(fs.existsSync(statusFile), "the first session takes the pane, so the status file exists");
+	const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+	fs.utimesSync(statusFile, old, old);
+	const stale = fs.statSync(statusFile).mtimeMs;
+	const next = startPi(machine, { log: logFile(machine, "next") });
+	try {
+		await next.ready();
+		const start = Date.now();
+		let fresh = fs.statSync(statusFile).mtimeMs;
+		while (fresh <= stale) {
+			if (Date.now() - start > 5000) {break;}
+			await sleep(50);
+			fresh = fs.statSync(statusFile).mtimeMs;
+		}
+		assert.ok(fresh > stale, "the new session refreshed the status file left by the earlier session");
+		assert.ok(Date.now() - fresh < 60_000, "the refresh is the new session's start, not the old file");
+	} finally {
+		await next.stop();
+	}
+});
+
 void test("a Notice a session acted on is not delivered again to the next session", async () => {
 	// A Notice that reached a turn is in the conversation, and the session after it resuming the
 	// pane must not record the same Run twice (fac-618, fac-c94).
