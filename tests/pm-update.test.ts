@@ -15,13 +15,7 @@ import path from "node:path";
 // projects from the fixture file the test owns.
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-const managerPackages = [
-	"npm:pi-claude-bridge@0.13.2",
-	"git:github.com/bradley-mankoff/pi-chains",
-	"npm:pi-web-access@0.48.0",
-];
-
-const runPackages = [
+const pinnedPackages = [
 	"npm:pi-claude-bridge@0.13.2",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"npm:pi-web-access@0.48.0",
@@ -33,7 +27,8 @@ type Harness = {
 	repo: string;
 	factory: string;
 	pmDir: string;
-	runDir: string;
+	runsDir: string;
+	outside: string;
 	piLog: string;
 	pathPiLog: string;
 	archonLog: string;
@@ -117,10 +112,10 @@ function makeHarness(): Harness {
 	fs.copyFileSync(path.join(repoRoot, "bin", "pm-pane"), path.join(factory, "bin", "pm-pane"));
 
 	const pmDir = path.join(factory, "pm-agent");
-	const runDir = path.join(factory, "pi-agent");
-	for (const [dir, packages] of [[pmDir, managerPackages], [runDir, runPackages]] as const) {
+	const runsDir = path.join(factory, "pi-agent");
+	for (const dir of [pmDir, runsDir]) {
 		fs.mkdirSync(path.join(dir, "extensions"), { recursive: true });
-		fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ packages }, null, "\t") + "\n");
+		fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ packages: pinnedPackages }, null, "\t") + "\n");
 	}
 
 	// The Factory's own pi the launcher must run: it logs each call's folder and
@@ -216,7 +211,8 @@ function makeHarness(): Harness {
 		repo,
 		factory,
 		pmDir,
-		runDir,
+		runsDir,
+		outside,
 		piLog,
 		pathPiLog,
 		archonLog,
@@ -262,11 +258,11 @@ void test("with no Run in flight it also refreshes the Runs' folder", () => {
 		h.piCalls(),
 		[
 			{ folder: h.pmDir, args: "update --extensions" },
-			{ folder: h.runDir, args: "update --extensions" },
+			{ folder: h.runsDir, args: "update --extensions" },
 		],
 		"both folders are refreshed in order, each with the Factory's pi and exactly update --extensions",
 	);
-	assert.match(result.stdout, new RegExp(h.runDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Runs' folder it changed");
+	assert.match(result.stdout, new RegExp(h.runsDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Runs' folder it changed");
 });
 
 void test("with a Run in flight it skips the Runs' folder and says so", () => {
@@ -307,7 +303,7 @@ void test("pinned packages keep their versions", () => {
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
-	for (const dir of [h.pmDir, h.runDir]) {
+	for (const dir of [h.pmDir, h.runsDir]) {
 		const packages = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).packages;
 		assert.ok(packages.includes("npm:pi-claude-bridge@0.13.2"), "the pinned bridge stays at its installed version in " + dir);
 		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
@@ -337,7 +333,7 @@ void test("it prints what changed per folder and that running Managers need a re
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, new RegExp(`stub pi output for ${h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-	assert.match(result.stdout, new RegExp(`stub pi output for ${h.runDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+	assert.match(result.stdout, new RegExp(`stub pi output for ${h.runsDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 	assert.match(
 		result.stdout,
 		/restart each Manager pane with pm/,
@@ -386,15 +382,14 @@ void test("when Archon cannot be read the Runs' folder is left alone", () => {
 
 void test("it works outside any repo and does none of the Project Manager's other work", () => {
 	const h = makeHarness();
-	const plain = path.join(h.root, "outside");
-	const result = h.runUpdate(["update", "--extensions"], plain);
+	const result = h.runUpdate(["update", "--extensions"], h.outside);
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
 		h.piCalls(),
 		[
 			{ folder: h.pmDir, args: "update --extensions" },
-			{ folder: h.runDir, args: "update --extensions" },
+			{ folder: h.runsDir, args: "update --extensions" },
 		],
 		"outside any repo the Managers' folder is still refreshed first, then the Runs' folder when no Run is in flight",
 	);

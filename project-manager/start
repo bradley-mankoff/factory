@@ -94,6 +94,13 @@ for source in packages:
 EOF
 }
 
+# One folder's refresh: run the Factory's own pi for that folder, then report a
+# Profile entry that names a local checkout. The caller prints which folder changed.
+refresh_extensions() {
+	PI_CODING_AGENT_DIR="$1" "$pi" update --extensions || return $?
+	local_note "$1"
+}
+
 # `pm update --extensions` refreshes the Managers' extensions the way `pi update
 # --extensions` refreshes a person's own pi: it runs the Factory's own pi for the
 # Managers' folder, whatever PI_CODING_AGENT_DIR the calling shell holds, because in a
@@ -110,25 +117,23 @@ EOF
 if [ "$1" = update ] && [ "$2" = --extensions ]; then
 	[ "$#" -eq 2 ] || { echo "usage: pm update --extensions" >&2; exit 2; }
 	pm_dir=$factory/pm-agent
-	run_dir=$factory/pi-agent
+	runs_dir=$factory/pi-agent
 	[ -d "$pm_dir" ] || { echo "update: no Managers' folder at $pm_dir; run scripts/install.sh" >&2; exit 1; }
 	echo "Managers' extensions ($pm_dir):"
-	PI_CODING_AGENT_DIR="$pm_dir" "$pi" update --extensions || exit $?
-	local_note "$pm_dir"
-	if [ -d "$run_dir" ]; then
-		live=$(runs_in_flight) || live="unknown"
-		if [ -z "$live" ]; then
-		echo "Runs' extensions ($run_dir):"
-		PI_CODING_AGENT_DIR="$run_dir" "$pi" update --extensions || exit $?
-		local_note "$run_dir"
-		elif [ "$live" = unknown ]; then
+	refresh_extensions "$pm_dir" || exit $?
+	if [ -d "$runs_dir" ]; then
+		in_flight=$(runs_in_flight) || in_flight="unknown"
+		if [ -z "$in_flight" ]; then
+			echo "Runs' extensions ($runs_dir):"
+			refresh_extensions "$runs_dir" || exit $?
+		elif [ "$in_flight" = unknown ]; then
 			echo "Runs' extensions: skipped, because Archon could not be read and no Run in flight could be ruled out; the Runs' folder was left alone."
 		else
 			echo "Runs' extensions: skipped, because a Run is still in flight and the Runs' folder was left alone:"
-			printf '%s\n' "$live" | sed 's/^/  /'
+			printf '%s\n' "$in_flight" | sed 's/^/  /'
 		fi
 	else
-		echo "Runs' extensions: skipped, because there is no Runs' folder at $run_dir; run scripts/install.sh."
+		echo "Runs' extensions: skipped, because there is no Runs' folder at $runs_dir; run scripts/install.sh."
 	fi
 	echo "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code."
 	exit 0
