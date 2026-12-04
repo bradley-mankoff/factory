@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,16 +29,37 @@ const runPiFolder = (home: string): string => join(home, ".local", "share", "fac
 /** The installed archon-cli skill as a Manager loads it. */
 const installedSkill = (home: string): string => join(managerPiFolder(home), "skills", "archon-cli", "SKILL.md");
 
-void test("the installed archon-cli carries the Factory gate stamp on top", () => {
+void test("the installed archon-cli still parses with pi's own frontmatter reader", () => {
+	// The gate stamp once went before the frontmatter block, so pi's parseFrontmatter
+	// found no frontmatter and the skill loaded with no name (fac-2oty). The seam is
+	// installation: install runs whole on a temporary Mac and the test reads back the
+	// installed SKILL.md through pi's own parseFrontmatter, the same reader pi loads
+	// skills with. This catches a stamp that breaks loading; it misses what the skill
+	// teaches at Run time, which live Runs prove.
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const text = readFileSync(installedSkill(mac.home), "utf8");
-		const stamp = text.split("\n\n")[0];
-		assert.match(stamp, /FACTORY-START/, "the stamp is marked");
-		assert.match(stamp, /FACTORY-END/, "the stamp is closed");
+		const { frontmatter } = parseFrontmatter(text);
+		assert.equal(frontmatter["name"], "archon-cli", "pi's own parseFrontmatter finds the skill name");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the installed archon-cli carries the Factory gate stamp after the frontmatter", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const text = readFileSync(installedSkill(mac.home), "utf8");
+		const stampStart = text.indexOf("> <!-- FACTORY-START");
+		const stampEnd = text.indexOf("FACTORY-END -->");
+		assert.ok(stampStart !== -1 && stampEnd !== -1, "the stamp is marked and closed");
+		const stamp = text.slice(stampStart, stampEnd);
 		assert.match(stamp, /answered only with `factory answer`/, "a paused gate is answered only with factory answer");
 		assert.match(stamp, /never with `archon approve`, `respond` or `answer`/, "never with the archon gate verbs");
 		assert.match(
@@ -45,7 +67,9 @@ void test("the installed archon-cli carries the Factory gate stamp on top", () =
 			/because only `factory answer` records the Human's words on the Run's Bead/,
 			"with one line why",
 		);
-		assert.ok(text.indexOf("FACTORY-START") < text.indexOf("# Archon CLI"), "the stamp sits on top, where the wrong verb would be read first");
+		assert.ok(text.startsWith("---"), "the file still opens with the frontmatter block");
+		assert.ok(stampStart > text.indexOf("\n---"), "the stamp sits after the frontmatter's closing line");
+		assert.ok(stampEnd < text.indexOf("# Archon CLI"), "the stamp sits where the wrong verb would be read first");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
