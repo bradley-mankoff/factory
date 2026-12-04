@@ -486,7 +486,7 @@ export default function notices(pi: ExtensionAPI): void {
 		// pi's settled event says only whether the run was aborted, so a provider's error is read
 		// from the run's last assistant message.
 		const replies = event.messages.filter((message) => message.role === "assistant");
-		const last = replies[replies.length - 1];
+		const last = replies.at(-1);
 		runFailed = last?.role === "assistant" && last.stopReason === "error";
 	});
 

@@ -25,7 +25,7 @@ const yamlOf = (workflow: string) => join(root, "workflows", "factory", workflow
  */
 const nodeBash = (workflow: string, id: string): string => {
 	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
-	const start = lines.findIndex((line) => line === `  - id: ${id}`);
+	const start = lines.indexOf(`  - id: ${id}`);
 	assert.ok(start >= 0, `${workflow} has a ${id} node`);
 	let bash = start + 1;
 
