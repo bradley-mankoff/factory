@@ -441,8 +441,8 @@ const promptAndGuideFiles = (): Array<string> => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			const path = join(folder, entry.name);
 
-			if (entry.isDirectory()) walk(path);
-			else if (entry.name.endsWith(".md")) files.push(path);
+			if (entry.isDirectory()) {walk(path);}
+			else if (entry.name.endsWith(".md")) {files.push(path);}
 		}
 	};
 

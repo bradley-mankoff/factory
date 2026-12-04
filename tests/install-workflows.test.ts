@@ -41,8 +41,8 @@ const tree = (dir: string): Array<string> => {
 		for (const entry of readdirSync(at).sort()) {
 			const path = join(at, entry);
 
-			if (statSync(path).isDirectory()) walk(path);
-			else out.push(relative(dir, path));
+			if (statSync(path).isDirectory()) {walk(path);}
+			else {out.push(relative(dir, path));}
 		}
 	};
 
@@ -67,7 +67,7 @@ const coreWorkflows = ["factory-build", "factory-build-gated", "factory-register
  * `/→ factory-build\b/` is also satisfied by factory-build-gated's line.
  */
 const assertCoreWorkflowsLoad = (stdout: string) => {
-	for (const name of coreWorkflows) assert.match(stdout, new RegExp(`→ ${name}$`, "m"), `${name} loaded`);
+	for (const name of coreWorkflows) {assert.match(stdout, new RegExp(`→ ${name}$`, "m"), `${name} loaded`);}
 	assert.match(stdout, /, 0 failed$/m, "no fixture failed");
 };
 
@@ -177,11 +177,11 @@ void test("no core Workflow uses the removed outcome_field or returns.final, whi
 	const offenders: Array<string> = [];
 
 	for (const file of tree(coreGroup)) {
-		if (!file.endsWith(".yaml")) continue;
+		if (!file.endsWith(".yaml")) {continue;}
 
 		const text = readFileSync(join(coreGroup, file), "utf8");
 
-		if (/^\s*outcome_field:/m.test(text) || /returns:\s*\{[^}]*final/m.test(text) || /^\s*final:/m.test(text)) offenders.push(file);
+		if (/^\s*outcome_field:/m.test(text) || /returns:\s*\{[^}]*final/m.test(text) || /^\s*final:/m.test(text)) {offenders.push(file);}
 	}
 
 	assert.deepEqual(offenders, [], "every core Workflow loads under the pinned Archon");

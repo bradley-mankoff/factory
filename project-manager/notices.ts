@@ -89,7 +89,7 @@ const takeNoticeFile = (): string | undefined => {
 	const inherited = process.env.FACTORY_NOTICES_FILE || undefined;
 	delete process.env.FACTORY_NOTICES_FILE;
 
-	if (inherited) processWide[noticeFileKey] = inherited;
+	if (inherited) {processWide[noticeFileKey] = inherited;}
 
 	return processWide[noticeFileKey];
 };
@@ -168,7 +168,7 @@ const readStatuses = (statusFile: string): Map<string, StatusRecord> => {
 	}
 
 	for (const line of contents.split("\n")) {
-		if (!line.trim()) continue;
+		if (!line.trim()) {continue;}
 
 		try {
 			const parsed: unknown = JSON.parse(line);
@@ -200,7 +200,7 @@ const recordLine = (id: string, status: RecordedStatus): string =>
 const readPositiveInt = (name: string, fallback: number): number => {
 	const raw = process.env[name];
 
-	if (!raw) return fallback;
+	if (!raw) {return fallback;}
 	const parsed = Number(raw);
 
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -222,7 +222,7 @@ const record = (statusFile: string, id: string, status: RecordedStatus): void =>
  * writes first records every line it read, and the other finds the file already there.
  */
 const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
-	if (existsSync(statusFile)) return;
+	if (existsSync(statusFile)) {return;}
 	let contents = "";
 
 	try {
@@ -319,12 +319,12 @@ const takeLock = (lockFile: string): boolean => {
 
 			return true;
 		} catch (error) {
-			if (!isErrno(error) || error.code !== "EEXIST") throw error;
+			if (!isErrno(error) || error.code !== "EEXIST") {throw error;}
 		}
 
 		const holder = holderOf(lockFile);
 
-		if (holder === undefined) continue; // the holder let go between the two calls
+		if (holder === undefined) {continue;} // the holder let go between the two calls
 
 		if (holder === process.pid) {
 			touch(lockFile);
@@ -332,7 +332,7 @@ const takeLock = (lockFile: string): boolean => {
 			return true;
 		}
 
-		if (alive(holder) && fresh(lockFile)) return false;
+		if (alive(holder) && fresh(lockFile)) {return false;}
 
 		try {
 			unlinkSync(lockFile); // its holder is gone, or no longer reading: the next turn takes it
@@ -347,7 +347,7 @@ const takeLock = (lockFile: string): boolean => {
 /** Lets go of the pane's lock, when this process is the one holding it. */
 const releaseLock = (lockFile: string): void => {
 	try {
-		if (holderOf(lockFile) === process.pid) unlinkSync(lockFile);
+		if (holderOf(lockFile) === process.pid) {unlinkSync(lockFile);}
 	} catch {
 		// Nothing is held, so there is nothing to let go.
 	}
@@ -369,10 +369,10 @@ export default function notices(pi: ExtensionAPI): void {
 	let runFailed = false;
 
 	pi.on("session_start", async () => {
-		if (timer) clearInterval(timer);
+		if (timer) {clearInterval(timer);}
 		timer = undefined;
 
-		if (!noticeFile) return;
+		if (!noticeFile) {return;}
 		statusFile = beside(noticeFile, ".status");
 		lockFile = beside(noticeFile, ".lock");
 		sent = new Set();
@@ -405,7 +405,7 @@ export default function notices(pi: ExtensionAPI): void {
 		 * nothing, so a backlog paces itself one batch per turn instead of filling the queue
 		 * with a turn for every stranded line at once (fac-1qi). */
 		const deliver = (): void => {
-			if (deliveredInRun.length > 0) return;
+			if (deliveredInRun.length > 0) {return;}
 			const statuses = readStatuses(statusFile);
 			let contents: string;
 
@@ -435,11 +435,11 @@ export default function notices(pi: ExtensionAPI): void {
 			const batch: Array<{ id: string; text: string }> = [];
 
 			for (const text of wholeLines(contents)) {
-				if (batch.length >= maxPerRead) break;
+				if (batch.length >= maxPerRead) {break;}
 				const id = idOf(text);
 
 				if (sent.has(id) || batch.some((entry) => entry.id === id) || statuses.get(id)?.status === "acted on")
-					continue;
+					{continue;}
 				batch.push({ id, text });
 			}
 
@@ -463,7 +463,7 @@ export default function notices(pi: ExtensionAPI): void {
 
 		timer = setInterval(() => {
 			try {
-				if (takeLock(lockFile)) deliver();
+				if (takeLock(lockFile)) {deliver();}
 			} catch {
 				// The next read picks up where this one stopped.
 			}
@@ -471,7 +471,7 @@ export default function notices(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", async () => {
-		if (timer) clearInterval(timer);
+		if (timer) {clearInterval(timer);}
 		timer = undefined;
 		releaseLock(lockFile);
 	});
@@ -496,7 +496,7 @@ export default function notices(pi: ExtensionAPI): void {
 		deliveredInRun = [];
 		runFailed = false;
 
-		if (event.aborted || failed) return;
+		if (event.aborted || failed) {return;}
 
 		for (const id of delivered) {
 			try {

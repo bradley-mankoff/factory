@@ -100,7 +100,7 @@ const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 	mkdirSync(flows, { recursive: true });
 	writeFileSync(join(workflow, "build.yaml"), yaml);
 
-	for (const [name, checks] of Object.entries(flowsFiles)) writeFileSync(join(flows, name), checks);
+	for (const [name, checks] of Object.entries(flowsFiles)) {writeFileSync(join(flows, name), checks);}
 
 	return { dir, workflow };
 };

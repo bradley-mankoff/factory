@@ -85,7 +85,7 @@ function makeMachine(): Machine {
 
 /** The requests the test provider has answered so far, oldest first. */
 const readRequests = (log: string): Array<Request> => {
-	if (!fs.existsSync(log)) return [];
+	if (!fs.existsSync(log)) {return [];}
 
 	return fs
 		.readFileSync(log, "utf8")
@@ -153,7 +153,7 @@ function startPi(machine: Machine) {
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
 
-			if (!line) continue;
+			if (!line) {continue;}
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isProtocolRecord(parsed)) {
@@ -233,7 +233,7 @@ async function waitForRequests(log: string, count: number, timeoutMs = 15000): P
 	for (;;) {
 		const requests = readRequests(log);
 
-		if (requests.length >= count) return requests;
+		if (requests.length >= count) {return requests;}
 
 		if (Date.now() - start > timeoutMs) {
 			throw new Error(`the test provider saw ${requests.length} requests, not ${count}`);

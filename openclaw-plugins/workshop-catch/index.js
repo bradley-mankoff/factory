@@ -37,13 +37,13 @@ export default {
           `(factoryclaw/skills/, factoryclaw/AGENTS.md) needs changing or a new one is needed, and make the change ` +
           `there; close this Bead if not. The learned skill's SKILL.md, as saved:\n\n${content}`]);
 
-      if (filed.code !== 0) api.logger.error(`workshop-catch: bd create failed for ${skill.name}: ${filed.stderr.trim()}`);
+      if (filed.code !== 0) {api.logger.error(`workshop-catch: bd create failed for ${skill.name}: ${filed.stderr.trim()}`);}
     }
 
     api.on("skill_changed", (event) => {
       const skill = event.after;
 
-      if (event.source !== "workshop" || !skill || !skill.skillDir.includes(`/agents/${AGENT}/`)) return;
+      if (event.source !== "workshop" || !skill || !skill.skillDir.includes(`/agents/${AGENT}/`)) {return;}
       // Not awaited: the Workshop holds the skill's lock until this handler returns,
       // and the archive waits on that lock.
       capture(skill).catch((err) => api.logger.error(`workshop-catch: ${skill.name}: ${err}`));

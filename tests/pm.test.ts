@@ -105,7 +105,7 @@ exit 0
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
 
 	for (const key of Object.keys(baseEnv)) {
-		if (key.startsWith("HERDR_")) delete baseEnv[key];
+		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
 	}
 
 	// A Run of this repo carries FACTORY_CHECK in its own environment; a test that reads
@@ -163,8 +163,8 @@ exit 0
 		const launch: Launch = { cwd: "", args: [], env: {} };
 
 		for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
-			if (line.startsWith("cwd=")) launch.cwd = line.slice("cwd=".length);
-			else if (line.startsWith("arg=")) launch.args.push(line.slice("arg=".length));
+			if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
+			else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
 			else if (line.startsWith("env.")) {
 				const [key, ...rest] = line.slice("env.".length).split("=");
 				launch.env[key] = rest.join("=");

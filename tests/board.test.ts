@@ -81,7 +81,7 @@ const boots = (mac: Mac): Array<string> =>
 const makeProject = (mac: Mac, name: string, options: { beads?: boolean } = {}): string => {
 	const repo = join(mac.home, "Developer", name);
 
-	if (options.beads !== false) mkdirSync(join(repo, ".beads"), { recursive: true });
+	if (options.beads !== false) {mkdirSync(join(repo, ".beads"), { recursive: true });}
 	execFileSync("git", ["init", "-q", repo]);
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_CHECK=true\n");
@@ -117,7 +117,7 @@ void test("install writes a launchd job that starts the board at login and regis
 		assert.deepEqual([...new Set(jobStarts.map(portOf))], ["3917"], "the job starts the board on the Profile's port");
 		const folders = foldersOf(jobStarts);
 
-		for (const repo of [one, two]) assert.ok(folders.includes(repo), `the job registers ${repo} with the board`);
+		for (const repo of [one, two]) {assert.ok(folders.includes(repo), `the job registers ${repo} with the board`);}
 		assert.deepEqual(workspaces(mac), [one, two], "the board knows each project once");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -190,7 +190,7 @@ void test("the board starts on the port the Mac's Profile names, and on 3917 whe
 		// At each login the job reads the Profile as it is then.
 		assert.deepEqual([...new Set(runJobStarts(named).map(portOf))], ["4400"], "the job starts the board on that port");
 	} finally {
-		for (const mac of [nameless, named]) rmSync(dirname(mac.home), { recursive: true, force: true });
+		for (const mac of [nameless, named]) {rmSync(dirname(mac.home), { recursive: true, force: true });}
 	}
 });
 

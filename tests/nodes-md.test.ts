@@ -43,7 +43,7 @@ const snippets = (): Array<{ ids: Array<string>; yaml: string }> => {
 	const out: Array<{ ids: Array<string>; yaml: string }> = [];
 
 	for (const match of readFileSync(nodesMd, "utf8").matchAll(/^```ya?ml\n([\s\S]*?)^```$/gm)) {
-		if (!/^  - id: \S+/.test(match[1])) continue;
+		if (!/^  - id: \S+/.test(match[1])) {continue;}
 		out.push({ ids: nodeIds(match[1]), yaml: match[1] });
 	}
 
@@ -94,9 +94,9 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: Array<s
 		const start = startOf(id);
 		let end = start + 1;
 
-		while (end < lines.length && (/^    /.test(lines[end]) || lines[end].trim() === "")) end++;
+		while (end < lines.length && (lines[end].startsWith('    ') || lines[end].trim() === "")) {end++;}
 
-		while (end > start + 1 && lines[end - 1].trim() === "") end--;
+		while (end > start + 1 && lines[end - 1].trim() === "") {end--;}
 
 		return [start, end] as const;
 	});
@@ -107,8 +107,8 @@ const pasteInto = (workflow: string, name: string, snippet: string, ids: Array<s
 	lines.forEach((line, at) => {
 		const range = ranges.find(([start, end]) => at >= start && at < end);
 
-		if (!range) out.push(line);
-		else if (at === first) out.push(...snippetLines);
+		if (!range) {out.push(line);}
+		else if (at === first) {out.push(...snippetLines);}
 	});
 
 	return out.join("\n").replace(/^name: .*$/m, `name: ${name}`);
@@ -149,7 +149,7 @@ void test("every snippet passes archon workflow test when pasted into a Workflow
 
 		assert.equal(result.status, 0, result.stdout + result.stderr);
 
-		for (const name of cases) assert.match(result.stdout, new RegExp(`→ ${name}\\b`), `${name} was tested`);
+		for (const name of cases) {assert.match(result.stdout, new RegExp(`→ ${name}\\b`), `${name} was tested`);}
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

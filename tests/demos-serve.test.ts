@@ -48,7 +48,7 @@ const freePort = (): Promise<number> =>
 		listener.listen(0, "127.0.0.1", () => {
 			const address = listener.address();
 
-			if (address === null || isString(address)) return reject(new Error("the kernel named no port"));
+			if (address === null || isString(address)) {return reject(new Error("the kernel named no port"));}
 			listener.close(() => resolve(address.port));
 		});
 	});
@@ -65,8 +65,8 @@ const listening = (port: number): Promise<void> =>
 				resolve();
 			});
 			socket.on("error", () => {
-				if (Date.now() > deadline) reject(new Error(`nothing listened on 127.0.0.1:${port}`));
-				else setTimeout(attempt, 25);
+				if (Date.now() > deadline) {reject(new Error(`nothing listened on 127.0.0.1:${port}`));}
+				else {setTimeout(attempt, 25);}
 			});
 		};
 
@@ -91,7 +91,7 @@ const start = async (): Promise<Running> => {
 			new Promise((resolve, reject) => {
 				const headers: Record<string, string> = {};
 
-				if (options.range) headers.Range = options.range;
+				if (options.range) {headers.Range = options.range;}
 
 				const ask = request(
 					{ host: "127.0.0.1", port, path: options.path, method: options.method ?? "GET", headers },
@@ -191,7 +191,7 @@ void test("the demo server answers on the loopback address only", async (t) => {
 		.flat()
 		.find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
 
-	if (other === undefined) return t.skip("this Mac has no address besides the loopback one");
+	if (other === undefined) {return t.skip("this Mac has no address besides the loopback one");}
 	assert.equal(await server.refusedAt(other.address), true, `nothing answers at ${other.address}:${server.port}`);
 });
 

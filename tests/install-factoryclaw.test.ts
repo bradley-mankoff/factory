@@ -38,7 +38,7 @@ const instructionFiles = (mac: Mac): Array<{ file: string; text: string }> => {
 
 	for (const skill of readdirSync(join(workspace, "skills"))) {
 		// plain-voice is the Human's skill for writing messages, not FactoryClaw's routing.
-		if (skill !== "plain-voice") files.push(join(workspace, "skills", skill, "SKILL.md"));
+		if (skill !== "plain-voice") {files.push(join(workspace, "skills", skill, "SKILL.md"));}
 	}
 
 	return files.map((file) => ({ file, text: readFileSync(file, "utf8") }));
@@ -153,7 +153,7 @@ void test("install leaves no Claude usage helper among the installed helpers", (
 
 		// The helpers the Workflows and the Project Manager call are installed too, so the check
 		// above is about this one helper rather than an install that copied no helper.
-		for (const helper of ["node-prompts", "land"]) assert.ok(existsSync(join(bin, helper)), `${helper} is installed`);
+		for (const helper of ["node-prompts", "land"]) {assert.ok(existsSync(join(bin, helper)), `${helper} is installed`);}
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
