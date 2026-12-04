@@ -173,6 +173,7 @@ const makeMac = (): Mac => {
 	const archonFixture = join(dir, "archon.json");
 	const connectorLog = join(dir, "connector-log");
 	const openclawLog = join(dir, "openclaw-log");
+	const herdrLog = join(dir, "herdr.log");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(fixtureFile, "{}\n");
@@ -228,6 +229,11 @@ fs.appendFileSync(process.env.OPENCLAW_LOG, JSON.stringify(process.argv.slice(2)
 		{ mode: 0o755 },
 	);
 
+	// A logging herdr stub first on PATH, so no call the command makes reaches the real herdr.
+	writeFileSync(join(bin, "herdr"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`, {
+		mode: 0o755,
+	});
+
 	writeFileSync(
 		join(bin, "archon"),
 		`#!/usr/bin/env node
@@ -268,8 +274,17 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		{ mode: 0o755 },
 	);
 
+	const inherited: NodeJS.ProcessEnv = { ...process.env };
+
+	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Project
+	// Manager's pane id, and factory new calls herdr itself (fac-v8yg). Filtering the
+	// spread keeps the stub's own HERDR_LOG below standing.
+	for (const key of Object.keys(inherited)) {
+		if (key.startsWith("HERDR_")) {delete inherited[key];}
+	}
+
 	const env = {
-		...process.env,
+		...inherited,
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
 		TZ: "UTC",
@@ -280,6 +295,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		ARCHON_FIXTURE: archonFixture,
 		CONNECTOR_LOG: connectorLog,
 		OPENCLAW_LOG: openclawLog,
+		HERDR_LOG: herdrLog,
 	};
 
 	// The project's .archon/.env is the one place a pane is named, so a test never inherits

@@ -74,7 +74,13 @@ function environment(machine: Machine, extra: Record<string, string>): NodeJS.Pr
 
 	// The check itself can run inside a Run or a Project Manager; the sessions it starts
 	// are a plain Mac's, so the Factory variables the harness inherited are removed first.
+	// No inherited HERDR_ variable reaches bin/factory either: a Run inherits its Project
+	// Manager's pane id, and factory new calls herdr itself (fac-v8yg).
 	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_PM_AGENT", "ARTIFACTS_DIR"]) {delete env[key];}
+
+	for (const key of Object.keys(env)) {
+		if (key.startsWith("HERDR_")) {delete env[key];}
+	}
 
 	return {
 		...env,
