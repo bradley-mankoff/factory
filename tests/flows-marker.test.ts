@@ -41,7 +41,7 @@ const files = (folder: string): Array<string> =>
 	readdirSync(folder, { withFileTypes: true })
 		.sort((a, b) => a.name.localeCompare(b.name))
 		.flatMap((entry) => {
-			if (skipped.has(entry.name)) return [];
+			if (skipped.has(entry.name)) {return [];}
 			const path = join(folder, entry.name);
 
 			return entry.isDirectory() ? files(path) : [path];
@@ -56,7 +56,7 @@ const markerLine = (text: string): number | undefined => {
 	const lines = text.split("\n");
 	const index = lines.findIndex((line) => line.trim().startsWith("FLOWS "));
 
-	if (index === -1) return undefined;
+	if (index === -1) {return undefined;}
 	let parsed: unknown;
 
 	try {
@@ -65,10 +65,10 @@ const markerLine = (text: string): number | undefined => {
 		return undefined;
 	}
 
-	if (!isRecord(parsed)) return undefined;
+	if (!isRecord(parsed)) {return undefined;}
 	const { node, flows, artifacts } = parsed;
 
-	if (!isString(node) || !isString(flows) || !isString(artifacts)) return undefined;
+	if (!isString(node) || !isString(flows) || !isString(artifacts)) {return undefined;}
 
 	return isAbsolute(artifacts) ? index + 1 : undefined;
 };

@@ -512,7 +512,7 @@ void test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's 
 		const extensions = join(mac.home, ".pi", "agent", "extensions");
 		mkdirSync(extensions, { recursive: true });
 
-		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) writeFileSync(join(extensions, name), "// the person's own extension\n");
+		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {writeFileSync(join(extensions, name), "// the person's own extension\n");}
 		const before = treeContents(extensions);
 
 		const result = mac.install();

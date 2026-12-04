@@ -91,7 +91,7 @@ void test("every commit the project starts with carries the Profile's identity, 
 		assert.equal(newProject(mac, [name]).status, 0);
 		const authors = git(folderOf(mac, name), "log", "--format=%an <%ae>").split("\n");
 
-		for (const author of authors) assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");
+		for (const author of authors) {assert.equal(author, "Test Newcomer <4242+test-newcomer@users.noreply.github.com>");}
 	});
 });
 

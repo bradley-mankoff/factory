@@ -76,7 +76,7 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
 	const env = { ...mac.env };
 
-	for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"]) delete env[key];
+	for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"]) {delete env[key];}
 
 	return env;
 };

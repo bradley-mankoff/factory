@@ -59,7 +59,7 @@ void test("each engineering skill names only files that install puts in place", 
 		const named = namedFactoryFiles(installedSkill(name));
 		assert.ok(named.length > 0, `${name} names a fuller file by absolute path`);
 
-		for (const path of named) assert.ok(existsSync(path), `${relative(mac.home, path)}, named by ${name}, is installed`);
+		for (const path of named) {assert.ok(existsSync(path), `${relative(mac.home, path)}, named by ${name}, is installed`);}
 	}
 });
 
@@ -148,7 +148,7 @@ void test("the to-spec skill puts the Spec review on the Epic as an Ask", () => 
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
 
-	for (const name of skillNames) assert.doesNotMatch(installedSkill(name), forbidden, `${name} names none of it`);
+	for (const name of skillNames) {assert.doesNotMatch(installedSkill(name), forbidden, `${name} names none of it`);}
 });
 
 /** The Managers' pi folder, which pi reads skills from when a Project Manager starts. */
@@ -216,7 +216,7 @@ const shippedSkills = (): Array<ShippedSkill> =>
 void test("every Factory skill's front matter parses as YAML with a name and a description", () => {
 	const shipped = shippedSkills();
 
-	for (const folder of skillFolders) assert.ok(shipped.some((each) => each.folder === folder), `${folder} ships a skill`);
+	for (const folder of skillFolders) {assert.ok(shipped.some((each) => each.folder === folder), `${folder} ships a skill`);}
 
 	for (const { folder, skill, file } of shipped) {
 		const frontMatter = readFileSync(file, "utf8").split(/^---$/m)[1];

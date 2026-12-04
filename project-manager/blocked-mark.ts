@@ -61,7 +61,7 @@ function openAsks(repo: string): Promise<Array<Ask> | undefined> {
 			["asks", "--project", repo, "--open", "--json"],
 			{ encoding: "utf8" },
 			(error, stdout) => {
-				if (error) return resolve(undefined);
+				if (error) {return resolve(undefined);}
 
 				try {
 					const asks: unknown = JSON.parse(stdout);
@@ -81,7 +81,7 @@ const askLabel = (ask: Ask): string => `${ask.bead} ${ask.kind}: ${ask.question}
 
 export default function blockedMark(pi: ExtensionAPI): void {
 	// A session outside herdr has no pane to mark, and herdr's integration is not loaded.
-	if (!process.env.HERDR_PANE_ID) return;
+	if (!process.env.HERDR_PANE_ID) {return;}
 
 	/** Whether the extension has told herdr's integration the pane is blocked, so the
 	 * integration's count is raised once and lowered once. */
@@ -95,12 +95,12 @@ export default function blockedMark(pi: ExtensionAPI): void {
 
 		// A later check has begun: its read is the later truth about the project, so this
 		// one's answer, which may already be stale, must not move the mark.
-		if (thisCheck !== newestCheck) return;
+		if (thisCheck !== newestCheck) {return;}
 
-		if (asks === undefined) return;
+		if (asks === undefined) {return;}
 
 		if (asks.length > 0) {
-			if (marked) return;
+			if (marked) {return;}
 			marked = true;
 			pi.events.emit("herdr:blocked", { active: true, label: askLabel(asks[0]) });
 		} else if (marked) {

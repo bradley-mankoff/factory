@@ -74,7 +74,7 @@ function environment(machine: Machine, extra: Record<string, string>): NodeJS.Pr
 
 	// The check itself can run inside a Run or a Project Manager; the sessions it starts
 	// are a plain Mac's, so the Factory variables the harness inherited are removed first.
-	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_PM_AGENT", "ARTIFACTS_DIR"]) delete env[key];
+	for (const key of ["WORKFLOW_ID", "ARCHON_NODE_EXECUTION", "FACTORY_PM_AGENT", "ARTIFACTS_DIR"]) {delete env[key];}
 
 	return {
 		...env,
@@ -151,7 +151,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
 
-			if (!line) continue;
+			if (!line) {continue;}
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isRecord(parsed)) {
@@ -204,9 +204,9 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 
 			const state = data;
 
-			if (!state.isStreaming && state.pendingMessageCount === 0) return;
+			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
-			if (Date.now() - start > 15000) throw new Error(`the session never finished its turn\n${stderr}`);
+			if (Date.now() - start > 15000) {throw new Error(`the session never finished its turn\n${stderr}`);}
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 	};
@@ -276,9 +276,9 @@ async function waitForRows(machine: Machine, count: number, args: Array<string> 
 	for (;;) {
 		const rows = readSessions(machine, args);
 
-		if (rows.length >= count) return rows;
+		if (rows.length >= count) {return rows;}
 
-		if (Date.now() - start > 15000) throw new Error(`the store holds ${rows.length} rows, not ${count}`);
+		if (Date.now() - start > 15000) {throw new Error(`the store holds ${rows.length} rows, not ${count}`);}
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 }

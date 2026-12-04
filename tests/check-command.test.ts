@@ -30,17 +30,17 @@ const nodeBash = (workflow: string, id: string): string => {
 	assert.ok(start >= 0, `${workflow} has a ${id} node`);
 	let bash = start + 1;
 
-	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) bash++;
+	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) {bash++;}
 	assert.ok(lines[bash]?.startsWith("    bash:"), `${workflow}'s ${id} node runs a bash command`);
 	const scalar = lines[bash].slice("    bash:".length).trim();
 
-	if (scalar !== "|") return scalar.replace(/^'/, "").replace(/'$/, "");
+	if (scalar !== "|") {return scalar.replace(/^'/, "").replace(/'$/, "");}
 	const body: Array<string> = [];
 
 	// A block's blank lines are empty rather than indented, so only a line with text at or
 	// left of the Workflow's own level ends it.
 	for (const line of lines.slice(bash + 1)) {
-		if (line.trim() !== "" && !line.startsWith("      ")) break;
+		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
 		body.push(line.slice(6));
 	}
 
@@ -56,14 +56,14 @@ const declaredInputs = (workflow: string): Array<string> => {
 	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
 	const start = lines.indexOf("inputs:");
 
-	if (start < 0) return [];
+	if (start < 0) {return [];}
 	const names: Array<string> = [];
 
 	for (const line of lines.slice(start + 1)) {
-		if (!line.startsWith("  ")) break;
+		if (!line.startsWith("  ")) {break;}
 		const declared = line.match(/^  ([\w-]+):/);
 
-		if (declared) names.push(declared[1]);
+		if (declared) {names.push(declared[1]);}
 	}
 
 	return names;
@@ -205,7 +205,7 @@ const assertScopedCheckRuns = (workflow: string, node: string) => {
 };
 
 void test("every core Workflow's check nodes run the command --input check_command gives it, not FACTORY_CHECK", () => {
-	for (const [workflow, nodes] of Object.entries(checkNodes)) for (const node of nodes) assertScopedCheckRuns(workflow, node);
+	for (const [workflow, nodes] of Object.entries(checkNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
@@ -240,7 +240,7 @@ const landingNodes: Record<string, Array<string>> = {
 };
 
 void test("every core Workflow's landing checks the command --input check_command gives it, not FACTORY_CHECK", () => {
-	for (const [workflow, nodes] of Object.entries(landingNodes)) for (const node of nodes) assertScopedCheckRuns(workflow, node);
+	for (const [workflow, nodes] of Object.entries(landingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
 });
 
 void test("a factory-task Run with no check_command input uses the ambient FACTORY_CHECK at every check site", () => {

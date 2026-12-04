@@ -22,8 +22,8 @@ const filesUnder = (dir: string): Array<string> => {
 		for (const entry of readdirSync(at).sort()) {
 			const path = join(at, entry);
 
-			if (statSync(path).isDirectory()) walk(path);
-			else out.push(relative(dir, path));
+			if (statSync(path).isDirectory()) {walk(path);}
+			else {out.push(relative(dir, path));}
 		}
 	};
 

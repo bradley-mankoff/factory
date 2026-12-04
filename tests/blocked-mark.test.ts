@@ -110,12 +110,12 @@ function makeMachine(fixtures: Fixtures): Machine {
 	const replyHold = path.join(root, "reply.hold");
 	const asksFile = path.join(root, "asks.json");
 
-	if (fixtures.prints !== undefined) fs.writeFileSync(asksFile, fixtures.prints);
-	else writeAsks(asksFile, fixtures.asks);
+	if (fixtures.prints !== undefined) {fs.writeFileSync(asksFile, fixtures.prints);}
+	else {writeAsks(asksFile, fixtures.asks);}
 
-	if (fixtures.factoryStatus) fs.writeFileSync(path.join(root, "factory.status"), `${fixtures.factoryStatus}\n`);
+	if (fixtures.factoryStatus) {fs.writeFileSync(path.join(root, "factory.status"), `${fixtures.factoryStatus}\n`);}
 
-	if (fixtures.factoryHolds) fs.writeFileSync(factoryHold, fixtures.factoryHolds === "first" ? "1\n" : "every\n");
+	if (fixtures.factoryHolds) {fs.writeFileSync(factoryHold, fixtures.factoryHolds === "first" ? "1\n" : "every\n");}
 
 	if (!fixtures.withoutFactory) {
 		const factory = path.join(bin, "factory");
@@ -188,7 +188,7 @@ function piOnPath(): string {
 		.map((entry) => path.join(entry, "pi"))
 		.find((file) => fs.existsSync(file));
 
-	if (!found) throw new Error("the tests need pi on PATH");
+	if (!found) {throw new Error("the tests need pi on PATH");}
 
 	return found;
 }
@@ -204,7 +204,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	const env: NodeJS.ProcessEnv = { ...process.env };
 
-	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) delete env[key];
+	for (const key of Object.keys(env)) {if (key.startsWith("HERDR_")) {delete env[key];}}
 
 	const child: NodeJS.ProcessEnv = {
 		...env,
@@ -228,7 +228,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	};
 
 	// A session outside herdr has no pane id at all, so there is no pane to mark.
-	if (machine.fixtures.outsideHerdr) delete child.HERDR_PANE_ID;
+	if (machine.fixtures.outsideHerdr) {delete child.HERDR_PANE_ID;}
 
 	return child;
 }
@@ -285,11 +285,11 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
 
-			if (!line) continue;
+			if (!line) {continue;}
 
 			const parsed: unknown = JSON.parse(line);
 
-			if (isRecord(parsed) && parsed.type === "agent_settled") settled += 1;
+			if (isRecord(parsed) && parsed.type === "agent_settled") {settled += 1;}
 		}
 	});
 	child.stderr!.setEncoding("utf8");
@@ -305,9 +305,9 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 		const start = Date.now();
 
 		while (settled < count) {
-			if (child.exitCode !== null) throw new Error(`pi exited before the turn ended\n${stderr}`);
+			if (child.exitCode !== null) {throw new Error(`pi exited before the turn ended\n${stderr}`);}
 
-			if (Date.now() - start > 20000) throw new Error(`pi's turn never settled\n${stderr}`);
+			if (Date.now() - start > 20000) {throw new Error(`pi's turn never settled\n${stderr}`);}
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 	};
@@ -355,7 +355,7 @@ async function waitForLines(file: string, count: number, timeoutMs = 15000): Pro
 	for (;;) {
 		const written = lines(file);
 
-		if (written.length >= count) return written;
+		if (written.length >= count) {return written;}
 
 		if (Date.now() - start > timeoutMs) {
 			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
