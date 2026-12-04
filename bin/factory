@@ -51,7 +51,9 @@ otherwise, and an empty CONNECTORS means none. Sending is best effort: a connect
 fails, or that has not answered within 30 seconds (FACTORY_CONNECTOR_TIMEOUT names another
 number of seconds), leaves a dated note on the Ask's Bead naming itself and its error, plus
 the lasting `connector-failed` label, and nothing is retried, so the Ask itself is never
-lost. `factory asks --failures` counts those notes per connector on every Bead carrying
+lost. The line `factory ask` prints names the connectors it told; when the Profile names
+none it says so plainly, that no connector was told and the question must be shown in full
+in the pane. `factory asks --failures` counts those notes per connector on every Bead carrying
 that label, whatever became of its Ask, so the count outlives the Ask: a Bead whose Ask is
 done and an answered gate still count.
 
@@ -359,21 +361,25 @@ def tell_connector(name, record):
     return error or f"exited with status {told.returncode}"
 
 
-def tell_connectors(bead, record):
-    """Tells every connector the Profile names, noting each failure and retrying nothing.
+def tell_connectors(bead, record, names):
+    """Tells each named connector, noting each failure and retrying nothing.
 
     Sending is best effort: the Ask is already written, so a connector that cannot send it
     leaves a dated note on the Bead naming itself and its error, and the command carries on
     to the next connector. The note's lasting label is what lets `factory asks --failures`
-    find it again once the Ask is done. A failed send never fails the Ask.
+    find it again once the Ask is done. A failed send never fails the Ask. Returns the
+    names of the connectors that were told, so the caller can say which case holds.
     """
-    for name in connector_names():
+    told = []
+    for name in names:
         error = tell_connector(name, record)
         if error is None:
+            told.append(name)
             continue
         bd_write(bead, "comments", "add", bead, failure_comment(name, error))
         bd_write(bead, "label", "add", bead, FAILED)
         print(f"factory: connector {name} could not send {bead}; the failure is noted on the Bead.", file=sys.stderr)
+    return told
 
 
 def ask(argv):
@@ -389,13 +395,23 @@ def ask(argv):
     bd_write(bead, "comments", "add", bead, ask_comment(record))
     if kind != GATE:
         bd_write(bead, "label", "add", bead, LABEL)
-    tell_connectors(bead, record)
+    names = connector_names()
+    told = tell_connectors(bead, record, names)
+    if not names:
+        # No connector was named, so nobody was told: the pane is the only way the
+        # Human sees this Ask, and the line says so plainly.
+        delivery = "no connector was told, so show the question in full in the pane."
+    elif told:
+        delivery = f"told {', '.join(told)}."
+    else:
+        # Every named connector failed; each failure is already noted on the Bead.
+        delivery = "no connector could be told; the failures are noted on the Bead, so show the question in full in the pane."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
         # `factory asks` read a second, stale copy of the same gate.
-        print(f"factory: {bead} records a Human gate's question; Archon's queue holds the gate.")
+        print(f"factory: {bead} records a Human gate's question; Archon's queue holds the gate; {delivery}")
     else:
-        print(f"factory: {bead} is now an Ask waiting on the Human: {kind}.")
+        print(f"factory: {bead} is now an Ask waiting on the Human: {kind}; {delivery}")
 
 
 def parse_ask(text):

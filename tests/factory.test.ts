@@ -1342,6 +1342,26 @@ void test("factory ask records a gate's question on the Bead without the waiting
 	}
 });
 
+void test("factory ask names the connectors it told", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.profile(["CONNECTORS=first second"]);
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.connector("first");
+		mac.connector("second");
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /first/, "the line names the first connector told");
+		assert.match(result.stdout, /second/, "the line names the second connector told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory ask tells each connector the Profile names the Ask as JSON", () => {
 	const mac = makeMac();
 
@@ -1446,6 +1466,24 @@ void test("an explicit empty CONNECTORS tells nobody even when FactoryClaw is th
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.deepEqual(mac.openclawCalls(), [], "a Mac that names no connectors tells nobody");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask with no connector says nobody was told and the question belongs in the pane", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.profile(["OUTER_LAYER=factoryclaw", "CONNECTORS="]);
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc", "FACTORYCLAW_SESSION=agent:factoryclaw:telegram:direct:123"]);
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /no connector was told/, "the line says nobody was reached");
+		assert.match(result.stdout, /in full in the pane/, "the line says the pane must carry the question");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
