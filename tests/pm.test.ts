@@ -4,12 +4,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 // The seam is the pm command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
 // inside the launcher.
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 
 type Launch = {
 	cwd: string;

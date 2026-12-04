@@ -9,11 +9,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const workFinished = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "work-finished");
+const workFinished = join(import.meta.dirname, "..", "bin", "work-finished");
 
 type Workspace = { dir: string; artifacts: string; log: string };
 

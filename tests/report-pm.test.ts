@@ -13,9 +13,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const reportPm = path.join(repoRoot, "bin", "report-pm");
 const startLauncher = path.join(repoRoot, "project-manager", "start");
 

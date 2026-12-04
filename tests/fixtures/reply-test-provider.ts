@@ -20,13 +20,8 @@
  */
 import { appendFileSync, existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-	createAssistantMessageEventStream,
-	type Api,
-	type AssistantMessage,
-	type Model,
-	type SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 
 const api = "reply-test";
 const log = process.env.REPLY_TEST_LOG ?? "/dev/null";

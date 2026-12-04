@@ -11,7 +11,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot, type Mac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, repoRoot } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Chains a test writes, with models and levels that are not the shipped example's. */
 const testChains = {

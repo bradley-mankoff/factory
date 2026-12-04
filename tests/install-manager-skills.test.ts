@@ -14,11 +14,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = join(import.meta.dirname, "..");
 
 /** The Managers' pi folder, which pi reads skills from when a Project Manager starts. */
 const managerPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pm-agent");

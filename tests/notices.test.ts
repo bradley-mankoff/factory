@@ -15,17 +15,17 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
-const deadChangeNotification = path.join(repoRoot, "tests", "fixtures", "dead-change-notification.cjs");
+const deadChangeNotification = path.join(repoRoot, "tests", "fixtures", "dead-change-notification.mjs");
 
 /** One model request the test provider answered: the text of each message it was sent. */
 type Request = { messages: Array<string> };
@@ -150,7 +150,7 @@ function startPi(
 	// The broken change notification loads only in the session a test asks for it in.
 	delete env.NODE_OPTIONS;
 
-	if (options.deadChangeNotification) {env.NODE_OPTIONS = `--require ${deadChangeNotification}`;}
+	if (options.deadChangeNotification) {env.NODE_OPTIONS = `--import ${deadChangeNotification}`;}
 
 	const child: ChildProcess = spawn(
 		"pi",

@@ -14,7 +14,8 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, type Mac, makeMac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
 const onPath = (mac: Mac): string => join(mac.home, ".local", "bin", "archon");

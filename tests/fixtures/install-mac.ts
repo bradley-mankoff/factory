@@ -10,9 +10,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const repoRoot = join(import.meta.dirname, "..", "..");
 
 /** The example Profile this repo ships, before install copies it to a Mac. */
 export const shippedProfile = (): string => readFileSync(join(repoRoot, "config", "profile"), "utf8");

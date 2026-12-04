@@ -4,12 +4,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 // The seam is scripts/size, run against a throwaway git repo and against fixtures that sit
 // in the areas install ships. The repo is never committed: untracked files git does not
 // ignore count, so fixtures need no commit.
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(import.meta.dirname, "..");
 const size = path.join(repoRoot, "scripts", "size");
 
 const fixtureRepo = (files: Record<string, string>): string => {

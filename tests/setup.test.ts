@@ -12,7 +12,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue, repoRoot, type Mac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, repoRoot } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The one-line reasons SETUP.md gives, in the order setup walks the steps. */
 const reasons = {
