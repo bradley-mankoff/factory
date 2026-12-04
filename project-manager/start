@@ -36,6 +36,103 @@
 # worktree's folder, and exports that name as FACTORY_PM_AGENT, so a Run started from here
 # names the Project Manager that started it.
 factory=$(cd "$(dirname "$0")/.." && pwd)
+
+# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
+# so a Manager runs the version the Factory set and never the person's own. A checkout with
+# no install behind it falls back to the pi on PATH, which the tests use.
+pi=$factory/commands/pi
+[ -x "$pi" ] || pi=pi
+
+# The Runs still in flight, one `id (status)` a line, or nothing when none is: a helper
+# changing under a live Run breaks it, so the Runs' folder is refreshed only when this
+# prints nothing. It exits nonzero when Archon cannot be read, because a check that
+# cannot see the state must leave the Runs alone rather than guess. `workflow runs --all`
+# lists across all projects, whatever folder it runs in; Archon still needs a git repo to
+# run from, so outside any repo it runs from the first project that is one.
+runs_in_flight() {
+	if command -v archon >/dev/null 2>&1; then archon_bin=archon;
+	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
+	else return 1; fi
+	archon_cwd=$PWD
+	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+		archon_cwd=
+		if [ -f "$HOME/.config/factory/projects" ]; then
+			while IFS= read -r project; do
+				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
+			done < "$HOME/.config/factory/projects"
+		fi
+		[ -n "$archon_cwd" ] || return 1
+	fi
+	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("runs", [])
+except Exception:
+    sys.exit(1)
+if not isinstance(runs, list):
+    sys.exit(1)
+for r in runs:
+    if isinstance(r, dict) and r.get("status") in ("running", "paused"):
+        print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
+'
+}
+
+# A Profile entry that names a local checkout, which `pi update --extensions` cannot
+# pull: Managers and Runs install from pushed git or npm sources, so an unfinished edit
+# in a person's own pi never reaches them, and the Profile's own exception is reported.
+local_note() {
+	[ -f "$1/settings.json" ] || return 0
+	python3 - "$1/settings.json" <<'EOF'
+import json, sys
+try:
+    packages = json.load(open(sys.argv[1])).get("packages", [])
+except Exception:
+    sys.exit(0)
+for source in packages:
+    if isinstance(source, str) and (source.startswith("file:") or source.startswith("/") or source.startswith("~") or source.startswith(".")):
+        print("note: " + source + " is a local checkout the Profile chose, so pm update --extensions leaves it as it is.")
+EOF
+}
+
+# `pm update --extensions` refreshes the Managers' extensions the way `pi update
+# --extensions` refreshes a person's own pi: it runs the Factory's own pi for the
+# Managers' folder, whatever PI_CODING_AGENT_DIR the calling shell holds, because in a
+# Manager's pane that variable names the Managers' folder and a bare `pi install` there
+# would change the Managers' pi by surprise (fac-rlf). It also refreshes the Runs'
+# folder when no Run is in flight anywhere, and says plainly that it left the Runs alone
+# when one is, because a helper changing under a live Run breaks it. Pinned versions move
+# only through a Factory change to scripts/install.sh: `pi update --extensions` already
+# leaves a pinned source alone. A Profile entry that names a local checkout is the
+# Profile's own exception and is reported as such. Running Managers load their extensions
+# once at start, so the new code reaches each pane only after a restart. This sits before
+# the repo precondition below, so it works from any folder and does none of the
+# Project Manager's other work: no pane name, no herdr rename, no registration.
+if [ "$1" = update ] && [ "$2" = --extensions ]; then
+	[ "$#" -eq 2 ] || { echo "usage: pm update --extensions" >&2; exit 2; }
+	pm_dir=$factory/pm-agent
+	run_dir=$factory/pi-agent
+	[ -d "$pm_dir" ] || { echo "update: no Managers' folder at $pm_dir; run scripts/install.sh" >&2; exit 1; }
+	echo "Managers' extensions ($pm_dir):"
+	PI_CODING_AGENT_DIR="$pm_dir" "$pi" update --extensions || exit $?
+	local_note "$pm_dir"
+	if [ -d "$run_dir" ]; then
+		live=$(runs_in_flight) || live="unknown"
+		if [ -z "$live" ]; then
+		echo "Runs' extensions ($run_dir):"
+		PI_CODING_AGENT_DIR="$run_dir" "$pi" update --extensions || exit $?
+		local_note "$run_dir"
+		elif [ "$live" = unknown ]; then
+			echo "Runs' extensions: skipped, because Archon could not be read and no Run in flight could be ruled out; the Runs' folder was left alone."
+		else
+			echo "Runs' extensions: skipped, because a Run is still in flight and the Runs' folder was left alone:"
+			printf '%s\n' "$live" | sed 's/^/  /'
+		fi
+	else
+		echo "Runs' extensions: skipped, because there is no Runs' folder at $run_dir; run scripts/install.sh."
+	fi
+	echo "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code."
+	exit 0
+fi
 top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 	echo "start: not inside a git repo (this is $PWD)" >&2
 	exit 2
@@ -152,89 +249,6 @@ while [ "$unread" -gt 0 ]; do
 	fi
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
-
-# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
-# so a Manager runs the version the Factory set and never the person's own. A checkout with
-# no install behind it falls back to the pi on PATH, which the tests use.
-pi=$factory/commands/pi
-[ -x "$pi" ] || pi=pi
-
-# The Runs still in flight, one `id (status)` a line, or nothing when none is: a helper
-# changing under a live Run breaks it, so the Runs' folder is refreshed only when this
-# prints nothing. It exits nonzero when Archon cannot be read, because a check that
-# cannot see the state must leave the Runs alone rather than guess.
-runs_in_flight() {
-	if command -v archon >/dev/null 2>&1; then archon_bin=archon;
-	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
-	else return 1; fi
-	"$archon_bin" workflow runs --all --json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    runs = json.load(sys.stdin).get("runs", [])
-except Exception:
-    sys.exit(1)
-if not isinstance(runs, list):
-    sys.exit(1)
-for r in runs:
-    if isinstance(r, dict) and r.get("status") in ("running", "paused"):
-        print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
-'
-}
-
-# A Profile entry that names a local checkout, which `pi update --extensions` cannot
-# pull: Managers and Runs install from pushed git or npm sources, so an unfinished edit
-# in a person's own pi never reaches them, and the Profile's own exception is reported.
-local_note() {
-	[ -f "$1/settings.json" ] || return 0
-	python3 - "$1/settings.json" <<'EOF'
-import json, sys
-try:
-    packages = json.load(open(sys.argv[1])).get("packages", [])
-except Exception:
-    sys.exit(0)
-for source in packages:
-    if isinstance(source, str) and (source.startswith("file:") or source.startswith("/") or source.startswith("~") or source.startswith(".")):
-        print("note: " + source + " is a local checkout the Profile chose, so pm update --extensions leaves it as it is.")
-EOF
-}
-
-# `pm update --extensions` refreshes the Managers' extensions the way `pi update
-# --extensions` refreshes a person's own pi: it runs the Factory's own pi for the
-# Managers' folder, whatever PI_CODING_AGENT_DIR the calling shell holds, because in a
-# Manager's pane that variable names the Managers' folder and a bare `pi install` there
-# would change the Managers' pi by surprise (fac-rlf). It also refreshes the Runs'
-# folder when no Run is in flight, and says plainly that it left the Runs alone when one
-# is, because a helper changing under a live Run breaks it. Pinned versions move only
-# through a Factory change to scripts/install.sh: `pi update --extensions` already leaves
-# a pinned source alone. A Profile entry that names a local checkout is the Profile's own
-# exception and is reported as such. Running Managers load their extensions once at start,
-# so the new code reaches each pane only after a restart.
-if [ "$1" = update ] && [ "$2" = --extensions ]; then
-	[ "$#" -eq 2 ] || { echo "usage: pm update --extensions" >&2; exit 2; }
-	pm_dir=$factory/pm-agent
-	run_dir=$factory/pi-agent
-	[ -d "$pm_dir" ] || { echo "update: no Managers' folder at $pm_dir; run scripts/install.sh" >&2; exit 1; }
-	echo "Managers' extensions ($pm_dir):"
-	PI_CODING_AGENT_DIR="$pm_dir" "$pi" update --extensions || exit $?
-	local_note "$pm_dir"
-	if [ -d "$run_dir" ]; then
-		live=$(runs_in_flight) || live="unknown"
-		if [ -z "$live" ]; then
-		echo "Runs' extensions ($run_dir):"
-		PI_CODING_AGENT_DIR="$run_dir" "$pi" update --extensions || exit $?
-		local_note "$run_dir"
-		elif [ "$live" = unknown ]; then
-			echo "Runs' extensions: skipped, because Archon could not be read and no Run in flight could be ruled out; the Runs' folder was left alone."
-		else
-			echo "Runs' extensions: skipped, because a Run is still in flight and the Runs' folder was left alone:"
-			printf '%s\n' "$live" | sed 's/^/  /'
-		fi
-	else
-		echo "Runs' extensions: skipped, because there is no Runs' folder at $run_dir; run scripts/install.sh."
-	fi
-	echo "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code."
-	exit 0
-fi
 
 exec "$pi" \
 	--model "$PM_MODEL" \
