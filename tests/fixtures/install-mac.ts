@@ -550,8 +550,19 @@ exit 0`,
 		searchPath = `${bin}:${homebrewBin}:${real}`;
 	}
 
+	// The shell a test runs in may itself run inside a Project Manager's pane or a Run,
+	// so none of its HERDR_ variables reach the Mac: project-manager/start would rename
+	// the live Manager's pane with an inherited HERDR_PANE_ID through the real herdr
+	// (fac-v8yg). The fixture's own HERDR_ control variables for its stand-ins are set
+	// in the literal below and after it, so filtering the spread keeps those standing.
+	const inherited: NodeJS.ProcessEnv = { ...process.env };
+
+	for (const key of Object.keys(inherited)) {
+		if (key.startsWith("HERDR_")) {delete inherited[key];}
+	}
+
 	const env: NodeJS.ProcessEnv = {
-		...process.env,
+		...inherited,
 		HOME: home,
 		PATH: searchPath,
 		OPENCLAW_LOG: logs.openclaw,

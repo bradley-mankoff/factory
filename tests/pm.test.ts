@@ -343,6 +343,36 @@ void test("in a herdr pane, pm renames the pane pm-<folder> and names the Projec
 	assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-repo");
 });
 
+void test("an inherited live pane id never reaches herdr", () => {
+	// A Run started from a Project Manager's pane inherits that pane's HERDR_PANE_ID. The
+	// child's environment must carry none of it: start renames the pane it is given, so an
+	// inherited id with a real herdr on PATH would rename the live Manager's pane (fac-v8yg).
+	// The neighbouring test covers an explicit pane id reaching the stand-in.
+	const savedPane = process.env.HERDR_PANE_ID;
+	const savedEnv = process.env.HERDR_ENV;
+	process.env.HERDR_PANE_ID = "w9:p9-live-canary";
+	process.env.HERDR_ENV = "1";
+
+	try {
+		const h = makeHarness();
+		const stub = path.join(h.root, "bin", "herdr");
+		const which = spawnSync("sh", ["-c", "command -v herdr"], { encoding: "utf8", env: h.childEnv({}) });
+		assert.equal(which.stdout.trim(), stub, "the child's herdr is the stand-in, never one outside it");
+		const implicit = h.run(path.join(repoRoot, "project-manager", "start"));
+		assert.equal(implicit.status, 0, implicit.stderr);
+		assert.equal(
+			fs.existsSync(h.herdrLog) ? fs.readFileSync(h.herdrLog, "utf8") : "",
+			"",
+			"no inherited pane id reaches herdr",
+		);
+	} finally {
+		if (savedPane === undefined) {delete process.env.HERDR_PANE_ID;}
+		else {process.env.HERDR_PANE_ID = savedPane;}
+		if (savedEnv === undefined) {delete process.env.HERDR_ENV;}
+		else {process.env.HERDR_ENV = savedEnv;}
+	}
+});
+
 void test("with the worktree shape, start leads the worktree, names its pane pm-<worktree folder>, and registers the repo with Archon from its main checkout", () => {
 	// The work Mac's Profile gives every Project Manager one worktree to lead (fac-qpv.6.5).
 	// Archon finds a worktree's project only through the repo's main checkout, so start
