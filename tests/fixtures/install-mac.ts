@@ -182,7 +182,10 @@ export const makeMac = (options: {
 	const receipt = join(archonHome, "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
 
 	/** An Archon binary that behaves as far as install can tell: it names its version, logs
-	 * each call, writes its provider receipt on `provider add`, and lists no aliases. */
+	 * each call, writes its provider receipt on `provider add`, adds its archon-cli skill
+	 * under the path `skill add` is given, and lists no aliases. The skill text is the
+	 * shape install stamps, not Archon's own words: one reference file teaching the gate
+	 * verbs the Factory answers another way. */
 	const archonStub = (version: string): string => `
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
@@ -190,6 +193,26 @@ case "$1 $2" in
 	"provider add")
 		mkdir -p "$(dirname "${receipt}")"
 		printf '{"tag": "${version}", "descriptor": {"protocol": 3}}\\n' > "${receipt}"
+		;;
+	"skill add")
+		dest="\${3:-.}"
+		mkdir -p "$dest/.agents/skills/archon-cli/operate" "$dest/.claude/skills/archon-cli"
+		cat > "$dest/.agents/skills/archon-cli/SKILL.md" <<SKILL
+---
+name: archon-cli
+---
+
+# Archon CLI
+
+Inspect a run with 'archon workflow get <run-id>', then answer its gate with
+'archon workflow approve <run-id> "ship it"'.
+SKILL
+		cat > "$dest/.agents/skills/archon-cli/operate/managing-runs.md" <<SKILL
+# Managing runs
+
+Answer a gate with 'archon workflow approve <run-id> [text]' or
+'archon workflow respond <run-id> <decision> [text]'.
+SKILL
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;
