@@ -23,6 +23,29 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 /** The parts of an Ask the pane's label needs, as `factory asks --json` lists them. */
 type Ask = { bead: string; kind: string; question: string };
 
+/** A guard that checks a parsed field before the pane's label reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one parsed Ask before the pane's label reads its Bead, kind and question. */
+function isAsk(value: unknown): value is Ask {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("bead" in value && "kind" in value && "question" in value)) {
+		return false;
+	}
+
+	return isString(value.bead) && isString(value.kind) && isString(value.question);
+}
+
+/** A guard that checks the parsed `factory asks --json` answer before the mark reads it as an Ask list. */
+function isAskList(value: unknown): value is Array<Ask> {
+	return Array.isArray(value) && value.every(isAsk);
+}
+
 /**
  * The project's open Asks, or undefined when `factory` could not answer. A `factory` that
  * fails, is missing or answers with something other than the Asks list leaves the mark
@@ -42,7 +65,8 @@ function openAsks(repo: string): Promise<Ask[] | undefined> {
 
 				try {
 					const asks: unknown = JSON.parse(stdout);
-					resolve(Array.isArray(asks) ? (asks as Ask[]) : undefined);
+
+					resolve(isAskList(asks) ? asks : undefined);
 				} catch {
 					resolve(undefined);
 				}
