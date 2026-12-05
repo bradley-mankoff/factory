@@ -1,0 +1,127 @@
+/**
+ * The Profile-named opt-in add-ons for install's steps outside the Factory's folders
+ * (fac-amz.5, fac-0r6.2): the `commands` add-on links the Factory's commands into
+ * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
+ * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
+ * server and the Beads board at login. A neutral Profile names neither, so its install
+ * writes nothing outside the Factory's folders. The seam is installation:
+ * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
+ * test reads back what it left outside those folders. Nothing here looks inside install.sh.
+ */
+import assert from "node:assert/strict";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
+
+/** squashProfile names both outside add-ons; this names only the ones the test lists. */
+const addonsProfile = (addons: string): string => squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
+
+/** The command links the `commands` add-on keeps on PATH, each with what it resolves to. */
+const commandLinks = (mac: Mac): Array<[string, string]> => {
+	const factory = join(mac.home, ".local", "share", "factory");
+
+	return [
+		["archon", join(factory, "commands", "archon")],
+		["pm", join(factory, "project-manager", "pm")],
+		["factory", join(factory, "bin", "factory")],
+		["activity", join(factory, "bin", "activity")],
+	];
+};
+
+/** The login jobs the `login-jobs` add-on writes, by the plist file each leaves. */
+const loginJobs = (mac: Mac): Array<string> =>
+	["factory.herdr.plist", "factory.bdui.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
+
+void test("a neutral Profile writes nothing outside the Factory's folders", () => {
+	const mac = makeMac();
+
+	try {
+		// A retired link an earlier install left, pointing at the Factory's copy: with the
+		// add-on off even this cleanup stays out of the shared folder.
+		const stale = join(mac.home, ".agents", "skills", "code-review");
+		symlinkSync(join(mac.home, ".local", "share", "factory", "skills", "code-review"), stale);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "factory")), "the install itself ran: the Factory's own command is in place");
+		assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
+		for (const job of [...loginJobs(mac), join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")]) {
+			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
+		}
+		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
+		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
+		assert.equal(
+			existsSync(join(mac.home, ".openclaw", "workspace-factoryclaw", "AGENTS.md")),
+			false,
+			"install writes none of the outer layer's files",
+		);
+		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
+		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
+		assert.equal(logOf(mac.logs.openclaw), "", "the outer layer is never told");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("naming only commands links the Factory's commands and drops its retired link, with no login job", () => {
+	const mac = makeMac({ profile: addonsProfile("commands") });
+
+	try {
+		const stale = join(mac.home, ".agents", "skills", "code-review");
+		symlinkSync(join(mac.home, ".local", "share", "factory", "skills", "code-review"), stale);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const [name, target] of commandLinks(mac)) {
+			const link = join(mac.home, ".local", "bin", name);
+			assert.ok(lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
+			assert.equal(realpathSync(link), realpathSync(target), `~/.local/bin/${name} resolves to the Factory's own file`);
+		}
+		assert.equal(existsSync(stale), false, "the retired link the earlier install left is dropped");
+		for (const job of loginJobs(mac)) {
+			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
+		}
+		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("naming only login-jobs writes the herdr and board jobs, with no command link", () => {
+	const mac = makeMac({ profile: addonsProfile("login-jobs") });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const job of loginJobs(mac)) {
+			assert.ok(existsSync(job), `the login job is written at ${job}`);
+		}
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.herdr\.plist/, "the herdr job is loaded at login");
+		assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () => {
+	const mac = makeMac({ profile: addonsProfile(""), profileExtra: "DEMOS_SERVE=tailscale\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(
+			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")),
+			false,
+			"no demo job is written while the add-on is off",
+		);
+		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});

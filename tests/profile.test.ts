@@ -40,6 +40,24 @@ const projectRepo = (mac: Mac): string => {
 /** The demo folder install makes, ~/.local/share/factory/demos. */
 const demosFolder = (mac: Mac): string => join(mac.home, ".local", "share", "factory", "demos");
 
+/** A Profile that opts into FactoryClaw on the default paths, as a Mac that wants the outer
+ * layer writes it, with the outside add-ons named so its install keeps the command links
+ * and login jobs; the shipped example stays neutral and installs none of this (fac-amz.5). */
+const clawProfile = [
+	"OUTER_LAYER=factoryclaw",
+	"CONNECTORS=factoryclaw",
+	"LANDING=pull-request",
+	"WORKSPACE=project",
+	"PM_MODEL=chain/pm",
+	"BOARD_PORT=3917",
+	"CHAINS=$HOME/.config/factory/chains.json",
+	"ARCHON_HOME=$HOME/.local/share/factory/archon",
+	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
+	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
+	"FACTORYCLAW_THINKING=high",
+	'FACTORY_ADDONS="commands login-jobs"',
+].join("\n") + "\n";
+
 /** A value the project's own repo holds in its local git config. */
 const gitConfig = (repo: string, key: string): string =>
 	execFileSync("git", ["-C", repo, "config", "--local", key], { encoding: "utf8" }).trim();
@@ -112,8 +130,8 @@ void test("install skips a listed project whose folder is gone and still sets up
 	}
 });
 
-void test("with the example Profile install writes FactoryClaw's files and uses the default Archon home", () => {
-	const mac = makeMac();
+void test("with a Profile that names FactoryClaw install writes its files and uses the default Archon home", () => {
+	const mac = makeMac({ profile: clawProfile });
 
 	try {
 		const result = mac.install();
@@ -186,7 +204,7 @@ void test("a Mac whose Profile chooses the squash landing installs no FactoryCla
 });
 
 void test("install makes the Factory's demo folder, names it in the project's .env, and links FactoryClaw's workspace demos to it", () => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: clawProfile });
 
 	try {
 		const repo = projectRepo(mac);
@@ -205,7 +223,7 @@ void test("install makes the Factory's demo folder, names it in the project's .e
 });
 
 void test("install over the folder an earlier install made moves its videos to the Factory's folder and links the workspace demos there", () => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: clawProfile });
 
 	try {
 		const old = join(mac.home, ".openclaw", "workspace-factoryclaw", "demos");
@@ -411,7 +429,8 @@ void test("a Profile that names no commit identity leaves the project's repo as 
 });
 
 void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
-	const mac = makeMac();
+	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
@@ -441,33 +460,36 @@ void test("install accepts a Profile that names no CONNECTORS, as one written be
 	}
 });
 
-void test("the one shipped Profile names the personal Mac's choices", () => {
+void test("the one shipped Profile is a neutral example that installs nothing outside", () => {
 	const mac = makeMac();
 	const example = join(root, "config", "profile");
 	const value = (key: string) => profileValue(mac.home, example, key);
 
 	try {
+		// A stranger starts with no outer layer, no connector, no phone and no add-on
+		// ticked, so installing the Factory changes nothing outside its folders (fac-amz.5).
 		assert.deepEqual(
 			{ landing: value("LANDING"), outer: value("OUTER_LAYER"), workspace: value("WORKSPACE"), connectors: value("CONNECTORS") },
-			{ landing: "pull-request", outer: "factoryclaw", workspace: "project", connectors: "factoryclaw" },
+			{ landing: "pull-request", outer: "none", workspace: "project", connectors: "" },
 		);
+		assert.equal(value("PHONE"), "none");
 		assert.equal(value("PROTECTED_TARGETS"), "");
+		assert.equal(value("FACTORY_ADDONS"), "");
+		assert.equal(value("VETTED_EXTENSIONS"), "");
+		assert.equal(value("PM_PACKAGES"), "");
 		assert.equal(value("ARCHON_HOME"), join(mac.home, ".local", "share", "factory", "archon"));
 		assert.equal(value("LIBRARY"), join(mac.home, ".local", "share", "factory", "archon", "workflows"));
 
-		// The commit identity a Run uses, from the hard rule that the work email never reaches
-		// a public repo: the example names the GitHub private address (fac-woi).
-		assert.equal(value("GIT_NAME"), gitName);
-		assert.equal(value("GIT_EMAIL"), gitEmail);
+		// No commit identity ships: scripts/setup github --yes writes the account's private
+		// address, so a real email never reaches a public repo (fac-woi).
+		assert.equal(value("GIT_NAME"), "");
+		assert.equal(value("GIT_EMAIL"), "");
 
 		// It names the Chains file install fills in, the Project Manager's role, and the
 		// port the board and its links use.
 		assert.equal(value("CHAINS"), join(mac.home, ".config", "factory", "chains.json"));
 		assert.equal(value("PM_MODEL"), "chain/pm");
 		assert.equal(value("BOARD_PORT"), "3917");
-
-		// And it keeps his Runs on the soft delete the Factory no longer installs (fac-iaw.3).
-		assert.equal(value("RUN_PACKAGES"), "git:github.com/bradley-mankoff/pi-soft-delete");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

@@ -87,7 +87,7 @@ On a skip, run:
 scripts/setup github --skip
 ```
 
-Every project stays on this Mac until they connect later with `scripts/setup github --yes`.
+Every project stays on this Mac until they connect later with `scripts/setup github --yes`, then move it to GitHub with `factory publish <name>`, which switches it to pull requests.
 
 ## 5. herdr
 
@@ -184,9 +184,10 @@ Show the two lists by running:
 scripts/setup addons
 ```
 
-The first list is the Factory's own add-ons, all ticked. The second is the vetted extensions
-and plugins, all unticked, so nothing outside the Factory installs unless the person ticks it.
-Ask which ones to change, then run:
+The first list is the Factory's own add-ons, all ticked: the commands and login jobs
+install.sh writes outside the Factory's folders, beside archon-bar and bead-preview. The
+second is the vetted extensions and plugins, all unticked, so nothing else outside the
+Factory installs unless the person ticks it. Ask which ones to change, then run:
 
 ```bash
 scripts/setup addons --yes
@@ -194,8 +195,16 @@ scripts/setup addons --yes
 
 with `--on <name>` and `--off <name>` for each change they asked for.
 
-The choice is recorded now and acted on later. The Profile holds both lists, but install does not
-yet install or remove an add-on from them, so do not tell the person a ticked add-on is installed.
+The choice is recorded in the Profile. The commands and login-jobs add-ons take effect
+the next time install.sh runs, so run it again now:
+
+```bash
+scripts/install.sh
+```
+
+archon-bar and bead-preview are recorded for their own installers, which install.sh
+neither builds nor writes, so do not tell the person a ticked add-on of those two is
+installed.
 
 ## 10. The phone
 
