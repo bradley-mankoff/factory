@@ -1,0 +1,67 @@
+#!/bin/sh
+# code-map: the code map report a build Run's standards review reads (fac-1vm6.2).
+#
+#   code-map
+#
+# Rebuilds code-review-graph's map in the Run's worktree and prints
+# `detect-changes --base $BASE_BRANCH --brief`: the report of what the Run's diff
+# touches, which the standards review prompt splices in as $code-map.output. The same
+# text is written to $ARTIFACTS_DIR/code-map.md for the Run's record. The map is rebuilt
+# in every Run rather than copied from the main checkout, whose graph the tool refuses:
+# it stores absolute paths and is locked to the schema of the version that built it.
+#
+# A Mac without the tool, or a build or report the tool cannot finish, leaves a one-line
+# note in both places instead. This node never fails, so the Run always reaches the
+# review; the review then judges from the diff alone.
+#
+# Run it from the Run's worktree, where `git diff $BASE_BRANCH...HEAD` is the diff the
+# report covers.
+set -eu
+
+# code_map_tool: the code-review-graph the Run finds. The one on PATH comes first, so a
+# Run that already finds one uses it; after it the folders a Mac installs tools in. A
+# Run's node shell gets the PATH of the process that started it, and one started by
+# launchd has the bare one launchd gives, which holds none of those folders, so a lookup
+# on PATH alone would miss the tool there (fac-a0h, as bin/land finds gh).
+code_map_tool() {
+	if found=$(command -v code-review-graph 2>/dev/null); then
+		printf '%s\n' "$found"
+		return 0
+	fi
+	for folder in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+		if [ -x "$folder/code-review-graph" ]; then
+			printf '%s\n' "$folder/code-review-graph"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# note <text>: leaves the one-line note as the node's output and the Run's record, and
+# always succeeds, so the Run reaches the review whichever path wrote it.
+note() {
+	printf '%s\n' "$1"
+	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$1" >"$ARTIFACTS_DIR/code-map.md"; fi
+}
+
+tool=$(code_map_tool || true)
+if [ -z "$tool" ]; then
+	note "code-map: code-review-graph is not installed on this Mac, so the standards review has no code map report; reviewing from the diff alone."
+	exit 0
+fi
+
+if ! "$tool" build -q >/dev/null 2>&1; then
+	note "code-map: code-review-graph could not rebuild its map in this Run's worktree, so the standards review has no code map report; reviewing from the diff alone."
+	exit 0
+fi
+if [ -n "${BASE_BRANCH:-}" ]; then
+	set -- --base "$BASE_BRANCH" --brief
+else
+	set -- --brief
+fi
+if ! brief=$("$tool" detect-changes "$@" 2>/dev/null); then
+	note "code-map: code-review-graph could not read this Run's diff against its base, so the standards review has no code map report; reviewing from the diff alone."
+	exit 0
+fi
+printf '%s\n' "$brief"
+if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$brief" >"$ARTIFACTS_DIR/code-map.md"; fi
