@@ -23,7 +23,7 @@ function isRowList(value: unknown): value is Array<Row> {
 }
 
 /** One Run as `archon workflow runs --all --json` reports it, cut to the fields the report reads. */
-type Run = { id: string; status: string; path: string; base?: string };
+type Run = { id: string; status: string; path: string; base?: string; adoptedFrom?: string };
 
 /** One pull request as the stand-in gh answers it, cut to the fields the report reads. */
 type Pr = { number: number; state: string; base: string; url?: string };
@@ -127,6 +127,7 @@ cat "$ARCHON_FIXTURE"
 					id: run.id,
 					status: run.status,
 					working_path: run.path,
+					adopted_from_run_id: run.adoptedFrom ?? null,
 					metadata: { dispatch: { base_branch: run.base ?? "" } },
 				})),
 			}),
@@ -709,4 +710,34 @@ void test("the --json report carries the pull request state and the reason, and 
 	assert.ok(line);
 	assert.match(line, /#27\/MERGED/, "the text row names the pull request");
 	assert.match(line, /reason=/, "the text row names the reason");
+});
+
+void test("an adopted Run's dead worktree removes the path with git before archon complete closes its record", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000029");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000029"], wt);
+	squashInto(mac, "main", "factory-build-1795000000029");
+	// The second Run adopted the first Run's worktree, whose environment may carry no
+	// creation proof, so `archon complete` alone may refuse it even with --force
+	// (fac-cnb.4): git removes the path first, which Archon counts as removed, then
+	// `archon complete` closes its record, so the command works whether or not the
+	// proof is missing and Archon's record never stays open for a path that is gone.
+	mac.runs([
+		{ id: "run-29a", status: "completed", path: wt, base: "main" },
+		{ id: "run-29b", status: "completed", path: wt, base: "main", adoptedFrom: "run-29a" },
+	]);
+	mac.prs({ "factory-build-1795000000029": [{ number: 29, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.equal(row.content, "landed");
+	assert.equal(row.command, `git worktree remove --force ${row.path} && archon complete factory-build-1795000000029`);
+	assert.match(row.reason, /adopted/, "the reason names why git removes the path first");
+
+	// The git half of the offered command is the proof: it removes the worktree.
+	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
+	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
+	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
 });
