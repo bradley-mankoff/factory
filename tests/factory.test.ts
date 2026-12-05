@@ -29,10 +29,45 @@ type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: s
 /** A parsed Ask, whose fields the test reads. */
 type JsonRecord = Record<string, JsonValue>;
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
 /** A guard that checks parsed bd calls before the test reads them as rows. */
 function isStringListList(value: unknown): value is Array<Array<string>> {
 	return Array.isArray(value);
 }
+
+/** A guard that checks the Ask list before the test reads the Beads it names. */
+function isAskList(value: unknown): value is Array<{ bead: string }> {
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	return value.every((ask: unknown): ask is { bead: string } => {
+		if (typeof ask !== "object" || ask === null || Array.isArray(ask)) {
+			return false;
+		}
+
+		if (!("bead" in ask)) {
+			return false;
+		}
+
+		return isString(ask.bead);
+	});
+}
+
+/** The Beads the Ask list names, failing with what the command printed instead. */
+const askBeads = (stdout: string): Array<string> => {
+	const parsed: unknown = JSON.parse(stdout);
+
+	if (!isAskList(parsed)) {
+		throw new Error("factory asks printed no Ask list");
+	}
+
+	return parsed.map((ask) => ask.bead);
+};
 
 /** A guard that checks parsed Archon calls before the test reads their folders. */
 function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
@@ -743,11 +778,7 @@ void test("factory asks skips a project whose bd answer is not JSON and still li
 		const result = mac.run(["asks", "--json"]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			JSON.parse(result.stdout).map((ask: { bead: string }) => ask.bead),
-			["fac-1"],
-			"the project bd could not answer for contributes nothing",
-		);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the project bd could not answer for contributes nothing");
 		assert.match(result.stderr, /news/, "the skipped project is named");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -775,11 +806,7 @@ void test("factory asks --project takes the repo to run in, so --project . finds
 		const result = mac.run(["asks", "--json", "--project", "."], news);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			JSON.parse(result.stdout).map((ask: { bead: string }) => ask.bead),
-			["news-7"],
-			"the repo the command runs in is the one project listed",
-		);
+		assert.deepEqual(askBeads(result.stdout), ["news-7"], "the repo the command runs in is the one project listed");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1012,11 +1039,7 @@ void test("factory asks --open leaves the answered Asks out", () => {
 		const result = mac.run(["asks", "--json", "--open"]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			JSON.parse(result.stdout).map((ask: { bead: string }) => ask.bead),
-			["fac-1"],
-			"only the Ask still waiting on the Human is listed",
-		);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "only the Ask still waiting on the Human is listed");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1711,11 +1734,7 @@ void test("an Ask whose connector failed still lists when factory asks reads its
 		const result = mac.run(["asks", "--json"]);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			JSON.parse(result.stdout).map((ask: { bead: string }) => ask.bead),
-			["fac-1"],
-			"the failure note does not hide the Ask",
-		);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the failure note does not hide the Ask");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -16,9 +16,22 @@ import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 /** The Archon binary install puts in the Archon home, run with the Mac's own environment. */
 const installedArchon = (home: string): string => join(home, ".local", "share", "factory", "archon", "bin", "archon");
 
+/** A guard that checks the provider receipt before the test reads the version it names. */
+function isReceipt(value: unknown): value is { tag: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("tag" in value)) {
+		return false;
+	}
+
+	return typeof value.tag === "string";
+}
+
 /** The version the pi provider's receipt names; Archon writes it when `provider add pi` runs. */
-const receiptTag = (home: string): string =>
-	JSON.parse(
+const receiptTag = (home: string): string => {
+	const parsed: unknown = JSON.parse(
 		readFileSync(
 			join(
 				home,
@@ -36,7 +49,14 @@ const receiptTag = (home: string): string =>
 			),
 			"utf8",
 		),
-	).tag;
+	);
+
+	if (!isReceipt(parsed)) {
+		throw new Error("the provider receipt names no tag");
+	}
+
+	return parsed.tag;
+};
 
 void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });

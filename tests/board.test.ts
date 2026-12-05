@@ -22,9 +22,52 @@ type Job = {
 
 const jobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", "factory.bdui.plist");
 
+/** A guard that checks a parsed id before the test reads which response it answers. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the launchd job before the test reads its program and PATH. */
+function isJob(value: unknown): value is Job {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("Label" in value) || !("RunAtLoad" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {
+		return false;
+	}
+
+	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {
+		return false;
+	}
+
+	if (!Array.isArray(value.ProgramArguments)) {
+		return false;
+	}
+
+	if (!value.ProgramArguments.every(isString)) {
+		return false;
+	}
+
+	const env: unknown = value.EnvironmentVariables;
+
+	if (typeof env !== "object" || env === null || Array.isArray(env)) {
+		return false;
+	}
+
+	return Object.values(env).every(isString);
+}
+
 /** The launchd job as launchd reads it. */
-const jobAt = (mac: Mac): Job =>
-	JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath(mac)], { encoding: "utf8" }));
+const jobAt = (mac: Mac): Job => {
+	const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath(mac)], { encoding: "utf8" }));
+
+	if (!isJob(parsed)) {
+		throw new Error("plutil did not print the board job");
+	}
+
+	return parsed;
+};
 
 /** Runs the job's program the way launchd would: this Mac's HOME and the PATH in the plist. */
 const runJob = (mac: Mac): void => {

@@ -305,10 +305,21 @@ async function waitForRows(machine: Machine, count: number, args: Array<string> 
 	}
 }
 
-const readRequests = (machine: Machine): Array<unknown> =>
-	fs.existsSync(machine.providerLog)
-		? fs.readFileSync(machine.providerLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
-		: [];
+const readRequests = (machine: Machine): Array<JsonRecord> => {
+	if (!fs.existsSync(machine.providerLog)) {
+		return [];
+	}
+
+	return fs.readFileSync(machine.providerLog, "utf8").split("\n").filter(Boolean).map((line): JsonRecord => {
+		const parsed: unknown = JSON.parse(line);
+
+		if (!isRecord(parsed)) {
+			throw new Error(`the provider log holds a line that is not a record: ${line}`);
+		}
+
+		return parsed;
+	});
+};
 
 const digest = (file: string): string => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
