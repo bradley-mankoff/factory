@@ -16,6 +16,9 @@ const workFinished = join(import.meta.dirname, "..", "bin", "work-finished");
 
 type Workspace = { dir: string; artifacts: string; log: string };
 
+/** What the node reported: its exit code and its output. */
+type RunResult = { status: number | null; stdout: string; stderr: string };
+
 /** A temporary Run artifacts folder, and a stand-in `bd` that records what it is asked. */
 const makeWorkspace = (): Workspace => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-work-finished-"));
@@ -29,7 +32,7 @@ const makeWorkspace = (): Workspace => {
 	return { dir, artifacts, log };
 };
 
-const run = (workspace: Workspace, bead: string): { status: number | null; stdout: string; stderr: string } => {
+const run = (workspace: Workspace, bead: string): RunResult => {
 	const result = spawnSync(workFinished, [bead], {
 		cwd: workspace.dir,
 		encoding: "utf8",

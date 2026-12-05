@@ -22,8 +22,14 @@ import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
 
+/** The JSON values a parsed marker can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed marker, whose fields the scan reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks a parsed marker before the scan reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

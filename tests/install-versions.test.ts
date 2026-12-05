@@ -108,13 +108,19 @@ void test("install keeps the Archon home config's other keys when it turns reten
 	}
 });
 
+/** The JSON values a parsed YAML mapping can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed YAML mapping, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks a parsed YAML mapping before the test reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The nested mapping at one key of a parsed config, failing with what install left instead. */
-const section = (config: Record<string, unknown>, key: string): Record<string, unknown> => {
+const section = (config: JsonRecord, key: string): JsonRecord => {
 	const value: unknown = config[key];
 
 	if (!isRecord(value)) {
@@ -126,7 +132,7 @@ const section = (config: Record<string, unknown>, key: string): Record<string, u
 
 /** The Archon home config parsed as YAML, so a test fails when install leaves a file no
  * YAML parser loads — the defect that would stop every later Archon command (fac-ntg). */
-const archonConfigYaml = (home: string): Record<string, unknown> =>
+const archonConfigYaml = (home: string): JsonRecord =>
 	JSON.parse(
 		execFileSync(
 			"python3",

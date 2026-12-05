@@ -69,7 +69,9 @@ const declaredInputs = (workflow: string): Array<string> => {
 };
 
 /** The environment a Run gets from `--input check_command=<command>`, for a Workflow that declares it. */
-const scopedCheckEnv = (workflow: string, command: string): Record<string, string> => {
+type ScopedCheckEnv = { INPUTS_CHECK_COMMAND: string };
+
+const scopedCheckEnv = (workflow: string, command: string): ScopedCheckEnv => {
 	assert.ok(
 		declaredInputs(workflow).includes("check_command"),
 		`${workflow} declares check_command in inputs:, so Archon passes --input check_command to its nodes`,
@@ -78,8 +80,14 @@ const scopedCheckEnv = (workflow: string, command: string): Record<string, strin
 	return { INPUTS_CHECK_COMMAND: command };
 };
 
+/** The JSON values a parsed marker can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed marker, whose check the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks a parsed marker before the test reads its check. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -179,11 +187,11 @@ const makeRun = (): Run => {
 };
 
 /** Every core Workflow's shell nodes that run the check: the checks node, and the builds' recheck. */
-const checkNodes: Record<string, Array<string>> = {
+const checkNodes = {
 	"factory-task": ["checks"],
 	"factory-build": ["checks", "recheck"],
 	"factory-build-gated": ["checks", "recheck"],
-};
+} satisfies Record<string, Array<string>>;
 
 /**
  * One check site of one core Workflow, run for a Run given both an ambient check and the
@@ -208,7 +216,7 @@ void test("every core Workflow's check nodes run the command --input check_comma
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
-const markerNodes: Record<string, string> = { "factory-task": "task", "factory-build": "work", "factory-build-gated": "work" };
+const markerNodes = { "factory-task": "task", "factory-build": "work", "factory-build-gated": "work" } satisfies Record<string, string>;
 
 void test("every core Workflow's prompts node names the command --input check_command gives it in the checked node's marker", () => {
 	for (const [workflow, node] of Object.entries(markerNodes)) {
@@ -232,11 +240,11 @@ void test("every core Workflow's prompts node names the command --input check_co
 });
 
 /** Every core Workflow's landing nodes, which check the change again before it lands. */
-const landingNodes: Record<string, Array<string>> = {
+const landingNodes = {
 	"factory-task": ["land"],
 	"factory-build": ["land"],
 	"factory-build-gated": ["land-hold", "land"],
-};
+} satisfies Record<string, Array<string>>;
 
 void test("every core Workflow's landing checks the command --input check_command gives it, not FACTORY_CHECK", () => {
 	for (const [workflow, nodes] of Object.entries(landingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}

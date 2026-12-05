@@ -23,6 +23,12 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
 
+/** The JSON values a parsed Ask can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed Ask, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks parsed bd calls before the test reads them as rows. */
 function isStringListList(value: unknown): value is Array<Array<string>> {
 	return Array.isArray(value);
@@ -34,7 +40,7 @@ function isArchonCallList(value: unknown): value is Array<{ args: Array<string>;
 }
 
 /** A guard that checks parsed connector calls before the test reads their Asks. */
-function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: Record<string, unknown> }> {
+function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: JsonRecord }> {
 	return Array.isArray(value);
 }
 
@@ -102,7 +108,7 @@ type Mac = {
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
 	archonCalls: () => Array<{ args: Array<string>; cwd: string }>;
 	/** Every Ask the stub connector programs were given. */
-	connectorCalls: () => Array<{ name: string; ask: Record<string, unknown> }>;
+	connectorCalls: () => Array<{ name: string; ask: JsonRecord }>;
 	/** Every call the stand-in openclaw answered. */
 	openclawCalls: () => Array<Array<string>>;
 	/** One Project Manager's Notice file as written, or nothing when it has none. */
@@ -117,7 +123,7 @@ const bdWrites = (mac: Mac) =>
 
 /** Writes a fixture keyed by folder, with each key resolved the way the stand-in resolves
  * the folder it runs in: on a Mac whose /var is a link to /private/var. */
-const writeFixture = (file: string, fixture: Record<string, unknown>) => {
+const writeFixture = (file: string, fixture: JsonRecord) => {
 	const resolved = Object.entries(fixture).map(([repo, values]) => [realpathSync(repo), values] as const);
 	writeFileSync(file, `${JSON.stringify(Object.fromEntries(resolved))}\n`);
 };
@@ -153,13 +159,13 @@ const addLinkedWorktree = (repo: string, folder: string) => {
 };
 
 /** The JSON lines one stand-in tool wrote, as the values it recorded. */
-const readRecords = (file: string) => {
+const readRecords = (file: string): Array<JsonValue> => {
 	const text = existsSync(file) ? readFileSync(file, "utf8") : "";
 
 	return text
 		.split("\n")
 		.filter(Boolean)
-		.map((record): unknown => JSON.parse(record));
+		.map((record): JsonValue => JSON.parse(record));
 };
 
 /** Writes the project's .archon/.env, the one place a pane is named. */

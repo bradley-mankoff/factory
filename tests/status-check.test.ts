@@ -22,10 +22,16 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provid
 /** One model request the test provider answered: the text of each message it was sent. */
 type Request = { messages: Array<string> };
 
-type ProtocolRecord = { type: string; [key: string]: unknown };
+/** The JSON values a protocol record can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed protocol record, whose type the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+type ProtocolRecord = { type: string; [key: string]: JsonValue };
 
 /** A guard that checks a value parsed as JSON before the test reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -179,7 +185,7 @@ function startPi(machine: Machine) {
 		stderr += chunk;
 	});
 
-	const request = (command: Record<string, unknown>): Promise<ProtocolRecord> => {
+	const request = (command: JsonRecord): Promise<ProtocolRecord> => {
 		const id = `req-${++nextId}`;
 
 		return new Promise((resolve, reject) => {
