@@ -266,6 +266,22 @@ files, and fails the node, and so stops the landing, when they fail.
       exit $status
 ```
 
+### The code map (`code-map`)
+
+Rebuilds code-review-graph's map in the Run's worktree and prints its `detect-changes`
+report for the Run's diff against the base branch, which the standards review prompt
+splices in as `$code-map.output` and which is also written to the Run's artifacts as
+`code-map.md`. It runs beside the spec review, and it never fails: a Mac without the
+tool, or a build the tool cannot finish, leaves a one-line note in both places instead,
+so the Run always reaches the review, which then judges from the diff alone
+(`bin/code-map`).
+
+```yaml
+  - id: code-map
+    depends_on: [work-finished]
+    bash: '"$HOME/.local/share/factory/bin/code-map"'
+```
+
 ### The withheld review (`spec-withheld`, `standards-withheld`)
 
 A withheld review's findings go on the Bead as a comment, so the Project Manager can decide, and the
