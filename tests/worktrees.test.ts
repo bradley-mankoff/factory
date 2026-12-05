@@ -23,7 +23,7 @@ function isRowList(value: unknown): value is Array<Row> {
 }
 
 /** One Run as `archon workflow runs --all --json` reports it, cut to the fields the report reads. */
-type Run = { id: string; status: string; path: string; base?: string };
+type Run = { id: string; status: string; path: string; base?: string; adoptedFrom?: string };
 
 /** One pull request as the stand-in gh answers it, cut to the fields the report reads. */
 type Pr = { number: number; state: string; base: string; url?: string };
@@ -127,6 +127,7 @@ cat "$ARCHON_FIXTURE"
 					id: run.id,
 					status: run.status,
 					working_path: run.path,
+					adopted_from_run_id: run.adoptedFrom ?? null,
 					metadata: { dispatch: { base_branch: run.base ?? "" } },
 				})),
 			}),
@@ -709,4 +710,33 @@ void test("the --json report carries the pull request state and the reason, and 
 	assert.ok(line);
 	assert.match(line, /#27\/MERGED/, "the text row names the pull request");
 	assert.match(line, /reason=/, "the text row names the reason");
+});
+
+void test("an adopted Run's dead worktree offers git removal, not an archon command Archon refuses", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000029");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000029"], wt);
+	squashInto(mac, "main", "factory-build-1795000000029");
+	// The second Run adopted the first Run's worktree, so Archon's active environment
+	// for the path carries no creation proof and `archon complete` refuses it
+	// (fac-cnb.4): the report must not offer the command Archon refuses.
+	mac.runs([
+		{ id: "run-29a", status: "completed", path: wt, base: "main" },
+		{ id: "run-29b", status: "completed", path: wt, base: "main", adoptedFrom: "run-29a" },
+	]);
+	mac.prs({ "factory-build-1795000000029": [{ number: 29, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.equal(row.content, "landed");
+	assert.doesNotMatch(row.command, /archon complete/, "the report offers no command Archon refuses");
+	assert.equal(row.command, `git worktree remove --force ${row.path}`);
+	assert.match(row.reason, /adopted/, "the reason names why git removes it");
+
+	// The offered command is the proof: it removes the worktree from the main checkout.
+	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
+	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
+	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
 });

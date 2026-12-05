@@ -48,6 +48,9 @@ Verdicts, in the order they are decided:
   DEAD    the worktree is clean and its content is in a destination, with pull-request or
           Factory-landing proof: the command removes it. A failed Run is abandoned first,
           and unpushed commits need --force, which the row has earned with its content proof.
+          A worktree an adopting Run inherited carries no creation proof, so `archon complete`
+          refuses it even with --force (fac-cnb.4): its command is `git worktree remove --force`
+          on its path, which removes the worktree and leaves Archon's record to its retention.
   REVIEW  anything else: no pull request and no Factory landing, live content in no
           destination, or uncommitted work. Removal is a person's call, so the row offers
           no removal command beyond abandoning a failed Run. Each REVIEW row names its
@@ -465,7 +468,16 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok):
     elif dirty == 0:
         row["verdict"] = "DEAD"
         row["reason"] = f"{proof_text} and the work is in {','.join(bases)}"
-        removal = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
+        # A Run that adopts an earlier Run inherits its worktree, and Archon's active
+        # environment for the path then carries no creation proof: `archon complete`
+        # refuses it even with --force (fac-cnb.4). The row offers the git removal that
+        # works instead, so it never promises a command Archon refuses.
+        adopted = any(run.get("adopted_from_run_id") for run in runs)
+        if adopted:
+            row["reason"] += "; the worktree was adopted, so Archon cannot verify its ownership and git removes it"
+            removal = f"git worktree remove --force {path}"
+        else:
+            removal = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
         row["command"] = f"archon workflow abandon {failed_id} && {removal}" if failed_id else removal
         return row
     else:
