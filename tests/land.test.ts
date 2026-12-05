@@ -244,6 +244,8 @@ exit 0
 	if (adoptedDir) {
 		env.ADOPTED_RUN_DIR = adoptedDir;
 		env.ARCHON_LOG = archonLog;
+	} else {
+		delete env.ADOPTED_RUN_DIR;
 	}
 
 	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });

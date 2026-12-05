@@ -177,6 +177,9 @@ const makeRun = (): Run => {
 
 			delete env.INPUTS_CHECK_COMMAND;
 			delete env.FACTORY_CHECK;
+			// The Run this test shapes adopts nothing, so it must not inherit the folder of
+			// whatever Run started the shell the tests run in (fac-02k).
+			delete env.ADOPTED_RUN_DIR;
 			const result = spawnSync("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, encoding: "utf8", env: { ...env, ...given } });
 
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
