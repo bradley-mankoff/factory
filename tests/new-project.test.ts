@@ -1,15 +1,16 @@
 /**
- * The new-project command (fac-amz.4): `factory new <name>` on a connected Mac makes the
- * project's folder, its git, a private GitHub repo, its Beads database and its registration,
- * then opens a blank Project Manager in herdr. The seam is the installed command, run on a
- * temporary Mac with the Factory installed, so the test reads what the command left on disk
- * and what it asked GitHub and herdr to do. GitHub and herdr are stand-ins at the system's
- * edge; git and bd are the real ones. The test misses what a real GitHub repo and a real pi
- * session do, which a live run proves.
+ * The new-project command (fac-amz.4, fac-amz.5): `factory new <name>` makes the project's
+ * folder, its git, a private GitHub repo when connected or a local remote folder on this Mac
+ * when not, its Beads database and its registration, then opens a blank Project Manager in
+ * herdr; `factory publish` later moves a local project to GitHub and switches its landing.
+ * The seam is the installed command, run on a temporary Mac with the Factory installed, so
+ * the test reads what the command left on disk and what it asked GitHub and herdr to do.
+ * GitHub and herdr are stand-ins at the system's edge; git and bd are the real ones. The test
+ * misses what a real GitHub repo and a real pi session do, which a live run proves.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
@@ -60,6 +61,14 @@ exit 0`,
 /** Run `factory new` with the Mac's environment, a herdr stand-in first on PATH, and the log it writes. */
 const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =>
 	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", ...args], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+	});
+
+/** Run `factory publish` the same way, so a test reads what moving to GitHub left behind. */
+const publishProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =>
+	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["publish", ...args], {
 		cwd: mac.home,
 		encoding: "utf8",
 		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
@@ -166,13 +175,84 @@ void test("a name already taken is refused, and nothing is made or sent to GitHu
 	});
 });
 
-void test("a Mac not connected to GitHub is refused before anything is made", () => {
+void test("without GitHub the project starts on a local remote with squash landing and no GitHub call", () => {
 	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
 		assert.equal(mac.install().status, 0);
 		const result = newProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const folder = folderOf(mac, name);
+		assert.equal(git(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the project's branch is main");
+		assert.equal(git(folder, "remote", "get-url", "origin"), join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), "origin is the Mac's remote folder");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`)), "the bare remote exists on the Mac");
+		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
+		assert.match(env, /^FACTORY_LANDING=squash$/m, "the project lands by squash until it is published");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no GitHub repo is created");
+	});
+});
+
+void test("publishing a local project moves it to a private GitHub repo and switches it to pull requests", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		// The person connects GitHub later, after starting local.
+		writeFileSync(mac.env.GH_SIGNED_IN as string, "");
+		// GitHub's address is a stand-in at the test's edge: git rewrites it to a bare
+		// repo on this Mac, so the push publish runs is a real push that lands somewhere.
+		const standin = join(mac.home, "github-standin", `${name}.git`);
+		const homeEnv = { ...process.env, HOME: mac.home };
+		execFileSync("git", ["init", "-q", "--bare", standin], { env: homeEnv });
+		execFileSync("git", ["config", "--global", `url.${standin}.insteadOf`, `https://github.com/test-newcomer/${name}`], { env: homeEnv });
+		const folder = folderOf(mac, name);
+		const published = publishProject(mac, [name]);
+		assert.equal(published.status, 0, published.stderr || published.stdout);
+		const calls = logOf(mac.logs.gh).split("\n");
+		assert.ok(
+			calls.some((call) => call.startsWith(`repo create ${name} --private`)),
+			"gh creates the repo private",
+		);
+		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin now points at the GitHub repo");
+		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
+		assert.match(env, /^FACTORY_LANDING=pull-request$/m, "the project now lands by pull request");
+	});
+});
+
+void test("publishing without GitHub connected is refused before anything moves", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		assert.equal(newProject(mac, [name]).status, 0);
+		const folder = folderOf(mac, name);
+		const result = publishProject(mac, [name]);
 		assert.notEqual(result.status, 0, "the command stops when GitHub is not connected");
 		assert.match(result.stderr, /GitHub is not connected/, "the person is told to connect GitHub first");
+		assert.equal(git(folder, "remote", "get-url", "origin"), join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), "origin still points at the Mac");
+	});
+});
+
+void test("publishing a project already on GitHub is refused with nothing sent", () => {
+	onMac(connectedMac(), (mac) => {
+		assert.equal(newProject(mac, [name]).status, 0);
+		// A real project made while connected points at GitHub; the stand-in gh only
+		// logs the create, so the test points the remote there by hand.
+		execFileSync("git", ["-C", folderOf(mac, name), "remote", "add", "origin", `https://github.com/test-newcomer/${name}.git`]);
+		const before = logOf(mac.logs.gh);
+		const result = publishProject(mac, [name]);
+		assert.notEqual(result.status, 0, "the command stops on a project already on GitHub");
+		assert.match(result.stderr, /already on GitHub/, "the person is told it is already there");
+		assert.equal(logOf(mac.logs.gh).includes("repo create", before.length), false, "no new repo is created");
+	});
+});
+
+void test("a local remote already taken is refused, and nothing is made or sent to GitHub", () => {
+	onMac(makeMac({ profile: squashProfile, profileExtra: identity }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		mkdirSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`), { recursive: true });
+		const herdr = herdrStub(mac);
+		const result = newProject(mac, [name], herdr);
+		assert.notEqual(result.status, 0, "the command stops on a remote folder that exists");
+		assert.match(result.stderr, /already exists/, "the person is told the remote is taken");
 		assert.equal(existsSync(folderOf(mac, name)), false, "no folder is made");
+		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no repo is created");
+		assert.equal(logOf(herdr.log), "", "no Manager is opened");
 	});
 });
 

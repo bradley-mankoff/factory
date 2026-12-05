@@ -17,9 +17,24 @@ import { test } from "node:test";
 import { logOf, makeMac, projectRepo } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
-/** Install into a fresh Mac with the example Profile, which names FactoryClaw as the outer layer. */
+/** A Profile that opts into FactoryClaw on the default paths; the shipped example stays neutral. */
+const clawProfile = [
+	"OUTER_LAYER=factoryclaw",
+	"CONNECTORS=factoryclaw",
+	"LANDING=pull-request",
+	"WORKSPACE=project",
+	"PM_MODEL=chain/pm",
+	"BOARD_PORT=3917",
+	"CHAINS=$HOME/.config/factory/chains.json",
+	"ARCHON_HOME=$HOME/.local/share/factory/archon",
+	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
+	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
+	"FACTORYCLAW_THINKING=high",
+].join("\n") + "\n";
+
+/** Install into a fresh Mac whose Profile names FactoryClaw as the outer layer. */
 const installedMac = (): Mac => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: clawProfile });
 	const result = mac.install();
 
 	if (result.status !== 0) {
@@ -51,7 +66,7 @@ const instructionFiles = (mac: Mac): Array<{ file: string; text: string }> => {
  * says so and carries on, so the projects after that step are still set up.
  */
 void test("a FactoryClaw plugin reload that fails warns and leaves every project set up", () => {
-	const mac = makeMac({ pluginReloadFails: true });
+	const mac = makeMac({ profile: clawProfile, pluginReloadFails: true });
 
 	try {
 		const repo = projectRepo(mac);
@@ -110,7 +125,7 @@ void test("OpenClaw resolves FactoryClaw's model after install, so its turns no 
 });
 
 void test("install keeps a model the Mac already registered under OpenCode Go's account", () => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: clawProfile });
 	const alreadyRegistered = { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", api: "openai-completions", baseUrl: "https://opencode.ai/zen/go/v1" };
 	writeFileSync(join(mac.home, ".openclaw", "openclaw.json"), JSON.stringify({ models: { providers: { "opencode-go": { models: [alreadyRegistered] } } } }));
 

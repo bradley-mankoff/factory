@@ -128,6 +128,7 @@
     record-demo/  — Record a demo video for a Human gate
     tdd/  — Build test first at the seam a Bead or Spec names, and where to read the fuller convention and test design (fac-6a7.5)
     codebase-design/  — The design words: depth, seam, the deletion test and one adapter is no seam, pointing at the module guide (fac-6a7.5)
+    setup/  — Change the Factory's setup from any Project Manager pane: models through the Chains file, every other choice through its setup command (fac-amz.5)
   factoryclaw/  — FactoryClaw's files, copied to its workspace
     AGENTS.md  — Routing: each kind of request to one skill
     BOOT.md
@@ -145,7 +146,7 @@
     README.md
     agents/scout.md  — The Scout: on the Scout Chain, chain/scout, for the subagent tool; copied into the Run and Manager folders, where the subagent extension reads it
   demo/trim-idle  — Cuts idle stretches out of demo videos
-  config/profile  — The one shipped example Profile, the personal Mac's except its phone keys: pull-request landing, no protected targets, no phone (PHONE=none, OUTER_LAYER=none, CONNECTORS empty) so a fresh setup installs no FactoryClaw before the person chooses one, one Project Manager per project, the commit identity its projects commit as, the Chains file, PROJECTS_DIR as ~/Projects, the Factory's add-ons ticked and no vetted extension (recorded, not yet acted on), no extra pi extensions for the Run pi folder, RUN_PACKAGES naming the Human's own pi-soft-delete for the Factory's Run pi folder, PM_PACKAGES naming the nine packages his Managers loaded in his own pi folder and PM_EXTENSIONS naming his own file-links.ts and hide-tool-calls.ts, both for the Managers' pi folder, PM_SKILLS_DIR unset with a Mac's own skills folder explained, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7, fac-0r6.1, fac-amz.3)
+  config/profile  — The one shipped example Profile, neutral and explained: pull-request landing, no protected targets, no phone (PHONE=none), no outer layer (OUTER_LAYER=none) and no connectors so a fresh setup installs nothing outside the Factory's folders, one Project Manager per project, no commit identity until scripts/setup github --yes writes the account's private address, the Chains file, PROJECTS_DIR as ~/Projects, no add-on ticked and no vetted extension (recorded, not yet acted on), no extra pi extensions or packages for either pi folder until the Profile names one, PM_SKILLS_DIR unset with a Mac's own skills folder explained, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, and the Archon home and Workflow library under ~/.local/share/factory; every key states its default and the setup command or hand edit that changes it, and its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7, fac-0r6.1, fac-amz.3, fac-amz.5)
   config/chains.json  — Default Chains (the personal Mac's): Opus at medium then Muse Spark at xhigh for chain/pm and chain/spec-review, DeepSeek at max for chain/work and chain/scout; copied to the Chains file the Profile names when missing (fac-qpv.1.1, fac-qpv.1.4, fac-qpv.6.3)
   map/  — This map
     paths.txt  — The tree: one path a line, indented under its parent, a note after " — ", tags in brackets
@@ -171,7 +172,7 @@
   jev-shadow.jsonl  — Jev's is-it-done answer for each Run's review pass; the record that retired Jev, kept as it stands (fac-60v.20.12, fac-qpv.3.3)
   jev-replay/  — The 2026-10-24 replay of Jev over 35 past review passes: cases, states, scripts, results (fac-60v.20.12)
   prompts/  — work.md, task.md, review_spec.md, review_standards.md, second-pass.md and guides/ for the fuller design guidance
-  skills/  — grilling, wayfinder, to-spec, to-beads, tdd, codebase-design and record-demo (each linked into the Manager pi folder's skills/)
+  skills/  — grilling, wayfinder, to-spec, to-beads, tdd, codebase-design, record-demo and setup (each linked into the Manager pi folder's skills/)
   activity.db  — The session activity store: manager_sessions, one row per Project Manager turn, and runs, one row per AI node session of a Run, written by project-manager/activity.ts and read only by factory sessions (fac-0r6.5)  [runtime]
   GLOSSARY.md  — Appended to the Project Manager's system prompt
   demo/  — trim-idle and playwright-core 1.63.0
@@ -195,7 +196,7 @@
     settings.json  — A Run's thinking levels and hidden thinking block from pi-agent/settings.json, then project-manager/agent-settings.json's Factory package list, which replaces the one pi wrote; the Profile's PM_PACKAGES packages follow it
     trust.json  — Trusted folders: the projects, so pi does not stop at a trust prompt
     claude-bridge.json
-    skills/  — One link per Factory skill in ~/.local/share/factory/skills, Archon's own archon-cli from the pinned Archon with the Factory's gate stamp re-applied on every install, and one link per skill in the folder the Profile's PM_SKILLS_DIR names, so a Manager reads the planning, engineering, record-demo and archon-cli skills and the Mac's own skills without a copy in ~/.agents/skills (fac-w58)
+    skills/  — One link per Factory skill in ~/.local/share/factory/skills, Archon's own archon-cli from the pinned Archon with the Factory's gate stamp re-applied on every install, and one link per skill in the folder the Profile's PM_SKILLS_DIR names, so a Manager reads the planning, engineering, record-demo, setup and archon-cli skills and the Mac's own skills without a copy in ~/.agents/skills (fac-w58, fac-amz.5)
     extensions/  — The four Manager extensions, links to project-manager/status-check.ts, blocked-mark.ts, notices.ts and activity.ts; pi's sample subagent extension; herdr's pi integration, herdr-agent-state.ts, which carries the blocked mark to herdr; and a link to each extension file the Profile's PM_EXTENSIONS names (fac-0r6.1)
     prompts/worktree-check.md  — Link to project-manager/worktree-check.md, which pi loads as /worktree-check (fac-cnb.2)
     prompts/chains.md  — Link to project-manager/chains.md, which pi loads as /chains (fac-tue.1, fac-tue.2)

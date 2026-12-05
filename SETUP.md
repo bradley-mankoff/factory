@@ -87,7 +87,7 @@ On a skip, run:
 scripts/setup github --skip
 ```
 
-Every project stays on this Mac until they connect later with `scripts/setup github --yes`.
+Every project stays on this Mac until they connect later with `scripts/setup github --yes`, then move it to GitHub with `factory publish <name>`, which switches it to pull requests.
 
 ## 5. herdr
 

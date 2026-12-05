@@ -465,6 +465,7 @@ case "$1 $2" in
 		touch "$GH_SIGNED_IN"
 		;;
 	"api user") printf '%s\\n' "$GH_ACCOUNT" ;;
+	"repo view") printf 'https://github.com/test-newcomer/%s\\n' "$3" ;;
 esac
 exit 0`,
 	);

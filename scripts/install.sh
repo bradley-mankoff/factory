@@ -74,7 +74,7 @@ claw=$HOME/.openclaw/workspace-factoryclaw
 plain_voice=$HOME/Developer/projects/pi-plain-voice/skills/plain-voice
 
 # The Profile, this Mac's one settings file (fac-qpv.6.3). A Mac with no Profile gets the
-# shipped example, which is the personal Mac's; an edited Profile is never overwritten. Every
+# shipped example, which is neutral; an edited Profile is never overwritten. Every
 # path that reads the Profile ships it first, because ARCHON_HOME comes from it.
 ship_profile() {
 	mkdir -p "$factory" "$config"
@@ -203,8 +203,8 @@ EOF
 # Profile's list and $3 the key it came from, which the note for a missing path names. Each
 # listed file is linked in, and a link there to a path no longer listed is removed, so
 # dropping one undoes it at the next install. A path this Mac does not have is reported and
-# not linked, and a link an earlier install made to it is dropped, so the example Profile's
-# own files leave no link that dangles on a Mac without them. The links install makes itself
+# not linked, and a link an earlier install made to it is dropped, so a Profile's own files
+# leave no link that dangles on a Mac without them. The links install makes itself
 # point into the Factory, its own pi and pi's sample subagent included, and herdr's
 # integration is a real file, so the removal leaves them alone. An unset or empty list
 # leaves the folder as it is.

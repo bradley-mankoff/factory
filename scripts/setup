@@ -77,9 +77,10 @@ brew_install() {
 
 # The Mac's Profile, shipped from the example when it is missing. A step that writes a
 # setting calls this first, so a Mac with no Profile gets one and an existing Profile is
-# never overwritten. A Profile setup ships starts with no phone: setup installs before its
-# phone step asks, and the example names the personal Mac's FactoryClaw, which install would
-# otherwise set up first (fac-amz.3). fac-amz.5 makes the example itself neutral.
+# never overwritten. The shipped example is neutral and already starts with no phone, no
+# outer layer and no connectors; the sets below keep that true even for a Profile copied
+# from an earlier example, so setup never installs FactoryClaw before its phone step asks
+# (fac-amz.3, fac-amz.5).
 ship_profile() {
 	mkdir -p "$config"
 	if [ ! -f "$profile" ]; then
@@ -188,7 +189,7 @@ chains_path() {
 # email never reaches a public repo; a person who types one is warned before it is used.
 github_step() {
 	if [ -n "$skip" ]; then
-		echo "GitHub is skipped for now: every project stays on this Mac until you connect with scripts/setup github --yes."
+		echo "GitHub is skipped for now: every project stays on this Mac until you connect with scripts/setup github --yes, then move it with factory publish <name>."
 		exit 0
 	fi
 	if [ "$yes" != --yes ]; then

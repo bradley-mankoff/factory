@@ -172,6 +172,13 @@ void test("install links each Factory skill into the Manager's pi folder, pointi
 	}
 });
 
+void test("the setup skill changes a model through the Chains file, so it works in any pane", () => {
+	const text = installedSkill("setup");
+	assert.match(text, /~\/\.config\/factory\/chains\.json/, "the skill names the one file that sets the models");
+	assert.ok(text.includes("scripts/setup models --yes --edit"), "the skill runs the guided edit command");
+	assert.match(text, /opens that file/, "the skill opens the Chains file for editing");
+});
+
 void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
