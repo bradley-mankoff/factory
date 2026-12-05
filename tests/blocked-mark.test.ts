@@ -362,7 +362,7 @@ function isBlockedEvent(value: unknown): value is BlockedEvent {
 	const active: unknown = value.active;
 	const label: unknown = value.label;
 
-	return typeof active === "boolean" && (typeof label === "undefined" || typeof label === "string");
+	return typeof active === "boolean" && (label === undefined || typeof label === "string");
 }
 
 /** One event, as the stand-in integration wrote it down, failing on a line that is not one. */
