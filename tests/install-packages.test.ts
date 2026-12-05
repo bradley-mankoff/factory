@@ -102,24 +102,6 @@ const neededManagerPackages = [
 /** A list of package sources as the pi commands that install them. */
 const installCommands = (sources: Array<string>): Array<string> => sources.map((source) => `install ${source}`);
 
-/** The packages the personal Mac's Managers loaded while they ran in his own ~/.pi/agent,
- * in that folder's order: his own pi-plain-voice, pi-draft-stash, pi-image-paste,
- * pi-stretchtext, pi-quote-clipboard, pi-prompt-shaper, pi-prompt-autocorrect,
- * pi-herdr-ding and pi-soft-delete. Its pi-notices is left out: the Factory's own notices
- * extension replaced it for a Manager (fac-qpv.2.1). The shipped example Profile, which is
- * his, names each of these so a Manager keeps them (fac-0r6.1). */
-const personalManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-plain-voice",
-	"git:github.com/bradley-mankoff/pi-draft-stash",
-	"npm:pi-image-paste",
-	"npm:pi-stretchtext",
-	"git:github.com/bradley-mankoff/pi-quote-clipboard",
-	"git:github.com/bradley-mankoff/pi-prompt-shaper",
-	"git:github.com/bradley-mankoff/pi-prompt-autocorrect",
-	"git:github.com/bradley-mankoff/pi-herdr-ding",
-	"git:github.com/bradley-mankoff/pi-soft-delete",
-];
-
 /** An extension file on the Mac, outside every Factory folder, as a Mac's own extension is. */
 const extensionFile = (mac: { home: string }, name: string): string => {
 	const path = join(mac.home, "work", "extensions", name);
@@ -380,23 +362,25 @@ void test("the Manager folder holds herdr's pi integration, so its pane state an
 	}
 });
 
-void test("the shipped example Profile's RUN_PACKAGES puts pi-soft-delete in the personal Mac's Run pi folder", () => {
-	// The example is the personal Mac's Profile, and its Runs kept soft delete after the
-	// Factory stopped installing it (fac-iaw.1, fac-iaw.3).
+void test("the shipped example installs no extra package into the Run pi folder", () => {
+	// The example is neutral: a stranger's install adds nothing outside the Factory's folders
+	// until the Profile names it (fac-amz.5, fac-0r6.2). A Mac that wants soft delete names it
+	// in RUN_PACKAGES, as the test below does.
 	const mac = makeMac();
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const softDelete = commandsFor(logOf(mac.logs.pi), runPiFolder(mac.home)).filter((command) =>
-			command.includes("pi-soft-delete"),
-		);
-
 		assert.deepEqual(
-			softDelete,
-			["install git:github.com/bradley-mankoff/pi-soft-delete"],
-			"the Run pi folder installs the source the example names, once",
+			commandsFor(logOf(mac.logs.pi), runPiFolder(mac.home)),
+			[
+				"install git:github.com/bradley-mankoff/pi-chains",
+				"install git:github.com/bradley-mankoff/pi-flows",
+				"install git:github.com/bradley-mankoff/pi-bash-timeout",
+				"install npm:pi-web-access@0.48.0",
+			],
+			"the Run pi folder gets the Factory's own packages and no extra one",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -502,42 +486,29 @@ void test("dropping a source from PM_PACKAGES stops a Manager loading it at the 
 	}
 });
 
-void test("the shipped example Profile's PM_PACKAGES gives the personal Mac's Managers the packages they loaded in his own pi", () => {
-	// The move to the Factory's own pi folder costs him nothing day to day (fac-0r6.1): the
-	// example Profile, which is his, names every package his Managers loaded in ~/.pi/agent,
-	// and install puts each in the Manager folder alone.
+void test("the shipped example installs no extra package into the Manager pi folder", () => {
+	// The example is neutral: a stranger's Managers run on the core alone, and a Mac that
+	// wants its own packages names them in PM_PACKAGES (fac-amz.5, fac-0r6.2), as the test
+	// above does.
 	const mac = makeMac();
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const log = logOf(mac.logs.pi);
 		assert.deepEqual(
-			commandsFor(log, managerPiFolder(mac.home)),
-			[...installCommands(neededManagerPackages), ...installCommands(personalManagerPackages)],
-			"the Manager folder gets the Needed group and then each package his own Managers had",
-		);
-		assert.deepEqual(
-			piCalls(log).filter(
-				(call) => call.folder !== managerPiFolder(mac.home) && personalManagerPackages.some((source) => call.command.includes(source)),
-			),
-			// The one overlap is pi-soft-delete, which the example's RUN_PACKAGES names for the
-			// Run folder too; every other package is the Manager folder's alone, the person's own
-			// pi folder included.
-			[{ folder: runPiFolder(mac.home), command: "install git:github.com/bradley-mankoff/pi-soft-delete" }],
-			"no folder but the Manager's gets a package only the Manager's key names",
+			commandsFor(logOf(mac.logs.pi), managerPiFolder(mac.home)),
+			installCommands(neededManagerPackages),
+			"the Manager folder gets the Needed group and no extra package",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-void test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's own extension files into the Manager folder", () => {
-	// Two of his pi folders' extensions are loose files no package carries: file-links draws
-	// a path in a reply as a link herdr can click, and hide-tool-calls quietens the
-	// transcript. install links them into the Manager folder, so a Manager keeps them without
-	// a copy in the person's pi folder (fac-0r6.1).
+void test("the shipped example links no outside extension file into the Manager folder", () => {
+	// The example is neutral: a loose extension file on the Mac reaches a Manager only where
+	// the Profile's PM_EXTENSIONS names it (fac-amz.5, fac-0r6.2), as the test below does.
 	const mac = makeMac();
 
 	try {
@@ -545,20 +516,13 @@ void test("the shipped example Profile's PM_EXTENSIONS links the personal Mac's 
 		mkdirSync(extensions, { recursive: true });
 
 		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {writeFileSync(join(extensions, name), "// the person's own extension\n");}
-		const before = treeContents(extensions);
 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		for (const name of ["file-links.ts", "hide-tool-calls.ts"]) {
-			assert.equal(
-				readlinkSync(join(managerExtensions(mac.home), name)),
-				join(extensions, name),
-				`${name} is linked into the folder a Manager loads`,
-			);
+			assert.equal(hasExtension(mac.home, name), false, `${name} is not linked into the folder a Manager loads`);
 		}
-
-		assert.deepEqual(treeContents(extensions), before, "the folder install links from is only read, never written");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

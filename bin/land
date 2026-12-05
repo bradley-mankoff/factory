@@ -1,5 +1,6 @@
 #!/bin/sh
-# land [--hold] [--base <branch>]: lands the Run's commits, the way this Mac's Profile says
+# land [--hold] [--base <branch>]: lands the Run's commits, the way the project says (its own
+# FACTORY_LANDING first) or else the way this Mac's Profile says
 # (fac-qpv.6.4). A build Workflow's last shell node before telling the Project Manager runs
 # it, so the one rule for landing is here rather than in each Workflow.
 #
@@ -141,9 +142,17 @@ fail() {
 
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
 repo=$(basename "$(dirname "$common")")
-case ${LANDING:-} in
-pull-request | squash) landing=$LANDING ;;
-*) refuse "LANDING=${LANDING:-nothing} in $profile is neither pull-request nor squash" ;;
+# The project's own landing wins over the Mac's: `factory new` writes FACTORY_LANDING into
+# the project's .archon/.env (squash for a local start, pull-request on GitHub), and
+# `factory publish` switches it to pull-request, so a project keeps landing the way it
+# started until it is published (fac-amz.5). A project set up before per-project landings
+# falls back to the Profile, which defaults to pull-request; only a Mac whose Profile
+# chooses otherwise lands by squash. Set the landing with `scripts/setup github --yes`
+# (connecting GitHub) or `factory publish` (moving a local project there).
+landing=${FACTORY_LANDING:-${LANDING:-pull-request}}
+case $landing in
+pull-request | squash) ;;
+*) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
 # The repo's entry in PROTECTED_TARGETS, <repo>:<branches> or the bare <repo> for a repo

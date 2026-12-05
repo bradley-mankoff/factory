@@ -172,6 +172,25 @@ void test("install links each Factory skill into the Manager's pi folder, pointi
 	}
 });
 
+void test("the setup skill routes every guided choice to the step that owns it, so any pane changes it the same way", () => {
+	// The skill's work is routing: it names the one command that replays each choice the
+	// guided first run made, so a change in any pane runs the same command the first run
+	// did. The steps' own behaviour is proven where each step runs, in setup-finish.test.ts;
+	// this test pins that the skill drops none of the choices (fac-amz.5).
+	const text = installedSkill("setup");
+	assert.match(text, /~\/\.config\/factory\/chains\.json/, "the skill names the one file that sets the models");
+	assert.ok(text.includes("scripts/setup models --yes --edit"), "the skill runs the guided edit command");
+	for (const command of [
+		"scripts/setup models --yes",
+		"scripts/setup github --yes",
+		"scripts/setup projects --yes",
+		"scripts/setup addons --yes",
+		"scripts/setup phone --yes",
+	]) {
+		assert.ok(text.includes(command), `the skill routes a choice through ${command}`);
+	}
+});
+
 void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);

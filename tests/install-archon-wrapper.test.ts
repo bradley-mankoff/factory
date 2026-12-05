@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
@@ -41,7 +41,8 @@ const wrapperArgs = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv
 };
 
 void test("install replaces a symlinked ~/.local/bin/archon rather than writing through it", () => {
-	const mac = makeMac();
+	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		// An earlier Factory on this Mac: its wrapper, reached from ~/.local/bin/archon by a
@@ -65,7 +66,24 @@ void test("install replaces a symlinked ~/.local/bin/archon rather than writing 
 });
 
 void test("the archon allowlist entry names the wrapper, not the link FactoryClaw calls", () => {
-	const mac = makeMac();
+	// The allowlist is FactoryClaw's, so the test opts into the outer layer the neutral
+	// example leaves out (fac-amz.5).
+	const mac = makeMac({
+		profile: [
+			"OUTER_LAYER=factoryclaw",
+			"CONNECTORS=factoryclaw",
+			"LANDING=pull-request",
+			"WORKSPACE=project",
+			"PM_MODEL=chain/pm",
+			"BOARD_PORT=3917",
+			"CHAINS=$HOME/.config/factory/chains.json",
+			"ARCHON_HOME=$HOME/.local/share/factory/archon",
+			"LIBRARY=$HOME/.local/share/factory/archon/workflows",
+			"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
+			"FACTORYCLAW_THINKING=high",
+			'FACTORY_ADDONS="commands"',
+		].join("\n") + "\n",
+	});
 
 	try {
 		const result = mac.install();

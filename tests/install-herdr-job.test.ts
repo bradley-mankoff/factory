@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, stub } from "./fixtures/install-mac.ts";
+import { makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -80,7 +80,7 @@ const which = (command: string, path: string): string =>
 	}).trim();
 
 void test("the herdr login job runs the default server, naming no session", () => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
@@ -95,7 +95,7 @@ void test("the herdr login job runs the default server, naming no session", () =
 });
 
 void test("the herdr login job carries a PATH in which herdr-sidebar finds glow", () => {
-	const mac = makeMac();
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		// The Human has glow from Homebrew, and the person's own bin folder may hold one too,

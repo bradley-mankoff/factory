@@ -118,6 +118,7 @@ void test("a skip leaves every project on this Mac until it connects", () => {
 		const result = setup(mac, "github", "--skip");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /every project stays on this Mac/i, "the person is told projects stay local");
+		assert.match(result.stdout, /factory publish <name>/, "the person is told how a local project moves to GitHub later");
 		assert.equal(logOf(mac.logs.gh), "", "nothing is signed in or set up for pushing");
 		assert.equal(logOf(mac.logs.brew), "", "gh is not installed on a skip");
 		assert.equal(existsSync(mac.profile), false, "no commit email is recorded, so the Mac is as it was");

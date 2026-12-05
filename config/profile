@@ -1,158 +1,167 @@
-# The Factory's Profile: how the Factory core behaves on this Mac. This copy is the one
-# example install ships, and it is the personal Mac's.
+# The Factory's Profile: how the Factory core behaves on this Mac. This copy is the
+# neutral example install ships: it names the defaults a stranger starts with and explains
+# each choice, with the placeholder names a Mac of its own replaces by hand.
 # scripts/install.sh copies this file to ~/.config/factory/profile when that file is
-# missing and never overwrites it, so edit the copy there. project-manager/start and
-# install.sh read it, and so does the pi-chains package, which reads the Chains file it
-# names (fac-qpv.8.1).
+# missing and never overwrites it, so edit the copy there; an update never re-runs setup.
+# project-manager/start and install.sh read it, and so does the pi-chains package, which
+# reads the Chains file it names (fac-qpv.8.1).
 #
 # A Profile is a plain shell file of KEY=value lines, so an sh script can read it. A Mac
 # whose Profile chooses otherwise writes its own file with the same keys, and install
-# leaves it as it is.
+# leaves it as it is. Every key below states its default and how to change it: a
+# `scripts/setup <step> --yes` command where a guided step writes it, a hand edit where
+# the Mac's owner chooses. Code that reads a key falls back to the default when the key
+# is missing, so a Profile written before the key existed keeps working after an update.
 
-# The identity a Run commits as. install writes GIT_AUTHOR_NAME, GIT_COMMITTER_NAME,
-# GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL from these into each project's .archon/.env, and
-# sets user.name and user.email in the project's repo, so a Run commits as this whatever the
-# Mac's global git email is. These values are the example's, the personal Mac's; a Mac with
-# another identity writes its own. A public repo must use GitHub's private address,
-# 52721920+bradley-mankoff@users.noreply.github.com, never the Human's work email
-# (~/AGENTS.md, 2026-11-08). A Profile that names neither leaves a project's git as it is.
-GIT_NAME='Bradley Mankoff'
-GIT_EMAIL=52721920+bradley-mankoff@users.noreply.github.com
+# The identity a Run commits as. Default: none, so a project's git stays as the Mac has
+# it. Set it with scripts/setup github --yes, which reads the account's private noreply
+# address from GitHub itself, so a real email never reaches a public repo. install writes
+# GIT_AUTHOR_NAME, GIT_COMMITTER_NAME, GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL from these
+# into each project's .archon/.env, and sets user.name and user.email in the project's
+# repo, so a Run commits as this whatever the Mac's global git email is. A public repo
+# must use GitHub's private address, never a work email (~/AGENTS.md, 2026-11-08).
+# A Profile that names neither leaves a project's git as it is.
+# GIT_NAME='Your Name'
+# GIT_EMAIL=1234+you@users.noreply.github.com
 
-# The model a Project Manager starts on. It names the role's Chain in the Chains file,
-# and the Chain entry sets the thinking level (fac-qpv.1).
+# The model a Project Manager starts on. Default: chain/pm. It names the role's Chain in
+# the Chains file, and the Chain entry sets the thinking level (fac-qpv.1). Changed with
+# scripts/setup models --yes --edit, which opens the Chains file, or by hand in any pane
+# with the setup skill.
 PM_MODEL=chain/pm
 
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
-# reply names. The launchd job factory.bdui starts the board here at login (fac-qpv.7.3).
+# reply names. Default: 3917. The launchd job factory.bdui starts the board here at login
+# (fac-qpv.7.3). Hand-edited; no setup step writes it.
 BOARD_PORT=3917
 
 # The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. install.sh copies config/chains.json here when it is missing and never
-# overwrites it.
+# is changed. Default: ~/.config/factory/chains.json. install.sh copies config/chains.json
+# here when it is missing and never overwrites it. Pointed at with scripts/setup models
+# --yes, changed with scripts/setup models --yes --edit or by hand in any pane with the
+# setup skill.
 CHAINS=$HOME/.config/factory/chains.json
 
-# The folder new projects go in. scripts/setup projects asks for it once, suggests
-# ~/Projects, and writes the answer here; the new-project command makes a project's folder
-# under it (fac-amz.3, fac-amz.4). A Profile that names none leaves the command its own
-# default.
+# The folder new projects go in. Default: ~/Projects. Set it with
+# scripts/setup projects --yes [--path <folder>], which asks once and suggests
+# ~/Projects; the new-project command makes a project's folder under it (fac-amz.3,
+# fac-amz.4). A Profile that names none leaves the command its own default.
 PROJECTS_DIR=$HOME/Projects
 
-# The add-ons scripts/setup addons ticked for this Mac: the Factory's own add-ons, which start
-# ticked, and the vetted extensions and plugins beside them, which start unticked so nothing
-# outside the Factory installs unless the person ticks it (fac-amz.3). A Profile that names
-# neither gets the Factory's own add-ons and no vetted extension. Install does not yet act on
-# these lists; the choice is recorded now and acted on later.
-FACTORY_ADDONS="archon-bar bead-preview"
+# The add-ons for this Mac: the Factory's own add-ons, and the vetted extensions and
+# plugins beside them. Default: none ticked, so installing the Factory changes nothing
+# outside the Factory's folders until the person opts in (fac-amz.5, fac-0r6.2). Set them
+# with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
+# checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
+# names none, and setup writes the person's ticks here, so the two agree once setup runs.
+# install.sh acts on two of the Factory's own at the next install: `commands` links the
+# Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
+# install left in the shared skills folder, and `login-jobs` writes the launchd jobs that
+# start the herdr server and the Beads board at login. `archon-bar` and `bead-preview`
+# are recorded here for their own installers, which install.sh neither builds nor writes.
+# A Mac that wants today's setup names what it uses here.
+FACTORY_ADDONS=
 VETTED_EXTENSIONS=
 
-# How the person reaches the Factory from a phone, written by scripts/setup phone: none,
-# heeler, telegram or both. Telegram turns FactoryClaw on and names it as the Connector;
-# Heeler is a screen and needs no Connector (fac-amz.3). A Profile that names none leaves the
-# phone off. This example names none, and a Profile that scripts/setup ships starts with no
-# phone whatever this example names, since setup installs before its phone step asks (fac-amz.3).
+# How the person reaches the Factory from a phone. Default: none, so no outer layer is
+# installed and no connector is told. Set it with scripts/setup phone --yes [--heeler |
+# --telegram | --both | --none]: Telegram turns FactoryClaw on and names it as the
+# Connector; Heeler is a screen and needs no Connector (fac-amz.3). A Profile that names
+# none leaves the phone off.
 PHONE=none
 
 # Extra pi extensions the Factory's Run pi folder loads, as a space-separated list of absolute
-# paths to extension files. The core's Run folder loads only what it ships; a Mac whose Chains
-# need a registration this public repo must not hold names the file here, and install.sh links
-# it into that folder's extensions/ and removes a link there to a path no longer listed.
-# Unset or empty leaves that folder as it is. The personal Mac needs none.
+# paths to extension files. Default: none, so the core's Run folder loads only what it
+# ships. A Mac whose Chains need a registration this public repo must not hold names the
+# file here, and install.sh links it into that folder's extensions/ and removes a link
+# there to a path no longer listed. Hand-edited; no setup step writes it. Example:
 # RUN_EXTENSIONS=$HOME/.pi/agent/extensions/my-extension.ts
 
 # Extra pi packages the Factory's Run pi folder loads, as a space-separated list of sources the
-# way pi install takes them. The core's Run folder loads only what it ships; a Mac whose Runs
-# need a package the Factory does not depend on names it here, and install.sh installs each
-# into that folder alone, never into ~/.pi/agent. Unset or empty adds nothing. This example
-# is the personal Mac's, whose Runs keep the soft delete they loaded before the Factory
-# stopped installing it: its archives are in ~/.local/share/soft-delete/ (fac-iaw.1,
-# fac-iaw.3).
-RUN_PACKAGES=git:github.com/bradley-mankoff/pi-soft-delete
+# way pi install takes them. Default: none, so the core's Run folder loads only what it
+# ships. A Mac whose Runs need a package the Factory does not depend on names it here, and
+# install.sh installs each into that folder alone, never into ~/.pi/agent. Hand-edited; no
+# setup step writes it. Example: RUN_PACKAGES=git:github.com/example/pi-soft-delete
 
 # Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
-# and into that folder alone. The Factory's Managers load only the Needed group, the Factory
-# skills, the four Manager extensions and herdr's pi integration; a Mac whose Managers keep
-# packages of their own names them here. Unset or empty adds none, so a fresh Mac runs its
-# Managers on the core alone. This example is the personal Mac's, and these are the packages
-# his Managers loaded in ~/.pi/agent before the Factory gave them a folder of their own
-# (fac-0r6.1): plain-voice, draft-stash, image paste, stretchtext, quote clipboard, the
-# prompt shaper and autocorrect, the pane's ding, and soft delete. Each is named by the repo
-# it is published in rather than a folder in his home, so a Mac without his folders installs
-# the same package, and a Manager loads each repo's published state while his own pi keeps
-# his working copies; the pi-notices package is not among them, because the Factory's own
-# Notices extension replaced it for a Manager (fac-qpv.2.1).
-PM_PACKAGES="git:github.com/bradley-mankoff/pi-plain-voice git:github.com/bradley-mankoff/pi-draft-stash npm:pi-image-paste npm:pi-stretchtext git:github.com/bradley-mankoff/pi-quote-clipboard git:github.com/bradley-mankoff/pi-prompt-shaper git:github.com/bradley-mankoff/pi-prompt-autocorrect git:github.com/bradley-mankoff/pi-herdr-ding git:github.com/bradley-mankoff/pi-soft-delete"
+# and into that folder alone. Default: none, so a fresh Mac runs its Managers on the core
+# alone: the Needed group, the Factory skills, the four Manager extensions and herdr's pi
+# integration. A Mac whose Managers keep packages of their own names them here, working
+# like RUN_PACKAGES above. Hand-edited; no setup step writes it.
+PM_PACKAGES=
 
 # Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of
 # absolute paths, working like RUN_EXTENSIONS above and in that folder alone: each is linked
 # into its extensions/, and a link there to a path no longer listed is removed, so dropping
 # one undoes it at the next install. A path this Mac does not have is reported rather than
-# linked, because the example below names the personal Mac's own files and a Mac without them
-# must not start with a link that dangles. Unset or empty loads none. This example names the
-# two loose extensions his own pi folder holds, which no package carries: file-links draws a
-# path in a reply as a link herdr can click, and hide-tool-calls draws tool calls as nothing
-# (fac-0r6.1).
-PM_EXTENSIONS="$HOME/.pi/agent/extensions/file-links.ts $HOME/.pi/agent/extensions/hide-tool-calls.ts"
+# linked. Default: none. Hand-edited; no setup step writes it. Example:
+# PM_EXTENSIONS="$HOME/.pi/agent/extensions/file-links.ts"
 
-# A folder of this Mac's own Factory skills, as directories holding SKILL.md. install
-# links each into the Project Managers' pi folder alone, so a Manager loads it and
-# nothing else does: no Run, no screen and no other Mac. A skill here is something this
-# public repo must not hold, such as a Mac's own workflow help or a private client's
-# conventions. A skill with the same name as a Factory skill wins for this Mac's
-# Managers. A Mac whose Managers need no skill of their own leaves this unset and loses
-# nothing; a folder this Mac does not have is reported and links nothing. This example
-# leaves it unset (fac-w58).
+# A folder of this Mac's own Factory skills, as directories holding SKILL.md. Default:
+# none, so a Manager loads only the Factory skills. install links each into the Project
+# Managers' pi folder alone, so a Manager loads it and nothing else does: no Run, no screen
+# and no other Mac. A skill here is something this public repo must not hold, such as a
+# Mac's own workflow help or a private client's conventions. A skill with the same name as
+# a Factory skill wins for this Mac's Managers. Hand-edited; no setup step writes it.
 # PM_SKILLS_DIR=$HOME/.config/factory/pm-skills
 
 # FactoryClaw runs on OpenClaw rather than pi, so it names a model and a thinking level,
-# not a Chain. It is used only when OUTER_LAYER is factoryclaw. install writes the model
-# into OpenClaw's own catalog when it knows that model's route, which today is the one
-# below; any other model must already be in OpenClaw's catalog, or every turn fails with
-# "Unknown model" (fac-s0q).
+# not a Chain. Default: the route below. It is used only when OUTER_LAYER is factoryclaw.
+# install writes the model into OpenClaw's own catalog when it knows that model's route,
+# which today is the one below; any other model must already be in OpenClaw's catalog, or
+# every turn fails with "Unknown model" (fac-s0q). Hand-edited; no setup step writes it.
 FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor
 FACTORYCLAW_THINKING=high
 
-# How a Run lands its work:
+# How a Run lands its work. Default: pull-request. A project `factory new` makes while
+# GitHub is connected lands by pull-request; a project it makes while GitHub is skipped
+# lands by squash until `factory publish` moves it to GitHub (fac-amz.5). A Mac whose
+# Profile chooses the squash landing for every project writes LANDING=squash here instead;
+# such a Run opens no pull request. Hand-edited; no setup step writes it.
 #   pull-request  open a pull request into the base branch and merge it
 #   squash        squash the Run's commits onto the Project Manager's branch locally,
 #                 run the check again, and push that branch
-# A Mac whose Profile chooses the squash landing writes LANDING=squash there instead; such
-# a Run opens no pull request.
 LANDING=pull-request
 
 # The branches no landing may move, per repo: entries of <repo>:<branch>,<branch>, or a
-# bare <repo> for a repo with no protected branch, separated by spaces. bin/land refuses one
-# before any git command moves it. Under the squash landing this list is also the only set
-# of repos a landing reaches: name every repo a Run may land on, such as
-# PROTECTED_TARGETS="myrepo:main,develop otherrepo". Nothing is protected here: a pull
-# request merges where the Human merged it.
+# bare <repo> for a repo with no protected branch, separated by spaces. Default: none, so
+# a pull request merges where the Human merged it. bin/land refuses one before any git
+# command moves it. Under the squash landing this list is also the only set of repos a
+# landing reaches: name every repo a Run may land on, such as
+# PROTECTED_TARGETS="myrepo:main,develop otherrepo". `factory new` adds a local project
+# here so its squash landing reaches it. Hand-edited; no setup step writes it.
 PROTECTED_TARGETS=
 
-# What carries messages between the Human and the Project Managers:
+# What carries messages between the Human and the Project Managers. Default: none, so the
+# Human talks to each Project Manager directly and install writes no FactoryClaw or
+# OpenClaw file. A Mac that wants FactoryClaw on OpenClaw and Telegram writes
+# OUTER_LAYER=factoryclaw here instead; install then writes FactoryClaw's files. Set
+# indirectly with scripts/setup phone --yes --telegram (or --both), which is the guided
+# way to choose it.
 #   factoryclaw  FactoryClaw on OpenClaw and Telegram
 #   none         no outer layer: the Human talks to each Project Manager directly
-# A Mac whose Profile chooses OUTER_LAYER=none writes that line here instead, and install
-# writes no FactoryClaw or OpenClaw file.
-OUTER_LAYER=factoryclaw
+OUTER_LAYER=none
 
-# What factory ask tells about a new Ask, space-separated, and it may be empty, so a Mac
-# with no Telegram names none. The first connector is factoryclaw, which sends the Ask into
-# FactoryClaw's Telegram chat. A connector named here is a program, factory-connector-<name>,
-# beside bin/factory or on PATH; it reads the Ask as JSON on stdin and exits 0 once the
-# Human is reached, and one still running after 30 seconds is cut off. A failed send leaves
-# a dated note and the lasting connector-failed label on the Ask's Bead and is never
-# retried, and factory asks --failures counts those notes per connector, so the count
-# outlives the Ask. A Profile without this key still works: it means factoryclaw when
-# OUTER_LAYER=factoryclaw and no connectors otherwise, as Profiles written before the key
-# did.
-CONNECTORS=factoryclaw
+# What factory ask tells about a new Ask, space-separated, and it may be empty. Default:
+# none, so no connector is told and the question is shown in full in the pane. A Mac with
+# Telegram names CONNECTORS=factoryclaw here, which sends the Ask into FactoryClaw's Telegram chat. A
+# connector named here is a program, factory-connector-<name>, beside bin/factory or on
+# PATH; it reads the Ask as JSON on stdin and exits 0 once the Human is reached, and one
+# still running after 30 seconds is cut off. A failed send leaves a dated note and the
+# lasting connector-failed label on the Ask's Bead and is never retried, and
+# factory asks --failures counts those notes per connector, so the count outlives the Ask.
+# A Profile without this key still works: it means factoryclaw when OUTER_LAYER=factoryclaw
+# and no connectors otherwise, as Profiles written before the key did. Set indirectly with
+# scripts/setup phone --yes, which is the guided way to choose it.
+CONNECTORS=
 
 # Where a Human gate's demo video is reached. DEMOS_URL is the base address videos are
 # reached at, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that shows
 # text can play it; the video stays on this Mac. It is the address `tailscale serve`
 # publishes below, such as https://my-mac.tailnet.ts.net/demos, which only this Mac's
 # tailnet can reach. Unset or empty leaves the gate's message carrying the video's file
-# path for FactoryClaw to attach, as it did before the key existed.
+# path for FactoryClaw to attach, as it did before the key existed. Hand-edited; no setup
+# step writes it.
 # DEMOS_URL=https://my-mac.tailnet.ts.net/demos
 #
 # DEMOS_SERVE=tailscale has install serve the demo folder, ~/.local/share/factory/demos,
@@ -162,17 +171,18 @@ CONNECTORS=factoryclaw
 # The Mac App Store edition of Tailscale cannot serve a folder from disk, so the forwarding
 # is what publishes it; the server answers Range requests, which Safari on iPhone needs
 # before it plays an mp4. Without this key install starts no server and publishes nothing to
-# the tailnet.
+# the tailnet. Hand-edited; no setup step writes it.
 # DEMOS_SERVE=tailscale
 
-# What a Project Manager leads:
+# What a Project Manager leads. Default: project. A Mac whose Profile chooses WORKSPACE=worktree
+# writes that line here instead, giving each Project Manager one worktree.
 #   project   one Project Manager per project, on the project's base branch
 #   worktree  one Project Manager per git worktree, each on that worktree's branch
-# A Mac whose Profile chooses WORKSPACE=worktree writes that line here instead.
 WORKSPACE=project
 
-# Where Archon's home and the Workflow library live on this Mac. The library holds the
-# core group factory/ that install writes, and the person's own groups beside it. A Mac
-# whose Profile chooses otherwise gives its own paths, such as beside its worktrees.
+# Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
+# own folders below. The library holds the core group factory/ that install writes, and
+# the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own
+# paths, such as beside its worktrees. Hand-edited; no setup step writes it.
 ARCHON_HOME=$HOME/.local/share/factory/archon
 LIBRARY=$HOME/.local/share/factory/archon/workflows
