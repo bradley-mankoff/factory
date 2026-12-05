@@ -5,17 +5,31 @@
  * real linked worktrees, plus a stand-in for the Archon CLI on PATH that answers
  * `workflow runs` from a fixture, so the Run's recorded base and status come from the test,
  * and a stand-in for gh on PATH that answers `pr list` from a fixture, so no test reaches
- * GitHub. Nothing here looks inside bin/worktrees.
+ * GitHub. Nothing here looks inside bin/worktrees. The gate prose the Project Manager reads
+ * (step 6 of project-manager/instructions.md, project-manager/status-check.md and the
+ * report's own help) is checked here too, the way tests/landed-cleanup.test.ts checks step 10.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
 const worktreesCommand = join(root, "bin", "worktrees");
+const statusCheck = readFileSync(join(root, "project-manager", "status-check.md"), "utf8");
+const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const worktreesSource = readFileSync(worktreesCommand, "utf8");
+
+/** Step 6's text, from its number to the next numbered step. */
+function step6(): string {
+	const start = instructions.indexOf("6. Run `~/.local/share/factory/bin/worktrees");
+	assert.ok(start >= 0, "the instructions hold step 6");
+	const rest = instructions.slice(start);
+	const next = rest.slice("6. Run".length).search(/\n[0-9]+\. /);
+	return next < 0 ? rest : rest.slice(0, "6. Run".length + next);
+}
 
 /** A guard that checks the report parsed as JSON before the test reads its rows. */
 function isRowList(value: unknown): value is Array<Row> {
@@ -740,4 +754,105 @@ void test("an adopted Run's dead worktree removes the path with git before archo
 	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
 	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
 	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
+});
+
+void test("a DEAD archon/ worktree carries --force so the status check removes it without asking", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("archon/task-factory-build-1795000000030");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "archon/task-factory-build-1795000000030"], wt);
+	squashInto(mac, "main", "archon/task-factory-build-1795000000030");
+	mac.runs([{ id: "run-30", status: "completed", path: wt, base: "main" }]);
+	mac.prs({ "archon/task-factory-build-1795000000030": [{ number: 30, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.match(row.reason, /without asking/, "the DEAD archon/ row says it goes without asking");
+	assert.equal(
+		row.command,
+		"archon complete --force archon/task-factory-build-1795000000030",
+		"the pushed archon/ row carries --force, so the exact command never meets Archon's bare-complete refusal",
+	);
+});
+
+void test("a DEAD worktree not cut by Archon keeps the plain command and waits for the Human", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("hand-made-branch");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "hand-made-branch"], wt);
+	squashInto(mac, "main", "hand-made-branch");
+	mac.runs([]);
+	mac.prs({ "hand-made-branch": [{ number: 31, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.match(row.reason, /waits for the Human/, "the DEAD non-Archon row says it waits for the Human");
+	assert.doesNotMatch(row.reason, /without asking/, "it does not go without asking");
+	assert.equal(row.command, "archon complete hand-made-branch", "the non-Archon row keeps its plain command");
+});
+
+void test("an adopted archon/ worktree keeps the git removal before its forced complete", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("archon/task-factory-build-1795000000032");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "archon/task-factory-build-1795000000032"], wt);
+	squashInto(mac, "main", "archon/task-factory-build-1795000000032");
+	mac.runs([
+		{ id: "run-32a", status: "completed", path: wt, base: "main" },
+		{ id: "run-32b", status: "completed", path: wt, base: "main", adoptedFrom: "run-32a" },
+	]);
+	mac.prs({ "archon/task-factory-build-1795000000032": [{ number: 32, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.match(row.reason, /adopted/, "the reason names why git removes the path first");
+	assert.match(row.reason, /without asking/, "the adopted archon/ row still goes without asking");
+	assert.equal(
+		row.command,
+		`git worktree remove --force ${row.path} && archon complete --force archon/task-factory-build-1795000000032`,
+		"the adopted form keeps the git half and the forced complete",
+	);
+});
+
+void test("the status check removes a DEAD archon/ worktree directly and reports what it removed", () => {
+	assert.match(statusCheck, /DEAD.*archon\//, "the check names the DEAD archon/ worktrees");
+	assert.match(statusCheck, /without asking/, "the check removes them without asking");
+	assert.match(statusCheck, /archon complete --force/, "the check removes with archon complete --force");
+	assert.match(statusCheck, /report.*removed|removed.*report/i, "the check reports what it removed");
+});
+
+void test("the instructions remove a DEAD archon/ worktree directly and report what was removed", () => {
+	const step = step6();
+	assert.match(step, /DEAD.*archon\//, "step 6 names the DEAD archon/ worktrees");
+	assert.match(step, /without asking/, "step 6 removes them without asking");
+	assert.match(step, /archon complete --force/, "step 6 removes with archon complete --force");
+	assert.match(step, /report.*removed|removed.*report/i, "step 6 reports what was removed");
+});
+
+void test("the instructions leave REVIEW, LANE, dirty and non-Archon worktrees for the Human", () => {
+	const step = step6();
+	assert.match(step, /REVIEW/, "step 6 names the REVIEW rows that wait");
+	assert.match(step, /LANE/, "step 6 names the LANE rows that wait");
+	assert.match(step, /uncommitted work/, "step 6 names dirty worktrees that wait");
+	assert.match(step, /not cut by Archon|non-Archon|not Archon/i, "step 6 names worktrees Archon did not cut");
+	assert.match(step, /wait for the Human/, "the rest wait for the Human");
+});
+
+void test("the worktree report says DEAD archon/ worktrees go without asking and the rest wait", () => {
+	assert.match(worktreesSource, /DEAD[\s\S]*archon\//, "the report names the DEAD archon/ worktrees");
+	assert.match(worktreesSource, /without asking/, "the report says they go without asking");
+	assert.match(worktreesSource, /archon complete --force/, "the report names the removal command");
+	assert.match(worktreesSource, /REVIEW/, "the report names the REVIEW rows that wait");
+	assert.match(worktreesSource, /waits? for the Human|leave.*Human|Human.*accept/i, "the report says the rest wait for the Human");
+});
+
+void test("the status check leaves REVIEW, LANE, dirty and non-Archon worktrees for the Human", () => {
+	assert.match(statusCheck, /REVIEW/, "the check names the REVIEW rows that wait");
+	assert.match(statusCheck, /LANE/, "the check names the LANE rows that wait");
+	assert.match(statusCheck, /uncommitted work/, "the check names dirty worktrees that wait");
+	assert.match(statusCheck, /not cut by Archon|non-Archon|not Archon/i, "the check names worktrees Archon did not cut");
+	assert.match(statusCheck, /wait for the Human/, "the rest wait for the Human");
 });

@@ -57,6 +57,12 @@ Verdicts, in the order they are decided:
           no removal command beyond abandoning a failed Run. Each REVIEW row names its
           reason, such as "no pull request".
 
+Gate (fac-cnb.3): the Project Manager's status check removes a DEAD worktree whose branch
+opens with archon/ directly without asking, with `archon complete --force` (its row's exact
+command), and reports what was removed. REVIEW and LANE rows, worktrees with uncommitted
+work, and any worktree not cut by Archon still wait for the Human: the Manager proposes
+them and waits for the Human to accept before removing anything.
+
 Ignored files are printed under their row and never counted as work: every Factory repo
 carries build output, and counting it would make every worktree live forever.
 
@@ -475,13 +481,25 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok):
         # counts as removed, then runs `archon complete` to close its record, so the
         # command works whether or not the proof is missing and Archon's record never
         # stays open for a path that is gone.
-        archon_command = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
+        # A DEAD row whose branch opens with archon/ is removed without asking, and Archon
+        # 0.14.0 refuses a bare complete for a squash of two or more commits even after it
+        # landed, so the row always carries --force; any other DEAD row keeps the old rule
+        # (force only what the content proof earned for unpushed commits).
+        is_archon_branch = bool(branch and branch.startswith("archon/"))
+        archon_command = f"archon complete {'--force ' if (row['unpushed'] or is_archon_branch) else ''}{branch}"
         is_adopted = any(run.get("adopted_from_run_id") for run in runs)
         if is_adopted:
             row["reason"] += "; the worktree was adopted, so git removes the path before archon complete closes its record"
             removal = f"git worktree remove --force {path} && {archon_command}"
         else:
             removal = archon_command
+        # Gate (fac-cnb.3): the status check removes an automatically generated Archon Run
+        # worktree (a branch opening with archon/) without asking and reports what it removed;
+        # any other DEAD worktree still waits for the Human.
+        if is_archon_branch:
+            row["reason"] += "; the status check removes it without asking"
+        else:
+            row["reason"] += "; it waits for the Human"
         row["command"] = f"archon workflow abandon {failed_id} && {removal}" if failed_id else removal
         return row
     else:
