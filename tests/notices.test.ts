@@ -290,9 +290,7 @@ async function waitForRequestsIn(logs: Array<string>, count: number): Promise<Ar
 			throw new Error(`the test provider saw ${requests.length} requests in ${logs.join(", ")}, not ${count}`);
 		}
 
-		await new Promise((resolve) => {
-			setTimeout(resolve, 20);
-		});
+		await sleep(20);
 	}
 }
 
@@ -386,9 +384,7 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
 
 		const line = "2026-11-19 10:05 Run 61bf65f6 (factory-build) for Bead fac-2 ended merged.";
 		writeNotice(machine, line);
-		await new Promise((resolve) => {
-			setTimeout(resolve, QUIET_MS);
-		});
+		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 1, "the running turn never saw the Notice");
 
 		fs.rmSync(machine.replyHold);
