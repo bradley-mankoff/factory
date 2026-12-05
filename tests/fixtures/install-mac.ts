@@ -88,12 +88,48 @@ export type Mac = {
 	install: () => { status: number | null; stdout: string; stderr: string };
 };
 
+/** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
+ * A key the test Profile leaves out must resolve to nothing, never the live ARCHON_HOME or
+ * LIBRARY every Run and Manager shell exports (fac-kdzp). */
+const profileKeys = [
+	"ARCHON_HOME",
+	"LIBRARY",
+	"CHAINS",
+	"RUN_EXTENSIONS",
+	"RUN_PACKAGES",
+	"PM_PACKAGES",
+	"PM_EXTENSIONS",
+	"PM_SKILLS_DIR",
+	"GIT_NAME",
+	"GIT_EMAIL",
+	"PM_MODEL",
+	"BOARD_PORT",
+	"PROJECTS_DIR",
+	"FACTORY_ADDONS",
+	"VETTED_EXTENSIONS",
+	"PHONE",
+	"FACTORYCLAW_MODEL",
+	"FACTORYCLAW_THINKING",
+	"LANDING",
+	"PROTECTED_TARGETS",
+	"OUTER_LAYER",
+	"CONNECTORS",
+	"WORKSPACE",
+	"DEMOS_URL",
+	"DEMOS_SERVE",
+];
+
 /** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
-export const profileValue = (home: string, path: string, key: string): string =>
-	execFileSync("/bin/sh", ["-c", '. "$1"\neval "value=\\$$2"\nprintf "%s" "$value"', "sh", path, key], {
+export const profileValue = (home: string, path: string, key: string): string => {
+	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+
+	for (const profileKey of profileKeys) {delete env[profileKey];}
+
+	return execFileSync("/bin/sh", ["-c", '. "$1"\neval "value=\\$$2"\nprintf "%s" "$value"', "sh", path, key], {
 		encoding: "utf8",
-		env: { ...process.env, HOME: home },
+		env,
 	});
+};
 
 /**
  * One temporary Mac: a HOME with the files this Mac already has, and stand-ins on PATH for
@@ -196,6 +232,15 @@ export const makeMac = (options: {
 		: join(home, ".local", "share", "factory", "archon");
 
 	const library = options.profile ? profileValue(home, profile, "LIBRARY") : join(archonHome, "workflows");
+
+	// A resolved home or library outside the temporary HOME would write into the live
+	// Factory or elsewhere on this Mac, so stop before creating anything there (fac-kdzp).
+	if (options.profile) {
+		for (const [name, value] of [["ARCHON_HOME", archonHome], ["LIBRARY", library]] as const) {
+			if (value !== home && !value.startsWith(`${home}/`)) {throw new Error(`${name} ${value || "<unset>"} is outside the test Mac at ${home}`);}
+		}
+	}
+
 	const pinnedArchon = `v${pinnedValue("archon_version")}`;
 	const archonVersion = options.archonVersion ?? pinnedArchon;
 	const receipt = join(archonHome, "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
@@ -591,12 +636,7 @@ exit 0`,
 
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
-	delete env.ARCHON_HOME;
-	delete env.LIBRARY;
-	delete env.RUN_EXTENSIONS;
-	delete env.RUN_PACKAGES;
-	delete env.PM_PACKAGES;
-	delete env.PM_EXTENSIONS;
+	for (const profileKey of profileKeys) {delete env[profileKey];}
 
 	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
 
