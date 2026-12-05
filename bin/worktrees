@@ -475,13 +475,13 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok):
         # counts as removed, then runs `archon complete` to close its record, so the
         # command works whether or not the proof is missing and Archon's record never
         # stays open for a path that is gone.
-        adopted = any(run.get("adopted_from_run_id") for run in runs)
-        if adopted:
+        archon_command = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
+        is_adopted = any(run.get("adopted_from_run_id") for run in runs)
+        if is_adopted:
             row["reason"] += "; the worktree was adopted, so git removes the path before archon complete closes its record"
-            archon = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
-            removal = f"git worktree remove --force {path} && {archon}"
+            removal = f"git worktree remove --force {path} && {archon_command}"
         else:
-            removal = f"archon complete {'--force ' if row['unpushed'] else ''}{branch}"
+            removal = archon_command
         row["command"] = f"archon workflow abandon {failed_id} && {removal}" if failed_id else removal
         return row
     else:
