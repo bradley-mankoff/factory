@@ -50,7 +50,7 @@ Opening starts a Project Manager at pi's prompt. Reach Open from Start's step 3,
 
 1. `herdr workspace create --cwd <repo> --label <project> --no-focus`. Read the new pane's id from `.result.root_pane.pane_id` in its JSON.
 2. `herdr pane run <pane id> "~/.local/share/factory/project-manager/start"`. This starts the Project Manager at pi's prompt, and the launcher labels the pane with the project's pane name before pi starts, so `herdr pane list` shows that `label` and, once pi runs, `pi` as its `agent`. To start it with a message, as Start does, add the message in single quotes after the command: `~/.local/share/factory/project-manager/start '<the message>'`. To start it with the status check instead, add `--status-check`: `~/.local/share/factory/project-manager/start --status-check`.
-3. `herdr pane wait-output <pane id> --match "pm •" --timeout 60000`. It returns once pi's footer shows the Project Manager's model, `pm`, with its Chain's thinking level beside it. The level is whichever entry the Chain started on, so never match on one.
+3. `herdr pane wait-output <pane id> --match "(chain) pm" --timeout 60000`. It returns once pi's footer shows the Project Manager's model, `pm`, under its `chain` provider. A brand-new Manager shows `(chain) pm` and nothing after it; a resumed one shows the resolved model and thinking level after it, `(chain) pm → <model> • <level>`. Match only on `(chain) pm`, never on the model, arrow or level, which a new Manager does not show yet.
 
 If step 3 times out, read the pane with `herdr pane read <pane id> --source visible` and tell the Human, in a line, what it shows.
 
