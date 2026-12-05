@@ -22,7 +22,7 @@ type Job = {
 
 const jobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", "factory.bdui.plist");
 
-/** A guard that checks a parsed id before the test reads which response it answers. */
+/** A guard that checks a string before the test reads it as text. */
 function isString(value: unknown): value is string {
 	return typeof value === "string";
 }

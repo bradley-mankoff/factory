@@ -115,7 +115,7 @@ function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** A guard that checks a parsed id before the test reads which response it answers. */
+/** A guard that checks a string before the test reads it as text. */
 function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
@@ -135,7 +135,7 @@ function isActivityState(value: unknown): value is { isStreaming: boolean; pendi
 
 /** A guard that checks a parsed row list before the test reads its rows. */
 function isRecordList(value: unknown): value is Array<JsonRecord> {
-	return Array.isArray(value);
+	return Array.isArray(value) && value.every(isRecord);
 }
 
 /** One pi session in RPC mode, loading the extension files it is given and the test

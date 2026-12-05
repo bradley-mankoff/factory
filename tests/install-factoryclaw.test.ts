@@ -167,19 +167,19 @@ const factoryclawAllowlist = (mac: Mac): Array<{ pattern: string; argPattern?: s
 	const parsed: unknown = JSON.parse(logOf(mac.logs.approvals));
 
 	if (!isRecord(parsed) || !("agents" in parsed)) {
-		throw new Error("the approvals log holds no allowlist");
+		throw new Error("the approvals log holds no agents section");
 	}
 
 	const agents: unknown = parsed.agents;
 
 	if (!isRecord(agents) || !("factoryclaw" in agents)) {
-		throw new Error("the approvals log holds no allowlist");
+		throw new Error("the approvals log holds no factoryclaw entry");
 	}
 
 	const entry: unknown = agents.factoryclaw;
 
 	if (!isRecord(entry) || !("allowlist" in entry)) {
-		throw new Error("the approvals log holds no allowlist");
+		throw new Error("the factoryclaw entry holds no allowlist");
 	}
 
 	if (!isAllowlist(entry.allowlist)) {

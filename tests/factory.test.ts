@@ -36,7 +36,7 @@ function isString(value: unknown): value is string {
 
 /** A guard that checks parsed bd calls before the test reads them as rows. */
 function isStringListList(value: unknown): value is Array<Array<string>> {
-	return Array.isArray(value);
+	return Array.isArray(value) && value.every((row: unknown): row is Array<string> => Array.isArray(row) && row.every(isString));
 }
 
 /** A guard that checks the Ask list before the test reads the Beads it names. */
@@ -71,12 +71,40 @@ const askBeads = (stdout: string): Array<string> => {
 
 /** A guard that checks parsed Archon calls before the test reads their folders. */
 function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
-	return Array.isArray(value);
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	return value.every((call: unknown): call is { args: Array<string>; cwd: string } => {
+		if (typeof call !== "object" || call === null || Array.isArray(call)) {
+			return false;
+		}
+
+		if (!("args" in call) || !("cwd" in call)) {
+			return false;
+		}
+
+		return Array.isArray(call.args) && call.args.every(isString) && isString(call.cwd);
+	});
 }
 
 /** A guard that checks parsed connector calls before the test reads their Asks. */
 function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: JsonRecord }> {
-	return Array.isArray(value);
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	return value.every((call: unknown): call is { name: string; ask: JsonRecord } => {
+		if (typeof call !== "object" || call === null || Array.isArray(call)) {
+			return false;
+		}
+
+		if (!("name" in call) || !("ask" in call)) {
+			return false;
+		}
+
+		return isString(call.name) && isRecord(call.ask);
+	});
 }
 
 /** What the stand-in bd answers for one project: its Beads, each one's comments in the
