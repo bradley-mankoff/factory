@@ -712,16 +712,18 @@ void test("the --json report carries the pull request state and the reason, and 
 	assert.match(line, /reason=/, "the text row names the reason");
 });
 
-void test("an adopted Run's dead worktree offers git removal, not an archon command Archon refuses", () => {
+void test("an adopted Run's dead worktree removes the path with git before archon complete closes its record", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000029");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
 	mac.git(["commit", "-qam", "landed change"], wt);
 	mac.git(["push", "-q", "-u", "origin", "factory-build-1795000000029"], wt);
 	squashInto(mac, "main", "factory-build-1795000000029");
-	// The second Run adopted the first Run's worktree, so Archon's active environment
-	// for the path carries no creation proof and `archon complete` refuses it
-	// (fac-cnb.4): the report must not offer the command Archon refuses.
+	// The second Run adopted the first Run's worktree, whose environment may carry no
+	// creation proof, so `archon complete` alone may refuse it even with --force
+	// (fac-cnb.4): git removes the path first, which Archon counts as removed, then
+	// `archon complete` closes its record, so the command works whether or not the
+	// proof is missing and Archon's record never stays open for a path that is gone.
 	mac.runs([
 		{ id: "run-29a", status: "completed", path: wt, base: "main" },
 		{ id: "run-29b", status: "completed", path: wt, base: "main", adoptedFrom: "run-29a" },
@@ -731,11 +733,10 @@ void test("an adopted Run's dead worktree offers git removal, not an archon comm
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD");
 	assert.equal(row.content, "landed");
-	assert.doesNotMatch(row.command, /archon complete/, "the report offers no command Archon refuses");
-	assert.equal(row.command, `git worktree remove --force ${row.path}`);
-	assert.match(row.reason, /adopted/, "the reason names why git removes it");
+	assert.equal(row.command, `git worktree remove --force ${row.path} && archon complete factory-build-1795000000029`);
+	assert.match(row.reason, /adopted/, "the reason names why git removes the path first");
 
-	// The offered command is the proof: it removes the worktree from the main checkout.
+	// The git half of the offered command is the proof: it removes the worktree.
 	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
 	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
 	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
