@@ -82,7 +82,9 @@ void test("naming only commands links the Factory's commands and drops its retir
 			assert.equal(realpathSync(link), realpathSync(target), `~/.local/bin/${name} resolves to the Factory's own file`);
 		}
 		assert.equal(existsSync(stale), false, "the retired link the earlier install left is dropped");
-		for (const job of loginJobs(mac)) {assert.equal(existsSync(job), false, `no login job is written at ${job}`);}
+		for (const job of loginJobs(mac)) {
+			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
+		}
 		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -96,7 +98,9 @@ void test("naming only login-jobs writes the herdr and board jobs, with no comma
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const job of loginJobs(mac)) {assert.ok(existsSync(job), `the login job is written at ${job}`);}
+		for (const job of loginJobs(mac)) {
+			assert.ok(existsSync(job), `the login job is written at ${job}`);
+		}
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.herdr\.plist/, "the herdr job is loaded at login");
 		assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
 	} finally {

@@ -947,16 +947,28 @@ def remotes_folder():
     return os.path.join(FACTORY_ROOT, "remotes")
 
 
-def write_landing(folder, landing):
+def set_landing(folder, landing):
     """The project's landing, as its `.archon/.env` names it for bin/land to prefer over the Profile."""
+    path = os.path.join(folder, ".archon", ".env")
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    landing_at = [i for i, line in enumerate(lines) if line.startswith("FACTORY_LANDING=")]
+    if landing_at:
+        lines[landing_at[0]] = "FACTORY_LANDING=" + landing
+    else:
+        lines.append("FACTORY_LANDING=" + landing)
+    with open(path, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def write_landing(folder, landing):
+    """The project's first landing, kept when the project already names one."""
     path = os.path.join(folder, ".archon", ".env")
     lines = open(path).read().splitlines() if os.path.exists(path) else []
     # A landing the project already names stays, so a publish that already switched
     # never flips back; a project set up before per-project landings gains one now.
     if any(line.startswith("FACTORY_LANDING=") for line in lines):
         return
-    with open(path, "a") as handle:
-        handle.write("FACTORY_LANDING=" + landing + "\n")
+    set_landing(folder, landing)
 
 
 def ensure_protected(repo):
@@ -977,14 +989,14 @@ def ensure_protected(repo):
     if repo in value.split():
         return
     names = (value.split() if value else []) + [repo]
-    joined = " ".join(names)
-    if quoted or any(c in joined for c in " \t'\""):
-        joined = "'" + joined.replace("'", "'\\''") + "'"
-    hit = [i for i, line in enumerate(lines) if line.startswith("PROTECTED_TARGETS=")]
-    if hit:
-        lines[hit[0]] = "PROTECTED_TARGETS=" + joined
+    joined_names = " ".join(names)
+    if quoted or any(c in joined_names for c in " \t'\""):
+        joined_names = "'" + joined_names.replace("'", "'\\''") + "'"
+    protected_at = [i for i, line in enumerate(lines) if line.startswith("PROTECTED_TARGETS=")]
+    if protected_at:
+        lines[protected_at[0]] = "PROTECTED_TARGETS=" + joined_names
     else:
-        lines.append("PROTECTED_TARGETS=" + joined)
+        lines.append("PROTECTED_TARGETS=" + joined_names)
     with open(PROFILE, "w") as handle:
         handle.write("\n".join(lines) + "\n")
 
@@ -1136,15 +1148,7 @@ def publish(argv):
     old_bare = os.path.join(remotes_folder(), f"{name}.git")
     if error is None and (address or "").strip() == old_bare:
         shutil.rmtree(old_bare, ignore_errors=True)
-    path = os.path.join(folder, ".archon", ".env")
-    lines = open(path).read().splitlines() if os.path.exists(path) else []
-    hit = [i for i, line in enumerate(lines) if line.startswith("FACTORY_LANDING=")]
-    if hit:
-        lines[hit[0]] = "FACTORY_LANDING=pull-request"
-    else:
-        lines.append("FACTORY_LANDING=pull-request")
-    with open(path, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
+    set_landing(folder, "pull-request")
     print(f"factory: {name} is now private on GitHub at {url} with pull-request landing.")
 
 
