@@ -353,7 +353,28 @@ const lines = (file: string): Array<string> =>
 /** One event, as the stand-in integration wrote it down. */
 type BlockedEvent = { active: boolean; label?: string };
 
-const eventOf = (line: string): BlockedEvent => JSON.parse(line);
+/** A guard that checks a parsed line before the test reads it as an event. */
+function isBlockedEvent(value: unknown): value is BlockedEvent {
+	if (!isRecord(value)) {
+		return false;
+	}
+
+	const active: unknown = value.active;
+	const label: unknown = value.label;
+
+	return typeof active === "boolean" && (typeof label === "undefined" || typeof label === "string");
+}
+
+/** One event, as the stand-in integration wrote it down, failing on a line that is not one. */
+const eventOf = (line: string): BlockedEvent => {
+	const parsed: unknown = JSON.parse(line);
+
+	if (!isBlockedEvent(parsed)) {
+		throw new Error(`blocked log holds a line that is not an event: ${line}`);
+	}
+
+	return parsed;
+};
 
 /** The `herdr:blocked` events the stand-in integration wrote down, in the order they came. */
 const events = (file: string): Array<BlockedEvent> => lines(file).map(eventOf);
