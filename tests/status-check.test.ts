@@ -30,11 +30,6 @@ type JsonRecord = Record<string, JsonValue>;
 
 type ProtocolRecord = { type: string; [key: string]: JsonValue };
 
-/** A guard that checks a value parsed as JSON before the test reads its fields. */
-function isRecord(value: unknown): value is JsonRecord {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A guard that checks a field before the test reads it as text. */
 function isString(value: unknown): value is string {
 	return typeof value === "string";
