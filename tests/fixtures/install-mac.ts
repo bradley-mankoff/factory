@@ -1,7 +1,7 @@
 /**
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
- * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew and
+ * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv and
  * bdui). A test reads back the files install leaves on that Mac and the log each stand-in
  * wrote; nothing looks inside install.sh. `bare` gives a Mac before the Factory's core is
  * on it, which setup must bring up.
@@ -86,6 +86,8 @@ export type Mac = {
 		// Each `gh` call, so a test reads the browser sign-in, the setup-git and the
 		// account read that a connected Mac got.
 		gh: string;
+		// Each `uv tool install` install asks for, so a test sees whether it ensured code-review-graph.
+		uv: string;
 		swift: string;
 		codesign: string;
 	};
@@ -204,6 +206,7 @@ export const makeMac = (options: {
 		// Each `tailscale serve` install runs, so a test sees whether install published
 		// the demo folder to the tailnet.
 		tailscale: join(dir, "tailscale.log"),
+		uv: join(dir, "uv.log"),
 	};
 
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
@@ -515,6 +518,18 @@ exit 0`,
 	);
 	// tailscale, as far as install can tell: each serve call is logged and accepted.
 	stub(join(bin, "tailscale"), String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"`);
+	// uv, as far as install can tell: each call is logged, and a code-review-graph install
+	// leaves an executable in the Factory's own tools folder, where a Run's code-map helper
+	// finds it without anything outside the Factory's folders.
+	stub(join(bin, "uv"), String.raw`printf "%s\n" "$*" >> "$UV_LOG"
+case "$*" in
+*code-review-graph*)
+\tmkdir -p "$HOME/.local/share/factory/tools/bin"
+\tprintf '#!/bin/sh\nexit 0\n' > "$HOME/.local/share/factory/tools/bin/code-review-graph"
+\tchmod +x "$HOME/.local/share/factory/tools/bin/code-review-graph"
+\t;;
+esac
+exit 0`);
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
 	// again. The log is what install asked; the state file is what the Mac has loaded.
@@ -635,6 +650,7 @@ exit 0`,
 		SWIFT_LOG: logs.swift,
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,
+		UV_LOG: logs.uv,
 	};
 
 	if (options.pluginReloadFails) {env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";}

@@ -96,6 +96,24 @@ void test("with code-review-graph the standards review reads the detect-changes 
 	assert.deepEqual(calls, ["build -q", "detect-changes --base main --brief"], "the map is rebuilt, then read for the Run's base");
 });
 
+void test("a tool install.sh put in the Factory's own tools folder is found without anything on PATH", () => {
+	const mac = makeMac();
+	const toolsBin = join(mac.dir, "home", ".local", "share", "factory", "tools", "bin");
+	mkdirSync(toolsBin, { recursive: true });
+	stubTool(toolsBin);
+
+	const result = mac.run({ BASE_BRANCH: "main", STUB_MODE: "ok" });
+
+	assert.equal(result.status, 0, "the report never fails the Run");
+
+	const brief = "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10\n";
+	assert.equal(result.stdout, brief, "the node prints the brief report, so the review prompt holds it");
+	assert.equal(mac.report(), brief, "the same report is the Run's record in the artifacts");
+
+	const calls = readFileSync(join(mac.dir, "tool-log"), "utf8").split("\n").filter(Boolean);
+	assert.deepEqual(calls, ["build -q", "detect-changes --base main --brief"], "the map is rebuilt, then read for the Run's base");
+});
+
 void test("a map the tool cannot rebuild leaves a one-line note, and the Run still reaches the review", () => {
 	const mac = makeMac();
 	stubTool(mac.bin);

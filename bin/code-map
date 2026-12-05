@@ -19,16 +19,18 @@
 set -eu
 
 # code_map_tool: the code-review-graph the Run finds. The one on PATH comes first, so a
-# Run that already finds one uses it; after it the folders a Mac installs tools in. A
-# Run's node shell gets the PATH of the process that started it, and one started by
-# launchd has the bare one launchd gives, which holds none of those folders, so a lookup
-# on PATH alone would miss the tool there (fac-a0h, as bin/land finds gh).
+# Run that already finds one uses it; after it the Factory's own tools folder, where install.sh
+# puts the build with the embeddings extra when the Mac has none, so a neutral Mac's install
+# writes nothing outside the Factory's folders (fac-amz.5, fac-1vm6.2); then the folders a Mac
+# installs tools in. A Run's node shell gets the PATH of the process that started it, and one
+# started by launchd has the bare one launchd gives, which holds none of those folders, so a
+# lookup on PATH alone would miss the tool there (fac-a0h, as bin/land finds gh).
 code_map_tool() {
 	if found=$(command -v code-review-graph 2>/dev/null); then
 		printf '%s\n' "$found"
 		return 0
 	fi
-	for folder in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+	for folder in "$HOME/.local/share/factory/tools/bin" "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
 		if [ -x "$folder/code-review-graph" ]; then
 			printf '%s\n' "$folder/code-review-graph"
 			return 0
