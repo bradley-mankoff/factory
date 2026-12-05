@@ -308,7 +308,9 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 			if (child.exitCode !== null) {throw new Error(`pi exited before the turn ended\n${stderr}`);}
 
 			if (Date.now() - start > 20_000) {throw new Error(`pi's turn never settled\n${stderr}`);}
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
 		}
 	};
 
@@ -361,7 +363,9 @@ async function waitForLines(file: string, count: number, timeoutMs = 15_000): Pr
 			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
 		}
 
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
 	}
 }
 
@@ -379,7 +383,9 @@ const QUIET_MS = 1000;
 /** Waits that window out, then returns the events herdr's integration would have been told,
  * for a test that expects none. */
 async function quietEvents(machine: Machine): Promise<Array<unknown>> {
-	await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+	await new Promise((resolve) => {
+		setTimeout(resolve, QUIET_MS);
+	});
 
 	return events(machine.blockedLog);
 }

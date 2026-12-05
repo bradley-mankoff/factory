@@ -63,13 +63,17 @@ function openAsks(repo: string): Promise<Array<Ask> | undefined> {
 			(error, stdout) => {
 				if (error) {return resolve(undefined);}
 
-				try {
-					const asks: unknown = JSON.parse(stdout);
+				let asks: Array<Ask> | undefined;
 
-					resolve(isAskList(asks) ? asks : undefined);
+				try {
+					const parsed: unknown = JSON.parse(stdout);
+
+					asks = isAskList(parsed) ? parsed : undefined;
 				} catch {
-					resolve(undefined);
+					asks = undefined;
 				}
+
+				resolve(asks);
 			},
 		);
 	});

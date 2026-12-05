@@ -36,7 +36,9 @@ const released = async (signal?: AbortSignal): Promise<boolean> => {
 
 	while (existsSync(hold)) {
 		if (signal?.aborted) {return false;}
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
 	}
 
 	return true;

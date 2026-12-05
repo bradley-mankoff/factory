@@ -213,7 +213,9 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
 			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turn\n${stderr}`);}
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await new Promise((resolve) => {
+				setTimeout(resolve, 20);
+			});
 		}
 	};
 
@@ -231,7 +233,13 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 		stop: async () => {
 			child.stdin!.end();
 			const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
-			await new Promise<void>((resolve) => (child.exitCode !== null ? resolve() : child.once("exit", () => resolve())));
+			await new Promise<void>((resolve) => {
+				if (child.exitCode !== null) {
+					resolve();
+				} else {
+					child.once("exit", () => resolve());
+				}
+			});
 			clearTimeout(killer);
 		},
 	};
@@ -285,7 +293,9 @@ async function waitForRows(machine: Machine, count: number, args: Array<string> 
 		if (rows.length >= count) {return rows;}
 
 		if (Date.now() - start > 15_000) {throw new Error(`the store holds ${rows.length} rows, not ${count}`);}
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 50);
+		});
 	}
 }
 
