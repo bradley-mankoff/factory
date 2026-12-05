@@ -27,8 +27,51 @@ const bd = (cwd: string, args: Array<string>): string => {
 	return result.stdout;
 };
 
+/** The JSON values a parsed Bead can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed Bead, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the labels before the test reads which map they carry. */
+function isStringList(value: unknown): value is Array<string> {
+	return Array.isArray(value) && value.every(isString);
+}
+
 /** The labels bd shows for one Bead or Epic. */
-const labelsOf = (cwd: string, id: string): Array<string> => JSON.parse(bd(cwd, ["show", id, "--json"]))[0].labels ?? [];
+const labelsOf = (cwd: string, id: string): Array<string> => {
+	const parsed: unknown = JSON.parse(bd(cwd, ["show", id, "--json"]));
+
+	if (!Array.isArray(parsed) || parsed.length === 0) {
+		throw new Error(`bd showed no Bead for ${id}`);
+	}
+
+	const first: unknown = parsed[0];
+
+	if (!isRecord(first)) {
+		throw new Error(`bd showed no Bead for ${id}`);
+	}
+
+	if (!("labels" in first)) {
+		return [];
+	}
+
+	if (!isStringList(first.labels)) {
+		throw new Error(`bd showed no label list for ${id}`);
+	}
+
+	return first.labels;
+};
 
 void test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
 	const root = mkdtempSync(join(tmpdir(), "fac-7gu-wayfinder-"));

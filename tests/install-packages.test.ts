@@ -48,9 +48,42 @@ const commandsFor = (log: string, folder: string): Array<string> =>
 		.filter((call) => call.folder === folder)
 		.map((call) => call.command);
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the pi settings before the test reads the packages they load. */
+function isSettings(value: unknown): value is { packages: Array<string>; cacheWarming?: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("packages" in value)) {
+		return false;
+	}
+
+	if (!Array.isArray(value.packages) || !value.packages.every(isString)) {
+		return false;
+	}
+
+	if ("cacheWarming" in value && typeof value.cacheWarming !== "string") {
+		return false;
+	}
+
+	return true;
+}
+
 /** The settings a pi folder loads, as pi wrote and install merged them. */
-const settings = (folder: string): { packages: Array<string>; cacheWarming?: string } =>
-	JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
+const settings = (folder: string): { packages: Array<string>; cacheWarming?: string } => {
+	const parsed: unknown = JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
+
+	if (!isSettings(parsed)) {
+		throw new Error(`install left ${folder}/settings.json without a package list`);
+	}
+
+	return parsed;
+};
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1): the bridge a
  * Chain's claude-bridge entries reach Claude through, then the Chains, the Flows checks, the

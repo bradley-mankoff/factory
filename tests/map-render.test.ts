@@ -66,10 +66,69 @@ void test("map/render checks a tagged path alone, wherever its tag sits", () => 
  * view render embedded in the page. The page is the seam: the view a person sees, not the
  * count behind it.
  */
-const coreView = (): {
-	total: number;
-	areas: Array<{ lines: number; files: Array<{ path: string; lines: number }> }>;
-} => {
+type CoreFile = { path: string; lines: number };
+
+type CoreArea = { lines: number; files: Array<CoreFile> };
+
+type CoreView = { total: number; areas: Array<CoreArea> };
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a number before the test reads it as a count. */
+function isNumber(value: unknown): value is number {
+	return typeof value === "number";
+}
+
+/** A guard that checks the embedded core view before the test reads its areas. */
+function isCoreView(value: unknown): value is CoreView {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("total" in value) || !("areas" in value)) {
+		return false;
+	}
+
+	if (!isNumber(value.total) || !Array.isArray(value.areas)) {
+		return false;
+	}
+
+	return value.areas.every((area: unknown): area is CoreArea => {
+		if (typeof area !== "object" || area === null || Array.isArray(area)) {
+			return false;
+		}
+
+		if (!("lines" in area) || !("files" in area)) {
+			return false;
+		}
+
+		if (!isNumber(area.lines) || !Array.isArray(area.files)) {
+			return false;
+		}
+
+		return area.files.every((file: unknown): file is CoreFile => {
+			if (typeof file !== "object" || file === null || Array.isArray(file)) {
+				return false;
+			}
+
+			if (!("path" in file) || !("lines" in file)) {
+				return false;
+			}
+
+			return isString(file.path) && isNumber(file.lines);
+		});
+	});
+}
+
+/**
+ * Builds the map from this repo, whose scripts/size sits beside map/, and reads the core
+ * view render embedded in the page. The page is the seam: the view a person sees, not the
+ * count behind it.
+ */
+const coreView = (): CoreView => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
 	const page = join(dir, "map.html");
 	execFileSync("python3", [join(root, "map", "render"), page], { cwd: root });
@@ -80,7 +139,13 @@ const coreView = (): {
 
 	assert.ok(match, "the page carries the core view");
 
-	return JSON.parse(match[1]);
+	const parsed: unknown = JSON.parse(match[1]);
+
+	if (!isCoreView(parsed)) {
+		throw new Error("the page carries no core view");
+	}
+
+	return parsed;
 };
 
 // scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
