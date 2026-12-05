@@ -46,7 +46,11 @@ export default {
       if (event.source !== "workshop" || !skill || !skill.skillDir.includes(`/agents/${AGENT}/`)) {return;}
       // Not awaited: the Workshop holds the skill's lock until this handler returns,
       // and the archive waits on that lock.
-      capture(skill).catch((error) => api.logger.error(`workshop-catch: ${skill.name}: ${error}`));
+      capture(skill).catch(
+        /** @param {unknown} error */
+        (error) =>
+          api.logger.error(`workshop-catch: ${skill.name}: ${error instanceof Error ? error.message : String(error)}`),
+      );
     });
 
     // The Workshop's notice to the Human ("💾 Learned: ... Say undo") is not one the
