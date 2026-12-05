@@ -37,11 +37,17 @@ code_map_tool() {
 	return 1
 }
 
+# record <text>: writes the node's output to the Run's record in the Run's artifacts,
+# when the Run names its artifacts folder.
+record() {
+	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$1" >"$ARTIFACTS_DIR/code-map.md"; fi
+}
+
 # note <text>: leaves the one-line note as the node's output and the Run's record, and
 # always succeeds, so the Run reaches the review whichever path wrote it.
 note() {
 	printf '%s\n' "$1"
-	if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$1" >"$ARTIFACTS_DIR/code-map.md"; fi
+	record "$1"
 }
 
 tool=$(code_map_tool || true)
@@ -64,4 +70,4 @@ if ! brief=$("$tool" detect-changes "$@" 2>/dev/null); then
 	exit 0
 fi
 printf '%s\n' "$brief"
-if [ -n "${ARTIFACTS_DIR:-}" ]; then printf '%s\n' "$brief" >"$ARTIFACTS_DIR/code-map.md"; fi
+record "$brief"
