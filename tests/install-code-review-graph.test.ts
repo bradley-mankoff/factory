@@ -21,10 +21,9 @@ const toolsBin = (mac: Mac): string => join(mac.home, ".local", "share", "factor
 /** The embeddings build install leaves there. */
 const installedTool = (mac: Mac): string => join(toolsBin(mac), "code-review-graph");
 
-/** A Mac whose shell finds no real code-review-graph: every PATH folder holding one is
- * dropped, except the temporary Mac's own stub folders, which never hold one. A Run's
- * shell with launchd's bare PATH finds none either, so this is the Mac the Bead names. */
-const withoutRealTool = (mac: Mac): void => {
+/** Every PATH folder holding a real <name> is dropped, except the temporary Mac's own
+ * stub folders, which never hold one. */
+const dropDirsWith = (mac: Mac, name: string): void => {
 	const keep = new Set([join(dirname(mac.home), "bin"), join(mac.home, ".homebrew", "bin")]);
 	const entries = (mac.env.PATH ?? "").split(":").filter(Boolean);
 	mac.env.PATH = entries
@@ -32,7 +31,7 @@ const withoutRealTool = (mac: Mac): void => {
 			if (keep.has(dir) || dir.startsWith(`${mac.home}/`)) {return true;}
 
 			try {
-				return !existsSync(join(dir, "code-review-graph"));
+				return !existsSync(join(dir, name));
 			} catch {
 				return true;
 			}
@@ -40,23 +39,17 @@ const withoutRealTool = (mac: Mac): void => {
 		.join(":");
 };
 
+/** A Mac whose shell finds no real code-review-graph. A Run's shell with launchd's bare
+ * PATH finds none either, so this is the Mac the Bead names. */
+const withoutRealTool = (mac: Mac): void => {
+	dropDirsWith(mac, "code-review-graph");
+};
+
 /** A Mac with no uv: the stand-in removed and every PATH folder holding a real one
  * dropped, so `command -v uv` fails the way it does on a Mac without one. */
 const withoutUv = (mac: Mac): void => {
 	rmSync(join(dirname(mac.home), "bin", "uv"), { force: true });
-	const keep = new Set([join(dirname(mac.home), "bin"), join(mac.home, ".homebrew", "bin")]);
-	const entries = (mac.env.PATH ?? "").split(":").filter(Boolean);
-	mac.env.PATH = entries
-		.filter((dir) => {
-			if (keep.has(dir) || dir.startsWith(`${mac.home}/`)) {return true;}
-
-			try {
-				return !existsSync(join(dir, "uv"));
-			} catch {
-				return true;
-			}
-		})
-		.join(":");
+	dropDirsWith(mac, "uv");
 };
 
 void test("a Mac with no tool gets one uv install of code-review-graph[embeddings] into the Factory's own tools folder", () => {
