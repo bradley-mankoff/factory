@@ -521,15 +521,18 @@ exit 0`,
 	// uv, as far as install can tell: each call is logged, and a code-review-graph install
 	// leaves an executable in the Factory's own tools folder, where a Run's code-map helper
 	// finds it without anything outside the Factory's folders.
-	stub(join(bin, "uv"), String.raw`printf "%s\n" "$*" >> "$UV_LOG"
-case "$*" in
-*code-review-graph*)
-\tmkdir -p "$HOME/.local/share/factory/tools/bin"
-\tprintf '#!/bin/sh\nexit 0\n' > "$HOME/.local/share/factory/tools/bin/code-review-graph"
-\tchmod +x "$HOME/.local/share/factory/tools/bin/code-review-graph"
-\t;;
-esac
-exit 0`);
+	stub(
+		join(bin, "uv"),
+		'printf "%s\\n" "$*" >> "$UV_LOG"\n' +
+			'case "$*" in\n' +
+			"*code-review-graph*)\n" +
+			'mkdir -p "$HOME/.local/share/factory/tools/bin"\n' +
+			'printf \'#!/bin/sh\\nexit 0\\n\' > "$HOME/.local/share/factory/tools/bin/code-review-graph"\n' +
+			'chmod +x "$HOME/.local/share/factory/tools/bin/code-review-graph"\n' +
+			";;\n" +
+			"esac\n" +
+			"exit 0\n",
+	);
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
 	// again. The log is what install asked; the state file is what the Mac has loaded.
