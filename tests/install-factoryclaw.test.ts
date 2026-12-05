@@ -124,9 +124,70 @@ void test("install keeps a model the Mac already registered under OpenCode Go's 
 	}
 });
 
+/** The JSON values a parsed approval can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed approval, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one allowlist entry before the test reads its command. */
+function isAllowEntry(value: unknown): value is { pattern: string; argPattern?: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("pattern" in value) || !isString(value.pattern)) {
+		return false;
+	}
+
+	if ("argPattern" in value && !isString(value.argPattern)) {
+		return false;
+	}
+
+	return true;
+}
+
+/** A guard that checks the allowlist before the test reads the commands it names. */
+function isAllowlist(value: unknown): value is Array<{ pattern: string; argPattern?: string }> {
+	return Array.isArray(value) && value.every(isAllowEntry);
+}
+
 /** The allowlist install sends OpenClaw for FactoryClaw: the four commands it may run, and nothing else. */
-const factoryclawAllowlist = (mac: Mac): Array<{ pattern: string; argPattern?: string }> =>
-	JSON.parse(logOf(mac.logs.approvals)).agents.factoryclaw.allowlist;
+const factoryclawAllowlist = (mac: Mac): Array<{ pattern: string; argPattern?: string }> => {
+	const parsed: unknown = JSON.parse(logOf(mac.logs.approvals));
+
+	if (!isRecord(parsed) || !("agents" in parsed)) {
+		throw new Error("the approvals log holds no agents section");
+	}
+
+	const agents: unknown = parsed.agents;
+
+	if (!isRecord(agents) || !("factoryclaw" in agents)) {
+		throw new Error("the approvals log holds no factoryclaw entry");
+	}
+
+	const entry: unknown = agents.factoryclaw;
+
+	if (!isRecord(entry) || !("allowlist" in entry)) {
+		throw new Error("the factoryclaw entry holds no allowlist");
+	}
+
+	if (!isAllowlist(entry.allowlist)) {
+		throw new Error("the approvals log holds no allowlist");
+	}
+
+	return entry.allowlist;
+};
 
 void test("install gives FactoryClaw exactly the four commands, with no Claude usage check among them", () => {
 	const mac = installedMac();

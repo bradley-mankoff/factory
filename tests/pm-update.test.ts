@@ -15,6 +15,35 @@ import path from "node:path";
 // projects from the fixture file the test owns.
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the pi settings before the test reads the pins they hold. */
+function isSettings(value: unknown): value is { packages: Array<string> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("packages" in value)) {
+		return false;
+	}
+
+	return Array.isArray(value.packages) && value.packages.every(isString);
+}
+
+/** The packages the settings file names, failing with what install left instead. */
+const packagesOf = (file: string): Array<string> => {
+	const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+
+	if (!isSettings(parsed)) {
+		throw new Error(`${file} names no package list`);
+	}
+
+	return parsed.packages;
+};
+
 const pinnedPackages = [
 	"npm:pi-claude-bridge@0.13.2",
 	"git:github.com/bradley-mankoff/pi-chains",
@@ -302,8 +331,9 @@ void test("pinned packages keep their versions", () => {
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
+
 	for (const dir of [h.pmDir, h.runsDir]) {
-		const packages = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).packages;
+		const packages = packagesOf(path.join(dir, "settings.json"));
 		assert.ok(packages.includes("npm:pi-claude-bridge@0.13.2"), "the pinned bridge stays at its installed version in " + dir);
 		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
 	}
@@ -321,7 +351,7 @@ void test("a command other than exactly update --extensions would move the pins"
 		encoding: "utf8",
 		env: { ...process.env, PI_CODING_AGENT_DIR: h.pmDir, PI_LOG: h.piLog },
 	});
-	const packages = JSON.parse(fs.readFileSync(path.join(h.pmDir, "settings.json"), "utf8")).packages;
+	const packages = packagesOf(path.join(h.pmDir, "settings.json"));
 
 	assert.ok(!packages.includes("npm:pi-claude-bridge@0.13.2"), "the stand-in moves the pins when the command is not exactly update --extensions");
 });

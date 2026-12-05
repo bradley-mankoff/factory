@@ -18,6 +18,43 @@ import { pinnedValue, repoRoot } from "./fixtures/install-mac.ts";
 
 const read = (path: string): string => readFileSync(join(repoRoot, path), "utf8");
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the pi settings before the test reads the bridge they name. */
+function isSettings(value: unknown): value is { packages: Array<string>; cacheWarming?: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("packages" in value)) {
+		return false;
+	}
+
+	if (!Array.isArray(value.packages) || !value.packages.every(isString)) {
+		return false;
+	}
+
+	if ("cacheWarming" in value && !isString(value.cacheWarming)) {
+		return false;
+	}
+
+	return true;
+}
+
+/** The pi settings as the file names them, failing with what the file holds instead. */
+const settingsOf = (path: string): { packages: Array<string>; cacheWarming?: string } => {
+	const parsed: unknown = JSON.parse(read(path));
+
+	if (!isSettings(parsed)) {
+		throw new Error(`${path} names no package list`);
+	}
+
+	return parsed;
+};
+
 /** The spec's current version paragraph, which ends where the Claude Code decision starts. */
 const versionSection = (): string => {
 	const spec = read("2026-10-16-factory-stack.md");
@@ -42,22 +79,22 @@ void test("one pi-claude-bridge, 0.13.2, is pinned for both Factory pi folders",
 });
 
 void test("the Run folder's settings name the bridge 0.13.2", () => {
-	const settings = JSON.parse(read("pi-agent/settings.json"));
+	const settings = settingsOf("pi-agent/settings.json");
 	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.13.2"), `the Run folder loads ${JSON.stringify(settings.packages)}`);
 });
 
 void test("the Managers' agent settings name the bridge 0.13.2", () => {
-	const settings = JSON.parse(read("project-manager/agent-settings.json"));
+	const settings = settingsOf("project-manager/agent-settings.json");
 	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.13.2"), `the Managers load ${JSON.stringify(settings.packages)}`);
 });
 
 void test("the Managers' agent settings turn pi's background cache warming off", () => {
-	const settings = JSON.parse(read("project-manager/agent-settings.json"));
+	const settings = settingsOf("project-manager/agent-settings.json");
 	assert.equal(settings.cacheWarming, "off");
 });
 
 void test("the Run folder's settings turn pi's background cache warming off", () => {
-	const settings = JSON.parse(read("pi-agent/settings.json"));
+	const settings = settingsOf("pi-agent/settings.json");
 	assert.equal(settings.cacheWarming, "off");
 });
 
