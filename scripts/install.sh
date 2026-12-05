@@ -13,12 +13,16 @@
 #
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
-# edits are in ~/.config/factory. Project Managers run in the Factory's own pi folder,
-# ~/.local/share/factory/pm-agent, beside the Run folder, so the person's ~/.pi/agent is
-# never written, and ~/.agents/skills only loses a retired Factory skill's link (fac-0r6.1,
-# fac-0r6.3). The Factory's own pi is pinned in ~/.local/share/factory/pi and linked as
-# commands/pi; the person's pi is left as it is (fac-amz.1). Tools whose home is shared with
-# other uses (OpenClaw, launchd) get only the Factory's own files.
+# edits are in ~/.config/factory. Steps outside those folders are opt-in add-ons the
+# Profile names: `commands` links the Factory's commands into ~/.local/bin and drops a
+# retired Factory link from ~/.agents/skills, and `login-jobs` writes the launchd jobs
+# that start the herdr server and the board at login, so a neutral Profile's install
+# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2). Project Managers
+# run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
+# folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
+# ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
+# (fac-amz.1). Tools whose home is shared with other uses (OpenClaw, launchd) get only
+# the Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
@@ -72,6 +76,19 @@ library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 demos_port=8793
 claw=$HOME/.openclaw/workspace-factoryclaw
 plain_voice=$HOME/Developer/projects/pi-plain-voice/skills/plain-voice
+
+# Whether the Profile names one add-on. Every step install takes outside the Factory's
+# folders runs only when the Profile names its add-on, so a neutral Profile's install
+# writes nothing outside them (fac-amz.5, fac-0r6.2). FACTORY_ADDONS holds the Factory's
+# own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
+# the person's ticks there. An unset list, from a Profile written before the key existed,
+# names nothing, so such a Mac keeps the core alone until its person opts in.
+addon_on() {
+	case " ${FACTORY_ADDONS-} ${VETTED_EXTENSIONS-} " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
+}
 
 # The Profile, this Mac's one settings file (fac-qpv.6.3). A Mac with no Profile gets the
 # shipped example, which is neutral; an edited Profile is never overwritten. Every
@@ -242,10 +259,12 @@ install_factory() {
 	touch "$config/projects"
 	install_versions
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
-	# It is written into the Factory's own folder and linked into ~/.local/bin, as pm is, so
-	# whatever stands at that path is replaced: writing there would follow a link a Mac's
-	# earlier Factory left and overwrite the file it points at (fac-lw9).
-	mkdir -p "$factory/commands" "$HOME/.local/bin"
+	# It is written into the Factory's own folder and, when the Profile names the commands
+	# add-on (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
+	# path is replaced: writing there would follow a link a Mac's earlier Factory left and
+	# overwrite the file it points at (fac-lw9).
+	mkdir -p "$factory/commands"
+	if addon_on commands; then mkdir -p "$HOME/.local/bin"; fi
 	cat > "$archon_wrapper" <<WRAPPER
 #!/bin/sh
 # Written by the Factory's scripts/install.sh: runs Archon with the Factory's Archon home
@@ -282,14 +301,15 @@ fi
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
-	ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"
+	if addon_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
 	# project-manager/start finds its instructions and GLOSSARY.md beside its own folder.
 	rsync -a --delete "$src/project-manager/" "$factory/project-manager/"
-	# pm: the shorthand a session starts with, in the project folder it is in.
-	ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"
+	# pm: the shorthand a session starts with, in the project folder it is in. The link
+	# goes in only where the Profile names the commands add-on (fac-amz.5).
+	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
 	rsync -a --delete "$src/bin/" "$factory/bin/"
 	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
@@ -300,8 +320,8 @@ WRAPPER
 	# factory: the one command that puts an Ask and lists the Mac's Asks, which screens and
 	# Project Managers call (fac-3mz.1), and its sessions verb, the read-only timeline over
 	# the session activity store (fac-0r6.5).
-	ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"
-	ln -sfn "$factory/bin/activity" "$HOME/.local/bin/activity"
+	if addon_on commands; then ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"; fi
+	if addon_on commands; then ln -sfn "$factory/bin/activity" "$HOME/.local/bin/activity"; fi
 	# The node prompts that bin/node-prompts reads into every build Workflow.
 	rsync -a --delete "$src/prompts/" "$factory/prompts/"
 	rsync -a --delete "$src/skills/" "$factory/skills/"
@@ -448,18 +468,20 @@ WRAPPER
 	# Retired skills: review happens in Runs, whose review prompts stay under prompts/
 	# (fac-0r6.3), and Managers read Archon's own archon-cli from their pi folder, so the
 	# shared folder's code-review, manage-run and archon skills are retired (fac-w58).
-	# Remove the link an earlier install left in the shared skills folder when it points
-	# at the Factory's copy; a person's own copy, link or real skill folder is left alone,
-	# as for every skill the Factory does not ship. The shared manage-run and archon
-	# folders the person keeps are removed by hand once the installed archon-cli loads.
-	# The other Factory skills are no longer linked here (fac-0r6.1): a Manager reads them
-	# from the Manager pi folder's skills/, and install writes nothing here otherwise.
-	for retired in code-review manage-run archon; do
-		link=$HOME/.agents/skills/$retired
-		if [ -L "$link" ]; then
-			case "$(readlink "$link")" in "$factory"/*) rm -f "$link" ;; esac
-		fi
-	done
+	# Where the Profile names the commands add-on, remove the link an earlier install left
+	# in the shared skills folder when it points at the Factory's copy; a person's own
+	# copy, link or real skill folder is left alone, as for every skill the Factory does
+	# not ship. The shared manage-run and archon folders the person keeps are removed by
+	# hand once the installed archon-cli loads. The other Factory skills are no longer
+	# linked here (fac-0r6.1): a Manager reads them from the Manager pi folder's skills/.
+	if addon_on commands; then
+		for retired in code-review manage-run archon; do
+			link=$HOME/.agents/skills/$retired
+			if [ -L "$link" ]; then
+				case "$(readlink "$link")" in "$factory"/*) rm -f "$link" ;; esac
+			fi
+		done
+	fi
 	# The record-demo skill's tools: trim-idle, and playwright-core driving the Human's
 	# own Chrome (channel 'chrome'), so no browser is downloaded.
 	rsync -a --delete --exclude node_modules --exclude package.json --exclude package-lock.json "$src/demo/" "$factory/demo/"
@@ -519,8 +541,10 @@ WRAPPER
 	if [ "$OUTER_LAYER" = factoryclaw ]; then
 		install_factoryclaw
 	fi
-	herdr_job
-	board_job
+	# The login jobs that start the herdr server and the board, only where the Profile
+	# names the login-jobs add-on, so a neutral install writes no LaunchAgent (fac-amz.5).
+	if addon_on login-jobs; then herdr_job; fi
+	if addon_on login-jobs; then board_job; fi
 	# The Factory map, a page of every Factory path, built from map/paths.txt; it names
 	# any listed path that is missing, so a stale entry shows up on every install. Last,
 	# so paths the steps above create are not reported missing on a first install.
@@ -540,6 +564,9 @@ WRAPPER
 # PATH, so the app's own binary is used when PATH has none, as bin/land finds gh.
 publish_demos() {
 	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
+	# The demo job is a login job too, so it needs the login-jobs add-on as well as the
+	# serve key (fac-amz.5).
+	addon_on login-jobs || return 0
 	demos_job
 	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
 	[ -x "$tailscale_bin" ] || {

@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
@@ -58,13 +58,22 @@ exit 0`,
 	return { dir, log };
 };
 
-/** Run `factory new` with the Mac's environment, a herdr stand-in first on PATH, and the log it writes. */
-const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =>
-	spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", ...args], {
+/** Run `factory new` with the Mac's environment, a herdr stand-in first on PATH, and the log it writes.
+ * `envExtra` changes that environment for one call: a key with value undefined is removed,
+ * so a test takes away the shell's commit identity the way a Mac with none is missing it. */
+const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac), envExtra: NodeJS.ProcessEnv = {}) => {
+	const env: NodeJS.ProcessEnv = { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log };
+
+	for (const [key, value] of Object.entries(envExtra)) {
+		if (value === undefined) {delete env[key];} else {env[key] = value;}
+	}
+
+	return spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", ...args], {
 		cwd: mac.home,
 		encoding: "utf8",
-		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+		env,
 	});
+};
 
 /** Run `factory publish` the same way, so a test reads what moving to GitHub left behind. */
 const publishProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac)) =>
@@ -186,6 +195,10 @@ void test("without GitHub the project starts on a local remote with squash landi
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`)), "the bare remote exists on the Mac");
 		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
 		assert.match(env, /^FACTORY_LANDING=squash$/m, "the project lands by squash until it is published");
+		assert.ok(
+			profileValue(mac.home, mac.profile, "PROTECTED_TARGETS").split(/\s+/).includes(name),
+			"the Profile names the project, so the squash landing reaches the Mac's remote",
+		);
 		assert.equal(logOf(mac.logs.gh).includes("repo create"), false, "no GitHub repo is created");
 	});
 });
@@ -274,5 +287,34 @@ void test("a herdr failure leaves the project made and says how to open its Mana
 		assert.notEqual(result.status, 0, "the command reports that the Manager did not open");
 		assert.match(result.stderr, /project-manager\/start/, "the person is told how to start the Manager by hand");
 		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "the project itself is made");
+	});
+});
+
+void test("a local start with no identity anywhere removes the half-made project instead of leaving it", () => {
+	onMac(makeMac({ profile: squashProfile }), (mac) => {
+		assert.equal(mac.install().status, 0);
+		// No identity anywhere: the Profile names none, the shell's own exports are taken
+		// away, and git's hostname auto-detection is switched off, so the first commit
+		// has no identity to carry however the Mac's hostname resolves (fac-amz.5).
+		const noIdentity: NodeJS.ProcessEnv = {
+			XDG_CONFIG_HOME: join(mac.home, ".config"),
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: "user.useConfigOnly",
+			GIT_CONFIG_VALUE_0: "true",
+		};
+		for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) {noIdentity[key] = undefined;}
+		const herdr = herdrStub(mac);
+		const result = newProject(mac, [name], herdr, noIdentity);
+		assert.notEqual(result.status, 0, "the command stops when no identity can sign the first commit");
+		assert.match(result.stderr, /could not make the first commit/, "the person is told the first commit failed");
+		assert.equal(existsSync(folderOf(mac, name)), false, "the half-made folder is removed");
+		assert.equal(
+			existsSync(join(mac.home, ".local", "share", "factory", "remotes", `${name}.git`)),
+			false,
+			"the bare remote is removed",
+		);
+		assert.equal(logOf(herdr.log), "", "no Manager is opened");
+		const again = newProject(mac, [name], herdrStub(mac), noIdentity);
+		assert.doesNotMatch(again.stderr, /already exists/, "a retry does not meet the half-made folder");
 	});
 });

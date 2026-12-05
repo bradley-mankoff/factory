@@ -929,10 +929,10 @@ def run_command(args, cwd):
 
 
 def run_or_stop(folder, what, args):
-    """One command a new project needs. A failure stops the command and names the folder as it was left."""
+    """One command a new project needs. A failure stops the command and names what failed."""
     out, error = run_command(args, folder)
     if error is not None:
-        sys.exit(f"factory: could not {what}: {error}\nThe folder {folder} is left as it stopped.")
+        sys.exit(f"factory: could not {what}: {error}")
     return out
 
 
@@ -1057,22 +1057,35 @@ def new(argv):
     bare = os.path.join(remotes_folder(), f"{name}.git")
     if not connected and os.path.exists(bare):
         sys.exit(f"factory: {bare} already exists, so nothing was made")
-    make_repo(folder, name, author, email)
-    if connected:
-        url = run_or_stop(folder, "make the private GitHub repo", ["gh", "repo", "create", name, "--private", "--source", ".", "--remote", "origin", "--push"]).strip()
+    folder_existed = os.path.exists(folder)
+    bare_existed = os.path.exists(bare)
+    try:
+        make_repo(folder, name, author, email)
+        if connected:
+            url = run_or_stop(folder, "make the private GitHub repo", ["gh", "repo", "create", name, "--private", "--source", ".", "--remote", "origin", "--push"]).strip()
+        else:
+            os.makedirs(remotes_folder(), exist_ok=True)
+            run_or_stop(folder, "make the Mac's remote", ["git", "init", "-q", "--bare", bare])
+            run_or_stop(folder, "point the project at the Mac's remote", ["git", "remote", "add", "origin", bare])
+            run_or_stop(folder, "push the first commits to the Mac's remote", ["git", "push", "-q", "-u", "origin", "main"])
         run_or_stop(folder, "set the project up for the Factory", ["sh", os.path.join(FACTORY_ROOT, "scripts", "install.sh"), folder, NO_CHECK_YET])
-        write_landing(folder, "pull-request")
-        open_manager(folder, name)
+        write_landing(folder, "pull-request" if connected else "squash")
+        if not connected:
+            ensure_protected(name)
+    except BaseException:
+        # The project never reached its Manager, so nothing reads it: remove what this
+        # command made, so a later run starts over instead of meeting a half-made folder.
+        # A folder that was already there is left alone, as make_repo refused it.
+        if not folder_existed:
+            shutil.rmtree(folder, ignore_errors=True)
+            if not connected and not bare_existed:
+                shutil.rmtree(bare, ignore_errors=True)
+            sys.stderr.write(f"factory: removed the half-made project at {folder}, so another factory new starts over.\n")
+        raise
+    open_manager(folder, name)
+    if connected:
         print(f"factory: {name} is at {folder}, private on GitHub at {url}. Its Project Manager is in herdr, in the workspace {name}.")
     else:
-        os.makedirs(remotes_folder(), exist_ok=True)
-        run_or_stop(folder, "make the Mac's remote", ["git", "init", "-q", "--bare", bare])
-        run_or_stop(folder, "point the project at the Mac's remote", ["git", "remote", "add", "origin", bare])
-        run_or_stop(folder, "push the first commits to the Mac's remote", ["git", "push", "-q", "-u", "origin", "main"])
-        run_or_stop(folder, "set the project up for the Factory", ["sh", os.path.join(FACTORY_ROOT, "scripts", "install.sh"), folder, NO_CHECK_YET])
-        write_landing(folder, "squash")
-        ensure_protected(name)
-        open_manager(folder, name)
         print(f"factory: {name} is at {folder}, on this Mac at {bare} with squash landing. Connect GitHub later with scripts/setup github --yes, then run factory publish {name}.")
 
 

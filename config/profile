@@ -52,8 +52,14 @@ PROJECTS_DIR=$HOME/Projects
 # plugins beside them. Default: none ticked, so installing the Factory changes nothing
 # outside the Factory's folders until the person opts in (fac-amz.5, fac-0r6.2). Set them
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
-# checkbox lists, the Factory's own and the vetted ones. Install records the choice now
-# and acts on it later; a Mac that wants today's setup names what it uses here.
+# checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
+# names none, and setup writes the person's ticks here, so the two agree once setup runs.
+# install.sh acts on two of the Factory's own at the next install: `commands` links the
+# Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
+# install left in the shared skills folder, and `login-jobs` writes the launchd jobs that
+# start the herdr server and the Beads board at login. `archon-bar` and `bead-preview`
+# are recorded here for their own installers, which install.sh neither builds nor writes.
+# A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
 

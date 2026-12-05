@@ -41,7 +41,8 @@ const projectRepo = (mac: Mac): string => {
 const demosFolder = (mac: Mac): string => join(mac.home, ".local", "share", "factory", "demos");
 
 /** A Profile that opts into FactoryClaw on the default paths, as a Mac that wants the outer
- * layer writes it; the shipped example stays neutral and installs none of this (fac-amz.5). */
+ * layer writes it, with the outside add-ons named so its install keeps the command links
+ * and login jobs; the shipped example stays neutral and installs none of this (fac-amz.5). */
 const clawProfile = [
 	"OUTER_LAYER=factoryclaw",
 	"CONNECTORS=factoryclaw",
@@ -54,6 +55,7 @@ const clawProfile = [
 	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
 	"FACTORYCLAW_THINKING=high",
+	'FACTORY_ADDONS="commands login-jobs"',
 ].join("\n") + "\n";
 
 /** A value the project's own repo holds in its local git config. */
@@ -427,7 +429,8 @@ void test("a Profile that names no commit identity leaves the project's repo as 
 });
 
 void test("install links the factory command that puts and lists Asks into ~/.local/bin", () => {
-	const mac = makeMac();
+	// The link goes in only where the Profile names the commands add-on (fac-amz.5).
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();

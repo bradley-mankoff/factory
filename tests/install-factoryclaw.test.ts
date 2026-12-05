@@ -30,6 +30,7 @@ const clawProfile = [
 	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 	"FACTORYCLAW_MODEL=opencode-go/muse-spark-1.3-contributor",
 	"FACTORYCLAW_THINKING=high",
+	'FACTORY_ADDONS="commands login-jobs"',
 ].join("\n") + "\n";
 
 /** Install into a fresh Mac whose Profile names FactoryClaw as the outer layer. */

@@ -57,6 +57,10 @@ const makeMac = (options: {
 	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
 	// it continues a chain, the Run it adopted with that Run's base.
 	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
+	// The project's own landing, as its `.archon/.env` names it for a Run's shell to carry:
+	// `factory new` writes squash for a local start and `factory publish` switches it to
+	// pull-request, and bin/land prefers it over the Mac's Profile (fac-amz.5).
+	projectLanding?: string;
 }): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-land-"));
 	const home = join(dir, "home");
@@ -248,6 +252,15 @@ exit 0
 		delete env.ADOPTED_RUN_DIR;
 	}
 
+	// The project's own landing reaches a Run's shell from its `.archon/.env`, the way
+	// Archon carries that file's keys; a test names it directly. An unset key stays unset,
+	// so a Mac whose Profile chooses otherwise lands the Profile's way.
+	if (options.projectLanding === undefined) {
+		delete env.FACTORY_LANDING;
+	} else {
+		env.FACTORY_LANDING = options.projectLanding;
+	}
+
 	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
 
 	return { dir, home, run, remote, artifacts, ghLog, land };
@@ -349,6 +362,68 @@ void test("under the squash landing a Run's commits are squashed onto the Projec
 		assert.equal(ref(mac, "develop"), before.develop, "develop never moves");
 		assert.equal(ghCalls(mac), "", "no gh pull request command runs");
 		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a project's own squash landing wins over a Profile that says pull-request, onto its local remote", () => {
+	// The shape `factory new` leaves when GitHub is skipped: a bare remote folder on the
+	// Mac as origin, the project's `.archon/.env` naming squash for the Run's shell, and
+	// the Profile's PROTECTED_TARGETS naming the repo the way ensure_protected does, so the
+	// squash landing reaches it (fac-amz.5).
+	const mac = makeMac({
+		profile: shippedProfile() + 'PROTECTED_TARGETS="myrepo"\n',
+		repo: "myrepo",
+		base: "main",
+		projectLanding: "squash",
+	});
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		// The Mac's Profile lands by pull-request; the project lands by squash.
+		assert.notEqual(ref(mac, "main"), before, "the base branch on the Mac's remote moved");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached the base");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "rev-list", "--count", "main"], { encoding: "utf8" }).trim(),
+			"2",
+			"the Run's commits are one commit over the base",
+		);
+		assert.equal(ghCalls(mac), "", "no pull request is opened");
+		assert.equal(landingNote(mac), "squashed onto main and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a project's own pull-request landing wins over a Profile that says squash, after publish", () => {
+	// The shape `factory publish` leaves: GitHub as origin, the project's `.archon/.env`
+	// naming pull-request for the Run's shell, and a Mac Profile that still lands everything
+	// else by squash; squashProfile names myrepo in PROTECTED_TARGETS as ensure_protected
+	// does (fac-amz.5).
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		origin: "https://github.com/test-newcomer/myrepo.git",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		// The Mac's Profile lands by squash; the published project lands by pull-request.
+		assert.match(ghCalls(mac), /^pr create --base pm\/branch /m, "a pull request into the base is opened, not a squash");
+		assert.notEqual(ref(mac, "pm/branch"), before, "the merge landed the Run's work");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/test-newcomer/myrepo/pull/7 into pm/branch\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
