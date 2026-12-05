@@ -345,7 +345,7 @@ const lines = (file: string): Array<string> =>
 	fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 /** One event, as the stand-in integration wrote it down. */
-const eventOf = (line: string): unknown => JSON.parse(line) as unknown;
+const eventOf = (line: string): unknown => JSON.parse(line);
 
 /** The `herdr:blocked` events the stand-in integration wrote down, in the order they came. */
 const events = (file: string): Array<unknown> => lines(file).map(eventOf);

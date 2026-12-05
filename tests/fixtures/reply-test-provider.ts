@@ -44,6 +44,8 @@ const released = async (signal?: AbortSignal): Promise<boolean> => {
 	return true;
 };
 
+// SAFETY: the reply model only ever answers text, so its input list holds exactly
+// "text", which is already a member of the provider's text-or-image input union.
 const replyModel = {
 	id: "reply",
 	name: "reply",

@@ -87,7 +87,7 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 		const first = runRoles(home);
 		assert.equal(first.status, 0, first.stderr || first.stdout);
 
-		const aliases = listAliases(home).map((alias) => [alias.name, alias.effective] as [string, Role]);
+		const aliases = listAliases(home).map((alias): [string, Role] => [alias.name, alias.effective]);
 		aliases.sort((a, b) => a[0].localeCompare(b[0]));
 		assert.deepEqual(aliases, [
 			["@reviewer", { provider: "pi", model: "chain/work" }],
@@ -108,7 +108,7 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 			throw new Error("archon did not print a tier list");
 		}
 
-		const tiers = tierValue.map((tier) => [tier.tier, tier.effective] as [string, Role]);
+		const tiers = tierValue.map((tier): [string, Role] => [tier.tier, tier.effective]);
 
 		tiers.sort((a, b) => a[0].localeCompare(b[0]));
 		assert.deepEqual(tiers, [

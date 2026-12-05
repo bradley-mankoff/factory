@@ -66,9 +66,13 @@ const askComment = (kind: string, bead: string, question: string, asked: string)
  * answers that shape, the way the pinned Archon does. */
 type Gate = { run: { id: string; workflow?: string }; message: string; pausedAt: string; kind: string; form: string };
 
+/** One paused Human gate as Archon reported it before 0.15.0, with the Run id beside the
+ * item (`runId`) instead of under it, which the mid-upgrade test feeds the stand-in. */
+type OldGate = { runId: string; message: string; pausedAt: string; kind: string; form: string };
+
 type ArchonRun = { user_message: string };
 
-type ArchonProject = { items: Array<Gate>; runs?: Record<string, ArchonRun> };
+type ArchonProject = { items: Array<Gate | OldGate>; runs?: Record<string, ArchonRun> };
 
 type Mac = {
 	dir: string;
@@ -155,7 +159,7 @@ const readRecords = (file: string) => {
 	return text
 		.split("\n")
 		.filter(Boolean)
-		.map((record) => JSON.parse(record) as unknown);
+		.map((record): unknown => JSON.parse(record));
 };
 
 /** Writes the project's .archon/.env, the one place a pane is named. */
@@ -1089,7 +1093,7 @@ void test("factory asks still lists a gate on the pre-0.15 shape, for a Mac mid-
 						runId: "f0a1",
 						message: "Taste and fit: does the total widget look right?",
 						pausedAt: "2026-11-18T18:51:09.649Z",
-					} as unknown as Gate,
+					},
 				],
 				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
 			},

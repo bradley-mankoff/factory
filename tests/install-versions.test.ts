@@ -108,6 +108,22 @@ void test("install keeps the Archon home config's other keys when it turns reten
 	}
 });
 
+/** A guard that checks a parsed YAML mapping before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The nested mapping at one key of a parsed config, failing with what install left instead. */
+const section = (config: Record<string, unknown>, key: string): Record<string, unknown> => {
+	const value: unknown = config[key];
+
+	if (!isRecord(value)) {
+		throw new Error(`install left ${key} as ${String(value)}`);
+	}
+
+	return value;
+};
+
 /** The Archon home config parsed as YAML, so a test fails when install leaves a file no
  * YAML parser loads — the defect that would stop every later Archon command (fac-ntg). */
 const archonConfigYaml = (home: string): Record<string, unknown> =>
@@ -136,7 +152,7 @@ void test("install turns retention off in the flow-style config Archon writes, l
 
 		const config = archonConfigYaml(mac.home);
 		assert.equal(
-			(config.retention as Record<string, unknown>).days,
+			section(config, "retention").days,
 			false,
 			"retention.days is off, read back through a YAML parser",
 		);
@@ -160,7 +176,7 @@ void test("install turns retention off in a flow-style config that already names
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
-		assert.equal((config.retention as Record<string, unknown>).days, false);
+		assert.equal(section(config, "retention").days, false);
 		assert.equal(Object.keys(config).length, 2, "no duplicate retention key is added");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -180,11 +196,12 @@ void test("install nests days under retention when block-style retention has oth
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const config = archonConfigYaml(mac.home);
-		assert.equal((config.retention as Record<string, unknown>).days, false);
-		assert.equal((config.retention as Record<string, unknown>).other, "kept");
+		const retention = section(config, "retention");
+		assert.equal(retention.days, false);
+		assert.equal(retention.other, "kept");
 		assert.deepEqual(
-			(config.tiers as Record<string, unknown>).small,
-				{ provider: "pi" },
+			section(config, "tiers").small,
+			{ provider: "pi" },
 				"a key after retention keeps its own value, so days did not land under it",
 		);
 	} finally {
