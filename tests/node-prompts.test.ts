@@ -290,12 +290,12 @@ void test("both build Workflows' work nodes take their prompt from the prompts n
 
 void test("every core Workflow's marker names the node Archon runs", () => {
 	// The checked nodes of each core Workflow, as its YAML declares them (fac-wtw).
-	const checkedNodes: Record<string, Array<string>> = {
+	const checkedNodes = {
 		"factory-build": ["work"],
 		"factory-build-gated": ["work"],
 		"factory-research": ["combine", "look-a", "look-b"],
 		"factory-task": ["task"],
-	};
+	} satisfies Record<string, Array<string>>;
 
 	for (const [name, nodes] of Object.entries(checkedNodes)) {
 		const result = runNodePrompts(join(root, "workflows", "factory", name));

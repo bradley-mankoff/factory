@@ -230,7 +230,6 @@ exit 0
 		// the squashed commit: the Run made two commits there, the squash is one over the base.
 		FACTORY_CHECK: options.check ?? 'test "$(git rev-list --count HEAD)" = 2',
 		ARTIFACTS_DIR: artifacts,
-		...(adoptedDir ? { ADOPTED_RUN_DIR: adoptedDir, ARCHON_LOG: archonLog } : {}),
 		WORKFLOW_ID: "run-123",
 		ARGUMENTS: "pm-repo · fac-1",
 		GH_LOG: ghLog,
@@ -242,7 +241,13 @@ exit 0
 	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
 	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
 	// test shaped, which adopts nothing unless it says so (fac-02k).
-	if (!adoptedDir) {delete env.ADOPTED_RUN_DIR;}
+	if (adoptedDir) {
+		env.ADOPTED_RUN_DIR = adoptedDir;
+		env.ARCHON_LOG = archonLog;
+	} else {
+		delete env.ADOPTED_RUN_DIR;
+	}
+
 	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
 
 	return { dir, home, run, remote, artifacts, ghLog, land };

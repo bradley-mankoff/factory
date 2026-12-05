@@ -152,14 +152,13 @@ function makeHarness(): Harness {
 	);
 	fs.chmodSync(path.join(bin, "archon"), 0o755);
 
+	/** What the command reported: its exit code and its output. */
+	type RunResult = { status: number | null; stdout: string; stderr: string };
+
 	function runUpdate(
 		args: Array<string> = ["update", "--extensions"],
 		cwd?: string,
-	): {
-		status: number | null;
-		stdout: string;
-		stderr: string;
-	} {
+	): RunResult {
 		const result = spawnSync(path.join(factory, "project-manager", "pm"), args, {
 			cwd: cwd ?? repo,
 			encoding: "utf8",

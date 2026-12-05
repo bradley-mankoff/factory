@@ -21,7 +21,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Message, Model, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
 
 const api = "reply-test";
 const log = process.env.REPLY_TEST_LOG ?? "/dev/null";
@@ -56,8 +56,14 @@ const replyModel = {
 	maxTokens: 4096,
 };
 
+/** The JSON values a parsed record can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed record, whose fields the fixture reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks a value parsed as JSON before the fixture reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -66,15 +72,9 @@ function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** The request messages the fixture recorded, or nothing when the context names none. */
-function requestMessages(context: unknown): Array<unknown> {
-	if (!isRecord(context)) {
-		return [];
-	}
-
-	const messages: unknown = context.messages;
-
-	return Array.isArray(messages) ? messages : [];
+/** The request messages the fixture recorded. */
+function requestMessages(context: TranscriptContext): Array<Message> {
+	return context.messages;
 }
 
 const message = (requested: Model<Api>, text: string): AssistantMessage => ({
@@ -95,7 +95,7 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	timestamp: Date.now(),
 });
 
-const streamSimple = (requested: Model<Api>, context: unknown, options?: SimpleStreamOptions) => {
+const streamSimple = (requested: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions) => {
 	appendFileSync(
 		log,
 		`${JSON.stringify({
@@ -148,8 +148,7 @@ export default function replyTestProvider(pi: ExtensionAPI): void {
 }
 
 /** The text a message carries (copied from pi-flows, so this fixture stands alone). */
-const textOf = (message: unknown): string => {
-	if (!isRecord(message)) {return "";}
+const textOf = (message: Message): string => {
 	const content: unknown = message.content;
 
 	if (isString(content)) {return content;}

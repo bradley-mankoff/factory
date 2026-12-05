@@ -37,7 +37,9 @@ const connectedMac = (): Mac => {
 };
 
 /** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
-const herdrStub = (mac: Mac, exitCode = 0): { dir: string; log: string } => {
+type HerdrStub = { dir: string; log: string };
+
+const herdrStub = (mac: Mac, exitCode = 0): HerdrStub => {
 	const dir = join(mac.home, "herdr-stub");
 	const log = join(mac.home, "herdr.log");
 	stub(

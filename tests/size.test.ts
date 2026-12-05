@@ -43,7 +43,7 @@ const countedByFile = (root: string): Record<string, number> => {
 
 // The comment stripping is one behaviour, so its fixtures sit in the helpers area, which
 // the keep rule counts: the seam is the count a person reads, never an internal function.
-const counted: Record<string, string> = {
+const counted = {
 	// Module and function docstrings go; the multiline string assigned to message stays,
 	// since it is code, and the trailing comment leaves its line counted.
 	"bin/hello.py": `"""Module docstring."""
@@ -75,7 +75,7 @@ Text counts.
 
 echo hi
 `,
-};
+} satisfies Record<string, string>;
 
 void test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
 	const root = fixtureRepo(counted);

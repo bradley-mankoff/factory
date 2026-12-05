@@ -24,6 +24,12 @@ type Role = { provider: string; model: string; effort?: string };
 
 type Alias = { name: string; install: Role | null; user: Role | null; effective: Role };
 
+/** The JSON values a parsed Archon answer can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed Archon answer, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A temporary Archon home, holding links to this Mac's Archon and its plugins. */
 const makeArchonHome = (): string => {
 	const home = mkdtempSync(join(tmpdir(), "factory-archon-roles-"));
@@ -49,7 +55,7 @@ const runRoles = (home: string) =>
 	spawnSync(helper, [], { encoding: "utf8", env: { ...process.env, ARCHON_HOME: home } });
 
 /** A guard that checks a parsed Archon answer before the test reads its list. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

@@ -104,8 +104,14 @@ type Session = {
 	stop: () => Promise<void>;
 };
 
+/** The JSON values a parsed record can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed record, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks a value parsed as JSON before the test reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -128,7 +134,7 @@ function isActivityState(value: unknown): value is { isStreaming: boolean; pendi
 }
 
 /** A guard that checks a parsed row list before the test reads its rows. */
-function isRecordList(value: unknown): value is Array<Record<string, unknown>> {
+function isRecordList(value: unknown): value is Array<JsonRecord> {
 	return Array.isArray(value);
 }
 
@@ -143,7 +149,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 		env: environment(machine, extra),
 	});
 
-	const pending = new Map<string, (response: Record<string, unknown>) => void>();
+	const pending = new Map<string, (response: JsonRecord) => void>();
 	let buffer = "";
 	let stderr = "";
 	let nextId = 0;
@@ -180,7 +186,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 		stderr += chunk;
 	});
 
-	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+	const request = (command: JsonRecord): Promise<JsonRecord> => {
 		const id = `req-${++nextId}`;
 
 		return new Promise((resolve, reject) => {
@@ -269,7 +275,7 @@ function sessions(machine: Machine, args: Array<string> = []): { status: number 
 	});
 }
 
-const readSessions = (machine: Machine, args: Array<string> = []): Array<Record<string, unknown>> => {
+const readSessions = (machine: Machine, args: Array<string> = []): Array<JsonRecord> => {
 	const result = sessions(machine, ["--json", ...args]);
 	assert.equal(result.status, 0, result.stderr);
 
@@ -284,7 +290,7 @@ const readSessions = (machine: Machine, args: Array<string> = []): Array<Record<
 
 /** Waits for the extension's script call to land: the write is a child process, so it can
  * finish a moment after the turn or the settle that asked for it. */
-async function waitForRows(machine: Machine, count: number, args: Array<string> = []): Promise<Array<Record<string, unknown>>> {
+async function waitForRows(machine: Machine, count: number, args: Array<string> = []): Promise<Array<JsonRecord>> {
 	const start = Date.now();
 
 	for (;;) {

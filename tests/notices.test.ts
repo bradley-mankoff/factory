@@ -30,6 +30,12 @@ const deadChangeNotification = path.join(repoRoot, "tests", "fixtures", "dead-ch
 /** One model request the test provider answered: the text of each message it was sent. */
 type Request = { messages: Array<string> };
 
+/** The JSON values a parsed record can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed record, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 type Machine = {
 	dir: string;
 	home: string;
@@ -67,7 +73,7 @@ const writeNotice = (machine: Machine, line: string): void => {
 };
 
 /** A guard that checks a value parsed as JSON before the test reads its fields. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -172,7 +178,7 @@ function startPi(
 		{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
 	);
 
-	const pending = new Map<string, (response: Record<string, unknown>) => void>();
+	const pending = new Map<string, (response: JsonRecord) => void>();
 	let buffer = "";
 	let stderr = "";
 	let nextId = 0;
@@ -211,7 +217,7 @@ function startPi(
 		stderr += chunk;
 	});
 
-	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+	const request = (command: JsonRecord): Promise<JsonRecord> => {
 		const id = `req-${++nextId}`;
 
 		return new Promise((resolve, reject) => {
@@ -229,7 +235,7 @@ function startPi(
 	};
 
 	/** The session is up, so the extension has started on the file it reads. */
-	const ready = (): Promise<Record<string, unknown>> => request({ type: "get_state" });
+	const ready = (): Promise<JsonRecord> => request({ type: "get_state" });
 
 	/** Waits for the session to exit, the way a pane closing ends it. */
 	const exited = async (): Promise<void> => {
