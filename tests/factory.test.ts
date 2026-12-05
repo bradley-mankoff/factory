@@ -158,14 +158,40 @@ const addLinkedWorktree = (repo: string, folder: string) => {
 	git(repo, "worktree", "add", "--quiet", "--detach", folder);
 };
 
-/** The JSON lines one stand-in tool wrote, as the values it recorded. */
+/** A guard that checks a parsed line before the test reads it as a JSON mapping. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed line before the test reads it as JSON. */
+function isJsonValue(value: unknown): value is JsonValue {
+	if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+		return true;
+	}
+
+	if (Array.isArray(value)) {
+		return value.every(isJsonValue);
+	}
+
+	return isRecord(value) && Object.values(value).every(isJsonValue);
+}
+
+/** The JSON lines one stand-in tool wrote, as the values it recorded, failing on a line that is not JSON. */
 const readRecords = (file: string): Array<JsonValue> => {
 	const text = existsSync(file) ? readFileSync(file, "utf8") : "";
 
 	return text
 		.split("\n")
 		.filter(Boolean)
-		.map((record): JsonValue => JSON.parse(record));
+		.map((record): JsonValue => {
+			const parsed: unknown = JSON.parse(record);
+
+			if (!isJsonValue(parsed)) {
+				throw new Error(`a stand-in tool wrote a line that is not JSON: ${record}`);
+			}
+
+			return parsed;
+		});
 };
 
 /** Writes the project's .archon/.env, the one place a pane is named. */

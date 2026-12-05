@@ -132,14 +132,21 @@ const section = (config: JsonRecord, key: string): JsonRecord => {
 
 /** The Archon home config parsed as YAML, so a test fails when install leaves a file no
  * YAML parser loads — the defect that would stop every later Archon command (fac-ntg). */
-const archonConfigYaml = (home: string): JsonRecord =>
-	JSON.parse(
+const archonConfigYaml = (home: string): JsonRecord => {
+	const parsed: unknown = JSON.parse(
 		execFileSync(
 			"python3",
 			["-c", "import sys, yaml, json; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)", archonConfigPath(home)],
 			{ encoding: "utf8" },
 		),
 	);
+
+	if (!isRecord(parsed)) {
+		throw new Error(`install left an Archon config that is not a mapping: ${String(parsed)}`);
+	}
+
+	return parsed;
+};
 
 void test("install turns retention off in the flow-style config Archon writes, leaving valid YAML", () => {
 	// Archon writes its home config as one flow-style mapping; appending block-style lines
