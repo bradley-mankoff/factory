@@ -53,6 +53,15 @@ nodes:
   # One review pass, in order (fac-qpv.4). The spec review reads first: a change that
   # misses what the Bead asked needs the Project Manager's judgment, so a withheld spec
   # review ends the Run before any fixing is spent on it.
+  # The code map report the standards review reads (fac-1vm6.2): code-review-graph's
+  # detect-changes for the Run's diff against its base, rebuilt in this Run's worktree
+  # and written to the Run's artifacts. It runs beside the spec review, and it never
+  # fails: a Mac without the tool, or a build it cannot finish, leaves a one-line note
+  # instead, so the Run always reaches the review, which then judges from the diff alone.
+  - id: code-map
+    depends_on: [work-finished]
+    bash: '"$HOME/.local/share/factory/bin/code-map"'
+
   - id: spec
     depends_on: [work-finished]
     # Archon continues the previous AI node's session unless a node says fresh, and a
@@ -80,7 +89,7 @@ nodes:
   # issue never costs another Run (the Human, 2026-11-06). It withholds only for a defect
   # it cannot fix there.
   - id: standards
-    depends_on: [spec]
+    depends_on: [spec, code-map]
     when: "$spec.output.approved == true"
     context: fresh
     model: "@standards-review"
@@ -89,6 +98,12 @@ nodes:
       $prompts.output.review_standards
 
       The diff is `git diff $BASE_BRANCH...HEAD`; the commits are `git log --oneline $BASE_BRANCH..HEAD`.
+
+      The code map report for the Run's diff is below: what the change touches, read
+      against the base branch. When the Run could build no report, the line below says
+      so instead; judge from the diff alone then.
+
+      $code-map.output
 
       $bead.output
     output_format:

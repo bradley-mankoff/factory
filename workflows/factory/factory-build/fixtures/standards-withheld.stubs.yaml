@@ -3,6 +3,7 @@ prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "revi
 work: "Added test_subtract and subtract(); tests pass; committed."
 checks: "CHECKS PASSED"
 work-finished: "work-finished: the work node left no failed checks."
+code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
 spec: {approved: true, feedback: "Does what the Bead asks."}
 standards: {approved: false, feedback: "subtract() writes to a shared module global that other modules read; fixing it needs a change outside the diff."}
 standards-withheld: ""

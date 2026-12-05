@@ -138,6 +138,31 @@ install_bridge() {
 		pi_install "$1" "npm:$bridge"
 }
 
+# code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
+# reads in a Run's worktree. install ensures a build with the embeddings extra is where that
+# helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
+# alone, so both Macs keep the build fac-1vm6.1 put in ~/.local/bin and no network is spent;
+# otherwise uv installs it into the Factory's own tools folder, which the helper searches even
+# when a Run's shell has launchd's bare PATH, so a neutral Profile's install still writes
+# nothing outside the Factory's folders (fac-amz.5). Re-running converges: a tool already in
+# place is left alone. A Mac without uv, or a failed install, is reported without stopping the
+# rest, and a Run there reviews from the diff alone.
+install_code_review_graph() {
+	mkdir -p "$factory/tools/bin"
+	if command -v code-review-graph >/dev/null 2>&1; then return 0; fi
+	for folder in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin "$factory/tools/bin"; do
+		if [ -x "$folder/code-review-graph" ]; then return 0; fi
+	done
+	if ! command -v uv >/dev/null 2>&1; then
+		echo "note: uv is not installed, so code-review-graph was not installed; Run code maps will review from the diff alone; install with: uv tool install 'code-review-graph[embeddings]'" >&2
+		return 0
+	fi
+	UV_TOOL_BIN_DIR="$factory/tools/bin" UV_TOOL_DIR="$factory/tools/uv" uv tool install 'code-review-graph[embeddings]' >/dev/null 2>&1 || {
+		echo "note: uv could not install code-review-graph, so Run code maps will review from the diff alone; retry with: uv tool install 'code-review-graph[embeddings]'" >&2
+		return 0
+	}
+}
+
 # The person's one pi login, linked into a Factory pi folder rather than copied, so one OAuth
 # login serves their own sessions and every Factory session and no second refresh token can
 # go stale. Answers 1 and links nothing on a Mac that has no personal pi.
@@ -258,6 +283,7 @@ install_factory() {
 	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
 	touch "$config/projects"
 	install_versions
+	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
 	# It is written into the Factory's own folder and, when the Profile names the commands
 	# add-on (fac-amz.5), linked into ~/.local/bin, as pm is, so whatever stands at that
