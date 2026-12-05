@@ -26,7 +26,7 @@ const testChains = {
 const chainsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "chains.json");
 
 /** Write a Chains file with known models, so a test's expected lines come from itself. */
-const writeChains = (mac: Mac, chains: unknown): string => {
+const writeChains = (mac: Mac, chains: typeof testChains): string => {
 	const path = chainsFile(mac);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(chains, null, 2)}\n`);

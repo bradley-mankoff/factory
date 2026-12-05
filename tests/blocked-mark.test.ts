@@ -77,8 +77,14 @@ type Machine = {
 	fixtures: Fixtures;
 };
 
+/** The JSON values a parsed Ask can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed Ask, whose status the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
 /** A guard that checks an Ask parsed as JSON before the test reads its status. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -345,10 +351,33 @@ const lines = (file: string): Array<string> =>
 	fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 /** One event, as the stand-in integration wrote it down. */
-const eventOf = (line: string): unknown => JSON.parse(line);
+type BlockedEvent = { active: boolean; label?: string };
+
+/** A guard that checks a parsed line before the test reads it as an event. */
+function isBlockedEvent(value: unknown): value is BlockedEvent {
+	if (!isRecord(value)) {
+		return false;
+	}
+
+	const active: unknown = value.active;
+	const label: unknown = value.label;
+
+	return typeof active === "boolean" && (label === undefined || typeof label === "string");
+}
+
+/** One event, as the stand-in integration wrote it down, failing on a line that is not one. */
+const eventOf = (line: string): BlockedEvent => {
+	const parsed: unknown = JSON.parse(line);
+
+	if (!isBlockedEvent(parsed)) {
+		throw new Error(`blocked log holds a line that is not an event: ${line}`);
+	}
+
+	return parsed;
+};
 
 /** The `herdr:blocked` events the stand-in integration wrote down, in the order they came. */
-const events = (file: string): Array<unknown> => lines(file).map(eventOf);
+const events = (file: string): Array<BlockedEvent> => lines(file).map(eventOf);
 
 /** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
 async function waitForLines(file: string, count: number, timeoutMs = 15_000): Promise<Array<string>> {
@@ -371,7 +400,7 @@ async function waitForLines(file: string, count: number, timeoutMs = 15_000): Pr
 
 /** Wait until the stand-in integration has written `count` events, so a test reads one that
  * is on its way. */
-async function waitForEvents(file: string, count: number): Promise<Array<unknown>> {
+async function waitForEvents(file: string, count: number): Promise<Array<BlockedEvent>> {
 	return (await waitForLines(file, count)).map(eventOf);
 }
 
@@ -382,7 +411,7 @@ const QUIET_MS = 1000;
 
 /** Waits that window out, then returns the events herdr's integration would have been told,
  * for a test that expects none. */
-async function quietEvents(machine: Machine): Promise<Array<unknown>> {
+async function quietEvents(machine: Machine): Promise<Array<BlockedEvent>> {
 	await new Promise((resolve) => {
 		setTimeout(resolve, QUIET_MS);
 	});

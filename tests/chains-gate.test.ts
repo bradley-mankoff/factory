@@ -14,8 +14,11 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 const gate = join(root, "bin", "chains-gate");
 
+/** What the gate reported: its exit code and its combined output. */
+type GateResult = { status: number | null; output: string };
+
 /** Run the gate on a file holding the text, returning its exit code and combined output. */
-const runGate = (text: string): { status: number | null; output: string } => {
+const runGate = (text: string): GateResult => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
 
 	try {
