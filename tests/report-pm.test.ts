@@ -73,8 +73,8 @@ exit 0
 	);
 	fs.chmodSync(herdr, 0o755);
 
-/** What the command reported: its exit code and its error output. */
-type RunResult = { status: number | null; stderr: string };
+	/** What the command reported: its exit code and its error output. */
+	type RunResult = { status: number | null; stderr: string };
 
 	function run(line: string, folder = project): RunResult {
 		// No inherited HERDR_ variables reach the command: a Run started from a Project

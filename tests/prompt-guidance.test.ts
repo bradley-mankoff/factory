@@ -50,13 +50,13 @@ const workflowNode = (name: string, id: string): string | undefined =>
 		.find((node) => node.startsWith(`  - id: ${id}\n`));
 
 /** A guard that checks a pattern before the test matches a line against it. */
-function isString(value: RegExp | string): value is string {
+function isStringPattern(value: RegExp | string): value is string {
 	return typeof value === "string";
 }
 
 /** Every line of a prompt that matches, so a rule is checked where its agent reads it. */
 const linesMatching = (text: string, pattern: RegExp | string): Array<string> => {
-	const matches = (each: string) => (isString(pattern) ? each.includes(pattern) : pattern.test(each));
+	const matches = (each: string) => (isStringPattern(pattern) ? each.includes(pattern) : pattern.test(each));
 
 	return text.split("\n").filter(matches);
 };
