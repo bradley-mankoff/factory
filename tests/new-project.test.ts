@@ -211,6 +211,9 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 			"gh creates the repo private",
 		);
 		assert.equal(git(folder, "remote", "get-url", "origin"), `https://github.com/test-newcomer/${name}`, "origin now points at the GitHub repo");
+		const arrived = execFileSync("git", ["--git-dir", standin, "log", "--format=%s", "main"], { encoding: "utf8" });
+		assert.match(arrived, new RegExp(`^Start ${name}$`, "m"), "the project's first commit arrived on GitHub");
+		assert.match(arrived, /beads/i, "the project's Beads commit arrived with it");
 		const env = readFileSync(join(folder, ".archon", ".env"), "utf8");
 		assert.match(env, /^FACTORY_LANDING=pull-request$/m, "the project now lands by pull request");
 	});
