@@ -364,7 +364,7 @@
 ~/Developer/projects/pi-draft-stash  — Stash the pi prompt draft with pasted images; pane pm-pi-draft-stash; check npm test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/auto-close-tab-ext  — Aging Tabs browser extension; pane pm-auto-close-tab-ext; forked to bradley-mankoff on 2026-10-31, upstream ndokutovich; check npm ci && npx tsc --noEmit && npm test (since 2026-10-31)
+~/Developer/projects/forks/ndokutovich/auto-close-tab-ext  — Aging Tabs browser extension, a maintained fork wrapped under forks/<upstream owner>/ since 2026-12-05 (fac-zvt.5); pane pm-auto-close-tab-ext; forked to bradley-mankoff on 2026-10-31, upstream ndokutovich; check npm ci && npx tsc --noEmit && npm test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
 ~/Developer/projects/factory  — The Factory's own repo, which is a Factory project too; pane pm-factory; Beads prefix fac; check scripts/check; its files are listed above under "Source repo"
