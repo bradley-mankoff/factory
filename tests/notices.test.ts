@@ -821,3 +821,119 @@ void test("the session that was holding back takes the pane when the session hol
 		await holder.stop();
 	}
 });
+
+void test("a Notice delivered in an aborted run is acted on when a later run of the same session settles cleanly", async () => {
+	// The Human ends the Notice's turn, but the session goes on: the Notice stays in the
+	// conversation, so the next clean run has held it. That run settles it, and the next
+	// session does not pull it again.
+	const machine = makeMachine();
+	const firstLog = logFile(machine, "first");
+	const line = "2026-11-19 10:25 Run 72c07607 (factory-build) for Bead fac-10 ended failed.";
+	fs.writeFileSync(machine.replyHold, "");
+	const first = startPi(machine, { log: firstLog });
+	try {
+		await first.ready();
+		writeNotice(machine, line);
+		await waitForRequests(firstLog, 1);
+		await first.request({ type: "abort" });
+		await first.idle();
+		fs.rmSync(machine.replyHold);
+		await first.request({ type: "prompt", message: "what is next?" });
+		await waitForRequests(firstLog, 2);
+		await first.idle();
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await first.stop();
+	}
+
+	const pending = "2026-11-19 10:26 Run 83d18718 (factory-build) for Bead fac-16 ended merged.";
+	writeNotice(machine, pending);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog });
+
+	try {
+		await next.ready();
+
+		const [request] = await waitForRequests(nextLog, 1);
+		assert.ok(conversation(request).includes(pending), "the next session delivers the pending Notice, so it is reading the file");
+		assert.ok(!conversation(request).includes(line), "the Notice the earlier session held through a clean run is not sent again");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(nextLog).length, 1, `no later read replays the settled Notice: ${JSON.stringify(readRequests(nextLog))}`);
+	} finally {
+		await next.stop();
+	}
+});
+
+void test("a Notice delivered in a provider-error run is acted on when a later run of the same session settles cleanly", async () => {
+	// The provider refuses the Notice's turn, but the session goes on: the Notice stays in the
+	// conversation, so the next clean run has held it. That run settles it, and the next
+	// session does not pull it again.
+	const machine = makeMachine();
+	const firstLog = logFile(machine, "first");
+	const line = "2026-11-19 10:28 Run 50ae54e5 (factory-build) for Bead fac-15 ended merged.";
+	const replyFail = path.join(machine.dir, "fail-replies");
+	fs.writeFileSync(replyFail, "");
+	const first = startPi(machine, { log: firstLog, replyFail });
+	try {
+		await first.ready();
+		writeNotice(machine, line);
+		await waitForRequests(firstLog, 1);
+		await first.idle();
+		fs.rmSync(replyFail);
+		await first.request({ type: "prompt", message: "what is next?" });
+		await waitForRequests(firstLog, 2);
+		await first.idle();
+	} finally {
+		fs.rmSync(replyFail, { force: true });
+		await first.stop();
+	}
+
+	const pending = "2026-11-19 10:29 Run 61bf65f6 (factory-build) for Bead fac-17 ended failed.";
+	writeNotice(machine, pending);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog });
+
+	try {
+		await next.ready();
+
+		const [request] = await waitForRequests(nextLog, 1);
+		assert.ok(conversation(request).includes(pending), "the next session delivers the pending Notice, so it is reading the file");
+		assert.ok(!conversation(request).includes(line), "the Notice the earlier session held through a clean run is not sent again");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(nextLog).length, 1, `no later read replays the settled Notice: ${JSON.stringify(readRequests(nextLog))}`);
+	} finally {
+		await next.stop();
+	}
+});
+
+void test("a new session in the same process does not settle the earlier session's unsettled Notices", async () => {
+	// /new starts a fresh conversation in the same process: a clean run there holds only what
+	// this session delivered, so the earlier session's aborted Notice stays pending until this
+	// session itself holds it.
+	const machine = makeMachine();
+	const line = "2026-11-19 10:25 Run 72c07607 (factory-build) for Bead fac-10 ended failed.";
+	fs.writeFileSync(machine.replyHold, "");
+	const pi = startPi(machine);
+	try {
+		await pi.ready();
+		writeNotice(machine, line);
+		await waitForRequests(machine.log, 1);
+		await pi.request({ type: "abort" });
+		await pi.idle();
+		fs.rmSync(machine.replyHold);
+		// The new session starts with an empty file, so its first clean run holds no Notice.
+		fs.writeFileSync(machine.noticeFile, "");
+		await pi.request({ type: "new_session" });
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await waitForRequests(machine.log, 2);
+		await pi.idle();
+		// The earlier Notice returns to the file: it is still pending, because the new
+		// session's clean run never held it.
+		writeNotice(machine, line);
+		const [, , delivered] = await waitForRequests(machine.log, 3);
+		assert.ok(conversation(delivered).includes(line), `the unsettled Notice still arrives in the new session: ${conversation(delivered)}`);
+	} finally {
+		fs.rmSync(machine.replyHold, { force: true });
+		await pi.stop();
+	}
+});

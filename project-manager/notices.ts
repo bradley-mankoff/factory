@@ -16,7 +16,11 @@
  *
  * The file is the event list, and each Notice's status is kept beside it, in
  * `<pane>.status`, one record a line: an id and `delivered` once the Notice is in a turn, or
- * `acted on` once the turn that carried it has ended. An id with no record is pending. The
+ * `acted on` once a run whose conversation held it has settled cleanly. A Notice delivered in a
+ * run the Human aborted, or one that ended in a provider error, stays at `delivered` until a
+ * later run of the same session settles without abort or error, because that run's conversation
+ * held it; a session that ends before any such run leaves it at `delivered`, so the next session
+ * delivers it again. An id with no record is pending. The
  * id is the hash of the Notice's line, so the same line written twice is one event and
  * reaches the Project Manager once. The date and minute `bin/tell-pm` puts at the start of
  * the line are part of it, so a node that is retried in a later minute writes a new line and
@@ -95,7 +99,8 @@ const takeNoticeFile = (): string | undefined => {
 };
 
 /** What a record beside the Notice file can say became of a Notice: `delivered` once the
- * Notice is in a turn, `acted on` once the turn that carried it has ended. The third status
+ * Notice is in a turn, `acted on` once a run whose conversation held it has settled cleanly.
+ * The third status
  * the glossary names, pending, is an id with no record, so nothing needs to write it
  * (GLOSSARY.md, `Notice`). */
 type RecordedStatus = "delivered" | "acted on";
@@ -362,8 +367,13 @@ export default function notices(pi: ExtensionAPI): void {
 	 * again by a later read. */
 	let sent = new Set<string>();
 	/** The ids this session delivered in the run that is going on, which are `acted on` when
-	 * that run settles. */
+	 * that run settles cleanly, or kept for a later clean run when it does not. */
 	let deliveredInRun: Array<string> = [];
+	/** The ids this session delivered in runs that were aborted or ended in a provider error,
+	 * still in the session's conversation, which are `acted on` when a later run of the same
+	 * session settles without abort or error. A new session starts with none of its own, so only
+	 * Notices this session's conversation holds are ever recorded. */
+	let unsettled: Array<string> = [];
 	/** Whether the run that is ending ended in a provider error, which pi's settled event does
 	 * not say. */
 	let runFailed = false;
@@ -377,6 +387,7 @@ export default function notices(pi: ExtensionAPI): void {
 		lockFile = beside(noticeFile, ".lock");
 		sent = new Set();
 		deliveredInRun = [];
+		unsettled = [];
 		runFailed = false;
 		markExistingActedOn(statusFile, noticeFile);
 		// Every session refreshes the status file's write time at start, even when the
@@ -487,12 +498,16 @@ export default function notices(pi: ExtensionAPI): void {
 		releaseLock(lockFile);
 	});
 
-	// The run that carried a Notice has settled, so the Project Manager has done what it does
-	// with one: record it and take up the next Bead. A run the Human aborts is left out, and so
-	// is one that ends in a provider error, because the Notice's turn never got an answer; so is
-	// one the process dies inside. The session after any of them delivers those Notices again:
-	// at worst the Project Manager reads a Notice twice, which its instructions allow for, and
-	// never none (fac-618, fac-c94).
+	// The run that carried a Notice has settled. A run that settles without abort or error has
+	// held every Notice still in the session's conversation, so the ids it delivered join the ids
+	// delivered in earlier runs of this session that were aborted or ended in a provider error,
+	// and all of them are recorded as acted on. A run the Human aborts, or one that ends in a
+	// provider error, keeps its ids for that later clean run instead, because the Notice's turn
+	// never got an answer; so does one the process dies inside. A session that ends before any
+	// later clean run leaves those Notices at delivered, so the session after it delivers them
+	// again: at worst the Project Manager reads a Notice twice, which its instructions allow for,
+	// and never none (fac-618, fac-c94). A new session starts with no unsettled ids, so its first
+	// clean run records only what its own conversation held.
 	pi.on("agent_end", async (event) => {
 		// pi's settled event says only whether the run was aborted, so a provider's error is read
 		// from the run's last assistant message.
@@ -507,9 +522,15 @@ export default function notices(pi: ExtensionAPI): void {
 		deliveredInRun = [];
 		runFailed = false;
 
-		if (event.aborted || failed) {return;}
+		if (event.aborted || failed) {
+			unsettled.push(...delivered.filter((id) => !unsettled.includes(id)));
+			return;
+		}
 
-		for (const id of delivered) {
+		const toRecord = [...unsettled, ...delivered];
+		unsettled = [];
+
+		for (const id of toRecord) {
 			try {
 				record(statusFile, id, "acted on");
 			} catch {
