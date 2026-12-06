@@ -116,7 +116,7 @@ def open_manager(folder, pane):
     except (KeyError, TypeError):
         raise NotStarted(f"herdr workspace create named no pane for {pane}")
     herdr("pane", "run", pane_id, START)
-    herdr("pane", "wait-output", pane_id, "--match", "pm •", "--timeout", "60000")
+    herdr("pane", "wait-output", pane_id, "--match", "(chain) pm", "--timeout", "60000")
     wait_for_session(pane, opened_at)
 
 
