@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
@@ -27,7 +27,7 @@ const piRoot = (home: string): string => join(home, ".local", "share", "factory"
 const photonDir = (home: string): string => join(piRoot(home), "node_modules", "@silvia-odwyer", "photon-node");
 
 /** The wasm beside the pi provider program, where pi's fallback finds it. */
-const destWasm = (home: string, archonHome: string): string => join(archonHome, "plugins", "photon_rs_bg.wasm");
+const destWasm = (archonHome: string): string => join(archonHome, "plugins", "photon_rs_bg.wasm");
 
 /** The Archon home this test Mac installs into. */
 const archonHomeOf = (home: string): string => join(home, ".local", "share", "factory", "archon");
@@ -52,7 +52,7 @@ void test("install puts the Factory pi's photon wasm beside the provider, byte f
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
-		const dest = destWasm(mac.home, archonHome);
+		const dest = destWasm(archonHome);
 		assert.ok(existsSync(dest), "the wasm is beside the pi provider");
 		assert.equal(readFileSync(dest, "utf8"), "wasm-bytes-expected\n", "the wasm is byte for byte the Factory pi's copy");
 
@@ -68,7 +68,7 @@ void test("a Factory pi with another photon-node version installs nothing, keeps
 	const mac = makeMac();
 	const archonHome = archonHomeOf(mac.home);
 	seedPhoton(mac.home, "0.9.9", "wasm-bytes-other\n");
-	const dest = destWasm(mac.home, archonHome);
+	const dest = destWasm(archonHome);
 	mkdirSync(dirname(dest), { recursive: true });
 	writeFileSync(dest, "wasm-bytes-kept\n");
 
