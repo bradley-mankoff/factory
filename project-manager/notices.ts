@@ -99,7 +99,8 @@ const takeNoticeFile = (): string | undefined => {
 };
 
 /** What a record beside the Notice file can say became of a Notice: `delivered` once the
- * Notice is in a turn, `acted on` once the turn that carried it has ended. The third status
+ * Notice is in a turn, `acted on` once a run whose conversation held it has settled cleanly.
+ * The third status
  * the glossary names, pending, is an id with no record, so nothing needs to write it
  * (GLOSSARY.md, `Notice`). */
 type RecordedStatus = "delivered" | "acted on";
@@ -523,14 +524,13 @@ export default function notices(pi: ExtensionAPI): void {
 
 		if (event.aborted || failed) {
 			unsettled.push(...delivered.filter((id) => !unsettled.includes(id)));
-
 			return;
 		}
 
-		const settled = [...unsettled, ...delivered];
+		const toRecord = [...unsettled, ...delivered];
 		unsettled = [];
 
-		for (const id of settled) {
+		for (const id of toRecord) {
 			try {
 				record(statusFile, id, "acted on");
 			} catch {
