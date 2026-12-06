@@ -59,7 +59,8 @@ void test("the shipped Profile is a neutral example, and its comments offer the 
 
 	// A Mac whose Profile chooses otherwise writes its own values; the example only says
 	// which choices exist, with a placeholder repo name for the protected targets.
-	for (const choice of ["LANDING=squash", "WORKSPACE=worktree", "OUTER_LAYER=factoryclaw", "CONNECTORS=factoryclaw", "myrepo"]) {
+	for (const choice of ["LANDING=squash", "WORKSPACE=worktree", "OUTER_LAYER=factoryclaw", "myrepo"]) {
 		assert.ok(profile.includes(choice), `the example mentions ${choice}`);
 	}
+	assert.ok(!profile.includes("CONNECTORS"), "the example holds no connector key");
 });

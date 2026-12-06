@@ -237,7 +237,10 @@ void test("a fresh setup's install ships a Profile with no phone, so none is inh
 		installFactory(mac);
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
 		assert.equal(profile(mac, "OUTER_LAYER"), "none", "FactoryClaw is not installed before the person chooses");
-		assert.equal(profile(mac, "CONNECTORS"), "", "no connector is named before the person chooses");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("CONNECTORS=")),
+			"the shipped Profile holds no connector key",
+		);
 	});
 });
 
@@ -247,7 +250,6 @@ void test("the phone step after a fresh setup leaves the phone off by default an
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
 		assert.equal(profile(mac, "OUTER_LAYER"), "none", "no outer layer carries messages");
-		assert.equal(profile(mac, "CONNECTORS"), "", "no connector reaches a phone");
 		assert.match(printed, /No phone connection is set up/, "the person is told the phone is off");
 		assert.match(printed, /scripts\/setup phone --yes --heeler/, "the command for adding Heeler later is named");
 	});
@@ -265,20 +267,24 @@ void test("the phone step without a yes offers Heeler with its reason and change
 void test("the phone step without a choice keeps the phone the Profile already names", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		mkdirSync(dirname(mac.profile), { recursive: true });
-		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\nCONNECTORS=factoryclaw\n");
+		writeFileSync(mac.profile, "PHONE=heeler\nOUTER_LAYER=none\n");
 		setupWithYes(mac, "phone");
-		assert.equal(profile(mac, "PHONE"), "telegram", "a re-run keeps Telegram");
-		assert.equal(profile(mac, "OUTER_LAYER"), "factoryclaw", "FactoryClaw stays the outer layer");
+		assert.equal(profile(mac, "PHONE"), "heeler", "a re-run keeps Heeler");
+		assert.equal(profile(mac, "OUTER_LAYER"), "none", "Heeler stays a screen, not an outer layer");
 	});
 });
 
 void test("the phone step with --none turns the phone off on a Mac that had Telegram", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		mkdirSync(dirname(mac.profile), { recursive: true });
-		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\nCONNECTORS=factoryclaw\n");
+		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\n");
 		setupWithYes(mac, "phone", "--none");
 		assert.equal(profile(mac, "PHONE"), "none", "the person's not-now is recorded");
 		assert.equal(profile(mac, "OUTER_LAYER"), "none", "no outer layer carries messages");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("CONNECTORS=")),
+			"turning the phone off writes no connector key",
+		);
 	});
 });
 
@@ -293,23 +299,21 @@ void test("the phone step prints the Heeler guide for Heeler", () => {
 	});
 });
 
-void test("the phone step prints the Telegram guide for Telegram", () => {
+void test("the phone step refuses --telegram with the usage line", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		const printed = setupWithYes(mac, "phone", "--telegram");
-		assert.equal(profile(mac, "PHONE"), "telegram", "the Profile records Telegram");
-		assert.equal(profile(mac, "OUTER_LAYER"), "factoryclaw", "FactoryClaw is the outer layer Telegram needs");
-		assert.equal(profile(mac, "CONNECTORS"), "factoryclaw", "FactoryClaw is the connector that reaches the phone");
-		assert.match(printed, /@BotFather/, "the guide names the bot maker");
-		assert.match(printed, /Message the bot once/, "the guide says to open the chat");
+		installFactory(mac);
+		const result = setup(mac, "phone", "--yes", "--telegram");
+		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses it");
+		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
 	});
 });
 
-void test("the phone step prints both guides when both are asked for", () => {
+void test("the phone step refuses --both with the usage line", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		const printed = setupWithYes(mac, "phone", "--both");
-		assert.equal(profile(mac, "PHONE"), "both", "the Profile records both");
-		assert.match(printed, /pair it with this Mac/, "the Heeler guide is printed");
-		assert.match(printed, /@BotFather/, "the Telegram guide is printed");
+		installFactory(mac);
+		const result = setup(mac, "phone", "--yes", "--both");
+		assert.notEqual(result.status, 0, "Telegram is gone, so the step refuses both too");
+		assert.match(result.stderr, /scripts\/setup phone --yes \[--heeler\|--none\]/, "the usage line names the remaining choices");
 	});
 });
 
@@ -372,8 +376,3 @@ void test("SETUP.md offers Heeler with a reason and a yes, and names the command
 	assert.match(guide, /add Heeler later/, "SETUP.md says how a no is changed later");
 });
 
-void test("SETUP.md sets Telegram only when asked for it by name", () => {
-	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.ok(guide.includes("scripts/setup phone --yes --telegram"), "SETUP.md runs the Telegram guide");
-	assert.match(guide, /set up only when they ask/, "SETUP.md does not offer Telegram unasked");
-});

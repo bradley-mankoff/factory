@@ -20,8 +20,8 @@
 #                                 pick the folder new projects go in, ~/Projects by default
 #   scripts/setup addons --yes [--on <name>]... [--off <name>]...
 #                                 tick the Factory's add-ons and the vetted extensions
-#   scripts/setup phone --yes [--heeler|--telegram|--both|--none]
-#                                 leave the phone off, or print the guide for the one chosen
+#   scripts/setup phone --yes [--heeler|--none]
+#                                 leave the phone off, or print the Heeler guide
 #
 # --yes is the person's answer, given in the conversation the agent reads SETUP.md in: the
 # agent asks there, because a script started by the agent has no way to put a question to the
@@ -47,7 +47,7 @@ usage() {
 	echo "       scripts/setup models --yes [--edit]" >&2
 	echo "       scripts/setup projects --yes [--path <folder>]" >&2
 	echo "       scripts/setup addons --yes [--on <name>]... [--off <name>]..." >&2
-	echo "       scripts/setup phone --yes [--heeler|--telegram|--both|--none]" >&2
+	echo "       scripts/setup phone --yes [--heeler|--none]" >&2
 }
 
 # A step that changes the Mac runs only after the person's yes, which the agent brings from
@@ -77,9 +77,9 @@ brew_install() {
 
 # The Mac's Profile, shipped from the example when it is missing. A step that writes a
 # setting calls this first, so a Mac with no Profile gets one and an existing Profile is
-# never overwritten. The shipped example is neutral and already starts with no phone, no
-# outer layer and no connectors; the sets below keep that true even for a Profile copied
-# from an earlier example, so setup never installs FactoryClaw before its phone step asks
+# never overwritten. The shipped example is neutral and already starts with no phone and
+# no outer layer; the sets below keep that true even for a Profile copied from an earlier
+# example, so setup never installs FactoryClaw before its phone step asks
 # (fac-amz.3, fac-amz.5).
 ship_profile() {
 	mkdir -p "$config"
@@ -87,7 +87,6 @@ ship_profile() {
 		cp "$src/config/profile" "$profile"
 		profile_set PHONE none
 		profile_set OUTER_LAYER none
-		profile_set CONNECTORS ""
 	fi
 }
 
@@ -373,20 +372,9 @@ Heeler, a screen that shows each Project Manager:
 GUIDE
 }
 
-telegram_guide() {
-	cat <<'GUIDE'
-Telegram, whose FactoryClaw carries your answers:
-  1. In Telegram, talk to @BotFather and make a bot; it gives you a token.
-  2. Set up OpenClaw with that token, then run scripts/setup factory --yes so FactoryClaw is installed.
-  3. Message the bot once, so FactoryClaw has a chat to reach you in.
-GUIDE
-}
-
-# The phone choice (fac-amz.3): none by default, or Heeler, Telegram, or both on request.
-# The Profile records the choice, and OUTER_LAYER and CONNECTORS follow it: Telegram is
-# FactoryClaw, the Connector that carries Asks; Heeler is a screen and needs no connector.
-# A call with no choice keeps the phone the Profile already names, so re-running the step on
-# a Mac with Telegram does not switch FactoryClaw off; "not now" passes --none.
+# The phone choice (fac-amz.3): none by default, or Heeler on request. The Profile records
+# the choice; Heeler is a screen and sets no outer layer. A call with no choice keeps the
+# phone the Profile already names; "not now" passes --none.
 phone_step() {
 	choice=${phone_choice:-}
 	if [ -z "$choice" ]; then
@@ -403,24 +391,17 @@ phone_step() {
 	case "$choice" in
 	telegram | both)
 		profile_set OUTER_LAYER factoryclaw
-		profile_set CONNECTORS factoryclaw
 		;;
 	*)
 		profile_set OUTER_LAYER none
-		profile_set CONNECTORS ""
 		;;
 	esac
 	case "$choice" in
 	none)
 		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."
-		echo "To add one later, run: scripts/setup phone --yes --heeler, or scripts/setup phone --yes --telegram."
+		echo "To add one later, run: scripts/setup phone --yes --heeler."
 		;;
 	heeler) heeler_guide ;;
-	telegram) telegram_guide ;;
-	both)
-		heeler_guide
-		telegram_guide
-		;;
 	esac
 }
 
@@ -468,8 +449,6 @@ while [ $# -gt 0 ]; do
 		;;
 	--edit) edit=1 ;;
 	--heeler) phone_choice=heeler ;;
-	--telegram) phone_choice=telegram ;;
-	--both) phone_choice=both ;;
 	--none) phone_choice=none ;;
 	--on)
 		need_value "$@"

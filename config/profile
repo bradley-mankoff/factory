@@ -135,25 +135,10 @@ PROTECTED_TARGETS=
 # What carries messages between the Human and the Project Managers. Default: none, so the
 # Human talks to each Project Manager directly and install writes no FactoryClaw or
 # OpenClaw file. A Mac that wants FactoryClaw on OpenClaw and Telegram writes
-# OUTER_LAYER=factoryclaw here instead; install then writes FactoryClaw's files. Set
-# indirectly with scripts/setup phone --yes --telegram (or --both), which is the guided
-# way to choose it.
+# OUTER_LAYER=factoryclaw here instead; install then writes FactoryClaw's files. Hand-edited.
 #   factoryclaw  FactoryClaw on OpenClaw and Telegram
 #   none         no outer layer: the Human talks to each Project Manager directly
 OUTER_LAYER=none
-
-# What factory ask tells about a new Ask, space-separated, and it may be empty. Default:
-# none, so no connector is told and the question is shown in full in the pane. A Mac with
-# Telegram names CONNECTORS=factoryclaw here, which sends the Ask into FactoryClaw's Telegram chat. A
-# connector named here is a program, factory-connector-<name>, beside bin/factory or on
-# PATH; it reads the Ask as JSON on stdin and exits 0 once the Human is reached, and one
-# still running after 30 seconds is cut off. A failed send leaves a dated note and the
-# lasting connector-failed label on the Ask's Bead and is never retried, and
-# factory asks --failures counts those notes per connector, so the count outlives the Ask.
-# A Profile without this key still works: it means factoryclaw when OUTER_LAYER=factoryclaw
-# and no connectors otherwise, as Profiles written before the key did. Set indirectly with
-# scripts/setup phone --yes, which is the guided way to choose it.
-CONNECTORS=
 
 # Where a Human gate's demo video is reached. DEMOS_URL is the base address videos are
 # reached at, so a gate's Ask carries <DEMOS_URL>/<run id>.mp4 and any screen that shows
