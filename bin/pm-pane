@@ -1,11 +1,71 @@
 #!/bin/sh
-# Prints the herdr name of a project's Project Manager pane: pm-<folder>. herdr agent names
-# match [a-z][a-z0-9_-]{0,31}, so the folder is lowercased, any character outside that set
-# becomes a dash, and the name stops at 32 characters.
+# Prints the herdr name of a project's Project Manager pane. A folder keeps pm-<folder>,
+# and a fork at <projects>/forks/<owner>/<repo> whose folder name another project shares
+# (a top-level <projects>/<repo>, or another owner's forks/<other>/<repo>) carries its
+# owner, pm-<owner>-<repo>, so the two names differ; the top-level project keeps pm-<repo>.
+# Two forks of one name under different owners both carry their owner and so differ.
+# herdr agent names match [a-z][a-z0-9_-]{0,31}, so each part is lowercased, any character
+# outside that set becomes a dash, and the name stops at 32 characters. A colliding name
+# that would run past 32 keeps its first 25 characters plus a dash and a 6-hex-digit hash
+# of the full name, so two colliding folders never shorten to the same name.
 #
-# project-manager/start names the pane with this, and scripts/install.sh writes the same
-# name into the project's .archon/.env and FactoryClaw's TOOLS.md. One script, so the rule
-# cannot drift: a Run's last node must name a pane that was really renamed.
+# project-manager/start names the pane with this, and scripts/install.sh and bin/report-pm
+# use the same name for the project's .archon/.env, FactoryClaw's TOOLS.md and the pane
+# they open. One script, so the rule cannot drift: a Run's last node must name a pane that
+# was really renamed.
 #
 #   pm-pane <folder>
-printf 'pm-%s\n' "$(basename "$1")" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-' | cut -c1-32
+path=${1%/}
+[ -n "$path" ] || path=/
+if [ -d "$path" ]; then
+	path=$(cd "$path" && pwd -P)
+fi
+sanitize() {
+	printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-'
+}
+repo=$(basename "$path")
+parent=$(dirname "$path")
+owner=$(basename "$parent")
+grandparent=$(dirname "$parent")
+forks=$(basename "$grandparent")
+repo_s=$(sanitize "$repo")
+collision=0
+full="pm-$repo_s"
+if [ "$forks" = "forks" ]; then
+	projects=$(dirname "$grandparent")
+	owner_s=$(sanitize "$owner")
+	if [ -e "$projects/$repo" ]; then
+		collision=1
+	else
+		for other in "$projects/forks/"*/"$repo"; do
+			[ -e "$other" ] || continue
+			other_owner=$(basename "$(dirname "$other")")
+			[ "$other_owner" != "$owner" ] || continue
+			collision=1
+			break
+		done
+	fi
+	if [ "$collision" -eq 1 ]; then
+		full="pm-$owner_s-$repo_s"
+		# Two owners that sanitize alike (a.c versus a-c) would still share one
+		# name, so a colliding fork whose sanitized name another colliding fork
+		# shares falls through to the hashed form below, hashed on the raw
+		# owner and repo so the raw difference survives.
+		for other in "$projects/forks/"*/"$repo"; do
+			[ -e "$other" ] || continue
+			other_owner=$(basename "$(dirname "$other")")
+			[ "$other_owner" != "$owner" ] || continue
+			[ "$(sanitize "$other_owner")" = "$owner_s" ] || continue
+			collision=2
+			break
+		done
+	fi
+fi
+if [ "${#full}" -le 32 ] && [ "$collision" -ne 2 ]; then
+	printf '%s\n' "$full"
+elif [ "$collision" -ge 1 ]; then
+	hash=$(printf '%s' "pm-$owner-$repo" | cksum | awk '{printf "%06x", $1 % 16777215}')
+	printf '%s-%s\n' "$(printf '%s' "$full" | cut -c1-25)" "$hash"
+else
+	printf '%s\n' "$full" | cut -c1-32
+fi
