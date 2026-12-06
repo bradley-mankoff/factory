@@ -269,6 +269,7 @@
     bradley-mankoff/  — The projects' Run folders, including the deleted toy repos' leftovers and older names such as runbar and memory_bar
   logs/  — Detached-run logs since 2026-10-16  [runtime]
   plugins/archon-provider-pi  — Archon's pi provider, with its own bundled copy of pi 1.7.0 (Archon 0.18.0's lock file): AI nodes run this, not /opt/homebrew/bin/pi
+  plugins/photon_rs_bg.wasm  — Photon's image resize library, copied from the Factory's own pi (photon-node 0.3.4) beside the provider where pi's fallback finds it, so a Run's agents see images  [installed]
   commands/  — Two fusion-judge command files from September
     cache/, web-dist/, staged-source/, temp/  — Archon's own  [runtime]
 
