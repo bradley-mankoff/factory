@@ -8,8 +8,8 @@
  * 2026-12-04 a test renamed the Factory Manager's pane, and the next report from another
  * project found no pane with the right name and opened a duplicate Factory Manager. This
  * extension compares the pane's label with the Manager's name when the session starts and
- * then once a minute, and renames the pane only when the two differ. Nothing is refused: a
- * person who renames the pane by hand sees the name come back.
+ * then once a minute, and renames the pane only when the two differ. Nothing is refused:
+ * the Human, renaming the pane by hand, sees the name come back.
  *
  * The Manager's name and pane id are the ones the launcher already exports to the session
  * as FACTORY_PM_AGENT and HERDR_PANE_ID (project-manager/start). A session with no

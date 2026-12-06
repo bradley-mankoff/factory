@@ -316,7 +316,7 @@ void test("a label changed later is renamed back within the minute", async () =>
 
 	try {
 		await waitForCalls(machine, 1);
-		// A person renames the pane by hand; the keeper names it back on a later check.
+		// The Human renames the pane by hand; the keeper names it back on a later check.
 		fs.writeFileSync(machine.labelFile, "a-persons-title\n");
 		const start = Date.now();
 
