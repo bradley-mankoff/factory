@@ -133,7 +133,7 @@ void test("a report to a project with no running Project Manager looks first, th
 	const paneList = calls.indexOf("pane list");
 	const create = calls.indexOf(`workspace create --cwd ${h.project} --label radio-silence --no-focus`);
 	const start = calls.indexOf(`pane run w9-1 ${startLauncher}`);
-	const wait = calls.indexOf("pane wait-output w9-1 --match pm • --timeout 60000");
+	const wait = calls.indexOf("pane wait-output w9-1 --match (chain) pm --timeout 60000");
 	assert.equal(paneList, 0, "the command looks for a running Project Manager before it opens one");
 	assert.ok(create > paneList, "herdr opens a workspace in the project's folder, without taking focus");
 	assert.ok(start > create, "the Project Manager starts in that workspace's pane");
