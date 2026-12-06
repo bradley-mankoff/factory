@@ -419,12 +419,12 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The four extensions that make a Manager a Manager: the status check (fac-k10), the
-	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1) and the recorder that appends each
-	# turn to the session activity store (fac-0r6.5), linked from the installed
-	# project-manager/ folder so this one folder holds them and start passes no extension
-	# paths of its own.
-	for extension in status-check blocked-mark notices activity; do
+	# The five extensions that make a Manager a Manager: the status check (fac-k10), the
+	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2)
+	# and the recorder that appends each turn to the session activity store (fac-0r6.5),
+	# linked from the installed project-manager/ folder so this one folder holds them and
+	# start passes no extension paths of its own.
+	for extension in status-check blocked-mark notices pane-name activity; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds

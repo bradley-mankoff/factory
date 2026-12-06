@@ -2,7 +2,7 @@
  * The Factory depends on pi packages that live in repos of their own (fac-qpv.8.1), and on
  * the extensions it holds: a Project Manager runs in the Factory's own pi folder,
  * ~/.local/share/factory/pm-agent, and a Run in the Run folder beside it, each loading only
- * the packages and extensions its role needs (fac-0r6.1). The four Manager extensions are
+ * the packages and extensions its role needs (fac-0r6.1). The five Manager extensions are
  * copied with the rest of project-manager/, and the recorder among them is copied into the
  * Run pi folder too, because every Run node loads it (fac-8xl, fac-0r6.5). The Human's
  * pi-herdr-ding and pi-soft-delete are his own packages, which install leaves where they
@@ -275,7 +275,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "status-check.md", "status-check.ts", "subagent"],
+			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "pane-name.ts", "status-check.md", "status-check.ts", "subagent"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -283,14 +283,14 @@ void test("a personal extension in the person's pi folder is not in the folder a
 	}
 });
 
-void test("the Manager folder holds the four extensions that make a Manager a Manager", () => {
+void test("the Manager folder holds the five extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "activity"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -564,7 +564,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "activity.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {
