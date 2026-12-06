@@ -288,6 +288,16 @@ void test("the phone step with --none turns the phone off on a Mac that had Tele
 	});
 });
 
+void test("the phone step with no choice on a legacy Telegram Profile turns the phone off", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\n");
+		setupWithYes(mac, "phone");
+		assert.equal(profile(mac, "PHONE"), "none", "the legacy Telegram value is read as none");
+		assert.equal(profile(mac, "OUTER_LAYER"), "none", "a re-run never re-enables the factoryclaw outer layer");
+	});
+});
+
 void test("the phone step prints the Heeler guide for Heeler", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "phone", "--heeler");

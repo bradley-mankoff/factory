@@ -63,4 +63,5 @@ void test("the shipped Profile is a neutral example, and its comments offer the 
 		assert.ok(profile.includes(choice), `the example mentions ${choice}`);
 	}
 	assert.ok(!profile.includes("CONNECTORS"), "the example holds no connector key");
+	assert.ok(!profile.includes("telegram"), "the example offers no Telegram phone choice");
 });

@@ -63,11 +63,9 @@ PROJECTS_DIR=$HOME/Projects
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
 
-# How the person reaches the Factory from a phone. Default: none, so no outer layer is
-# installed and no connector is told. Set it with scripts/setup phone --yes [--heeler |
-# --telegram | --both | --none]: Telegram turns FactoryClaw on and names it as the
-# Connector; Heeler is a screen and needs no Connector (fac-amz.3). A Profile that names
-# none leaves the phone off.
+# How the person reaches the Factory from a phone. Default: none, so the phone stays off.
+# Set it with scripts/setup phone --yes [--heeler | --none]: Heeler is a screen that shows
+# each Project Manager (fac-amz.3). A Profile that names none leaves the phone off.
 PHONE=none
 
 # Extra pi extensions the Factory's Run pi folder loads, as a space-separated list of absolute
