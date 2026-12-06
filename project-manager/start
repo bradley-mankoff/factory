@@ -187,6 +187,33 @@ read_profile
 # name into the project's .archon/.env and FactoryClaw's TOOLS.md.
 pane=$("$factory/bin/pm-pane" "$PWD")
 
+# One Project Manager per project (fac-mfes.1): before renaming this pane or registering
+# anything, look for a Manager that is already running under this project's name.
+# bin/pm-find-manager makes the one test, the pane's name plus an agent in it, which
+# bin/report-pm makes through the same helper, so the two cannot drift; this pane never
+# counts as another, so restarting in its own pane starts as today. On a jump the launcher
+# focuses the running Manager's workspace and tab, then closes its own pane last, because
+# that ends its own shell, and says nothing about which pane holds the Manager. Outside
+# herdr there is no pane to close, so it prints one line and exits nonzero. When herdr is
+# missing or answers nothing usable, the helper exits 2 and the start goes on as today, so
+# a failed herdr never blocks a Manager.
+own_pane=
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
+	own_pane=$HERDR_PANE_ID
+fi
+if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
+	manager_workspace=${manager_target%% *}
+	manager_tab=${manager_target#* }
+	if [ -z "$own_pane" ]; then
+		echo "start: the Manager $pane is already running in herdr" >&2
+		exit 1
+	fi
+	herdr workspace focus "$manager_workspace" >/dev/null 2>&1 || true
+	herdr tab focus "$manager_tab" >/dev/null 2>&1 || true
+	herdr pane close "$own_pane" >/dev/null 2>&1 || true
+	exit 0
+fi
+
 # The branch a Project Manager leads under the worktree shape, which the archon wrapper
 # adds to each Run as --base (fac-02k). It is taken once, here, so a later cd in the pane
 # cannot change which branch the Runs start from and land on.
