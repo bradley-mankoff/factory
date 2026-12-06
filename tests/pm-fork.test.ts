@@ -97,6 +97,7 @@ void test("every pane name stays within herdr's characters and 32 characters", (
 		}
 
 		assert.equal(paneName(weird), "pm-my-project-name");
+		assert.equal(paneName(upper), "pm-widget", "a lonely fork keeps pm-<repo>, lowercased");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
