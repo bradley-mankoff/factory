@@ -68,6 +68,12 @@ bridge=pi-claude-bridge@0.13.2
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
 web_search=pi-web-access@0.48.0
+# The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
+# with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
+# pi 1.7.0 and the Manager set's pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# install copies that file from the Factory's own pi to beside the pi provider program,
+# where pi's fallback finds it, and Runs see images because install places this file.
+photon_version=0.3.4
 library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # The port the local server for the demo folder listens on, on the loopback address alone.
 # The login job factory.demos and the tailscale serve command that forwards /demos to it
@@ -875,6 +881,41 @@ if not os.path.exists(path) or text != new:
 EOF
 }
 
+# The image resize a Run's agents read through (fac-61pv): pi resizes every image it
+# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.18.0
+# runs pi nodes inside the compiled program $ARCHON_HOME/plugins/archon-provider-pi, which
+# carries Photon's code with the build machine's folder baked in, so that file is never
+# found and every resize returns nothing. pi then looks for photon_rs_bg.wasm in three
+# fallback places: beside the running program (the plugins folder), in a photon folder
+# beside it, and in the Run's working folder. install puts the Factory's own pi copy beside
+# the provider program, where the first fallback finds it. The copy must match the Photon
+# version the Runs' pi expects, $photon_version, which both the build set's pi and the
+# Manager set's pi pin exactly; a different version copies nothing, leaves any file already
+# beside the provider alone, and says Runs cannot see images and why, so a version move
+# never ships a mismatched binary and still finishes.
+install_photon_wasm() {
+	src_wasm=$pi_root/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm
+	src_pkg=$pi_root/node_modules/@silvia-odwyer/photon-node/package.json
+	dest=$ARCHON_HOME/plugins/photon_rs_bg.wasm
+	installed_version=""
+	if [ -f "$src_pkg" ]; then
+		installed_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$src_pkg" 2>/dev/null || true)
+	fi
+	if [ "$installed_version" = "$photon_version" ] && [ -f "$src_wasm" ]; then
+		mkdir -p "$(dirname "$dest")"
+		if [ ! -f "$dest" ] || ! cmp -s "$src_wasm" "$dest"; then
+			cp "$src_wasm" "$dest"
+		fi
+		return 0
+	fi
+	if [ -z "$installed_version" ]; then
+		echo "note: Runs cannot see images: the Factory's pi has no photon-node $photon_version at $src_wasm, so photon_rs_bg.wasm was not installed beside the pi provider" >&2
+	else
+		echo "note: Runs cannot see images: the Factory's pi carries photon-node $installed_version but Runs need $photon_version, so photon_rs_bg.wasm was not installed beside the pi provider" >&2
+	fi
+	return 0
+}
+
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
 # Factory's own pi from npm, each only when the installed version differs. The pi goes into
 # the Factory's root and is linked as commands/pi; the person's pi is never installed over or
@@ -897,6 +938,7 @@ install_versions() {
 	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null
 	ln -sfn "$pi_cmd" "$factory/commands/pi"
+	install_photon_wasm
 }
 
 # Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing.
