@@ -22,6 +22,8 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const blockedMark = path.join(repoRoot, "project-manager", "blocked-mark.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const herdrIntegration = path.join(repoRoot, "tests", "fixtures", "herdr-blocked-log.ts");
+/** Holds each model turn open so a test reads the turn-level check before the run settles. */
+const turnDelay = path.join(repoRoot, "tests", "fixtures", "turn-delay.ts");
 const pane = "w1:p1";
 
 /** The JSON `factory asks --json` lists for the project, written by the test. */
@@ -255,9 +257,16 @@ type Pi = {
 /** A pi session in RPC mode with the extension under test, the reply provider, and the
  * stand-in for herdr's integration loaded last, as that integration loads after the
  * command line's extensions in a Project Manager's session. `continueSession` starts it on
- * the folder's most recent session, as `pi --continue` does for a resumed Project Manager. */
-function startPi(machine: Machine, options: { continueSession?: boolean } = {}): Pi {
-	const extensions = [blockedMark, testProvider, herdrIntegration];
+ * the folder's most recent session, as `pi --continue` does for a resumed Project Manager.
+ * `turnDelay` loads the turn-delay fixture last, so each model turn stays open long enough
+ * for the turn-level check's answer to come back before the run settles. */
+function startPi(machine: Machine, options: { continueSession?: boolean; turnDelay?: boolean } = {}): Pi {
+	const extensions = [blockedMark, testProvider, herdrIntegration, ...(options.turnDelay ? [turnDelay] : [])];
+	const env = childEnv(machine);
+
+	// The turn-delay fixture holds each turn open this long; a second covers the check's
+	// answer with room for a loaded Mac.
+	if (options.turnDelay) {env.TURN_DELAY_MS = "1000";}
 
 	const child: ChildProcess = spawn(
 		piOnPath(),
@@ -274,7 +283,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean } = {}):
 			"--model",
 			"reply-test/reply",
 		],
-		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env: childEnv(machine) },
+		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
 	);
 
 	let buffer = "";
@@ -420,11 +429,12 @@ async function quietEvents(machine: Machine): Promise<Array<BlockedEvent>> {
 }
 
 /** Runs the first turn to its end and waits until the open Ask's mark has been raised and
- * read by the checks at the turn's start and end, so a test starts from a standing mark. */
+ * read by the run's three checks, at its start, its turn's end and its end, so a test
+ * starts from a standing mark with the first run's checks all answered. */
 async function firstTurnMarked(machine: Machine, pi: Pi): Promise<void> {
 	await pi.turn("plan the next Bead");
 	await waitForEvents(machine.blockedLog, 1);
-	await waitForLines(machine.factoryRead, 2);
+	await waitForLines(machine.factoryRead, 3);
 }
 
 void test("an open Ask raises herdr:blocked with a label naming it", async () => {
@@ -493,13 +503,13 @@ void test("a resumed session with an open Ask raises the mark, asking factory ab
 	try {
 		await resumed.turn("read the Run's report");
 		const recorded = await waitForEvents(machine.blockedLog, 2);
-		const calls = await waitForLines(machine.factoryLog, 4);
+		const calls = await waitForLines(machine.factoryLog, 6);
 
 		assert.deepEqual(recorded[1], {
 			active: true,
 			label: "fac-1 decision: Ship the smaller screen first?",
 		});
-		assert.deepEqual(calls.slice(2), [askCall(machine), askCall(machine)]);
+		assert.deepEqual(calls.slice(3), [askCall(machine), askCall(machine), askCall(machine)]);
 	} finally {
 		await resumed.stop();
 	}
@@ -512,7 +522,7 @@ void test("a later turn with the Ask still open raises no second event", async (
 	try {
 		await firstTurnMarked(machine, pi);
 		await pi.turn("read the Run's report");
-		await waitForLines(machine.factoryLog, 4);
+		await waitForLines(machine.factoryLog, 6);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -557,13 +567,86 @@ void test("an Ask answered during a turn clears the mark when the turn ends", as
 
 		fs.writeFileSync(machine.replyHold, "");
 		pi.send("check the board");
-		await waitForLines(machine.factoryRead, 3);
+		await waitForLines(machine.factoryRead, 4);
 		setAsks(machine, ANSWERED_ASK);
 		release(machine.replyHold);
 		await pi.waitForSettled(2);
 		const recorded = await waitForEvents(machine.blockedLog, 2);
 
 		assert.deepEqual(recorded[1], { active: false });
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an answer recorded mid-turn clears the mark before the run settles", async () => {
+	// The Manager records the Human's answer with factory answer a few seconds into its
+	// working turn, while the run that carries it is still open. The check at the turn's end
+	// has to clear the mark there, not at the run's end. The turn-delay fixture holds each
+	// turn open the way a working turn stays open, the reply is held so the answer lands
+	// after the check at the run's start has seen the open Ask, and the clear arrives while
+	// the settled count is unchanged.
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const pi = startPi(machine, { turnDelay: true });
+
+	try {
+		await firstTurnMarked(machine, pi);
+		await waitForLines(machine.factoryRead, 3);
+
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("the Human answered: yes, ship it");
+		await waitForLines(machine.factoryRead, 4);
+		setAsks(machine, ANSWERED_ASK);
+		release(machine.replyHold);
+		await waitForEvents(machine.blockedLog, 2);
+		const turnsSettled = pi.settled();
+
+		assert.deepEqual(events(machine.blockedLog)[1], { active: false });
+		assert.equal(turnsSettled, 1, "the run is still open: the clear came from inside it, not its end");
+		await pi.waitForSettled(2);
+		await waitForLines(machine.factoryRead, 6);
+
+		assert.deepEqual(events(machine.blockedLog), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+			{ active: false },
+		]);
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an Ask put in mid-turn marks the pane before the run settles", async () => {
+	// The Manager puts in a new Ask with factory ask in the middle of a working turn. The
+	// check at the turn's end has to mark the pane there, while the run is still open, the
+	// mirror of the mid-turn clear above.
+	const machine = makeMachine({ asks: [] });
+	const pi = startPi(machine, { turnDelay: true });
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForLines(machine.factoryRead, 3);
+
+		assert.deepEqual(await quietEvents(machine), []);
+
+		fs.writeFileSync(machine.replyHold, "");
+		pi.send("check the board for new work");
+		await waitForLines(machine.factoryRead, 4);
+		setAsks(machine, OPEN_ASK);
+		release(machine.replyHold);
+		await waitForEvents(machine.blockedLog, 1);
+		const turnsSettled = pi.settled();
+
+		assert.deepEqual(events(machine.blockedLog)[0], {
+			active: true,
+			label: "fac-1 decision: Ship the smaller screen first?",
+		});
+		assert.equal(turnsSettled, 1, "the run is still open: the mark came from inside it, not its end");
+		await pi.waitForSettled(2);
+		await waitForLines(machine.factoryRead, 6);
+
+		assert.deepEqual(events(machine.blockedLog), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		]);
 	} finally {
 		await pi.stop();
 	}
@@ -700,11 +783,11 @@ void test("an Ask that comes back after a clear raises the mark again", async ()
 		setAsks(machine, ANSWERED_ASK);
 		await pi.turn("take up the answer");
 		await waitForEvents(machine.blockedLog, 2);
-		await waitForLines(machine.factoryRead, 4);
+		await waitForLines(machine.factoryRead, 6);
 
 		setAsks(machine, OPEN_ASK);
 		await pi.turn("ask the next question");
-		await waitForLines(machine.factoryRead, 6);
+		await waitForLines(machine.factoryRead, 9);
 
 		assert.deepEqual(await quietEvents(machine), [
 			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
@@ -730,7 +813,7 @@ void test("a check overtaken by a later one raises no stale mark", async () => {
 		setAsks(machine, ANSWERED_ASK);
 		release(machine.replyHold);
 		await pi.waitForSettled(1);
-		await waitForLines(machine.factoryRead, 2);
+		await waitForLines(machine.factoryRead, 3);
 		release(machine.factoryHold);
 
 		assert.deepEqual(await quietEvents(machine), []);
