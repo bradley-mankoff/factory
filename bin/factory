@@ -43,9 +43,9 @@ and no label: the gate waits in Archon's queue already and is answered there wit
 id, and a label would make `factory asks` read a second, stale copy of it.
 
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
-in full in the pane: the pane is the only way the Human sees it. It reads no connector
-list and starts no other program, so a Profile that still names a connector or FactoryClaw
-as the outer layer changes nothing.
+in full in the pane: the pane is the only way the Human sees it. It tells no other program
+and starts none, so a Profile that still names retired keys
+changes nothing.
 
 `factory answer` is the only writer of answers. It runs in the project's folder, as a screen
 or the Project Manager does. On a Bead Ask it refuses a Bead that no longer carries

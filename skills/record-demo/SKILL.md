@@ -3,7 +3,7 @@ name: record-demo
 description: Record a short video of a Bead's change working, by running the project from the Run's worktree and driving it in Chrome with Playwright, then cut the idle stretches so the Human can judge taste and fit from a phone. Use in a Workflow's demo node before a Human gate, or when a Project Manager needs a demo of a pull request that has none.
 ---
 
-The Human watches each project being built piece by piece, and checks each piece's taste and fit from Telegram without running anything, so a Human gate needs a video of the new piece working, not just a pull request. Errors are never a matter of taste: they are defects in every project, and this skill's script fails on them so they never reach the Human. This skill makes that video. Bead, Run, Human gate and Project Manager mean what the Factory's glossary says.
+The Human watches each project being built piece by piece, and checks each piece's taste and fit from the pane without running anything, so a Human gate needs a video of the new piece working, not just a pull request. Errors are never a matter of taste: they are defects in every project, and this skill's script fails on them so they never reach the Human. This skill makes that video. Bead, Run, Human gate and Project Manager mean what the Factory's glossary says.
 
 ## What to show
 
@@ -49,4 +49,4 @@ Read the Bead and the pull request's diff. Show the piece the Bead added, as a p
 
 ## Where it goes
 
-Save the MP4 at the path the Workflow gives (in a Run, `$FACTORY_DEMOS/$WORKFLOW_ID.mp4`). FactoryClaw attaches it to the Human gate message on Telegram. Keep it under 16 MB; at this size a demo is usually well under 1 MB.
+Save the MP4 at the path the Workflow gives (in a Run, `$FACTORY_DEMOS/$WORKFLOW_ID.mp4`). Its private link is what the Human taps to play it. Keep it under 16 MB; at this size a demo is usually well under 1 MB.

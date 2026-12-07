@@ -664,7 +664,7 @@ void test("the Scout keeps no memory of its own and reads only its sender's Bead
 	assert.match(flat, /write no memory/, "a Scout writes no memory");
 	assert.match(flat, /`bd memories`/, "a Scout reads the sending Project Manager's memory with bd memories");
 	assert.match(flat, /`bd search`/, "a Scout reads the sending Project Manager's memory with bd search");
-	assert.match(flat, /never OpenClaw's memory/, "a Scout never reads OpenClaw's memory");
+	assert.match(flat, /never another agent's memory/, "a Scout never reads another agent's memory");
 });
 
 void test("the Scout names its required lookups in a line the lookup gate reads", () => {

@@ -6,7 +6,7 @@ license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, co
 
 Run this skill when an Idea arrives; a Project Manager runs it for every Idea. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
 
-The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project; FactoryClaw carries its messages to the Human when the Human is away.
+The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project.
 
 ## The project's words
 
@@ -18,7 +18,7 @@ Map the Idea as a design tree: every decision branches into the decisions that h
 
 Work the tree in rounds. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the Human's answers. A question whose answer depends on another question still open in the same round belongs to a later round. Each round of answers settles decisions and opens new ones, so recompute the frontier and ask the next round.
 
-Number the questions across the whole interview, never starting again at Q1: if Round 1 asked Q1 to Q3, Round 2 starts at Q4. Head each round with its number. A question that follows up an earlier one repeats, in plain text, that earlier question and the Human's answer to it before asking the new one. The Human may read the round hours later on a phone, where a bare "following up Q1" means nothing, and FactoryClaw's rewrite for the phone drops links and folded text, so only the repeated words are sure to arrive.
+Number the questions across the whole interview, never starting again at Q1: if Round 1 asked Q1 to Q3, Round 2 starts at Q4. Head each round with its number. A question that follows up an earlier one repeats, in plain text, that earlier question and the Human's answer to it before asking the new one. The Human may read the round hours later on a phone, where a bare "following up Q1" means nothing, so only the repeated words are sure to arrive.
 
 Put everything a question needs directly above that question, so the Human reads one question's context, answers it, and moves on to the next. Never gather the context into sections ahead of the questions: the Human starts answering what comes first, then finds the questions further down asking the same things and answers them with "see above" (the Human, 2026-11-18). A question's context is the facts you found for it, your reply to anything the Human said or asked about it, a draft to react to, and, for a follow-up, the repeated earlier question and answer. A fact that two questions rest on goes above the first, and the second repeats it in a sentence. What the Human should know but need not decide goes after the last question, under **For your information**, in a line or two each, so no question comes after it.
 
@@ -58,7 +58,7 @@ The Human often reads rounds on a phone, so keep each question and its context t
 
 Open the Idea's Epic before the first round, so each round has a Bead to live on: `bd create --type=epic --title="<the Idea in a few words>"`. The `to-spec` skill writes the Spec into that Epic once the interview ends.
 
-Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grilling "<the round>"`, which records the round on the Epic and tells every connector this Mac's Profile names, so the round reaches the Human wherever they are. Frame the round so one word answers it, as "yes" accepts every recommendation or "Q20: no, ..." answers question by question, because the Human often reads it hours later on a phone. When the answer comes, record it with `factory answer <epic id> "<the Human's answer>"` before you settle the round, and once you have acted on it remove the `answered` label with `bd label remove <epic id> answered`; the next round is a new Ask on the same Epic.
+Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grilling "<the round>"`, which records the round on the Epic. Show the round in full in this pane: the pane is how the Human sees it, from the Mac or from the phone through Heeler. Frame the round so one word answers it, as "yes" accepts every recommendation or "Q20: no, ..." answers question by question, because the Human often reads it hours later on a phone. When the answer comes, record it with `factory answer <epic id> "<the Human's answer>"` before you settle the round, and once you have acted on it remove the `answered` label with `bd label remove <epic id> answered`; the next round is a new Ask on the same Epic.
 
 ## Facts are yours, decisions are the Human's
 
