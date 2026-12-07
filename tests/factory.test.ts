@@ -1376,17 +1376,3 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
