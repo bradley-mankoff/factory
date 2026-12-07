@@ -1,6 +1,6 @@
 # The Factory
 
-This repo is the source of the Factory: the skills, the Project Manager's definition, FactoryClaw's routing and skills, the node prompts, the clean pi setup for Runs and the core Workflows. The core Workflows live in `workflows/factory/`, and `scripts/install.sh` copies them into the Workflow library, the Archon home's global workflows folder, beside the person's own groups, which install never writes to. `scripts/install.sh` copies or links them to where they are read; nothing runs from this folder directly.
+This repo is the source of the Factory: the skills, the Project Manager's definition, the node prompts, the clean pi setup for Runs and the core Workflows. The core Workflows live in `workflows/factory/`, and `scripts/install.sh` copies them into the Workflow library, the Archon home's global workflows folder, beside the person's own groups, which install never writes to. `scripts/install.sh` copies or links them to where they are read; nothing runs from this folder directly.
 
 - `2026-10-16-factory-stack.md` is the spec and the source of truth. When work finds the spec wrong, change the spec in the same commit.
 - `GLOSSARY.md` holds the words; use them in every file. It also lists the earlier Factory's words, which this repo replaces.

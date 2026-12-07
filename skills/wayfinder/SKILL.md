@@ -6,7 +6,7 @@ license: MIT. Adapted from Matt Pocock's wayfinder skill, copyright 2026 Matt Po
 
 An Idea has arrived that is too big for one Spec, and the way from here to its Specs is not yet visible. Wayfinding finds that way instead of charging at the Specs. Chart the way as a **Map** in Beads, then settles the Map's questions one at a time until nothing is left to decide before the Specs can be written.
 
-The Human is the person who owns the project. An Idea is a few plain sentences from the Human; a Spec is its written version, stored as the description of an Epic, a parent Bead in the project's Beads (`bd`). In the Factory, a Project Manager leads each project and reaches an absent Human through FactoryClaw. For the project's own words, use its `GLOSSARY.md`.
+The Human is the person who owns the project. An Idea is a few plain sentences from the Human; a Spec is its written version, stored as the description of an Epic, a parent Bead in the project's Beads (`bd`). In the Factory, a Project Manager leads each project. For the project's own words, use its `GLOSSARY.md`.
 
 **When to use it.** Plain grilling, then `to-spec`, is the default. Use wayfinder only when grilling shows that the Idea needs more than one Spec, or more than one session to settle, and that the way to those Specs is still unclear. If charting finds no unclear ground (step 2 below), there is no Map: go back to grilling and one Spec.
 
@@ -63,7 +63,7 @@ The four kinds:
 - **`wayfinder:grilling`**: a conversation with the Human, using the `grilling` skill. The default. Only the Human answers; never answer your own questions.
 - **`wayfinder:research`**: a fact from outside your head, such as a library's behaviour or how the Idea fits a large codebase. Read it yourself when the reading is short. When it is long, hand it off: to a sub-agent (in pi, the `subagent` tool with the `scout` agent) when you need the answer before you go on, since it waits; or, to keep going meanwhile, to a research Workflow in the background with `archon workflow run factory-research --detach "<the question>"`, starting the Run as your instructions' step 5 says, `--base` included on a worktree Mac; its Notice arrives in this conversation. Both hand back a short answer and the path of a findings file.
 - **`wayfinder:prototype`**: a cheap, rough artifact for the Human to react to (an outline, a stub, rough interface or logic code), made with the `prototype` skill, when how it should look or behave is the key question. Settled with the Human.
-- **`wayfinder:task`**: work that must happen before a decision can be made, such as signing up for a service to judge its API. Do it yourself where you can; otherwise give the Human a precise checklist (a Project Manager whose Human is away sends it through FactoryClaw). The answer records what was done and any facts later Beads need.
+- **`wayfinder:task`**: work that must happen before a decision can be made, such as signing up for a service to judge its API. Do it yourself where you can; otherwise give the Human a precise checklist. The answer records what was done and any facts later Beads need.
 
 ## Unclear ground and scope
 
