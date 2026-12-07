@@ -642,3 +642,58 @@ void test("the Scout carries the web search rules", () => {
 	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
 	assertWebSearchRules(scout);
 });
+
+void test("the Scout uses only the lookups the task allows and finishes only after each required lookup", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	const flat = scout.replaceAll(/\s+/g, " ");
+	assert.match(
+		flat,
+		/When the task names the lookups you may use, use only those/,
+		"a Scout named allowed lookups uses only those",
+	);
+	assert.match(
+		flat,
+		/When the task names lookups you must use, use each of them before you finish/,
+		"a Scout named required lookups uses each of them before finishing",
+	);
+});
+
+void test("the Scout keeps no memory of its own and reads only its sender's Beads memory", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	const flat = scout.replaceAll(/\s+/g, " ");
+	assert.match(flat, /write no memory/, "a Scout writes no memory");
+	assert.match(flat, /`bd memories`/, "a Scout reads the sending Project Manager's memory with bd memories");
+	assert.match(flat, /`bd search`/, "a Scout reads the sending Project Manager's memory with bd search");
+	assert.match(flat, /never OpenClaw's memory/, "a Scout never reads OpenClaw's memory");
+});
+
+void test("the Scout looks code structure up with code-review-graph, which install puts in place", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	assert.match(scout, /`code-review-graph`/, "code structure is looked up with code-review-graph");
+	assert.doesNotMatch(scout, /gitnexus/, "the retired GitNexus name is gone");
+});
+
+void test("the instructions send a blocking question to a Scout and a waiting question to factory-research", () => {
+	const research = part("## Research");
+	const flat = research.replaceAll(/\s+/g, " ");
+	assert.match(
+		flat,
+		/When you need the answer before you can go on, send a sub-agent.*`subagent` tool with the `scout` agent.*which waits/,
+		"a question that blocks the Project Manager goes to a Scout, which waits",
+	);
+	assert.match(
+		flat,
+		/When the answer can wait, start a research Workflow in the background/,
+		"a question that can wait goes to factory-research in the background",
+	);
+	assert.match(
+		flat,
+		/name the lookups it may use and the ones it must use/,
+		"the Project Manager names each Scout's allowed and required lookups",
+	);
+	assert.match(
+		flat,
+		/read only as far as you need/,
+		"the Project Manager reads a findings file only as far as it needs",
+	);
+});
