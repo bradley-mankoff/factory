@@ -658,8 +658,14 @@ standard_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 # name (fac-0se), so the plist carries the folders glow is installed in, Homebrew's and the
 # person's own, ahead of the standard ones. login_job writes the file again and reloads the
 # job only when the text differs, so the install that first writes this PATH restarts herdr
-# with it, and a later install that writes the same text leaves the running server alone.
+# with it, and a later install that writes the same text leaves the running server alone. A shell
+# that cannot find herdr would otherwise write a job with no program, and reloading that job
+# stops the running server (fac-i5vd).
 herdr_job() {
+	command -v herdr >/dev/null 2>&1 || {
+		echo "skipped the herdr login job: herdr is not on this shell's PATH, so the job was left as it was" >&2
+		return 0
+	}
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
