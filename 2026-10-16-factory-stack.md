@@ -208,7 +208,6 @@ Decided by the Human on 2026-10-22 (`fac-60v.20.7`):
 - **A Project Manager's gaps are closed in Beads:** the pi-beads package saves a session's lasting lessons with `bd remember` at session end and before compaction (`fac-60v.20.19`), and a consolidation run merges, supersedes and prunes a repo's `bd memories` (`fac-60v.20.20`).
 - **The Factory's own memory is this repo's Beads.** A Project Manager that meets a problem with the Factory does not search those Beads or file one there: it hands the problem to the Factory's own Project Manager as a Notice, starting that pane first when it is not running, exactly as for any other project under "Another project's problem goes to its Project Manager" in `~/Developer/projects/AGENTS.md`, and the Factory's Project Manager decides what the problem is and files its Beads (`fac-60v.20.17`; the Human, 2026-11-28).
 - **A Scout reads** the sending Project Manager's memory (`bd memories`, `bd search`) when the task needs it, and never another agent's memory.
-- **Memory files written with the Human are the reliable path:** curated `MEMORY.md` files, written with the Human.
 
 Every Run leaves a comment on its Bead naming its Workflow and the commit it ran from, and a landing: a pull request on the personal Mac, or the squash onto the Project Manager's branch on the work Mac.
 
