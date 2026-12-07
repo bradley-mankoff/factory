@@ -213,8 +213,8 @@ void test("install leaves a raw copy of a Factory skill in the person's shared s
 	}
 });
 
-/** The two folders the Factory ships skills in: pi's own, and FactoryClaw's, which OpenClaw loads. */
-const skillFolders = ["skills", "factoryclaw/skills"];
+/** The folder the Factory ships skills in. */
+const skillFolders = ["skills"];
 
 /** One skill the Factory ships: its folder, the name a session loads it by, and its file. */
 type ShippedSkill = { folder: string; skill: string; file: string };

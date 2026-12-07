@@ -33,7 +33,7 @@ export const pinnedValue = (name: string): string => {
 
 /**
  * A Profile a Mac that keeps its work local writes for itself: the squash landing, the
- * worktree shape, no outer layer, the outside add-ons ticked, and placeholder repos and
+ * worktree shape, the outside add-ons ticked, and placeholder repos and
  * folders. No such Profile ships in this repo (fac-qpv.6.7); a test that needs one writes
  * it here. It names `commands` and `login-jobs`, so its install keeps the command links
  * and login jobs: a test that needs the neutral stranger's install uses no Profile and
@@ -44,7 +44,6 @@ export const squashProfile =
 		"# A Mac whose Profile keeps its work local.",
 		"LANDING=squash",
 		"WORKSPACE=worktree",
-		"OUTER_LAYER=none",
 		'PROTECTED_TARGETS="myrepo:main,develop otherrepo"',
 		'FACTORY_ADDONS="commands login-jobs"',
 		"PM_MODEL=chain/pm",
@@ -67,10 +66,8 @@ export type Mac = {
 	profile: string;
 	env: NodeJS.ProcessEnv;
 	logs: {
+		// Each `openclaw` call install makes, so a test proves install calls none.
 		openclaw: string;
-		// The approvals file install last sent back with `openclaw approvals set`, whole: a
-		// test reads it as one JSON document.
-		approvals: string;
 		archon: string;
 		// Each download install asked for, so a test can prove a Mac already at the pinned
 		// release never reaches the network.
@@ -142,8 +139,7 @@ export const profileValue = (home: string, path: string, key: string): string =>
  * the commands install calls outside the Factory. With a Profile already in place, install
  * must follow it; with none, install ships the example. `archonVersion` is the Archon the
  * Mac starts with: the pinned release by default, and an earlier one for a test that
- * watches install move it. `pluginReloadFails` makes OpenClaw refuse a plugin reload, as a
- * gateway still draining its admitted work does. `bare` is a Mac before the Factory's core
+ * watches install move it. `bare` is a Mac before the Factory's core
  * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
  * `personalPiVersion` the version of the `pi` the person already runs. `brew` installs into
  * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
@@ -173,7 +169,6 @@ export const makeMac = (options: {
 	profile?: string;
 	profileExtra?: string;
 	archonVersion?: string;
-	pluginReloadFails?: boolean;
 	// Makes herdr's pi integration fail, as a broken integration does, so a test sees whether
 	// an install keeps going without it.
 	herdrIntegrationFails?: boolean;
@@ -187,7 +182,6 @@ export const makeMac = (options: {
 
 	const logs = {
 		openclaw: join(dir, "openclaw.log"),
-		approvals: join(dir, "approvals.log"),
 		archon: join(dir, "archon.log"),
 		curl: join(dir, "curl.log"),
 		launchctl: join(dir, "launchctl.log"),
@@ -216,13 +210,6 @@ export const makeMac = (options: {
 	// The Human's skill folders, where install links the Factory's skills.
 	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
-
-	// FactoryClaw's OpenClaw workspace, which a Mac with an outer layer has before install
-	// runs; a Mac whose Profile names none has no such folder. A Mac with no Profile gets
-	// the shipped example.
-	if (!options.profile || profileValue(home, profile, "OUTER_LAYER") === "factoryclaw") {
-		mkdirSync(join(home, ".openclaw", "workspace-factoryclaw"), { recursive: true });
-	}
 
 	// Where the launchd jobs go, as every Mac has it.
 	mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
@@ -373,83 +360,10 @@ fs.chmodSync(path.join(nodeBin, "pi"), 0o755);
 fs.mkdirSync(path.join(prefix, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), { recursive: true });`,
 		"/usr/bin/env node",
 	);
-	// OpenClaw, as far as install can tell: each call is logged, `config set` writes the
-	// value into the Mac's own openclaw.json and `config get` reads it back, the way
-	// OpenClaw's CLI does. `models list --agent` applies OpenClaw's rule that an agent's
-	// model resolves only when models.providers holds a matching models[] entry.
-	const openclawConfig = join(home, ".openclaw", "openclaw.json");
-	stub(
-		join(bin, "openclaw"),
-		`const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.OPENCLAW_LOG, args.join(" ") + "\\n");
-const read = () => {
-	try {
-		return JSON.parse(fs.readFileSync(process.env.OPENCLAW_CONFIG, "utf8"));
-	} catch {
-		return {};
-	}
-};
-const at = (path) => path.split(".").reduce((value, key) => (value == null ? undefined : value[key]), read());
-const put = (path, value) => {
-	const data = read();
-	const keys = path.split(".");
-	let node = data;
-	for (const key of keys.slice(0, -1)) {
-		if (node[key] == null || typeof node[key] !== "object") node[key] = {};
-		node = node[key];
-	}
-	node[keys[keys.length - 1]] = value;
-	fs.writeFileSync(process.env.OPENCLAW_CONFIG, JSON.stringify(data, null, 2) + "\\n");
-};
-const reply = (value) => process.stdout.write(JSON.stringify(value, null, 2) + "\\n");
-const deny = (message) => {
-	reply({ ok: false, error: { type: "cli_error", message } });
-	process.exit(1);
-};
-switch (args[0] + " " + args[1]) {
-	case "plugins inspect":
-		break;
-	case "plugins reload":
-		if (process.env.OPENCLAW_PLUGIN_RELOAD_FAILS === "1") {
-			process.stderr.write("openclaw: the previous plugin generation stays active\\n");
-			process.exit(1);
-		}
-		break;
-	case "approvals get":
-		reply({ file: {} });
-		break;
-	case "approvals set":
-		fs.writeFileSync(process.env.APPROVALS_LOG, fs.readFileSync(0, "utf8"));
-		break;
-	case "sessions --agent":
-		// FactoryClaw's Telegram chat, which a Mac has before install sets up a project.
-		reply({ sessions: [{ key: "agent:factoryclaw:telegram:direct:1" }] });
-		break;
-	case "config set":
-		put(args[2], args.includes("--strict-json") ? JSON.parse(args[3]) : args[3]);
-		break;
-	case "config get": {
-		const value = at(args[2]);
-		if (value === undefined) deny("Config path is valid but unset: " + args[2]);
-		reply(value);
-		break;
-	}
-	case "models list": {
-		const agent = args[args.indexOf("--agent") + 1];
-		const model = String(at("agents.entries." + agent + ".model"));
-		const provider = model.split("/")[0];
-		const id = model.split("/").slice(1).join("/");
-		const models = at("models.providers." + provider + ".models") || [];
-		if (!models.some((entry) => entry.id === id))
-			deny("Unknown model: " + model + ". Found agents.entries." + agent + ".model but no matching models.providers." + provider + ".models[] entry.");
-		reply({ count: 1, models: [{ key: model }] });
-		break;
-	}
-}
-`,
-		"/usr/bin/env node",
-	);
+	// OpenClaw, as far as install can tell: install makes no OpenClaw call, so the
+	// stand-in only writes down a call it should never get, and a test reads the log
+	// to prove none was made.
+	stub(join(bin, "openclaw"), `printf '%s\\n' "$*" >> "$OPENCLAW_LOG"`);
 	// gh, as far as setup can tell: it logs each call, answers auth status from a state
 	// file, takes the browser sign-in as approved, and prints the account's id, login and
 	// name when asked for the user. The account is the test's own, not this Mac's.
@@ -634,8 +548,6 @@ exit 0`,
 		HOME: home,
 		PATH: searchPath,
 		OPENCLAW_LOG: logs.openclaw,
-		OPENCLAW_CONFIG: openclawConfig,
-		APPROVALS_LOG: logs.approvals,
 		ARCHON_LOG: logs.archon,
 		CURL_LOG: logs.curl,
 		LAUNCHCTL_LOG: logs.launchctl,
@@ -655,8 +567,6 @@ exit 0`,
 		TAILSCALE_LOG: logs.tailscale,
 		UV_LOG: logs.uv,
 	};
-
-	if (options.pluginReloadFails) {env.OPENCLAW_PLUGIN_RELOAD_FAILS = "1";}
 
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
