@@ -53,14 +53,10 @@ void test("a neutral Profile writes nothing outside the Factory's folders", () =
 		}
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
 		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
-		assert.equal(
-			existsSync(join(mac.home, ".openclaw", "workspace-factoryclaw", "AGENTS.md")),
-			false,
-			"install writes none of the outer layer's files",
-		);
+		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "install writes no OpenClaw file");
 		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
-		assert.equal(logOf(mac.logs.openclaw), "", "the outer layer is never told");
+		assert.equal(logOf(mac.logs.openclaw), "", "no OpenClaw command is called");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

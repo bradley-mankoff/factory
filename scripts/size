@@ -98,18 +98,6 @@ AREAS = (
         "demo/trim-idle is copied into the Factory's demo folder for the record-demo skill",
         ("demo/trim-idle",),
     ),
-    (
-        "FactoryClaw",
-        "factoryclaw/ is copied into OpenClaw's FactoryClaw workspace, until the claws "
-        "retire (fac-38p)",
-        ("factoryclaw/",),
-    ),
-    (
-        "FactoryClaw's plugin",
-        "openclaw-plugins/ is copied into the Factory root and installed into OpenClaw, "
-        "until the claws retire (fac-38p)",
-        ("openclaw-plugins/",),
-    ),
 )
 C_LIKE = (".js", ".mjs", ".cjs", ".ts")
 KEPT_README = "workflows/factory/README.md"

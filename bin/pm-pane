@@ -10,9 +10,8 @@
 # of the full name, so two colliding folders never shorten to the same name.
 #
 # project-manager/start names the pane with this, and scripts/install.sh and bin/report-pm
-# use the same name for the project's .archon/.env, FactoryClaw's TOOLS.md and the pane
-# they open. One script, so the rule cannot drift: a Run's last node must name a pane that
-# was really renamed.
+# use the same name for the project's .archon/.env and the pane they open. One script, so
+# the rule cannot drift: a Run's last node must name a pane that was really renamed.
 #
 #   pm-pane <folder>
 path=${1%/}

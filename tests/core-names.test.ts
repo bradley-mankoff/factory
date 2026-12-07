@@ -53,15 +53,18 @@ void test("the core's files name nothing of the work Mac", () => {
 void test("the shipped Profile is a neutral example, and its comments offer the other choices generically", () => {
 	const profile = shippedProfile();
 
-	for (const value of ["LANDING=pull-request", "OUTER_LAYER=none", "WORKSPACE=project", "PROTECTED_TARGETS="]) {
+	for (const value of ["LANDING=pull-request", "WORKSPACE=project", "PROTECTED_TARGETS="]) {
 		assert.ok(profile.includes(value), `the example names ${value}`);
 	}
 
 	// A Mac whose Profile chooses otherwise writes its own values; the example only says
 	// which choices exist, with a placeholder repo name for the protected targets.
-	for (const choice of ["LANDING=squash", "WORKSPACE=worktree", "OUTER_LAYER=factoryclaw", "myrepo"]) {
+	for (const choice of ["LANDING=squash", "WORKSPACE=worktree", "myrepo"]) {
 		assert.ok(profile.includes(choice), `the example mentions ${choice}`);
 	}
+	assert.ok(!profile.includes("OUTER_LAYER"), "the example holds no outer-layer key");
+	assert.ok(!profile.includes("FACTORYCLAW_MODEL"), "the example holds no FactoryClaw model key");
+	assert.ok(!profile.includes("FACTORYCLAW_THINKING"), "the example holds no FactoryClaw thinking key");
 	assert.ok(!profile.includes("CONNECTORS"), "the example holds no connector key");
 	assert.ok(!profile.includes("telegram"), "the example offers no Telegram phone choice");
 });

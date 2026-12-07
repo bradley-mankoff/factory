@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, pinnedValue, profileValue, repoRoot as root, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
@@ -40,10 +40,10 @@ const projectRepo = (mac: Mac): string => {
 /** The demo folder install makes, ~/.local/share/factory/demos. */
 const demosFolder = (mac: Mac): string => join(mac.home, ".local", "share", "factory", "demos");
 
-/** A Profile that opts into FactoryClaw on the default paths, as a Mac that wants the outer
- * layer writes it, with the outside add-ons named so its install keeps the command links
- * and login jobs; the shipped example stays neutral and installs none of this (fac-amz.5). */
-const clawProfile = [
+/** A Profile left from before the claws retired, on the default paths, with the outside
+ * add-ons named so its install keeps the command links and login jobs. Install reads none
+ * of the retired keys, so it installs as the neutral example does (fac-38p.2). */
+const legacyClawProfile = [
 	"OUTER_LAYER=factoryclaw",
 	"CONNECTORS=factoryclaw",
 	"LANDING=pull-request",
@@ -113,8 +113,8 @@ void test("install copies the example Chains when a Mac has none and never overw
 });
 
 void test("install skips a listed project whose folder is gone and still sets up the ones after it", () => {
-	// The squash Profile, because the stand-in Mac cannot answer FactoryClaw's project setup;
-	// the loop that skips the folder is the same under either Profile.
+	// The squash Profile, so the test needs no legacy outer-layer keys; the loop that
+	// skips the folder is the same under either Profile.
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -130,23 +130,21 @@ void test("install skips a listed project whose folder is gone and still sets up
 	}
 });
 
-void test("with a Profile that names FactoryClaw install writes its files and uses the default Archon home", () => {
-	const mac = makeMac({ profile: clawProfile });
+void test("a Profile that still names the retired outer layer installs cleanly and touches nothing of OpenClaw", () => {
+	const mac = makeMac({ profile: legacyClawProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const claw = join(mac.home, ".openclaw", "workspace-factoryclaw");
-		assert.equal(readFileSync(join(claw, "AGENTS.md"), "utf8"), readFileSync(join(root, "factoryclaw", "AGENTS.md"), "utf8"));
-		assert.ok(existsSync(join(claw, "skills", "panes", "SKILL.md")), "FactoryClaw's skills are installed");
-		assert.ok(existsSync(join(claw, "demos")), "FactoryClaw's demo folder is installed");
-		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.herdr\.plist/, "the herdr job is started at login");
-		assert.match(
-			logOf(mac.logs.openclaw),
-			/config set agents\.entries\.factoryclaw\.model opencode-go\/muse-spark-1\.3-contributor/,
-			"FactoryClaw's model comes from the Profile",
+		assert.equal(logOf(mac.logs.openclaw), "", "no openclaw command is called, whatever the Profile still names");
+		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "no OpenClaw file is written");
+		assert.equal(
+			existsSync(join(mac.home, ".local", "share", "factory", "openclaw-plugins")),
+			false,
+			"no plugin folder is installed",
 		);
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.herdr\.plist/, "the herdr job is started at login");
 
 		const archon = join(mac.home, ".local", "share", "factory", "archon");
 		assert.ok(existsSync(join(archon, "workflows", "factory", "factory-build", "factory-build.yaml")), "the core Workflows are in the default Archon home");
@@ -162,7 +160,7 @@ void test("with a Profile that names FactoryClaw install writes its files and us
 	}
 });
 
-void test("a Mac whose Profile chooses the squash landing installs no FactoryClaw or OpenClaw file and puts Archon's home and library where the Profile says", () => {
+void test("a Mac whose Profile chooses the squash landing installs no OpenClaw file and puts Archon's home and library where the Profile says", () => {
 	const extra = "LIBRARY=$HOME/factory-local/library\n";
 	const mac = makeMac({ profile: squashProfile, profileExtra: extra });
 
@@ -176,7 +174,7 @@ void test("a Mac whose Profile chooses the squash landing installs no FactoryCla
 		assert.equal(
 			existsSync(join(mac.home, ".local", "share", "factory", "openclaw-plugins")),
 			false,
-			"FactoryClaw's plugin is not installed",
+			"no plugin folder is installed",
 		);
 
 		const archon = join(mac.home, "factory-local", ".archon");
@@ -198,44 +196,6 @@ void test("a Mac whose Profile chooses the squash landing installs no FactoryCla
 		const buildYaml = readFileSync(join(library, "factory", "factory-build", "factory-build.yaml"), "utf8");
 		assert.ok(buildYaml.includes("${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"), "the installed Workflow follows the Profile's library");
 		assert.equal(buildYaml.includes("~/.local/share/factory/archon/workflows"), false);
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("install makes the Factory's demo folder, names it in the project's .env, and links FactoryClaw's workspace demos to it", () => {
-	const mac = makeMac({ profile: clawProfile });
-
-	try {
-		const repo = projectRepo(mac);
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const demos = demosFolder(mac);
-		assert.ok(statSync(demos).isDirectory(), "install makes the Factory's demo folder");
-		assert.equal(envValue(repo, "FACTORY_DEMOS"), demos, "the project's .env names the Factory's folder");
-		const workspaceDemos = join(mac.home, ".openclaw", "workspace-factoryclaw", "demos");
-		assert.ok(lstatSync(workspaceDemos).isSymbolicLink(), "FactoryClaw's workspace demos is a link");
-		assert.equal(realpathSync(workspaceDemos), realpathSync(demos), "the link reaches the Factory's folder");
-	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
-void test("install over the folder an earlier install made moves its videos to the Factory's folder and links the workspace demos there", () => {
-	const mac = makeMac({ profile: clawProfile });
-
-	try {
-		const old = join(mac.home, ".openclaw", "workspace-factoryclaw", "demos");
-		mkdirSync(old, { recursive: true });
-		writeFileSync(join(old, "run-old.mp4"), "the video");
-
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const demos = demosFolder(mac);
-		assert.equal(readFileSync(join(demos, "run-old.mp4"), "utf8"), "the video", "the old video moves to the Factory's folder");
-		assert.equal(realpathSync(old), realpathSync(demos), "the workspace demos is a link to it");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -327,7 +287,7 @@ void test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside th
 	assert.match(profile, /^# DEMOS_SERVE=tailscale$/m, "the example shows how DEMOS_SERVE is written");
 });
 
-void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no FactoryClaw and keeps demo videos in the Factory's root", () => {
+void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no Telegram chat and keeps demo videos in the Factory's root", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -336,12 +296,12 @@ void test("on a Mac whose Profile chooses the squash landing, setting up a proje
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called, so no Telegram chat is needed");
+		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called, so no chat setup is needed");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "no OpenClaw file is written");
 		const env = readFileSync(join(repo, ".archon", ".env"), "utf8");
 		assert.match(env, /FACTORY_PM_AGENT=pm-repo/);
 		assert.ok(env.includes(`FACTORY_DEMOS=${join(mac.home, ".local", "share", "factory", "demos")}`), env);
-		assert.equal(env.includes("FACTORYCLAW_SESSION"), false, "no FactoryClaw session is written");
+		assert.equal(env.includes("FACTORYCLAW_SESSION"), false, "no retired session key is written");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -466,11 +426,15 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 	const value = (key: string) => profileValue(mac.home, example, key);
 
 	try {
-		// A stranger starts with no outer layer, no connector, no phone and no add-on
+		// A stranger starts with no outer-layer key, no connector, no phone and no add-on
 		// ticked, so installing the Factory changes nothing outside its folders (fac-amz.5).
 		assert.deepEqual(
 			{ landing: value("LANDING"), outer: value("OUTER_LAYER"), workspace: value("WORKSPACE"), connectors: value("CONNECTORS") },
-			{ landing: "pull-request", outer: "none", workspace: "project", connectors: "" },
+			{ landing: "pull-request", outer: "", workspace: "project", connectors: "" },
+		);
+		assert.ok(
+			!readFileSync(example, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
+			"the example sets no outer layer",
 		);
 		assert.equal(value("PHONE"), "none");
 		assert.equal(value("PROTECTED_TARGETS"), "");
