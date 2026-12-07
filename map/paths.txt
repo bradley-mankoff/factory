@@ -312,7 +312,7 @@
 ~/Developer/projects/socratic-dialogue-facilitator  — Active project; pane pm-socratic-dialogue-facilitator
   AGENTS.md, GLOSSARY.md
   .beads/  [runtime]
-  .archon/.env  — FACTORY_PM_AGENT, FACTORY_CHECK, FACTORY_DEMOS, FACTORYCLAW_SESSION, PI_CODING_AGENT_DIR  [secret]
+  .archon/.env  — FACTORY_PM_AGENT, FACTORY_CHECK, FACTORY_DEMOS, PI_CODING_AGENT_DIR  [secret]
   .archon/workflows/  — Empty: Workflows come from the library
 ~/Developer/projects/health-chat  — Local lab-results chat; pane pm-health-chat; Beads prefix hch; check python3 -m pytest -q (since 2026-10-28)
   AGENTS.md

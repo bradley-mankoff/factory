@@ -127,7 +127,7 @@ PROTECTED_TARGETS=
 # text can play it; the video stays on this Mac. It is the address `tailscale serve`
 # publishes below, such as https://my-mac.tailnet.ts.net/demos, which only this Mac's
 # tailnet can reach. Unset or empty leaves the gate's message carrying the video's file
-# path for FactoryClaw to attach, as it did before the key existed. Hand-edited; no setup
+# path, as it did before the key existed. Hand-edited; no setup
 # step writes it.
 # DEMOS_URL=https://my-mac.tailnet.ts.net/demos
 #

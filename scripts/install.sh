@@ -652,12 +652,8 @@ login_job() {
 standard_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 # The herdr server where Project Managers run, as its own launchd job started at login.
-# It runs the default server, the one the Human's own terminals attach to, so he and
-# FactoryClaw see the same panes: in a named session FactoryClaw could not see the Project
-# Manager he had started himself and opened a second one under the same name (fac-6l8).
-# Started by FactoryClaw instead, the server ran inside OpenClaw's process group: its panes
-# inherited OPENCLAW_SHELL, so OpenClaw refused every Project Manager's message ("would
-# lose inter-session attribution"), and a gateway restart could end every pane.
+# It runs the default server, the one the Human's own terminals attach to, so he sees
+# the same panes his Project Managers run in (fac-6l8).
 # launchd hands the job a bare PATH, and herdr-sidebar draws Markdown by running glow by
 # name (fac-0se), so the plist carries the folders glow is installed in, Homebrew's and the
 # person's own, ahead of the standard ones. login_job writes the file again and reloads the
