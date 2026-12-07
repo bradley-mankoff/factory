@@ -24,7 +24,7 @@ type SizeReport = { areas: Array<{ files: Array<ShippedFile> }> };
 function isSizeReport(value: unknown): value is SizeReport {
 	if (typeof value !== "object" || value === null || !("areas" in value)) return false;
 	const areas = (value as { areas: unknown }).areas;
-	return Array.isArray(areas) && areas.every((area) => typeof area === "object" && area !== null && "files" in area && Array.isArray((area as { files: unknown }).files));
+	return Array.isArray(areas) && areas.every((area) => typeof area === "object" && area !== null && "files" in area && Array.isArray((area as { files: unknown }).files) && (area as { files: Array<unknown> }).files.every((file) => typeof file === "object" && file !== null && "path" in file && typeof (file as { path: unknown }).path === "string"));
 }
 
 /** Every file the Factory ships: what scripts/size counts, plus the root documents a
@@ -40,13 +40,13 @@ const shippedFiles = (): Array<string> => {
 };
 
 /** The removed layer's names as one case-insensitive pattern. */
-const removed = /openclaw|factoryclaw|personalclaw|workclaw|\bclaw(s)?\b|telegram|\bconnectors?\b|outer_layer/i;
+const removedLayer = /openclaw|factoryclaw|personalclaw|workclaw|\bclaw(s)?\b|telegram|\bconnectors?\b|outer_layer/i;
 
 void test("no shipped file names the removed outer layer", () => {
 	const failures: Array<string> = [];
 	for (const path of shippedFiles()) {
 		const text = readFileSync(join(root, path), "utf8");
-		const hits = text.split("\n").map((line, at) => ({ line, at: at + 1 })).filter(({ line }) => removed.test(line));
+		const hits = text.split("\n").map((line, at) => ({ line, at: at + 1 })).filter(({ line }) => removedLayer.test(line));
 		for (const { line, at } of hits) failures.push(`${path}:${at}: ${line.trim()}`);
 	}
 	assert.deepEqual(failures, [], `shipped files name the removed layer:\n${failures.join("\n")}`);
