@@ -13,9 +13,16 @@
  *
  * Blocked always means the Human owes an answer, so only an open Ask marks the pane: the
  * check asks `factory asks` for the open ones, and an answered Ask is left out by the
- * command itself. With no open Ask left the extension emits `active: false`, and it checks
- * at a turn's start as well as its end, so the Notice that carries the Human's answer
- * clears the mark at once.
+ * command itself. With no open Ask left the extension emits `active: false`.
+ *
+ * The mark is checked at three points: when a run starts (`agent_start`), so the Notice
+ * that carries the Human's answer clears the mark at once; at the end of every model turn
+ * inside the run (`turn_end`), so the mark clears within moments of the Manager recording
+ * the answer with factory answer and appears within moments of a new Ask being put in,
+ * instead of staying stale for the whole working turn; and when the run settles
+ * (`agent_settled`), as the net for anything the earlier checks missed. `turn_end` is the
+ * cheapest point inside a run: one check per model turn, while checking every tool call's
+ * end would run the command once per tool call, many per turn.
  */
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -113,10 +120,13 @@ export default function blockedMark(pi: ExtensionAPI): void {
 		}
 	}
 
-	// Both handlers start the check and return at once: pi waits for every handler before a
-	// turn starts or ends, so awaiting the command here would hold up the turn and pi's own
-	// reports to herdr.
+	// All three handlers start the check and return at once: pi waits for every handler
+	// before a turn starts or ends, so awaiting the command here would hold up the turn and
+	// pi's own reports to herdr.
 	pi.on("agent_start", (_event, ctx) => {
+		void check(ctx.cwd);
+	});
+	pi.on("turn_end", (_event, ctx) => {
 		void check(ctx.cwd);
 	});
 	pi.on("agent_settled", (_event, ctx) => {
