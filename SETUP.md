@@ -229,12 +229,3 @@ scripts/setup phone --yes --none
 
 Tell them the phone stays off, and that they can add Heeler later with
 `scripts/setup phone --yes --heeler`.
-
-Telegram is set up only when they ask for it by name. On that request, run
-`scripts/setup phone --yes --telegram` (or `--both` for Heeler and Telegram), and walk them through
-the guide it prints. Telegram needs the Factory install again after the choice, so FactoryClaw is
-set up:
-
-```bash
-scripts/setup factory --yes
-```

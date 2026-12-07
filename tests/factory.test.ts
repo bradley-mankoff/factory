@@ -2,7 +2,9 @@
  * The factory command (fac-3mz.1 to fac-3mz.4). An Ask is one thing waiting on the Human,
  * held on the Bead or Epic it concerns as a comment plus the `waiting-on-human` label,
  * turned into `answered` by `factory answer`, and `factory asks` is the Mac's one list of
- * them. The seam is the command: it runs in a temporary HOME whose projects file names
+ * them. factory ask records the Ask and prints that the question must be shown in full in
+ * its pane whatever the Profile holds, running no other program. The seam is the command:
+ * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
  * `comments` and `label list` from fixtures and writes down every call, and that a test
  * can tell to refuse a verb the way bd refuses a mistyped Bead. A stand-in for Archon on
@@ -88,25 +90,6 @@ function isArchonCallList(value: unknown): value is Array<{ args: Array<string>;
 	});
 }
 
-/** A guard that checks parsed connector calls before the test reads their Asks. */
-function isConnectorCallList(value: unknown): value is Array<{ name: string; ask: JsonRecord }> {
-	if (!Array.isArray(value)) {
-		return false;
-	}
-
-	return value.every((call: unknown): call is { name: string; ask: JsonRecord } => {
-		if (typeof call !== "object" || call === null || Array.isArray(call)) {
-			return false;
-		}
-
-		if (!("name" in call) || !("ask" in call)) {
-			return false;
-		}
-
-		return isString(call.name) && isRecord(call.ask);
-	});
-}
-
 /** What the stand-in bd answers for one project: its Beads, each one's comments in the
  * shape `bd comments --json` prints and each one's labels in the shape `bd label list
  * --json` prints. `list` filters by the `--label` it is given from `labels`, so a labelled
@@ -157,9 +140,6 @@ type Mac = {
 	failOn: (verbs: Array<string>) => void;
 	/** Writes the Mac's Profile, the file install ships and factory reads. */
 	profile: (lines: Array<string>) => void;
-	/** Writes a stub connector program on PATH, which records the Ask it is given and then
-	 * accepts it, or refuses with `failure`, or hangs until factory ask gives up on it. */
-	connector: (name: string, options?: { failure?: string; hang?: boolean }) => void;
 	/** Sets an environment variable for every factory command run from now on. */
 	setEnv: (values: Record<string, string>) => void;
 	run: (
@@ -170,11 +150,6 @@ type Mac = {
 	calls: () => Array<Array<string>>;
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
 	archonCalls: () => Array<{ args: Array<string>; cwd: string }>;
-	/** Every Ask the stub connector programs were given. */
-	connectorCalls: () => Array<{ name: string; ask: JsonRecord }>;
-	/** Every call the stand-in openclaw answered. */
-	openclawCalls: () => Array<Array<string>>;
-	/** One Project Manager's Notice file as written, or nothing when it has none. */
 	notice: (pane: string) => string;
 	/** The Notice files the Mac holds, by Project Manager. */
 	notices: () => Array<string>;
@@ -276,8 +251,6 @@ const makeMac = (): Mac => {
 	const fixtureFile = join(dir, "beads.json");
 	const archonLog = join(dir, "archon-log");
 	const archonFixture = join(dir, "archon.json");
-	const connectorLog = join(dir, "connector-log");
-	const openclawLog = join(dir, "openclaw-log");
 	const herdrLog = join(dir, "herdr.log");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	mkdirSync(bin, { recursive: true });
@@ -321,15 +294,6 @@ if (project.warning) {
 } else if (verb === "label") {
 	process.stdout.write(JSON.stringify((project.labels || {})[rest[2]] || []) + "\\n");
 }
-`,
-		{ mode: 0o755 },
-	);
-
-	writeFileSync(
-		join(bin, "openclaw"),
-		`#!/usr/bin/env node
-const fs = require("node:fs");
-fs.appendFileSync(process.env.OPENCLAW_LOG, JSON.stringify(process.argv.slice(2)) + "\\n");
 `,
 		{ mode: 0o755 },
 	);
@@ -398,8 +362,6 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		BD_FAIL: "",
 		ARCHON_LOG: archonLog,
 		ARCHON_FIXTURE: archonFixture,
-		CONNECTOR_LOG: connectorLog,
-		OPENCLAW_LOG: openclawLog,
 		HERDR_LOG: herdrLog,
 	};
 
@@ -434,26 +396,6 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		writeFileSync(join(home, ".config", "factory", "profile"), `${lines.join("\n")}\n`);
 	};
 
-	const connector = (name: string, options: { failure?: string; hang?: boolean } = {}) => {
-		let ending = "";
-
-		if (options.failure) {ending = `process.stderr.write(${JSON.stringify(`${options.failure}\n`)}); process.exit(1);`;}
-		else if (options.hang) {ending = "setInterval(() => {}, 1000);";}
-		writeFileSync(
-			join(bin, `factory-connector-${name}`),
-			`#!/usr/bin/env node
-const fs = require("node:fs");
-let input = "";
-process.stdin.on("data", (chunk) => input += chunk);
-process.stdin.on("end", () => {
-	fs.appendFileSync(process.env.CONNECTOR_LOG, JSON.stringify({ name: ${JSON.stringify(name)}, ask: JSON.parse(input) }) + "\\n");
-	${ending}
-});
-`,
-			{ mode: 0o755 },
-		);
-	};
-
 	const setEnv = (values: Record<string, string>) => Object.assign(env, values);
 
 	const run = (args: Array<string>, cwd = home, options: { timeout?: number } = {}) =>
@@ -477,24 +419,7 @@ process.stdin.on("end", () => {
 
 		return parsed;
 	};
-	const connectorCalls = () => {
-		const parsed: unknown = readRecords(connectorLog);
 
-		if (!isConnectorCallList(parsed)) {
-			throw new Error("the connectors did not record a call list");
-		}
-
-		return parsed;
-	};
-	const openclawCalls = () => {
-		const parsed: unknown = readRecords(openclawLog);
-
-		if (!isStringListList(parsed)) {
-			throw new Error("openclaw did not record a call list");
-		}
-
-		return parsed;
-	};
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 
 	const notice = (pane: string) => {
@@ -514,13 +439,10 @@ process.stdin.on("end", () => {
 		archon,
 		failOn,
 		profile,
-		connector,
 		setEnv,
 		run,
 		calls,
 		archonCalls,
-		connectorCalls,
-		openclawCalls,
 		notice,
 		notices,
 	};
@@ -1429,399 +1351,27 @@ void test("factory ask records a gate's question on the Bead without the waiting
 	}
 });
 
-void test("factory ask names the connectors it told", () => {
+void test("factory ask records the Ask and shows it in the pane whatever the Profile holds", () => {
+	// The connector hook is gone: factory ask records the Ask with its waiting label and
+	// prints that the question must be shown in full in the pane, reading no connector
+	// list and starting no other program, even when the Profile still names one (fac-38p.1).
 	const mac = makeMac();
 
 	try {
 		const repo = mac.project("calc");
-		mac.profile(["CONNECTORS=first second"]);
+		mac.profile(["OUTER_LAYER=factoryclaw", "CONNECTORS=factoryclaw"]);
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.connector("first");
-		mac.connector("second");
 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /first/, "the line names the first connector told");
-		assert.match(result.stdout, /second/, "the line names the second connector told");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory ask tells each connector the Profile names the Ask as JSON", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["CONNECTORS=first second"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.connector("first");
-		mac.connector("second");
-
-		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stderr, "", "no connector is told, so nothing is reported as a failure");
 		assert.deepEqual(
-			mac.connectorCalls().map((call) => call.name),
-			["first", "second"],
-			"each connector the Profile names is told, in its order",
+			mac.calls().map((call) => call.slice(0, 2)),
+			[["comments", "add"], ["label", "add"]],
+			"the Ask is one comment and one label, and no other program is started",
 		);
-		const ask = mac.connectorCalls()[0].ask;
-		assert.deepEqual(
-			{
-				project: ask.project,
-				repo: ask.repo,
-				pane: ask.pane,
-				kind: ask.kind,
-				bead: ask.bead,
-				question: ask.question,
-				how_to_answer: ask.how_to_answer,
-			},
-			{
-				project: "calc",
-				repo: realpathSync(repo),
-				pane: "pm-calc",
-				kind: "decision",
-				bead: "fac-1",
-				question: "Should the total round up?",
-				how_to_answer: 'factory answer fac-1 "<your answer>"',
-			},
-			"the connector is told the Ask, its project and its Project Manager's pane",
-		);
-		assert.match(String(ask.asked), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the connector is told when the Ask was asked");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("a Profile without CONNECTORS tells factoryclaw when FactoryClaw is the outer layer, sending the Ask to its Telegram chat", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["OUTER_LAYER=factoryclaw"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc", "FACTORYCLAW_SESSION=agent:factoryclaw:telegram:direct:123"]);
-
-		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		const calls = mac.openclawCalls();
-		assert.equal(calls.length, 1, "FactoryClaw is told once");
-		const [command, ...args] = calls[0];
-		assert.equal(command, "agent", "the connector uses the openclaw agent command");
-		assert.deepEqual(
-			args.slice(0, 4),
-			["--session-key", "agent:factoryclaw:telegram:direct:123", "--deliver", "--message"],
-			"the Ask goes to the Telegram chat the project's .env names",
-		);
-		const message = args[4];
-		assert.match(message, /calc/, "the message names the project");
-		assert.match(message, /pm-calc/, "the message names the Project Manager's pane");
-		assert.match(message, /Should the total round up\?/, "the message carries the question");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("a Profile without CONNECTORS tells nobody when there is no outer layer", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["OUTER_LAYER=none"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc", "FACTORYCLAW_SESSION=agent:factoryclaw:telegram:direct:123"]);
-
-		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(mac.openclawCalls(), [], "no connector is told about the Ask");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("an explicit empty CONNECTORS tells nobody even when FactoryClaw is the outer layer", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["OUTER_LAYER=factoryclaw", "CONNECTORS="]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc", "FACTORYCLAW_SESSION=agent:factoryclaw:telegram:direct:123"]);
-
-		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(mac.openclawCalls(), [], "a Mac that names no connectors tells nobody");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory ask with no connector says nobody was told and the question belongs in the pane", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["OUTER_LAYER=factoryclaw", "CONNECTORS="]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc", "FACTORYCLAW_SESSION=agent:factoryclaw:telegram:direct:123"]);
-
-		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /no connector was told/, "the line says nobody was reached");
-		assert.match(result.stdout, /in full in the pane/, "the line says the pane must carry the question");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory ask tells the connectors about a Human gate's Ask too", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["CONNECTORS=telegram"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.connector("telegram");
-
-		const result = mac.run(["ask", "fac-1", "gate", "Taste and fit: does the total widget look right?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		const calls = mac.connectorCalls();
-		assert.equal(calls.length, 1, "the connector is told");
-		assert.equal(calls[0].ask.kind, "gate");
-		assert.equal(calls[0].ask.how_to_answer, null, "a gate is answered by its Run's id, which this Ask does not carry");
-		assert.deepEqual(
-			mac.calls().filter((call) => call[0] === "label"),
-			[],
-			"the gate's record still carries no label",
-		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("a failed connector leaves a dated note and a lasting label, and the Ask stays open", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["CONNECTORS=telegram"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.connector("telegram", { failure: "telegram is down" });
-
-		const result = mac.run(["ask", "fac-1", "decision", "Which total?"], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		const comments = mac.calls().filter((call) => call[0] === "comments" && call[1] === "add");
-		assert.equal(comments.length, 2, "the Ask is written and its failed send is noted");
-		assert.equal(comments[0][3].split("\n")[0], "Ask: decision", "the Ask itself is written first");
-		assert.match(
-			comments[1][3],
-			/^Connector telegram failed, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: telegram is down$/,
-			"the note is dated and names the connector and its error",
-		);
-		assert.deepEqual(
-			mac.calls().filter((call) => call[0] === "label" && call[1] === "add"),
-			[
-				["label", "add", "fac-1", "waiting-on-human"],
-				["label", "add", "fac-1", "connector-failed"],
-			],
-			"the Ask still waits on the Human, and the failed send keeps a label that outlives the Ask",
-		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory asks --failures counts the failed-send notes per connector", () => {
-	const mac = makeMac();
-
-	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [
-						{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") },
-						{ text: "Connector factoryclaw failed, 2026-11-18 09:06: telegram is down" },
-						{ text: "Connector factoryclaw failed, 2026-11-18 09:10: telegram is down" },
-					],
-					"fac-2": [
-						{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") },
-						{ text: "Connector email failed, 2026-11-17 16:41: no mail server" },
-					],
-				},
-				labels: { "fac-1": ["waiting-on-human", "connector-failed"], "fac-2": ["waiting-on-human", "connector-failed"] },
-			},
-		});
-
-		const result = mac.run(["asks", "--failures"]);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(result.stdout.split("\n").filter(Boolean), ["email  1", "factoryclaw  2"]);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory asks --failures counts only the project --project names", () => {
-	const mac = makeMac();
-
-	try {
-		const calc = mac.project("calc");
-		const news = mac.project("news");
-		mac.projects([calc, news]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: {
-					"fac-1": [{ text: "Connector factoryclaw failed, 2026-11-18 09:06: telegram is down" }],
-				},
-				labels: { "fac-1": ["connector-failed"] },
-			},
-			[news]: {
-				list: [{ id: "fac-2" }],
-				comments: {
-					"fac-2": [{ text: "Connector factoryclaw failed, 2026-11-17 16:41: telegram is down" }],
-				},
-				labels: { "fac-2": ["connector-failed"] },
-			},
-		});
-
-		const result = mac.run(["asks", "--failures", "--project", calc]);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			result.stdout.split("\n").filter(Boolean),
-			["factoryclaw  1"],
-			"only the project --project names is counted",
-		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory asks --failures counts a failed send after its Ask is done and its Bead closed", () => {
-	const mac = makeMac();
-
-	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [
-						{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") },
-						{ text: "The Human's answer, 2026-11-18 10:02: round up" },
-						{ text: "Connector factoryclaw failed, 2026-11-18 09:06: telegram is down" },
-					],
-					"fac-2": [{ text: "Connector email failed, 2026-11-17 16:41: no mail server" }],
-				},
-				labels: { "fac-1": ["connector-failed"], "fac-2": ["connector-failed"] },
-				closed: ["fac-2"],
-			},
-		});
-
-		const result = mac.run(["asks", "--failures"]);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(
-			result.stdout.split("\n").filter(Boolean),
-			["email  1", "factoryclaw  1"],
-			"a failure still counts once its Ask is done and once its Bead is closed",
-		);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("an Ask whose connector failed still lists when factory asks reads its Bead", () => {
-	const mac = makeMac();
-
-	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: {
-					"fac-1": [
-						{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") },
-						{ text: "Connector telegram failed, 2026-11-18 09:06: telegram is down" },
-					],
-				},
-				labels: { "fac-1": ["waiting-on-human", "connector-failed"] },
-			},
-		});
-
-		const result = mac.run(["asks", "--json"]);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the failure note does not hide the Ask");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory asks --failures counts a failed send noted on a Human gate's Bead after the gate is answered", () => {
-	const mac = makeMac();
-
-	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: {
-					"fac-1": [{ text: "Connector factoryclaw failed, 2026-11-18 18:52: telegram is down" }],
-				},
-				labels: { "fac-1": ["connector-failed"] },
-			},
-		});
-		mac.archon({ [calc]: { items: [] } });
-
-		const result = mac.run(["asks", "--failures"]);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(result.stdout.split("\n").filter(Boolean), ["factoryclaw  1"]);
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory ask gives up on a connector that hangs and notes the timeout", () => {
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.profile(["CONNECTORS=slow"]);
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.connector("slow", { hang: true });
-		mac.setEnv({ FACTORY_CONNECTOR_TIMEOUT: "0.5" });
-
-		const result = mac.run(["ask", "fac-1", "decision", "Which total?"], repo, { timeout: 10_000 });
-
-		assert.equal(result.status, 0, result.stderr);
-		const comments = mac.calls().filter((call) => call[0] === "comments" && call[1] === "add");
-		assert.equal(comments.length, 2, "the Ask is written and its timed-out send is noted");
-		assert.match(
-			comments[1][3],
-			/^Connector slow failed, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: no answer within 0\.5 seconds$/,
-			"the note names the connector and that it did not answer in time",
-		);
-		assert.deepEqual(
-			mac.calls().filter((call) => call[0] === "label" && call[1] === "add"),
-			[
-				["label", "add", "fac-1", "waiting-on-human"],
-				["label", "add", "fac-1", "connector-failed"],
-			],
-			"the Ask still waits on the Human, and the timeout keeps the label that outlives it",
-		);
+		assert.match(result.stdout, /show the question in full in the pane/, "the line says the pane must carry the question");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
