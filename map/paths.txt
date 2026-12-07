@@ -287,7 +287,6 @@
 ~/Library/LaunchAgents/factory.bdui.plist  — Starts the Beads board at login with bin/board, which starts it from the first project with Beads and registers every Factory project with it; install writes it only where the Profile names the login-jobs add-on (fac-qpv.7.3, fac-amz.5)
 ~/Library/LaunchAgents/factory.demos.plist  — Serves the demo folder at login with bin/demos-serve on 127.0.0.1 at the pinned port, so the tailnet's /demos path has a server to forward to; written only when the Profile says DEMOS_SERVE=tailscale with the login-jobs add-on named (fac-3mz.10, fac-amz.5)
 ~/Library/LaunchAgents/com.bradley-mankoff.archon-bar.plist  — Opens ArchonBar at login and starts it again if it dies; the app's own install.sh loads it again only when the app or job changed, since launchd pins a loaded job to the binary it saw (fac-s6f)
-~/Library/LaunchAgents/ai.openclaw.gateway.plist  — The OpenClaw gateway; restart with launchctl kickstart -k
 ~/.config/herdr/  — herdr's config and state
   config.toml  — herdr's settings, which the Factory does not write: the Human's own pi-herdr-ding plays the turn sound, and herdr's own sound and pop-ups are his to choose (fac-o2r.1, fac-iaw.3)
   plugins.json  — The plugins herdr registers: click-open and herdr-sidebar  [runtime]
