@@ -236,7 +236,7 @@ def file_value(path, key):
 
 
 def ask_record(bead, kind, question):
-    """An Ask as it is written and recorded: its fields, its project, folder and pane.
+    """An Ask as it is written: its fields, its project, folder and pane.
 
     A gate records no how to answer: a gate is answered with its Run's id, which only
     Archon's queue names, so its comment is a record rather than a listable Ask.
@@ -257,7 +257,7 @@ def ask_record(bead, kind, question):
 def ask_comment(record):
     """An Ask's comment: its kind, when it was asked, how to answer and its question.
 
-    It reads what `ask_record` built, so the two cannot drift.
+    It reads what `ask_record` built, so the comment and the record cannot disagree.
     """
     lines = [f"Ask: {record['kind']}", PREFIXES["asked"] + record["asked"]]
     if record["how_to_answer"]:

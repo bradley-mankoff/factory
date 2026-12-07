@@ -3,7 +3,8 @@
  * held on the Bead or Epic it concerns as a comment plus the `waiting-on-human` label,
  * turned into `answered` by `factory answer`, and `factory asks` is the Mac's one list of
  * them. factory ask records the Ask and prints that the question must be shown in full in
- * its pane whatever the Profile holds, running no other program. The seam is the command: it runs in a temporary HOME whose projects file names
+ * its pane whatever the Profile holds, running no other program. The seam is the command:
+ * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
  * `comments` and `label list` from fixtures and writes down every call, and that a test
  * can tell to refuse a verb the way bd refuses a mistyped Bead. A stand-in for Archon on
