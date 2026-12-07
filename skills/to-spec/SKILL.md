@@ -24,7 +24,7 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
 
    One Spec makes exactly one Epic, and the Epic's description holds the whole Spec. Never write the Spec as a file in the project repo, so specs do not pile up as documents.
 
-4. Put the Spec review to the Human as an Ask on its Epic: `factory ask <epic id> spec-review "<the question>"`, framed so one word answers it. Record the answer with `factory answer <epic id> "<the Human's answer>"` before acting on it, apply every change the Human asks for to the Epic's description (`bd update <epic id> --stdin`), and put the review in again when the changes are in. Once the Human approves, remove the `answered` label with `bd label remove <epic id> answered`.
+4. Put the Spec review to the Human as an Ask on its Epic: `factory ask <epic id> spec-review "<the question>"`, framed so one word answers it. Show the question in full in this pane: the pane is how the Human sees it, from the Mac or from the phone through Heeler. Record the answer with `factory answer <epic id> "<the Human's answer>"` before acting on it, apply every change the Human asks for to the Epic's description (`bd update <epic id> --stdin`), and put the review in again when the changes are in. Once the Human approves, remove the `answered` label with `bd label remove <epic id> answered`.
 
 5. End by stating the Epic's id and naming the `to-beads` skill as the next step: it splits this Epic into Beads.
 

@@ -136,13 +136,13 @@ void test("the Notice before the gate names the video's private link when the Ma
 	}
 });
 
-void test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path for FactoryClaw", () => {
+void test("a Profile that names no DEMOS_URL leaves the Notice naming the video's path", () => {
 	const run = makeRun("# This Mac names no DEMOS_URL.\n");
 
 	try {
 		assert.equal(run.status, 0, run.stderr);
 		const notice = run.notice();
-		assert.match(notice, /with the demo video .*\/demos\/run-123\.mp4/);
+		assert.match(notice, /demo video at .*\/demos\/run-123\.mp4/);
 		assert.doesNotMatch(notice, /https?:\/\/\S*\/demos\/run-123\.mp4/, "no link to the video is named");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });

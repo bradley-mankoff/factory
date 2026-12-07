@@ -371,7 +371,7 @@ GUIDE
 
 # The phone choice (fac-amz.3): none by default, or Heeler on request. The Profile records
 # the choice. A call with no choice keeps the phone the Profile already names, except a
-# legacy telegram or both value from before Telegram left the Factory (fac-38p.1), which is
+# retired value from before the phone offered only Heeler (fac-38p.1), which is
 # read as none; "not now" passes --none.
 phone_step() {
 	choice=${phone_choice:-}
@@ -380,7 +380,8 @@ phone_step() {
 	fi
 	choice=${choice:-none}
 	case "$choice" in
-	telegram | both) choice=none ;;
+	heeler | none) ;;
+	*) choice=none ;;
 	esac
 	if [ "$yes" != --yes ]; then
 		echo "Heeler shows each Project Manager on your phone, and whether one waits on you. Set it up?"

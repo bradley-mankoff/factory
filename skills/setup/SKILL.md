@@ -53,5 +53,4 @@ Each step runs in the Factory repo, after the person's yes:
   two lists, and `scripts/setup addons --yes` with `--on <name>` and `--off <name>`
   records the changes. Nothing outside the Factory installs unless the person ticks it.
 - Reach the Factory from a phone: `scripts/setup phone --yes --heeler` sets up Heeler,
-  `--telegram` or `--both` for Telegram through FactoryClaw, and `--none` leaves the
-  phone off. Telegram needs the Factory install again afterwards, so FactoryClaw is set up.
+  and `--none` leaves the phone off.

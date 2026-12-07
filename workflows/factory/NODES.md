@@ -362,8 +362,7 @@ Workflow's name.
 
 `ask-human` tells the Project Manager's pane that the Run waits at the Human's taste-and-fit check,
 naming what the landing holds and the demo video: the private tailnet link the Mac's Profile
-`DEMOS_URL` names, so any screen that shows text can play it, or else the video's path for
-FactoryClaw to attach (fac-3mz.7). It reads the video from its file, not from `$demo.output`, and
+`DEMOS_URL` names, so any screen that shows text can play it, or else the video's path, which the question quotes as a file to open (fac-3mz.7). It reads the video from its file, not from `$demo.output`, and
 `trigger_rule: all_done` still reaches it when the demo failed. With a video it tells the Project
 Manager the Run waits; with none it leaves the `demo-failed` note and fails, so the Run ends and no
 `taste` wait opens with nothing for the Human to judge (fac-fse). `taste` holds the Run for the
@@ -381,10 +380,9 @@ fits the Idea; an error is never a taste question.
       # The Human judges from the video alone, and approving it approves the landing, so a
       # link to the change goes to the Human only when there is no video. A Mac whose
       # Profile names DEMOS_URL reaches the video at a private tailnet link, which any
-      # screen that shows text can play; without it the message names the file for
-      # FactoryClaw to attach (fac-3mz.7).
+      # screen that shows text can play; without it the message names the file (fac-3mz.7).
       link=$("$HOME/.local/share/factory/bin/demos-link" "$WORKFLOW_ID" "$FACTORY_DEMOS")
-      if [ -n "$link" ]; then video="Watch the demo video at $link and do not open a link to the change."; elif [ -s "$demo" ]; then video="Relay it through FactoryClaw with the demo video $demo and without a link to the change."; else
+      if [ -n "$link" ]; then video="Watch the demo video at $link and do not open a link to the change."; elif [ -s "$demo" ]; then video="Open the demo video at $demo and judge from it, without opening a link to the change."; else
         printf '%s\n' "the demo node failed to record a video" >"$ARTIFACTS_DIR/demo-failed"
         exit 1
       fi
