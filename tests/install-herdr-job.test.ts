@@ -86,8 +86,8 @@ void test("the herdr login job runs the default server, naming no session", () =
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		// A named server is one the Human's own terminals never attach to, so a helper
-		// looking for a Project Manager there would miss one he opened (fac-6l8).
+		// A named server is one the Human's own terminals never attach to, so a lookup for
+		// a Project Manager there would miss one he opened (fac-6l8).
 		assert.deepEqual(jobAt(mac).ProgramArguments.slice(1), ["server"]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

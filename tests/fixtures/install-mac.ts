@@ -324,7 +324,7 @@ esac`,
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
 	}
 
-	// The Human's plain-voice skill, which FactoryClaw's workspace copies.
+	// The Human's plain-voice skill, which the Project Managers read from its repo.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 

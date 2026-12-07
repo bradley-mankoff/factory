@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts this repo's Project Manager: the same launcher as a shorthand, so that a
+# Starts this repo's Project Manager: the same launcher, as a shorthand, so that a
 # session in a project's folder begins as its Project Manager rather than as pi.
 #
 #   pm [pi arguments...]

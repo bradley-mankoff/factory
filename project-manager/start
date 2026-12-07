@@ -10,7 +10,7 @@
 #   project-manager/start [--status-check] [pi arguments...]
 #
 # pm, the shorthand a session in the project folder starts with, execs this, so a pane
-# opened by hand and one opened by a helper start the same Project Manager.
+# opened by hand starts the same Project Manager.
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
 # five Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,

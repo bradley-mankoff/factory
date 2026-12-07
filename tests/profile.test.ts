@@ -113,8 +113,8 @@ void test("install copies the example Chains when a Mac has none and never overw
 });
 
 void test("install skips a listed project whose folder is gone and still sets up the ones after it", () => {
-	// The squash Profile, because the stand-in Mac cannot answer FactoryClaw's project setup;
-	// the loop that skips the folder is the same under either Profile.
+	// The squash Profile, so the test needs no legacy outer-layer keys; the loop that
+	// skips the folder is the same under either Profile.
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -160,7 +160,7 @@ void test("a Profile that still names the retired outer layer installs cleanly a
 	}
 });
 
-void test("a Mac whose Profile chooses the squash landing installs no FactoryClaw or OpenClaw file and puts Archon's home and library where the Profile says", () => {
+void test("a Mac whose Profile chooses the squash landing installs no OpenClaw file and puts Archon's home and library where the Profile says", () => {
 	const extra = "LIBRARY=$HOME/factory-local/library\n";
 	const mac = makeMac({ profile: squashProfile, profileExtra: extra });
 
@@ -174,7 +174,7 @@ void test("a Mac whose Profile chooses the squash landing installs no FactoryCla
 		assert.equal(
 			existsSync(join(mac.home, ".local", "share", "factory", "openclaw-plugins")),
 			false,
-			"FactoryClaw's plugin is not installed",
+			"no plugin folder is installed",
 		);
 
 		const archon = join(mac.home, "factory-local", ".archon");
@@ -287,7 +287,7 @@ void test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside th
 	assert.match(profile, /^# DEMOS_SERVE=tailscale$/m, "the example shows how DEMOS_SERVE is written");
 });
 
-void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no FactoryClaw and keeps demo videos in the Factory's root", () => {
+void test("on a Mac whose Profile chooses the squash landing, setting up a project needs no Telegram chat and keeps demo videos in the Factory's root", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -296,12 +296,12 @@ void test("on a Mac whose Profile chooses the squash landing, setting up a proje
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called, so no Telegram chat is needed");
+		assert.equal(logOf(mac.logs.openclaw), "", "OpenClaw is never called, so no chat setup is needed");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "no OpenClaw file is written");
 		const env = readFileSync(join(repo, ".archon", ".env"), "utf8");
 		assert.match(env, /FACTORY_PM_AGENT=pm-repo/);
 		assert.ok(env.includes(`FACTORY_DEMOS=${join(mac.home, ".local", "share", "factory", "demos")}`), env);
-		assert.equal(env.includes("FACTORYCLAW_SESSION"), false, "no FactoryClaw session is written");
+		assert.equal(env.includes("FACTORYCLAW_SESSION"), false, "no retired session key is written");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
