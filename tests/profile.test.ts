@@ -130,6 +130,42 @@ void test("install skips a listed project whose folder is gone and still sets up
 	}
 });
 
+void test("a full install skips a listed project with no check command and still sets up the ones after it", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const repo = projectRepo(mac);
+		const noCheck = join(mac.home, "nocheck");
+		mkdirSync(join(noCheck, ".beads"), { recursive: true });
+		execFileSync("git", ["init", "-q", noCheck]);
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), `${noCheck}\n${repo}\n`);
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const skipped = result.stderr.split("\n").filter((line) => line.startsWith("skipped:"));
+		assert.equal(skipped.length, 1, `one skipped line, in: ${result.stderr}`);
+		assert.ok(skipped[0].includes(noCheck), `the skipped line names the project, in: ${skipped[0]}`);
+		assert.ok(skipped[0].includes("install.sh"), `the skipped line names the command that sets it up, in: ${skipped[0]}`);
+		assert.match(readFileSync(join(repo, ".archon", ".env"), "utf8"), /FACTORY_PM_AGENT=pm-repo/, "the project after the one with no check is set up");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("scripts/install.sh naming one project with no check keeps its error", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const noCheck = join(mac.home, "nocheck");
+		mkdirSync(join(noCheck, ".beads"), { recursive: true });
+		execFileSync("git", ["init", "-q", noCheck]);
+		const result = spawnSync(join(root, "scripts", "install.sh"), [noCheck], { encoding: "utf8", env: mac.env });
+		assert.notEqual(result.status, 0, "setting up one project with no check fails");
+		assert.match(result.stderr, /give the project's check command the first time/, "it says how to give the check");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("a Profile that still names the retired outer layer installs cleanly and touches nothing of OpenClaw", () => {
 	const mac = makeMac({ profile: legacyClawProfile });
 

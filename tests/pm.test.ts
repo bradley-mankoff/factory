@@ -750,6 +750,96 @@ void test("pm outside herdr prints one line and exits nonzero while the Manager 
 	assert.deepEqual(archonCalls(h.archonLog), [], "a refused outside start registers nothing");
 });
 
+void test("starting a Manager in a repo with Beads the projects list does not name adds its real path to the list once", () => {
+	const h = makeHarness();
+	fs.mkdirSync(path.join(h.repo, ".beads"));
+	const projects = path.join(h.home, ".config", "factory", "projects");
+
+	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(
+		fs.readFileSync(projects, "utf8"),
+		`${fs.realpathSync(h.repo)}\n`,
+		"the repo's real path is added to the one list of projects",
+	);
+
+	const second = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(
+		fs.readFileSync(projects, "utf8"),
+		`${fs.realpathSync(h.repo)}\n`,
+		"a second start adds nothing",
+	);
+});
+
+void test("under the worktree shape, starting a Manager in a linked worktree adds the main checkout, not the worktree", () => {
+	const h = makeHarness({ worktree: true });
+	fs.mkdirSync(path.join(h.worktree, ".beads"));
+	const projects = path.join(h.home, ".config", "factory", "projects");
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { cwd: h.worktree });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		fs.readFileSync(projects, "utf8"),
+		`${fs.realpathSync(h.repo)}\n`,
+		"the main checkout is added, the folder factory asks --project resolves a worktree to",
+	);
+});
+
+void test("a projects file that cannot be written leaves the Manager starting as before", () => {
+	const h = makeHarness();
+	fs.mkdirSync(path.join(h.repo, ".beads"));
+	// A folder where the projects file belongs: appending to it fails, so the list keeps
+	// nothing and the start must go on as today.
+	fs.mkdirSync(path.join(h.home, ".config", "factory", "projects"));
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).cwd, fs.realpathSync(h.repo), "pi still starts in the repo's top folder");
+});
+
+void test("an Ask put on the new repo's Beads reaches factory asks from the Manager's first question", () => {
+	const h = makeHarness();
+	fs.mkdirSync(path.join(h.repo, ".beads"));
+	const bin = path.join(h.root, "bin");
+	// A stand-in bd that carries one open Ask on the repo, answered the way the
+	// factory tests' stand-in answers its fixtures.
+	fs.writeFileSync(
+		path.join(bin, "bd"),
+		[
+			"#!/bin/sh",
+			"label=\"\"",
+			"prev=\"\"",
+			"for a in \"$@\"; do",
+			"  if [ \"$prev\" = \"--label\" ]; then label=$a; fi",
+			"  prev=$a",
+			"done",
+			"if [ \"$3\" = list ]; then",
+			"  if [ \"$label\" = \"waiting-on-human\" ]; then printf \'%s\\n\' \'[{\"id\": \"t-1\"}]\'; else printf \'%s\\n\' \'[]\'; fi",
+			"elif [ \"$3\" = comments ]; then",
+			"  printf \'%s\\n\' \'[{\"text\": \"Ask: decision\\nAsked: 2026-12-07\\nHow to answer: factory answer t-1 \\\"ship it\\\"\\nQuestion: Shall we?\"}]\'",
+			"else",
+			"  printf \'%s\\n\' \'[]\'",
+			"fi",
+			"exit 0",
+		].join("\n") + "\n",
+	);
+	fs.chmodSync(path.join(bin, "bd"), 0o755);
+	// A stand-in archon whose attention queue holds no gate.
+	fs.writeFileSync(path.join(bin, "archon"), `#!/bin/sh\nprintf '{"items": []}\\n'\nexit 0\n`);
+	fs.chmodSync(path.join(bin, "archon"), 0o755);
+
+	const started = h.run(path.join(repoRoot, "project-manager", "pm"));
+	assert.equal(started.status, 0, started.stderr);
+
+	const asked = h.run(path.join(repoRoot, "bin", "factory"), { args: ["asks", "--json"] });
+	assert.equal(asked.status, 0, asked.stderr);
+	const found = JSON.parse(asked.stdout);
+	assert.equal(found.length, 1, "the new repo's Ask is listed");
+	assert.equal(found[0].bead, "t-1");
+	assert.equal(found[0].project, "repo");
+});
+
 void test("with the worktree shape, pm starts as today when only a different worktree's Manager runs", () => {
 	// Each worktree has its own pane name, so the rule holds per worktree with no extra
 	// code: a Manager in build-1 does not block a start in build-2.

@@ -253,6 +253,25 @@ if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
 fi
 
+# A Manager started in a repo the one list of projects does not name is added to it
+# (fac-v18t): the same one line setup_project writes, the folder's real path, never
+# twice, so the project's Asks reach factory asks from the Manager's first question.
+# Under the worktree shape the main checkout is added, the folder factory asks
+# --project resolves a worktree to. Only a repo with Beads belongs on the list, and a
+# list that cannot be written never stops the Manager.
+if [ -d .beads ]; then
+	register_repo=$PWD
+	if [ "$WORKSPACE" = worktree ]; then
+		main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+		[ -n "$main_checkout" ] && register_repo=$main_checkout
+	fi
+	register_repo=$(cd "$register_repo" 2>/dev/null && pwd -P 2>/dev/null) || register_repo=
+	if [ -n "$register_repo" ]; then
+		projects_file=$HOME/.config/factory/projects
+		{ grep -qxF "$register_repo" "$projects_file" 2>/dev/null || echo "$register_repo" >> "$projects_file"; } 2>/dev/null || true
+	fi
+fi
+
 # One Project Manager per worktree: Archon finds the project of a Run started in a worktree
 # only through the repo's main checkout, so that checkout registers before any Run starts
 # here (fac-qpv.6.5). A registration that fails must not stop the Project Manager, whose

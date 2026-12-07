@@ -965,10 +965,16 @@ fi
 if [ $# -eq 0 ]; then
 	install_factory
 	# ~/.config/factory/projects is the one list of projects. A listed folder that is
-	# gone from this Mac is skipped with a note rather than stopping install.
+	# gone from this Mac is skipped with a note rather than stopping install. A listed
+	# project with no check command is skipped the same way, naming the command that
+	# sets it up; asked for by name, that project keeps its error (fac-v18t).
 	while IFS= read -r repo; do
 		if [ -z "$repo" ]; then continue; fi
 		if [ ! -d "$repo" ]; then echo "skipped: $repo is in $config/projects but not on this Mac" >&2; continue; fi
+		if [ -d "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
+			echo "skipped: $repo has no check command; set it up with: scripts/install.sh $repo '<check>'" >&2
+			continue
+		fi
 		setup_project "$repo"
 	done < "$config/projects"
 else
