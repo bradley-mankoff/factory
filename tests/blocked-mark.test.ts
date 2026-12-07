@@ -266,7 +266,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 
 	// The turn-delay fixture holds each turn open this long; a second covers the check's
 	// answer with room for a loaded Mac.
-	if (options.turnDelay) {env.TURN_DELAY_MS = "1000";}
+	if (options.turnDelay) { env.TURN_DELAY_MS = "1000"; }
 
 	const child: ChildProcess = spawn(
 		piOnPath(),
