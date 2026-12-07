@@ -218,8 +218,10 @@ const onToolCall = (event: ToolCallEvent, ctx: ExtensionContext): void => {
 		return;
 	}
 
+	const session = sessionFor(ctx);
+
 	for (const name of evidencedLookups(toolName, hasCommand(input) ? input.command : undefined)) {
-		sessionFor(ctx).used.add(name);
+		session.used.add(name);
 	}
 };
 
@@ -244,13 +246,12 @@ const onBeforeSettle = (
 		return undefined;
 	}
 
-	const missing = missingLookups(requiredLookupsOf(taskTextOf(ctx, event)), sessionFor(ctx).used);
+	const session = sessionFor(ctx);
+	const missing = missingLookups(requiredLookupsOf(taskTextOf(ctx, event)), session.used);
 
 	if (missing.length === 0) {
 		return undefined;
 	}
-
-	const session = sessionFor(ctx);
 
 	if (session.sendBacks >= MAX_SEND_BACKS) {
 		return undefined;

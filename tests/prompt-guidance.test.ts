@@ -672,12 +672,12 @@ void test("the Scout names its required lookups in a line the lookup gate reads"
 	const flat = scout.replaceAll(/\s+/g, " ");
 	assert.match(
 		flat,
-		/it names them in a line of the form `Lookups you must use: web_search, code-review-graph`/, 
+		/it names them in a line of the form `Lookups you must use: web_search, code-review-graph`/,
 		"the task names required lookups where the gate looks for them",
 	);
 	assert.match(
 		flat,
-		/a check in your session keeps you from finishing until each required lookup has run/, 
+		/a check in your session keeps you from finishing until each required lookup has run/,
 		"the Scout is kept from finishing by a check, not by advice alone",
 	);
 	assert.match(scout, /You are a Scout\./, "the gate's activation line opens the Scout");
