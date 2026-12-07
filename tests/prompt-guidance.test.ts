@@ -653,7 +653,7 @@ void test("the Scout uses only the lookups the task allows and finishes only aft
 	);
 	assert.match(
 		flat,
-		/When the task names lookups you must use, use each of them before you finish/,
+		/When the task names the lookups you must use, it names them in a line of the form `Lookups you must use:.*`, and a check in your session keeps you from finishing until each required lookup has run/,
 		"a Scout named required lookups uses each of them before finishing",
 	);
 });
@@ -665,6 +665,22 @@ void test("the Scout keeps no memory of its own and reads only its sender's Bead
 	assert.match(flat, /`bd memories`/, "a Scout reads the sending Project Manager's memory with bd memories");
 	assert.match(flat, /`bd search`/, "a Scout reads the sending Project Manager's memory with bd search");
 	assert.match(flat, /never OpenClaw's memory/, "a Scout never reads OpenClaw's memory");
+});
+
+void test("the Scout names its required lookups in a line the lookup gate reads", () => {
+	const scout = readFileSync(join(root, "pi-agent", "agents", "scout.md"), "utf8");
+	const flat = scout.replaceAll(/\s+/g, " ");
+	assert.match(
+		flat,
+		/it names them in a line of the form `Lookups you must use: web_search, code-review-graph`/, 
+		"the task names required lookups where the gate looks for them",
+	);
+	assert.match(
+		flat,
+		/a check in your session keeps you from finishing until each required lookup has run/, 
+		"the Scout is kept from finishing by a check, not by advice alone",
+	);
+	assert.match(scout, /You are a Scout\./, "the gate's activation line opens the Scout");
 });
 
 void test("the Scout looks code structure up with code-review-graph, which install puts in place", () => {
@@ -688,8 +704,8 @@ void test("the instructions send a blocking question to a Scout and a waiting qu
 	);
 	assert.match(
 		flat,
-		/name the lookups it may use and the ones it must use/,
-		"the Project Manager names each Scout's allowed and required lookups",
+		/name the lookups it may use and the ones it must use, the required ones in a line of the form `Lookups you must use: web_search, code-review-graph`, which keeps the Scout from finishing until each of them has run/,
+		"the Project Manager names each Scout's required lookups where the gate reads them",
 	);
 	assert.match(
 		flat,
