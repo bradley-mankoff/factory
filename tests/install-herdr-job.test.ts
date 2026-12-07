@@ -1,6 +1,6 @@
 /**
- * The herdr login job starts the server the Human's own windows attach to, so FactoryClaw
- * and the Human share one server and one set of Project Managers (fac-6l8). It starts it
+ * The herdr login job starts the default server the Human's own windows attach to, so his
+ * terminals and the Project Managers share one server (fac-6l8). It starts it
  * with the PATH its sidebar needs (fac-0se): herdr-sidebar renders Markdown by running glow
  * by name, so a server launched by launchd with launchd's bare PATH finds no glow and shows
  * Markdown raw. The seam is installation: scripts/install.sh runs on a temporary Mac, and
@@ -86,8 +86,8 @@ void test("the herdr login job runs the default server, naming no session", () =
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		// A named server is one the Human's own terminals never attach to, so FactoryClaw
-		// could not see a Project Manager he opened and would open a second one (fac-6l8).
+		// A named server is one the Human's own terminals never attach to, so a lookup for
+		// a Project Manager there would miss one he opened (fac-6l8).
 		assert.deepEqual(jobAt(mac).ProgramArguments.slice(1), ["server"]);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

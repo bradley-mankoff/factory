@@ -236,7 +236,10 @@ void test("a fresh setup's install ships a Profile with no phone, so none is inh
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile the install shipped says no phone");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "FactoryClaw is not installed before the person chooses");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
+			"the shipped Profile sets no outer layer",
+		);
 		assert.ok(
 			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("CONNECTORS=")),
 			"the shipped Profile holds no connector key",
@@ -249,7 +252,10 @@ void test("the phone step after a fresh setup leaves the phone off by default an
 		installFactory(mac);
 		const printed = setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the Profile says no phone");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "no outer layer carries messages");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
+			"the phone step sets no outer layer",
+		);
 		assert.match(printed, /No phone connection is set up/, "the person is told the phone is off");
 		assert.match(printed, /scripts\/setup phone --yes --heeler/, "the command for adding Heeler later is named");
 	});
@@ -267,10 +273,13 @@ void test("the phone step without a yes offers Heeler with its reason and change
 void test("the phone step without a choice keeps the phone the Profile already names", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		mkdirSync(dirname(mac.profile), { recursive: true });
-		writeFileSync(mac.profile, "PHONE=heeler\nOUTER_LAYER=none\n");
+		writeFileSync(mac.profile, "PHONE=heeler\n");
 		setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "heeler", "a re-run keeps Heeler");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "Heeler stays a screen, not an outer layer");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
+			"Heeler stays a screen, not an outer layer",
+		);
 	});
 });
 
@@ -280,7 +289,9 @@ void test("the phone step with --none turns the phone off on a Mac that had Tele
 		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\n");
 		setupWithYes(mac, "phone", "--none");
 		assert.equal(profile(mac, "PHONE"), "none", "the person's not-now is recorded");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "no outer layer carries messages");
+		// Setup writes no outer-layer key of its own; the stale key stays for the Mac's
+		// hand cleanup, and install ignores it (fac-38p.2).
+		assert.equal(profile(mac, "OUTER_LAYER"), "factoryclaw", "the stale outer-layer key is left alone");
 		assert.ok(
 			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("CONNECTORS=")),
 			"turning the phone off writes no connector key",
@@ -294,7 +305,7 @@ void test("the phone step with no choice on a legacy Telegram Profile turns the 
 		writeFileSync(mac.profile, "PHONE=telegram\nOUTER_LAYER=factoryclaw\n");
 		setupWithYes(mac, "phone");
 		assert.equal(profile(mac, "PHONE"), "none", "the legacy Telegram value is read as none");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "a re-run never re-enables the factoryclaw outer layer");
+		assert.equal(profile(mac, "OUTER_LAYER"), "factoryclaw", "a re-run writes no outer-layer key of its own");
 	});
 });
 
@@ -302,7 +313,10 @@ void test("the phone step prints the Heeler guide for Heeler", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const printed = setupWithYes(mac, "phone", "--heeler");
 		assert.equal(profile(mac, "PHONE"), "heeler", "the Profile records Heeler");
-		assert.equal(profile(mac, "OUTER_LAYER"), "none", "Heeler is a screen, not an outer layer");
+		assert.ok(
+			!readFileSync(mac.profile, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),
+			"Heeler is a screen, not an outer layer",
+		);
 		assert.match(printed, /Tailscale/, "the guide names Tailscale");
 		assert.match(printed, /Remote Login/, "the guide names Remote Login");
 		assert.match(printed, /pair it with this Mac/, "the guide says how to pair Heeler");

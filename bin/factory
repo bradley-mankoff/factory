@@ -631,7 +631,7 @@ def tell_project_manager(bead, words):
     whose own FACTORY_PM_AGENT is that pane is the Project Manager itself, which recorded
     the answer: a Notice would arrive after its turn describing a thing it has already done
     (fac-oa9), so the command leaves none and says so in its one line. Every other caller, a
-    screen, FactoryClaw or another pane, leaves the Notice the Project Manager would
+    screen or another pane, leaves the Notice the Project Manager would
     otherwise miss.
     """
     repo = os.getcwd()

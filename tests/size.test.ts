@@ -113,8 +113,6 @@ void test("scripts/size counts what install copies or links into place, and only
 		"pi-agent/settings.json": "{}\n",
 		"config/profile": "LANDING=squash\n",
 		"demo/trim-idle": "trim the video\n",
-		"factoryclaw/AGENTS.md": "carry the message\n",
-		"openclaw-plugins/workshop-catch/index.js": "archive the skill\n",
 		// Left out by the older decisions too: copied evidence, the tests, the Beads
 		// database and the integration files bd init writes.
 		"reference/notes.md": "Copied evidence.\n",
@@ -137,7 +135,5 @@ void test("scripts/size counts what install copies or links into place, and only
 		"pi-agent/settings.json": 1,
 		"config/profile": 1,
 		"demo/trim-idle": 1,
-		"factoryclaw/AGENTS.md": 1,
-		"openclaw-plugins/workshop-catch/index.js": 1,
 	});
 });

@@ -77,16 +77,13 @@ brew_install() {
 
 # The Mac's Profile, shipped from the example when it is missing. A step that writes a
 # setting calls this first, so a Mac with no Profile gets one and an existing Profile is
-# never overwritten. The shipped example is neutral and already starts with no phone and
-# no outer layer; the sets below keep that true even for a Profile copied from an earlier
-# example, so setup never installs FactoryClaw before its phone step asks
+# never overwritten. The shipped example is neutral and already starts with no phone
 # (fac-amz.3, fac-amz.5).
 ship_profile() {
 	mkdir -p "$config"
 	if [ ! -f "$profile" ]; then
 		cp "$src/config/profile" "$profile"
 		profile_set PHONE none
-		profile_set OUTER_LAYER none
 	fi
 }
 
@@ -373,10 +370,9 @@ GUIDE
 }
 
 # The phone choice (fac-amz.3): none by default, or Heeler on request. The Profile records
-# the choice; Heeler is a screen and sets no outer layer. A call with no choice keeps the
-# phone the Profile already names, except a legacy telegram or both value from before
-# Telegram left the Factory (fac-38p.1), which is read as none so a re-run never re-enables
-# the factoryclaw outer layer; "not now" passes --none.
+# the choice. A call with no choice keeps the phone the Profile already names, except a
+# legacy telegram or both value from before Telegram left the Factory (fac-38p.1), which is
+# read as none; "not now" passes --none.
 phone_step() {
 	choice=${phone_choice:-}
 	if [ -z "$choice" ]; then
@@ -393,7 +389,6 @@ phone_step() {
 	fi
 	ship_profile
 	profile_set PHONE "$choice"
-	profile_set OUTER_LAYER none
 	case "$choice" in
 	none)
 		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."

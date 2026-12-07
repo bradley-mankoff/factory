@@ -21,11 +21,11 @@
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
-# (fac-amz.1). Tools whose home is shared with other uses (OpenClaw, launchd) get only
+# (fac-amz.1). Tools whose home is shared with other uses (launchd) get only
 # the Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
-# land, the outer layer, the workspace shape, the Archon home and the Workflow library, and
+# land, the workspace shape, the Archon home and the Workflow library, and
 # the Chains file. install reads it and follows it, ships config/profile when no Profile
 # exists, and never overwrites one (fac-qpv.6.3).
 #
@@ -34,9 +34,10 @@ set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
 factory=$HOME/.local/share/factory
-# The archon wrapper install keeps for itself and links into ~/.local/bin; FactoryClaw's
-# allowlist names this file's real path, because OpenClaw matches the entry against what
-# the link resolves to (fac-lw9). The write gives the reasons for both.
+# The archon wrapper install keeps for itself and links into ~/.local/bin. The wrapper
+# lives in the Factory's own folder rather than at the link's path, so replacing the link
+# never writes through a link a Mac's earlier Factory left into the file it points at
+# (fac-lw9).
 archon_wrapper=$factory/commands/archon
 pi_dir=$factory/pi-agent
 pm_dir=$factory/pm-agent
@@ -80,8 +81,6 @@ library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # both read it from here, so the two cannot name different ports (fac-3mz.10). 8793 was free
 # on this Mac's tailnet when the server was added.
 demos_port=8793
-claw=$HOME/.openclaw/workspace-factoryclaw
-plain_voice=$HOME/Developer/projects/pi-plain-voice/skills/plain-voice
 
 # Whether the Profile names one add-on. Every step install takes outside the Factory's
 # folders runs only when the Profile names its add-on, so a neutral Profile's install
@@ -565,15 +564,10 @@ WRAPPER
 	link_login "$pi_dir" || true
 	install_bridge "$pi_dir"
 
-	# The demo videos a Run records for a Human gate, in a folder the Factory owns rather
-	# than FactoryClaw's workspace, so the Factory does not depend on FactoryClaw being
-	# installed (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
+	# The demo videos a Run records for a Human gate, in a folder the Factory owns
+	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
-	# FactoryClaw and OpenClaw exist only where the Profile names that outer layer.
-	if [ "$OUTER_LAYER" = factoryclaw ]; then
-		install_factoryclaw
-	fi
 	# The login jobs that start the herdr server and the board, only where the Profile
 	# names the login-jobs add-on, so a neutral install writes no LaunchAgent (fac-amz.5).
 	if addon_on login-jobs; then herdr_job; fi
@@ -633,97 +627,6 @@ PLIST
 	login_job factory.demos "$new"
 }
 
-# FactoryClaw's files and OpenClaw settings, under the outer layer this Mac's Profile
-# names (fac-qpv.6.3). A Mac whose Profile chooses no outer layer gets none of this.
-install_factoryclaw() {
-	# FactoryClaw. TOOLS.md is left alone: project setup writes it.
-	cp "$src/factoryclaw/AGENTS.md" "$src/factoryclaw/BOOT.md" "$src/factoryclaw/HEARTBEAT.md" "$claw/"
-	rsync -a --delete "$src/factoryclaw/skills/" "$claw/skills/"
-	# The Human's plain-voice skill, which every message to the Human follows. Copied after
-	# the rsync above, which would delete it. The Project Managers read it from its repo.
-	rsync -a --delete "$plain_voice/" "$claw/skills/plain-voice/"
-	# Demo videos from Runs live in the Factory's own folder (fac-3mz.7). OpenClaw reads
-	# media only inside FactoryClaw's workspace, so the workspace's demos is a link to it
-	# and FactoryClaw still attaches a gate's video on Telegram. A real folder an earlier
-	# install made moves everything it holds to the Factory's folder first, so the link can
-	# go in without losing a video, and the Project Manager's after-landing move finds the
-	# folder empty.
-	if [ -d "$claw/demos" ] && [ ! -L "$claw/demos" ]; then
-		find "$claw/demos" -mindepth 1 -maxdepth 1 -exec mv {} "$factory/demos/" \;
-		rmdir "$claw/demos"
-	fi
-	ln -sfn "$factory/demos" "$claw/demos"
-	# The workshop-catch plugin (fac-60v.23) archives each skill OpenClaw's Skill Workshop
-	# learns for FactoryClaw and files it as a Bead in this repo. The gateway runs with a
-	# bare PATH, so the plugin is given this one to find bd and openclaw.
-	rsync -a --delete "$src/openclaw-plugins/" "$factory/openclaw-plugins/"
-	openclaw plugins inspect workshop-catch >/dev/null 2>&1 || openclaw plugins install --link "$factory/openclaw-plugins/workshop-catch" --force >/dev/null
-	openclaw config set plugins.entries.workshop-catch.config "$(python3 -c 'import json, os, sys; print(json.dumps({"factoryRepo": sys.argv[1], "path": os.environ["PATH"]}))' "$src")" --strict-json >/dev/null
-	openclaw plugins enable workshop-catch >/dev/null
-	# The reload waits for the old generation's admitted work to drain, so a gateway that is
-	# not loaded or is still busy fails it, and OpenClaw keeps the previous generation active:
-	# the safe default. That is no reason to skip every project's setup below, so install says
-	# what happened and carries on, leaving the next install to try the reload again (fac-hdc).
-	openclaw plugins reload workshop-catch >/dev/null ||
-		echo "note: workshop-catch's reload did not finish; the previous plugin generation stays active, and the next install tries again" >&2
-	# FactoryClaw's model, from the Profile. A repeated set changes nothing.
-	openclaw config set agents.entries.factoryclaw.model "$FACTORYCLAW_MODEL" >/dev/null
-	openclaw config set agents.entries.factoryclaw.thinkingDefault "$FACTORYCLAW_THINKING" >/dev/null
-	register_factoryclaw_model
-	set_allowlist
-}
-
-# OpenClaw resolves an agent's model only when its catalog holds a matching
-# models.providers[provider].models[] entry. Its OpenCode Go catalog is downloaded from
-# models.opencode.ai, so a model that list has not carried yet, or could not be fetched,
-# made every FactoryClaw turn fail with "Unknown model" while the agent entry named it
-# (fac-s0q). FactoryClaw's model comes from the Profile, so install writes it into the
-# catalog with the api and baseUrl OpenCode Go serves it on, transcribed from the entry
-# https://models.opencode.ai/api.json publishes for that model. A model without such an
-# entry is left to OpenClaw's own catalog. Entries the Mac holds for other models stay as
-# they are; an entry it holds for this one takes install's route, so a second install
-# changes nothing.
-register_factoryclaw_model() {
-	python3 - "$FACTORYCLAW_MODEL" <<'EOF'
-import json, subprocess, sys
-
-# The route OpenCode Go publishes for the model the example Profile names:
-# https://models.opencode.ai/api.json has it as an @ai-sdk/openai model on
-# https://opencode.ai/inference/go/openai/v1. Reasoning stays on, as the published entry
-# has it, so FactoryClaw's thinkingDefault still applies. The model's name here holds the
-# account and the id OpenClaw reads, so neither is repeated below.
-routes = {
-    "opencode-go/muse-spark-1.3-contributor": {
-        "name": "Muse Spark 1.3 Contributor",
-        "api": "openai-responses",
-        "baseUrl": "https://opencode.ai/inference/go/openai/v1",
-        "reasoning": True,
-    },
-}
-model = sys.argv[1]
-account, _, model_id = model.partition("/")
-route = routes.get(model)
-if route is None:
-    raise SystemExit(0)
-entry = {"id": model_id, **route}
-
-path = "models.providers." + account + ".models"
-
-def openclaw(*args, check=False):
-    return subprocess.run(["openclaw", *args], text=True, capture_output=True, check=check)
-
-current = []
-got = openclaw("config", "get", path, "--json")
-if got.returncode == 0:
-    value = json.loads(got.stdout)
-    if isinstance(value, list):
-        current = value
-merged = [held for held in current if held.get("id") != model_id] + [entry]
-if merged != current:
-    openclaw("config", "set", path, json.dumps(merged), "--strict-json", check=True)
-EOF
-}
-
 # One launchd job at login, $1 the job's label and $2 the plist body. The file is written
 # only when its text changes and the job loaded only when this Mac has not loaded it, so a
 # second install changes nothing and leaves a running job alone rather than starting it
@@ -749,12 +652,8 @@ login_job() {
 standard_path=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 # The herdr server where Project Managers run, as its own launchd job started at login.
-# It runs the default server, the one the Human's own terminals attach to, so he and
-# FactoryClaw see the same panes: in a named session FactoryClaw could not see the Project
-# Manager he had started himself and opened a second one under the same name (fac-6l8).
-# Started by FactoryClaw instead, the server ran inside OpenClaw's process group: its panes
-# inherited OPENCLAW_SHELL, so OpenClaw refused every Project Manager's message ("would
-# lose inter-session attribution"), and a gateway restart could end every pane.
+# It runs the default server, the one the Human's own terminals attach to, so he sees
+# the same panes his Project Managers run in (fac-6l8).
 # launchd hands the job a bare PATH, and herdr-sidebar draws Markdown by running glow by
 # name (fac-0se), so the plist carries the folders glow is installed in, Homebrew's and the
 # person's own, ahead of the standard ones. login_job writes the file again and reloads the
@@ -955,35 +854,8 @@ if merged != data:
 EOF
 }
 
-# FactoryClaw may run exactly the commands its AGENTS.md names. argPattern entries can
-# only be written by replacing the whole approvals file, so this rewrites FactoryClaw's
-# list and sends the file back only when the list changed. herdr and bd are bare names:
-# a path pattern is matched against the resolved binary, and Homebrew's links resolve
-# into versioned Cellar folders, so /opt/homebrew/bin/herdr never matched. The archon
-# entry names the wrapper's real path for the same reason: FactoryClaw calls the link
-# ~/.local/bin/archon, and OpenClaw matches the entry against what that link resolves to
-# (fac-lw9).
-set_allowlist() {
-	openclaw approvals get --json | python3 -c '
-import json, os, subprocess, sys
-want = [
-    {"pattern": "herdr"},
-    {"pattern": "launchctl", "argPattern": "^start factory\\.herdr$"},
-    {"pattern": "bd", "argPattern": "^-C \\S+ (show|list|ready|comments)( |$)"},
-    {"pattern": os.path.realpath(sys.argv[1]), "argPattern": "^workflow (status|runs|attention)( |$)"},
-]
-snap = json.load(sys.stdin)["file"]
-agent = snap.setdefault("agents", {}).setdefault("factoryclaw", {})
-have = [{k: e[k] for k in ("pattern", "argPattern") if k in e} for e in agent.get("allowlist", [])]
-if have != want:
-    agent["allowlist"] = want
-    subprocess.run(["openclaw", "approvals", "set", "--stdin"], input=json.dumps(snap), text=True, check=True, stdout=subprocess.DEVNULL)
-' "$archon_wrapper"
-}
-
 setup_project() {
 	repo=$(cd "$1" && pwd)
-	name=$(basename "$repo")
 	[ -d "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
 	# bd infers the contributor role in a repo that has an `upstream` remote (a fork), then
 	# reads the empty contributor planning store instead of the repo's own .beads, so bd ready
@@ -994,20 +866,8 @@ setup_project() {
 	# The pane's herdr name, from the one rule in bin/pm-pane, so it matches the name
 	# start gives the pane.
 	pane=$("$src/bin/pm-pane" "$repo")
-	# The Profile says whether an outer layer carries the Human's messages. With none, a
-	# project needs no Telegram chat, and FactoryClaw keeps no list of projects.
 	read_profile
-	if [ "$OUTER_LAYER" = factoryclaw ]; then
-		session=$(openclaw sessions --agent factoryclaw --json | python3 -c '
-import json, sys
-keys = [s["key"] for s in json.load(sys.stdin)["sessions"] if s["key"].startswith("agent:factoryclaw:telegram:direct:")]
-print(keys[0] if keys else "")')
-		[ -n "$session" ] || { echo "error: FactoryClaw has no Telegram chat yet; message it on Telegram once" >&2; exit 1; }
-	else
-		session=
-	fi
-	# Demo videos are the Factory's, whatever the outer layer, so one FACTORY_DEMOS serves
-	# every project and a Mac with no FactoryClaw keeps its videos (fac-3mz.7).
+	# Demo videos are the Factory's, so one FACTORY_DEMOS serves every project (fac-3mz.7).
 	demos=$factory/demos
 	mkdir -p "$demos"
 
@@ -1027,14 +887,12 @@ print(keys[0] if keys else "")')
 		git_email=
 	fi
 
-	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$session" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
+	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
 import os, sys
-path, pi_dir, pane, session, demos, check, git_name, git_email = sys.argv[1:]
+path, pi_dir, pane, demos, check, git_name, git_email = sys.argv[1:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 env = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))
 want = {"PI_CODING_AGENT_DIR": pi_dir, "FACTORY_PM_AGENT": pane, "FACTORY_DEMOS": demos}
-if session:
-    want["FACTORYCLAW_SESSION"] = session
 if check:
     want["FACTORY_CHECK"] = check
 elif "FACTORY_CHECK" not in env:
@@ -1079,22 +937,6 @@ EOF
 
 	mkdir -p "$config"
 	grep -qxF "$repo" "$config/projects" 2>/dev/null || echo "$repo" >> "$config/projects"
-	# FactoryClaw's list of projects, loaded into every one of its sessions. Without an
-	# outer layer no session reads it, so install leaves it alone.
-	if [ "$OUTER_LAYER" = factoryclaw ]; then
-		python3 - "$claw/TOOLS.md" "$name" "$repo" "$pane" <<'EOF'
-import os, sys
-path, name, repo, pane = sys.argv[1:]
-head = ["# TOOLS.md", "", "## Factory projects", "",
-        "Written by the Factory's scripts/install.sh: one line per project, with its repo and its Project Manager's herdr pane.", ""]
-lines = open(path).read().splitlines() if os.path.exists(path) else head
-line = f"- {name}: repo {repo}, pane {pane}"
-lines = [l for l in lines if not l.startswith(f"- {name}: ")] + [line]
-new = "\n".join(lines) + "\n"
-if not os.path.exists(path) or open(path).read() != new:
-    open(path, "w").write(new)
-EOF
-	fi
 }
 
 # Sourcing defines the functions above and returns without running any step, so an agent or
@@ -1116,13 +958,8 @@ fi
 
 if [ $# -eq 0 ]; then
 	install_factory
-	# ~/.config/factory/projects is the one list of projects. FactoryClaw's TOOLS.md is
-	# rebuilt from it here, so a project whose line is removed leaves TOOLS.md too.
-	if [ "$OUTER_LAYER" = factoryclaw ]; then
-		rm -f "$claw/TOOLS.md"
-	fi
-	# A listed folder that is gone from this Mac is skipped with a note rather than
-	# stopping install, which would leave TOOLS.md naming only the projects before it.
+	# ~/.config/factory/projects is the one list of projects. A listed folder that is
+	# gone from this Mac is skipped with a note rather than stopping install.
 	while IFS= read -r repo; do
 		if [ -z "$repo" ]; then continue; fi
 		if [ ! -d "$repo" ]; then echo "skipped: $repo is in $config/projects but not on this Mac" >&2; continue; fi

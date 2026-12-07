@@ -9,9 +9,8 @@
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
-# pm, the shorthand a session in the project folder starts with, execs this. FactoryClaw's
-# panes skill runs it too, so a pane opened from FactoryClaw and one opened by hand start
-# the same Project Manager.
+# pm, the shorthand a session in the project folder starts with, execs this, so a pane
+# opened by hand starts the same Project Manager.
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
 # five Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
@@ -185,7 +184,7 @@ fi
 # the Mac's value or the default standing on every key the two files share.
 read_profile
 # The pane's herdr name, from the one rule in bin/pm-pane; install.sh writes the same
-# name into the project's .archon/.env and FactoryClaw's TOOLS.md.
+# name into the project's .archon/.env.
 pane=$("$factory/bin/pm-pane" "$PWD")
 
 # One Project Manager per project (fac-mfes.1): before renaming this pane or registering
@@ -263,8 +262,8 @@ if [ "$WORKSPACE" = worktree ]; then
 fi
 
 # The status check is asked for, never automatic (fac-k10): --status-check makes the
-# check's message pi's first message, and a first message given on the command line, as
-# FactoryClaw's panes skill passes the Human's "get to work", is taken up instead. With
+# check's message pi's first message, and a first message given on the command line is
+# taken up instead. With
 # neither, pi opens idle at its prompt. The flag is the launcher's, so it is removed before
 # pi sees the arguments, and every other argument passes through as it did before.
 # pi's arguments are filtered by reading one off the front at a time: appending it to the
