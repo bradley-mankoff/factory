@@ -206,12 +206,15 @@ pull-request)
 	# A pull request the gate opened earlier is reused, so the merge after the gate is the
 	# same landing as one with no gate. Either way the branch is pushed first: a Run that
 	# adopts a withheld one works on the branch its held pull request already has, and the
-	# gate must decide the adopting Run's commits rather than the withheld pass's.
+	# gate must decide the adopting Run's commits rather than the withheld pass's. The push
+	# carries --force-with-lease, so a rebased branch still lands over its own earlier history
+	# while a branch someone else moved meanwhile refuses instead of being overwritten: no
+	# person works on archon/* branches, so a lease failure is a concurrent Run failing loudly.
 	url=$(gh_pr "$origin_name" view "$branch" --json url -q .url 2>/dev/null || true)
 	if [ -z "$url" ] && { [ -z "$bead" ] || [ -z "${WORKFLOW_ID:-}" ]; }; then
 		refuse "a pull request's body names the Bead and the Run, and this Run has no \$ARGUMENTS or \$WORKFLOW_ID"
 	fi
-	git push -q -u origin HEAD
+	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
 		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "Bead $bead, built by Archon Run $WORKFLOW_ID.")
 	fi
