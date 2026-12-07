@@ -78,12 +78,22 @@ def pane_name(folder):
 
 
 def manager_running(pane):
-    """Whether herdr lists a pane with the Project Manager's name and pi in it, the test the panes skill makes."""
-    listed = herdr_json("pane", "list")
-    return any(
-        entry.get("label") == pane and entry.get("agent") == "pi"
-        for entry in listed.get("result", {}).get("panes", [])
-    )
+    """Whether a Project Manager runs under the pane's name, the one test the launcher makes
+    through bin/pm-find-manager, so the two cannot drift: another pane with the name and an
+    agent in it, the test the panes skill makes."""
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "pm-find-manager"), pane],
+            capture_output=True,
+            text=True,
+        )
+    except OSError as failure:
+        raise NotStarted(str(failure))
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    raise NotStarted((done.stderr or done.stdout).strip() or "herdr pane list did not answer")
 
 
 def wait_for_session(pane, opened_at):

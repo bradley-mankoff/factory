@@ -232,11 +232,7 @@ void test("project-manager/start inside a nested fork starts in the fork with th
 			path.join(repoRoot, "pm-agent", "chains", `${expected}.json`),
 			"the pane's own chains file follows the pane",
 		);
-		assert.equal(
-			fs.readFileSync(h.herdrLog, "utf8").trim(),
-			`pane rename w1:p1 ${expected}`,
-			"herdr renames the pane to the fork's name",
-		);
+		assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", `pane rename w1:p1 ${expected}`], "herdr is asked first, then renames the pane to the fork's name");
 	} finally {
 		fs.rmSync(h.root, { recursive: true, force: true });
 	}

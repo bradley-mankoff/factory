@@ -218,7 +218,7 @@ void test("a Profile without the key starts a Manager as before", () => {
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.equal(existsSync(herdrLog), false, "no inherited pane id reaches herdr");
+		assert.deepEqual(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -251,7 +251,7 @@ void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.equal(existsSync(emptyHerdrLog), false, "no inherited pane id reaches herdr");
+		assert.deepEqual(existsSync(emptyHerdrLog) ? readFileSync(emptyHerdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -284,7 +284,7 @@ void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 		});
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(readFileSync(capture, "utf8"), `${realpathSync(repo)}|${repoRoot}/pm-agent`, "pi starts in the Managers' pi folder");
-		assert.equal(existsSync(missingHerdrLog), false, "no inherited pane id reaches herdr");
+		assert.deepEqual(existsSync(missingHerdrLog) ? readFileSync(missingHerdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

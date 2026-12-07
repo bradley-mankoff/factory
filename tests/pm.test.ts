@@ -110,6 +110,12 @@ exit 0
 		herdr,
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"pane list")
+		[ "\${HERDR_LIST_EXIT:-0}" = 0 ] || exit "\${HERDR_LIST_EXIT:-1}"
+		printf '{"result":{"panes":%s}}\n' "\${HERDR_PANES:-[]}"
+		;;
+esac
 exit 0
 `,
 	);
@@ -340,7 +346,7 @@ void test("in a herdr pane, pm renames the pane pm-<folder> and names the Projec
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo");
-	assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-repo");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-repo"]);
 });
 
 void test("an inherited live pane id never reaches herdr", () => {
@@ -360,11 +366,9 @@ void test("an inherited live pane id never reaches herdr", () => {
 		assert.equal(which.stdout.trim(), stub, "the child's herdr is the stand-in, never one outside it");
 		const implicit = h.run(path.join(repoRoot, "project-manager", "start"));
 		assert.equal(implicit.status, 0, implicit.stderr);
-		assert.equal(
-			fs.existsSync(h.herdrLog) ? fs.readFileSync(h.herdrLog, "utf8") : "",
-			"",
-			"no inherited pane id reaches herdr",
-		);
+		const calls = fs.existsSync(h.herdrLog) ? fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean) : [];
+		assert.ok(!calls.some((call) => call.includes("w9:p9-live-canary")), "no inherited pane id reaches herdr");
+		assert.ok(!calls.some((call) => call.startsWith("pane rename")), "no inherited pane id is renamed");
 	} finally {
 		if (savedPane === undefined) {delete process.env.HERDR_PANE_ID;}
 		else {process.env.HERDR_PANE_ID = savedPane;}
@@ -390,7 +394,7 @@ void test("with the worktree shape, start leads the worktree, names its pane pm-
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the Project Manager leads the worktree, not the main checkout");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-1");
-	assert.equal(fs.readFileSync(h.herdrLog, "utf8").trim(), "pane rename w1:p1 pm-build-1");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-1"]);
 	assert.deepEqual(archonCalls(h.archonLog), [
 		`${fs.realpathSync(h.repo)}|workflow run factory-register --no-worktree --base-branch main register`,
 	]);
@@ -559,4 +563,209 @@ void test("start names the pane's own chains file, so a scoped edit reaches only
 		path.join(repoRoot, "pm-agent", "chains", "pm-repo.json"),
 		"the pane's file lives under the Manager folder in a per-pane path start names",
 	);
+});
+
+void test("pm in a second pane jumps to the running Manager instead of starting another, closing its own pane last", () => {
+	// One Project Manager per project (fac-mfes.1): when another pane already carries the
+	// project's pane name with an agent in it, the launcher starts no pi, focuses that
+	// pane's workspace and tab, and closes its own pane last. It renames nothing, so the
+	// live Manager's pane keeps its name, and it touches no registration.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Manager is already running");
+	const calls = fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean);
+	assert.deepEqual(calls, [
+		"pane list",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
+	assert.equal(result.stdout, "");
+	assert.ok(!result.stdout.includes("pm-repo") && !result.stderr.includes("pm-repo"), "it says nothing about which pane holds the Manager");
+	assert.deepEqual(archonCalls(h.archonLog), [], "a refused start registers nothing with Archon");
+	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md")), "a refused start leaves the Notice file untouched");
+});
+
+void test("pm --session jumps to the running Manager too, instead of resuming beside it", () => {
+	// The same rule holds for pm --session <id> (fac-mfes.1 user story 4): resuming an old
+	// session never puts a second Manager beside the live one.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		args: ["--session", "old-session-id"],
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts for --session when the Manager is already running");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
+	assert.deepEqual(archonCalls(h.archonLog), [], "a refused resume registers nothing");
+});
+
+void test("a launcher started with a first message jumps to the running Manager too", () => {
+	// FactoryClaw's "get to work" reaches the launcher as a first message; it jumps like a
+	// bare start rather than opening a second Manager beside the live one.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		args: ["FactoryClaw: The Human asks you to get to work."],
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts for a first message when the Manager is already running");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
+	assert.deepEqual(archonCalls(h.archonLog), [], "a refused message start registers nothing");
+});
+
+void test("pm restarts in its own pane as today when the name is on its own pane", () => {
+	// Restarting a Manager in its own pane works as today (fac-mfes.1 user story 5): the
+	// pane the command runs in never counts as another pane.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo", "pi starts in the restarted pane");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 pm-repo",
+	]);
+});
+
+void test("pm starts as today when the name is on a pane with no agent in it", () => {
+	// A Manager that has exited frees the project at once: a pane with the name but no
+	// agent in it is not a running Manager.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(fs.existsSync(result.capture), "pi starts when the named pane holds no agent");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 pm-repo",
+	]);
+});
+
+void test("pm starts as today when no pane carries the project's name", () => {
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-other", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(fs.existsSync(result.capture), "pi starts when no pane carries the name");
+});
+
+void test("pm starts as today when herdr's pane list fails", () => {
+	// The guard never blocks a start because herdr failed (fac-mfes.1).
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_LIST_EXIT: "1" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(fs.existsSync(result.capture), "pi starts when herdr does not answer");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 pm-repo",
+	]);
+});
+
+void test("pm starts as today when herdr is missing", () => {
+	// A Mac without herdr starts as it does today: the guard asks nothing of a setup with
+	// no panes. The PATH here names only the stub pi and the system folders, so neither
+	// the stub herdr nor the live herdr is reached.
+	const h = makeHarness();
+	const onlyPi = path.join(h.root, "only-pi");
+	fs.mkdirSync(onlyPi, { recursive: true });
+	fs.copyFileSync(path.join(h.root, "bin", "pi"), path.join(onlyPi, "pi"));
+	const capture = path.join(h.root, "capture-missing");
+	const result = spawnSync(path.join(repoRoot, "project-manager", "pm"), [], {
+		cwd: h.repo,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			HOME: h.home,
+			PATH: `${onlyPi}:/usr/bin:/bin`,
+			CAPTURE: capture,
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
+			FACTORY_DEMOS: "/inherited/demos",
+		},
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(fs.existsSync(capture), "pi starts when herdr is not installed");
+});
+
+void test("pm outside herdr prints one line and exits nonzero while the Manager runs in herdr", () => {
+	// Outside herdr there is no pane to focus or close (fac-mfes.1 user story 11).
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_PANES: panes },
+	});
+
+	assert.notEqual(result.status, 0);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts outside herdr when the Manager runs");
+	assert.equal(result.stderr.trim().split("\n").length, 1, "it prints one line");
+	assert.match(result.stderr, /Manager.*already running in herdr/, "one line says the Manager is already running in herdr");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list"], "no pane is focused or closed from outside herdr");
+	assert.deepEqual(archonCalls(h.archonLog), [], "a refused outside start registers nothing");
+});
+
+void test("with the worktree shape, pm starts as today when only a different worktree's Manager runs", () => {
+	// Each worktree has its own pane name, so the rule holds per worktree with no extra
+	// code: a Manager in build-1 does not block a start in build-2.
+	const h = makeHarness({ worktree: true });
+	const second = path.join(path.dirname(h.worktree), "build-2");
+	execFileSync("git", ["-C", h.repo, "worktree", "add", "-q", "-b", "build-2", second]);
+	const panes = JSON.stringify([
+		{ label: "pm-build-1", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
+		cwd: second,
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-2", "the worktree's own Manager starts");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-2"]);
 });
