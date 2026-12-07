@@ -1,10 +1,11 @@
 #!/bin/sh
 # Starts a Project Manager: the Factory's own pi in the current repo's top folder, with the
 # Project Manager's instructions and the glossary appended to its system prompt. The folder
-# it runs in holds the four extensions a Project Manager keeps loaded: the status check
+# it runs in holds the five extensions a Project Manager keeps loaded: the status check
 # (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
-# Notices that carry a Run's ending into the conversation (fac-qpv.2.1), and the recorder
-# that appends each turn to the session activity store (fac-0r6.5).
+# Notices that carry a Run's ending into the conversation (fac-qpv.2.1), the keeper that
+# keeps the pane named pm-<folder> (fac-mfes.2), and the recorder that appends each turn
+# to the session activity store (fac-0r6.5).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -13,7 +14,7 @@
 # the same Project Manager.
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
-# four Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
+# five Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
 # Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
 # and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
