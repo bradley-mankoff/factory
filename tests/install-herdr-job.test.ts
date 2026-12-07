@@ -10,10 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 type Job = {
@@ -130,6 +130,60 @@ void test("the herdr login job carries a PATH in which herdr-sidebar finds glow"
 		// the folder glow was found in, not as the temp Mac's copy.
 		const found = which("glow", path);
 		assert.ok(glowFolders.includes(dirname(found)), `the job's PATH finds glow, at ${found}: ${path}`);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("with no herdr on PATH install leaves the herdr login job alone", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	// The installing shell finds no herdr: the stand-in is removed and every PATH folder
+	// holding a real one is dropped, so `command -v herdr` fails the way it does in a shell
+	// whose PATH holds Homebrew but not ~/.local/bin (fac-i5vd).
+	rmSync(join(dirname(mac.home), "bin", "herdr"), { force: true });
+	const keep = new Set([join(dirname(mac.home), "bin"), join(mac.home, ".homebrew", "bin")]);
+	mac.env.PATH = (mac.env.PATH ?? "")
+		.split(":")
+		.filter(Boolean)
+		.filter((dir) => {
+			if (keep.has(dir) || dir.startsWith(`${mac.home}/`)) {return true;}
+
+			try {
+				return !existsSync(join(dir, "herdr"));
+			} catch {
+				return true;
+			}
+		})
+		.join(":");
+
+	// The Mac already has a herdr login job from an earlier install.
+	const already = [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+		'<plist version="1.0">',
+		'<dict>',
+		'\t<key>Label</key><string>factory.herdr</string>',
+		'\t<key>ProgramArguments</key>',
+		'\t<array><string>/already/there/herdr</string><string>server</string></array>',
+		'\t<key>RunAtLoad</key><true/>',
+		'</dict>',
+		'</plist>',
+		'',
+	].join("\n");
+	writeFileSync(jobPath(mac), already);
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(readFileSync(jobPath(mac), "utf8"), already, "the job file is byte for byte as it was");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.herdr/, "launchctl is asked neither to boot out nor to bootstrap the herdr job");
+		assert.match(
+			result.stderr,
+			/skipped the herdr login job: herdr is not on this shell's PATH, so the job was left as it was/,
+			"install says the herdr login job was skipped",
+		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
