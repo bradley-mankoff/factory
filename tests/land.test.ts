@@ -733,9 +733,10 @@ void test("under the pull-request landing a pull request whose head is not the w
 		// The adopting Run's commits do not reach the branch the pull request tracks, the way
 		// the bug's Run found the branch's remote gone while the pull request stayed at the
 		// rejected pass: origin's push goes to another remote.
-		commitInRun(mac, "a pass the pull request never got\n");
 		const elsewhere = join(mac.dir, "elsewhere.git");
 		execFileSync("git", ["init", "-q", "--bare", elsewhere]);
+		execFileSync("git", ["-C", mac.run, "push", "-q", elsewhere, "HEAD:refs/heads/run-1"]);
+		commitInRun(mac, "a pass the pull request never got\n");
 		execFileSync("git", ["-C", mac.run, "config", "remote.origin.pushurl", elsewhere]);
 
 		const result = mac.land();
@@ -793,6 +794,65 @@ void test("under the squash landing a Run whose work is already on the base is r
 		assert.deepEqual({ main: ref(mac, "main"), develop: ref(mac, "develop"), branch: ref(mac, "pm/branch") }, before, "no branch moves");
 		assert.equal(ghCalls(mac), "", "no gh pull request command runs");
 		assert.match(landingNote(mac), /^refused to land: .*add nothing/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an adopted Run whose branch was rebased past main lands its rebased history on the pull request", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		const mainCheckout = join(mac.dir, "calc");
+		execFileSync("git", ["-C", mainCheckout, "checkout", "-q", "main"]);
+		writeFileSync(join(mainCheckout, "main-advance.txt"), "main moved while the Run worked\n");
+		execFileSync("git", ["-C", mainCheckout, "add", "main-advance.txt"]);
+		execFileSync("git", ["-C", mainCheckout, "commit", "-qm", "Advance main"]);
+		execFileSync("git", ["-C", mainCheckout, "push", "-q", "origin", "main"]);
+		execFileSync("git", ["-C", mac.run, "fetch", "-q", "origin"]);
+		execFileSync("git", ["-C", mac.run, "rebase", "-q", "origin/main"]);
+		const rebasedHead = execFileSync("git", ["-C", mac.run, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+		const pushed = mac.land(["--hold"]);
+		assert.equal(pushed.status, 0, pushed.stderr || pushed.stdout);
+		assert.equal(ref(mac, "run-1"), rebasedHead, "the pull request branch carries the rebased head");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(fileAt(mac, "main", "main-advance.txt"), "main moved while the Run worked\n");
+		assert.match(landingNote(mac), /merged pull request .* into main/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("the push is still refused when the remote branch moved under the Run, so a concurrent writer is never overwritten", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		const other = mkdtempSync(join(tmpdir(), "factory-land-other-"));
+		try {
+			execFileSync("git", ["clone", "-q", mac.remote, other]);
+			execFileSync("git", ["-C", other, "checkout", "-q", "run-1"]);
+			writeFileSync(join(other, "squash.txt"), "a concurrent writer moved the branch\n");
+			execFileSync("git", ["-C", other, "commit", "-qam", "Concurrent work"]);
+			execFileSync("git", ["-C", other, "push", "-q", "origin", "run-1"]);
+		} finally {
+			rmSync(other, { recursive: true, force: true });
+		}
+		const concurrentHead = ref(mac, "run-1");
+		commitInRun(mac, "the Run's own pass after the concurrent push\n");
+
+		const result = mac.land(["--hold"]);
+		assert.notEqual(result.status, 0, "the landing is refused when the remote moved");
+		assert.equal(ref(mac, "run-1"), concurrentHead, "the remote branch keeps the concurrent writer's head");
+		assert.equal(fileAt(mac, "run-1", "squash.txt"), "a concurrent writer moved the branch\n");
+		assert.doesNotMatch(ghCalls(mac), /^pr merge/m, "nothing merges");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
