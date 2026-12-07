@@ -80,7 +80,8 @@ function makeMachine(label: string): Machine {
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 if [ "$1" = pane ] && [ "$2" = get ]; then
   label=$(cat "$HERDR_LABEL")
-  printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","label":"%s"},"type":"pane_info"}}\\n' "$3" "$label" | sed "s/%s/$label/"
+  printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","label":"%s"},"type":"pane_info"}}' "$3" "$label"
+  echo
   exit 0
 fi
 if [ "$1" = pane ] && [ "$2" = rename ]; then
@@ -106,7 +107,7 @@ const managedKeys = [
 ] as const;
 
 /** Loads the extension with the machine's environment, returning the fake pi it loaded. */
-async function loadExtension(machine: Machine, env: NodeJS.ProcessEnv, options: { stripTmpBins?: boolean } = {}): Promise<FakePi> {
+async function loadExtension(machine: Machine, env: NodeJS.ProcessEnv): Promise<FakePi> {
 	const pi = makePi();
 	const module: unknown = await import(paneName);
 
@@ -121,13 +122,10 @@ async function loadExtension(machine: Machine, env: NodeJS.ProcessEnv, options: 
 	// read the wrong session.
 	for (const key of managedKeys) {delete process.env[key];}
 
-	// A test without herdr on PATH at all must not fall through to the real herdr, so it
-	// keeps only its own bin and the system folders, which hold no herdr.
-	const inherited = options.stripTmpBins
-		? ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-		: (process.env.PATH ?? "").split(":");
-
-	process.env.PATH = `${machine.bin}:${inherited.join(":")}`;
+	// No test runs the real herdr, so the stub's bin plus only the system folders are on
+	// PATH: a missing stub is found nowhere, and an earlier test's bin never leaks in.
+	// The stub needs the system folders for cat; sh runs from its absolute path.
+	process.env.PATH = `${machine.bin}:/usr/bin:/bin:/usr/sbin:/sbin`;
 
 	for (const [key, value] of Object.entries(env)) {
 		if (value === undefined) {delete process.env[key];}
@@ -269,7 +267,7 @@ void test("a missing herdr changes nothing and raises nothing", async () => {
 	const machine = makeMachine("a-persons-title");
 	fs.rmSync(path.join(machine.bin, "herdr"));
 	// Earlier tests' bins stay on PATH, so strip them: no herdr at all must be found.
-	const pi = await loadExtension(machine, { FACTORY_PM_AGENT: "pm-calc", HERDR_PANE_ID: "w1:p1" }, { stripTmpBins: true });
+	const pi = await loadExtension(machine, { FACTORY_PM_AGENT: "pm-calc", HERDR_PANE_ID: "w1:p1" });
 
 	try {
 		await new Promise((resolve) => {setTimeout(resolve, 400);});

@@ -64,6 +64,17 @@ function herdr(args: Array<string>): Promise<string | undefined> {
 	});
 }
 
+/** Stops the process-wide check timer, if one is running, and clears its slot, so a
+ * rebuilt extension's new timer never runs beside the old one. */
+function clearTimer(): void {
+	// SAFETY: timerKey is a module-private symbol, so this slot can only have been written by this extension in this process; branding the shared global never claims another field.
+	const processWide = globalThis as typeof globalThis & { [timerKey]?: NodeJS.Timeout };
+
+	if (processWide[timerKey]) {clearInterval(processWide[timerKey]);}
+
+	processWide[timerKey] = undefined;
+}
+
 /** The pane's current label, or undefined when herdr could not answer. */
 async function paneLabel(paneId: string): Promise<string | undefined> {
 	const stdout = await herdr(["pane", "get", paneId]);
@@ -87,6 +98,11 @@ async function paneLabel(paneId: string): Promise<string | undefined> {
 	}
 }
 
+/** Names the pane `name`, resolving when herdr answers or fails. */
+async function renamePane(paneId: string, name: string): Promise<void> {
+	await herdr(["pane", "rename", paneId, name]);
+}
+
 /** Names the pane back to the Manager's name when the two differ, and nothing otherwise. */
 async function keepName(): Promise<void> {
 	// A Run's agent inherits the Manager's name, so the Run's own marker rules it out
@@ -102,7 +118,7 @@ async function keepName(): Promise<void> {
 
 	if (label === undefined || label === name) {return;}
 
-	await herdr(["pane", "rename", paneId, name]);
+	await renamePane(paneId, name);
 }
 
 export default function paneName(pi: ExtensionAPI): void {
@@ -119,15 +135,14 @@ export default function paneName(pi: ExtensionAPI): void {
 	};
 
 	pi.on("session_start", async () => {
-		// SAFETY: timerKey is a module-private symbol, so this slot can only have been written by this extension in this process; branding the shared global never claims another field.
-		const processWide = globalThis as typeof globalThis & { [timerKey]?: NodeJS.Timeout };
-
-		if (processWide[timerKey]) {clearInterval(processWide[timerKey]);}
-
-		processWide[timerKey] = undefined;
+		clearTimer();
 		checking = false;
 
 		checkOnce();
+
+		// The slot lives on the process, so the load after a runtime rebuild finds the
+		// timer this one left; clearing it first keeps the check to once a minute.
+		const processWide = globalThis as typeof globalThis & { [timerKey]?: NodeJS.Timeout };
 
 		processWide[timerKey] = setInterval(() => {
 			checkOnce();
@@ -135,11 +150,6 @@ export default function paneName(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", async () => {
-		// SAFETY: timerKey is a module-private symbol, so this slot can only have been written by this extension in this process; branding the shared global never claims another field.
-		const processWide = globalThis as typeof globalThis & { [timerKey]?: NodeJS.Timeout };
-
-		if (processWide[timerKey]) {clearInterval(processWide[timerKey]);}
-
-		processWide[timerKey] = undefined;
+		clearTimer();
 	});
 }
