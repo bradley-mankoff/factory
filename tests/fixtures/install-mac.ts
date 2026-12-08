@@ -7,7 +7,7 @@
  * on it, which setup must bring up.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -142,7 +142,11 @@ export const profileValue = (home: string, path: string, key: string): string =>
  * Mac starts with: the pinned release by default, and an earlier one for a test that
  * watches install move it. `bare` is a Mac before the Factory's core
  * is on it: no Archon, no Factory pi, none of the four core commands on PATH, and
- * `personalPiVersion` the version of the `pi` the person already runs. `brew` installs into
+ * `personalPiVersion` the version of the `pi` the person already runs. `blank` is a Mac
+ * before the one-command installer runs, as the Bead's blank variant names it: Homebrew
+ * is present, but Beads, the GitHub tool, herdr and the JavaScript runtime with npm are
+ * all missing, so the installer must bring each of them. `noBrew` is a Mac with no
+ * Homebrew at all, which the installer refuses. `brew` installs into
  * `~/.homebrew/bin`, which that Mac's PATH holds. `ghSignedIn` starts a Mac whose GitHub
  * command line tool is already signed in, as one that connected on an earlier run.
  */
@@ -177,6 +181,12 @@ export const makeMac = (options: {
 	// an install keeps going without it.
 	herdrIntegrationFails?: boolean;
 	bare?: boolean;
+	// A Mac before the one-command installer runs (fac-y6zb.2): Homebrew is present, but
+	// Beads, the GitHub tool, herdr and the JavaScript runtime with npm are all missing.
+	// Like `bare`, it starts with no Archon and no Factory pi.
+	blank?: boolean;
+	// A Mac with no Homebrew at all, which the one-command installer refuses (fac-y6zb.2).
+	noBrew?: boolean;
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
 } = {}): Mac => {
@@ -282,7 +292,11 @@ SKILL
 case "$1 $2 $3" in "ai alias list") printf '{"aliases": []}\\n' ;; esac
 exit 0`;
 
-	if (!options.bare) {
+	// A Mac before the core is on it starts with no Archon binary and no receipt: bare
+	// before setup runs, and blank before the one-command installer runs (fac-y6zb.2).
+	const withoutCore = options.bare === true || options.blank === true;
+
+	if (!withoutCore) {
 		stub(join(archonHome, "bin", "archon"), archonStub(archonVersion));
 		mkdirSync(dirname(receipt), { recursive: true });
 		writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": 3}}\n`);
@@ -324,7 +338,7 @@ esac`,
 	// through npm, and the Factory's own pi through npm.
 	const piAgent = join(home, ".local", "share", "factory", "pi-agent");
 
-	if (!options.bare) {
+	if (!withoutCore) {
 		mkdirSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
 		writeFileSync(join(piAgent, "npm", "node_modules", "pi-claude-bridge", "package.json"), `{"version": "${pinnedValue("bridge").split("@")[1]}"}\n`);
 		mkdirSync(join(home, ".local", "share", "factory", "demo", "node_modules", "playwright-core"), { recursive: true });
@@ -335,12 +349,14 @@ esac`,
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
 
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
-	// in the Factory's own folder when a Mac has none.
-	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), "/usr/bin/env node");
+	// in the Factory's own folder when a Mac has none. On a blank Mac the stubs run on the
+	// test runner's own node binary, because a blank Mac has no node on PATH (fac-y6zb.2).
+	const nodeRunner = options.blank === true ? process.execPath : "/usr/bin/env node";
+	stub(join(bin, "pi"), piStub(options.personalPiVersion ?? pinnedValue("build_pi_version")), nodeRunner);
 	const piStandin = join(dir, "pi-factory");
-	stub(piStandin, piStub(pinnedValue("manager_pi_version")), "/usr/bin/env node");
+	stub(piStandin, piStub(pinnedValue("manager_pi_version")), nodeRunner);
 
-	if (!options.bare) {
+	if (!withoutCore) {
 		const piRoot = join(home, ".local", "share", "factory", "pi");
 		mkdirSync(join(piRoot, "node_modules", ".bin"), { recursive: true });
 		symlinkSync(piStandin, join(piRoot, "node_modules", ".bin", "pi"));
@@ -350,10 +366,10 @@ esac`,
 	}
 
 	// npm, as far as install can tell: it logs each call and puts a working `pi` in the
-	// prefix it is given, so install's version check finds the Factory's own copy.
-	stub(
-		join(bin, "npm"),
-		`const fs = require("node:fs");
+	// prefix it is given, so install's version check finds the Factory's own copy. A blank
+	// Mac has no npm until Homebrew's node brings it (fac-y6zb.2), so the stub is left out
+	// there and Homebrew's node case writes it beside its node.
+	const npmStubBody = `const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.NPM_LOG, args.join(" ") + "\\n");
@@ -363,9 +379,12 @@ const nodeBin = path.join(prefix, "node_modules", ".bin");
 fs.mkdirSync(nodeBin, { recursive: true });
 fs.copyFileSync(process.env.PI_STANDIN, path.join(nodeBin, "pi"));
 fs.chmodSync(path.join(nodeBin, "pi"), 0o755);
-fs.mkdirSync(path.join(prefix, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), { recursive: true });`,
-		"/usr/bin/env node",
-	);
+fs.mkdirSync(path.join(prefix, "node_modules", "@earendil-works", "pi-coding-agent", "examples", "extensions", "subagent"), { recursive: true });`;
+
+	if (options.blank !== true) {
+		stub(join(bin, "npm"), npmStubBody, nodeRunner);
+	}
+
 	// OpenClaw, as far as install can tell: install makes no OpenClaw call, so the
 	// stand-in only writes down a call it should never get, and a test reads the log
 	// to prove none was made.
@@ -399,7 +418,7 @@ exit 0`,
 
 	if (options.ghSignedIn) {writeFileSync(ghState, "");}
 
-	if (!options.bare) {symlinkSync(ghStandin, join(bin, "gh"));}
+	if (!withoutCore) {symlinkSync(ghStandin, join(bin, "gh"));}
 
 	// herdr, as far as install can tell: its pi integration installs into the agent folder
 	// PI_CODING_AGENT_DIR names, as herdr's own command does, and every other call succeeds.
@@ -418,24 +437,38 @@ esac
 exit 0`,
 	);
 
-	if (!options.bare) {symlinkSync(herdrStandin, join(bin, "herdr"));}
-	// brew, as far as setup can tell: each install is logged, and the three formulae put
-	// their command in Homebrew's folder, which the fake Mac's PATH holds.
-	stub(
-		join(bin, "brew"),
-		`printf '%s\\n' "$*" >> "$BREW_LOG"
+	if (!withoutCore) {symlinkSync(herdrStandin, join(bin, "herdr"));}
+	// brew, as far as setup can tell: each install is logged, and each formula puts
+	// its command in Homebrew's folder, which the fake Mac's PATH holds. A Mac with
+	// `noBrew` gets no brew at all, which the one-command installer refuses (fac-y6zb.2).
+	// The node formula brings the JavaScript runtime and npm together: node runs on the
+	// test runner's own binary, and npm is the same stub install.sh reads elsewhere.
+
+	if (options.noBrew !== true) {
+		stub(
+			join(bin, "brew"),
+			`printf '%s\\n' "$*" >> "$BREW_LOG"
 [ "$1" = install ] || exit 0
 mkdir -p "$HOME/.homebrew/bin"
 case "$2" in
-	beads) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/bd"; chmod +x "$HOME/.homebrew/bin/bd" ;;
-	gh)
-		cp "$GH_STANDIN" "$HOME/.homebrew/bin/gh"
-		chmod +x "$HOME/.homebrew/bin/gh"
-		;;
-	herdr) cp "$HERDR_STANDIN" "$HOME/.homebrew/bin/herdr"; chmod +x "$HOME/.homebrew/bin/herdr" ;;
+\tbeads) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.homebrew/bin/bd"; chmod +x "$HOME/.homebrew/bin/bd" ;;
+\tgh)
+\t\tcp "$GH_STANDIN" "$HOME/.homebrew/bin/gh"
+\t\tchmod +x "$HOME/.homebrew/bin/gh"
+\t\t;;
+\therdr) cp "$HERDR_STANDIN" "$HOME/.homebrew/bin/herdr"; chmod +x "$HOME/.homebrew/bin/herdr" ;;
+\tnode)
+\t\tln -sfn "${process.execPath}" "$HOME/.homebrew/bin/node"
+\t\tcat > "$HOME/.homebrew/bin/npm" <<'NPMSTUB'
+#!${process.execPath}
+${npmStubBody}
+NPMSTUB
+\t\tchmod +x "$HOME/.homebrew/bin/npm" ;;
 esac
 exit 0`,
-	);
+		);
+	}
+
 	// tailscale, as far as install can tell: each serve call is logged and accepted.
 	stub(join(bin, "tailscale"), String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"`);
 	// uv, as far as install can tell: each call is logged, and a code-review-graph install
@@ -502,20 +535,23 @@ exit 0`,
 	stub(join(bin, "swift"), `printf '%s\\n' "$*" >> "$SWIFT_LOG"\nexit 1`);
 	stub(join(bin, "codesign"), `printf '%s\\n' "$*" >> "$CODESIGN_LOG"\nexit 1`);
 
-	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a bare Mac, a
-	// folder of links to this Mac's own commands except the four the core installs and the
-	// pi and brew the person may already have: setup must miss each of them until it installs
-	// one. A non-bare Mac keeps this Mac's PATH, as it has them already.
+	// The PATH every stand-in sits on, Homebrew's folder beside it, and, for a Mac before
+	// the core is on it, a folder of links to this Mac's own commands except the ones the
+	// core installs and the pi and brew the person may already have: setup must miss each
+	// of them until it installs one. A blank Mac also hides the JavaScript runtime with
+	// npm (fac-y6zb.2), so the installer must bring node. A non-bare, non-blank Mac keeps
+	// this Mac's PATH, as it has them already.
 	const homebrewBin = join(home, ".homebrew", "bin");
 	let searchPath = `${bin}:${homebrewBin}:${process.env.PATH}`;
 
-	if (options.bare) {
+	if (withoutCore) {
 		const real = join(dir, "real-bin");
 		mkdirSync(real, { recursive: true });
-		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew"]);
+		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew", ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) {continue;}
+
 			let names: Array<string>;
 
 			try {
@@ -526,6 +562,35 @@ exit 0`,
 
 			for (const name of names) {
 				if (absent.has(name) || existsSync(join(real, name))) {continue;}
+
+				try {
+					symlinkSync(join(folder, name), join(real, name));
+				} catch {
+					// A folder that vanished or a name another folder already linked.
+				}
+			}
+		}
+
+		searchPath = `${bin}:${homebrewBin}:${real}`;
+	} else if (options.noBrew === true) {
+		// No Homebrew anywhere on PATH: the stub is left out above, and the system's own
+		// brew is filtered here, so the installer must refuse (fac-y6zb.2).
+		const real = join(dir, "real-bin");
+		mkdirSync(real, { recursive: true });
+
+		for (const folder of (process.env.PATH ?? "").split(":")) {
+			if (!folder) {continue;}
+
+			let names: Array<string>;
+
+			try {
+				names = readdirSync(folder);
+			} catch {
+				continue;
+			}
+
+			for (const name of names) {
+				if (name === "brew" || existsSync(join(real, name))) {continue;}
 
 				try {
 					symlinkSync(join(folder, name), join(real, name));
@@ -581,6 +646,28 @@ exit 0`,
 	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
 
 	return { home, profile, env, logs, install };
+};
+
+/**
+ * A release archive standing in for GitHub (fac-y6zb.2): a tarball of the Factory's tree
+ * with a top-level folder, as the source archive a release tag unpacks, minus the git
+ * folder, the Beads database, the live project environment and the build tooling a release
+ * never ships. The one-command installer unpacks it instead of downloading, so no test
+ * reaches the network, and records the version and source beside it.
+ */
+export const releaseArchive = (
+	version = "9.9.9-test",
+	source = "https://example.com/factory/releases/tag/v9.9.9-test",
+) => {
+	const stage = join(tmpdir(), `factory-release-stage-${process.pid}-${Date.now()}`);
+	const top = join(stage, `factory-${version}`);
+	mkdirSync(top, { recursive: true });
+	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, top]);
+	const archive = join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`);
+	execFileSync("tar", ["-czf", archive, "-C", stage, `factory-${version}`]);
+	rmSync(stage, { recursive: true, force: true });
+
+	return { archive, version, source };
 };
 
 /**

@@ -42,9 +42,10 @@ AREAS = (
     (
         "The install",
         "scripts/setup brings the Factory's core onto a Mac, scripts/install.sh runs on "
-        "the Mac, and scripts/install-workflows copies the core Workflows into the "
-        "Workflow library",
-        ("scripts/install.sh", "scripts/install-workflows", "scripts/setup"),
+        "the Mac, scripts/install-workflows copies the core Workflows into the "
+        "Workflow library, and scripts/install-command is the pasted line that installs "
+        "the core on a blank Mac",
+        ("scripts/install.sh", "scripts/install-workflows", "scripts/setup", "scripts/install-command"),
     ),
     (
         "The Profile's defaults",

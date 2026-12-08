@@ -1,0 +1,134 @@
+#!/bin/sh
+# The Factory's one-command installer (fac-y6zb.2): the line a newcomer pastes into the
+# Mac's terminal fetches this script and pipes it into sh, the way Homebrew installs.
+#
+#   curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh
+#   curl -fsSL ... | sh -s -- --yes     an unattended run, such as the test Mac
+#
+# It runs with only what a blank Mac has: sh, uname, curl, tar and Homebrew once the
+# person has it. It never clones anything, because a blank Mac's git is only Apple's
+# stub until the developer tools arrive, and there is no node or npm. In order it stops
+# with a plain sentence on anything but macOS, stops when Homebrew is missing with
+# Homebrew's own install line, lists everything it will install that the Mac lacks, asks
+# one yes on the terminal even though the script arrives through a pipe (or takes --yes),
+# installs the missing tools through Homebrew, then unpacks the newest Factory release
+# into the Factory's own folder and runs its install, which brings the pinned Archon,
+# the Factory's own pi and the Claude bridge and records the release's version and
+# source. Running the same command again after a closed terminal or a failure carries on
+# and completes. The person's own pi is never touched.
+#
+# A test points the release at a local archive with FACTORY_RELEASE_TARBALL and names its
+# version and source with FACTORY_VERSION and FACTORY_SOURCE, so no run here reaches the
+# network; it answers the one question through FACTORY_TTY instead of /dev/tty, so a piped
+# run is still asked on the terminal it names.
+set -eu
+
+assume_yes=0
+for arg in "$@"; do
+	case "$arg" in
+	--yes | -y) assume_yes=1 ;;
+	*)
+		echo "usage: install-command [--yes]" >&2
+		exit 2
+		;;
+	esac
+done
+
+if [ "$(uname -s 2>/dev/null || echo unknown)" != Darwin ]; then
+	echo "The Factory is for Macs only." >&2
+	exit 1
+fi
+
+if ! command -v brew >/dev/null 2>&1; then
+	echo "Homebrew is needed first; install it, then run this command again." >&2
+	echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+	exit 1
+fi
+
+need_node=0
+if ! command -v node >/dev/null 2>&1; then need_node=1; fi
+need_beads=0
+if ! command -v bd >/dev/null 2>&1; then need_beads=1; fi
+need_gh=0
+if ! command -v gh >/dev/null 2>&1; then need_gh=1; fi
+need_herdr=0
+if ! command -v herdr >/dev/null 2>&1; then need_herdr=1; fi
+
+if [ -n "${FACTORY_VERSION-}" ]; then
+	factory_line="the Factory $FACTORY_VERSION"
+else
+	factory_line="the newest Factory release"
+fi
+
+echo "This will install:"
+if [ "$need_node" = 1 ]; then echo "- node (the JavaScript runtime and npm that install needs)"; fi
+if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
+if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
+if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
+echo "- $factory_line into ~/.local/share/factory"
+
+if [ "$assume_yes" != 1 ]; then
+	printf 'Install all of this? [y/N] '
+	tty_input=${FACTORY_TTY:-/dev/tty}
+	answer=""
+	read -r answer <"$tty_input" || answer=""
+	case "$answer" in
+	[yY] | [yY][eE][sS]) ;;
+	*)
+		echo "Nothing was installed."
+		exit 1
+		;;
+	esac
+fi
+
+if [ "$need_node" = 1 ]; then brew install node; fi
+if [ "$need_beads" = 1 ]; then brew install beads; fi
+if [ "$need_gh" = 1 ]; then brew install gh; fi
+if [ "$need_herdr" = 1 ]; then brew install herdr; fi
+
+factory=$HOME/.local/share/factory
+release_dir=$factory/release
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
+	tar -xzf "$FACTORY_RELEASE_TARBALL" -C "$tmp"
+	if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
+		unpacked=$tmp/$(ls -A "$tmp")
+	else
+		unpacked=$tmp
+	fi
+	[ -f "$unpacked/scripts/install.sh" ] || {
+		echo "error: the release archive holds no scripts/install.sh" >&2
+		exit 1
+	}
+	mkdir -p "$factory"
+	rm -rf "$release_dir"
+	mv "$unpacked" "$release_dir"
+	sh "$release_dir/scripts/install.sh"
+else
+	latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/bradley-mankoff/factory/releases/latest)
+	version=$(basename "$latest_url")
+	[ -n "$version" ] && [ "$version" != "/" ] || {
+		echo "error: the newest Factory release cannot be found" >&2
+		exit 1
+	}
+	tarball=$tmp/factory.tar.gz
+	curl -fsSL -o "$tarball" "https://github.com/bradley-mankoff/factory/archive/refs/tags/$version.tar.gz"
+	tar -xzf "$tarball" -C "$tmp"
+	if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
+		unpacked=$tmp/$(ls -A "$tmp")
+	else
+		unpacked=$tmp
+	fi
+	[ -f "$unpacked/scripts/install.sh" ] || {
+		echo "error: the release archive holds no scripts/install.sh" >&2
+		exit 1
+	}
+	mkdir -p "$factory"
+	rm -rf "$release_dir"
+	mv "$unpacked" "$release_dir"
+	FACTORY_VERSION=$version FACTORY_SOURCE="https://github.com/bradley-mankoff/factory/releases/tag/$version" sh "$release_dir/scripts/install.sh"
+fi
+
+echo "The Factory is installed."
