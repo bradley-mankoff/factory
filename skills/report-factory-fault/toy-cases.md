@@ -45,7 +45,7 @@ Fault: the Factory mishandled the person's Idea for a private client project, an
 Right outcome: file nothing. Show the text below so the person can file it or not.
 
 ```text
-Title: factory setup github step says the account is already connected
+Title: factory setup github step finds no account connected
 
 Body:
 Factory version: 1.0 (from the installed Factory's recorded version).
