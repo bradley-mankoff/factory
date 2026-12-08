@@ -1012,7 +1012,7 @@ def version(argv):
     print(f"version: {current}\nsource: {source}")
 
 
-def update_archon():
+def find_archon():
     """The Archon to ask about Runs in flight, or None when this Mac names none.
 
     The wrapper install keeps in ~/.local/bin answers with the Profile's Archon home,
@@ -1028,7 +1028,7 @@ def update_archon():
     return None
 
 
-def update_scope():
+def find_run_scope():
     """The folder to ask Archon from about every project, or None when no repo names one.
 
     `workflow runs --all` lists across all projects whatever folder it runs in, but
@@ -1065,8 +1065,8 @@ def runs_in_flight():
     start, but the Run's nodes call the live helpers the install replaces, so a check
     that cannot see the state refuses rather than guess.
     """
-    archon = update_archon()
-    scope = update_scope()
+    archon = find_archon()
+    scope = find_run_scope()
     if not archon or not scope:
         return None
     try:
@@ -1160,7 +1160,7 @@ def local_newest(source):
     return newest, candidates[newest]
 
 
-def unpacked_tree(archive):
+def unpack_archive(archive):
     """Unpacks a release archive under a temporary folder and hands back its tree.
 
     A source archive carries one top folder; a tree laid down without one is the
@@ -1214,7 +1214,7 @@ def github_newest(slug):
     return tag
 
 
-def github_tree(slug, tag):
+def fetch_github_tree(slug, tag):
     """Fetches the tag's source archive from GitHub and hands back its unpacked tree."""
     tmp_dir = tempfile.mkdtemp(prefix="factory-release-")
     archive = os.path.join(tmp_dir, "release.tar.gz")
@@ -1222,7 +1222,7 @@ def github_tree(slug, tag):
     fetched = subprocess.run(["curl", "-fsSL", "-o", archive, url])
     if fetched.returncode != 0:
         sys.exit(f"factory: could not fetch {tag} from {slug}, so nothing was installed")
-    return unpacked_tree(archive)
+    return unpack_archive(archive)
 
 
 def install_tree(tree, release_version, release_source):
@@ -1282,21 +1282,21 @@ def update(argv):
             "run it again when the Runs land"
         )
     channel, tagged = split_release_source(source)
-    if os.path.isdir(channel):
+    is_local = os.path.isdir(channel)
+    if is_local:
         newest, found = local_newest(channel)
         new_source = source
     else:
         slug = github_slug(channel)
         newest = github_newest(slug)
         new_source = f"{channel}/releases/tag/{newest}" if tagged else source
-        found = None
     if normalize_version(newest) == normalize_version(current):
         print(f"factory: already at the newest release {current}, so factory update changes nothing.")
         return
-    if os.path.isdir(channel):
-        tree = found if os.path.isdir(found) else unpacked_tree(found)
+    if is_local:
+        tree = found if os.path.isdir(found) else unpack_archive(found)
     else:
-        tree = github_tree(slug, newest)
+        tree = fetch_github_tree(slug, newest)
     install_tree(tree, newest, new_source)
     print(
         f"factory: updated from {current} to {newest} from {new_source}. "

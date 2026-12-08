@@ -79,7 +79,7 @@ const emptyRelease = (releases: string, version: string): void => {
  * command sees the Runs in flight the test names. The stand-in and its fixture live
  * beside the temporary HOME, so the Mac's own files stay as install left them.
  */
-const runUpdate = (mac: Mac, runsJson: string, cwd?: string) => {
+const runUpdate = (mac: Mac, runsJson: string) => {
 	const root = dirname(mac.home);
 	const dir = join(root, "update-bin");
 	const fixture = join(root, "update-runs.json");
@@ -91,7 +91,7 @@ const runUpdate = (mac: Mac, runsJson: string, cwd?: string) => {
 	);
 
 	return spawnSync(factoryCommand(mac), ["update"], {
-		cwd: cwd ?? mac.home,
+		cwd: mac.home,
 		encoding: "utf8",
 		env: { ...mac.env, PATH: `${dir}:${mac.env.PATH}`, FACTORY_UPDATE_RUNS: fixture },
 	});
@@ -101,7 +101,9 @@ const runUpdate = (mac: Mac, runsJson: string, cwd?: string) => {
 const cleanUp = (mac: Mac, releases?: string): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 
-	if (releases) {rmSync(releases, { recursive: true, force: true });}
+	if (releases) {
+		rmSync(releases, { recursive: true, force: true });
+	}
 };
 
 void test("against a local source holding a newer release, factory update installs it and the version changes", () => {
@@ -154,21 +156,19 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 			["projectEnv", readFileSync(projectEnv, "utf8")],
 		]);
 
+		const paths = new Map([
+			["profile", profile],
+			["chains", chains],
+			["mine", mine],
+			["projects", projects],
+			["projectEnv", projectEnv],
+		]);
+
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		for (const [name, bytes] of before) {
-			const after =
-				name === "profile"
-					? readFileSync(profile, "utf8")
-					: name === "chains"
-						? readFileSync(chains, "utf8")
-						: name === "mine"
-							? readFileSync(mine, "utf8")
-							: name === "projects"
-								? readFileSync(projects, "utf8")
-								: readFileSync(projectEnv, "utf8");
-			assert.equal(after, bytes, `${name} is byte for byte unchanged`);
+			assert.equal(readFileSync(paths.get(name)!, "utf8"), bytes, `${name} is byte for byte unchanged`);
 		}
 	} finally {
 		cleanUp(mac, releases);
@@ -177,10 +177,10 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 
 void test("with a Run running, factory update refuses, names the Run, and changes nothing", () => {
 	const mac = makeMac({});
+	const releases = releasesRoot();
 
 	try {
 		projectRepo(mac);
-		const releases = releasesRoot();
 		installRelease(mac, "1.0", releases);
 		const before = versionRecord(mac);
 		const glossary = join(releaseDir(mac), "GLOSSARY.md");
@@ -191,18 +191,17 @@ void test("with a Run running, factory update refuses, names the Run, and change
 		assert.match(`${result.stdout}${result.stderr}`, /abc123/, "the refusal names the Run it waits for");
 		assert.equal(versionRecord(mac), before, "the version record is unchanged");
 		assert.equal(readFileSync(glossary, "utf8"), glossaryBefore, "the release folder is unchanged");
-		rmSync(releases, { recursive: true, force: true });
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		cleanUp(mac, releases);
 	}
 });
 
 void test("with a Run paused, factory update refuses, names the Run, and changes nothing", () => {
 	const mac = makeMac({});
+	const releases = releasesRoot();
 
 	try {
 		projectRepo(mac);
-		const releases = releasesRoot();
 		installRelease(mac, "1.0", releases);
 		const before = versionRecord(mac);
 
@@ -210,9 +209,8 @@ void test("with a Run paused, factory update refuses, names the Run, and changes
 		assert.notEqual(result.status, 0, "a paused Run refuses");
 		assert.match(`${result.stdout}${result.stderr}`, /def456/, "the refusal names the Run it waits for");
 		assert.equal(versionRecord(mac), before, "the version record is unchanged");
-		rmSync(releases, { recursive: true, force: true });
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		cleanUp(mac, releases);
 	}
 });
 
