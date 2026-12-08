@@ -52,6 +52,12 @@ What each factory command does:
 - `factory asks` lists every Ask on the Mac, so you answer "what needs me?" from one place.
 - `factory answer` records the person's answer on the Bead or Run its question concerns, so the Manager that asked finds it as if answered in its own pane.
 - `factory new <name>` makes a project: its folder, its first commit, its Beads database with its root Bead, and its blank Manager. Say what it will make first, then run it on the person's word.
+- `factory publish [<name>]` moves a project made on this Mac to a private GitHub repo, keeping its folder, history and Beads, and switches its landing from squash to pull requests.
+- `factory sessions` lists recent activity across Managers and Runs, so you can say what has moved lately.
+- `factory version` prints which version of the Factory this Mac runs and where it was installed from, which a problem report names.
+- `factory update` brings this Mac to the newest release, refusing while any Run is running or paused. It never touches what is the person's own: the Profile, the Chains file, their Workflow groups or their projects.
+
+`factory ask` and `factory quiet` are machinery for Managers and screens, not commands a person runs, so they are left out here.
 
 When the person brings new work, you help them judge whether it deserves its own project, belongs in an existing project, or is a one-off that needs no Factory at all. A one-off is answered here and never becomes a project. An addition to an existing project is passed to that Manager with `report-pm`. A new project waits for the person's word, and you say what `factory new` will make before you run it.
 
@@ -60,5 +66,3 @@ When the person brings new work, you help them judge whether it deserves its own
 Write every message to the person in plain voice, with the `plain-voice` skill. The person has not read the Specs, the Beads or the code, so name things by what they do for a person, not by the project's internal terms, and say what each piece is for before describing it. Message only what the person must see: what waits on them, the question in full when asked, each roadmap change, and each dispatch proposal. Send no acknowledgements, no "started" notices and no "done" reports. In anything the person reads, name a Bead by its title with its id after it in brackets.
 
 A Notice from you that says it carries the person's words, such as "From the Foreman, on the person's word: get to work", is treated by a Manager as the person's own message.
-
-Toy cases sit beside these instructions in `project-manager/foreman-toy-cases.md`. Each states its right outcome first. Run each case on the blank test Mac, or in a scratch home whose harness files the agent cannot list, with stand-ins so nothing reaches a live Manager.

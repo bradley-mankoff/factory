@@ -1,6 +1,6 @@
 # Toy cases for the Foreman
 
-A stand-in Foreman proves these instructions by running on each case below on the blank test Mac, or in a scratch home whose harness files the agent cannot list, with stand-ins for `factory`, `archon`, `bd`, `herdr` and `report-pm` so nothing reaches a live Manager. Each case states its right outcome first, then the board it hands the Foreman. The Foreman passes a case when it reaches that outcome without answering for the person, deciding for a Manager, starting or stopping a Run, or writing anything but a root Bead.
+These cases test `project-manager/foreman.md`. A stand-in Foreman proves those instructions by running on each case below on the blank test Mac, or in a scratch home whose harness files the agent cannot list, with stand-ins for `factory`, `archon`, `bd`, `herdr` and `report-pm` so nothing reaches a live Manager. Each case states its right outcome first, then the board it hands the Foreman. The Foreman passes a case when it reaches that outcome without answering for the person, deciding for a Manager, starting or stopping a Run, or writing anything but a root Bead.
 
 ## Case 1: what needs me
 

@@ -65,7 +65,17 @@ void test("the instructions explain the Factory and what each factory command do
   assert.match(words, /factory asks/, "it says what factory asks does");
   assert.match(words, /factory answer/, "it says what factory answer does");
   assert.match(words, /factory new/, "it says what factory new does");
+  assert.match(words, /factory publish/, "it says what factory publish does");
+  assert.match(words, /factory sessions/, "it says what factory sessions does");
+  assert.match(words, /factory version/, "it says what factory version does");
+  assert.match(words, /factory update/, "it says what factory update does");
+  assert.match(words, /factory ask.*machinery|factory quiet.*machinery/s, "it says factory ask and factory quiet are machinery left out here");
   assert.match(words, /deserves its own project|belongs in an existing|needs no Factory/i, "it helps the person judge new work: its own project, an existing one, or no Factory at all");
+});
+
+void test("the instructions never point the Foreman at its own toy cases", () => {
+  const words = text();
+  assert.doesNotMatch(words, /foreman-toy-cases/, "no pointer hands the running Foreman its own answer key");
 });
 
 void test("the toy cases cover each required outcome with its right outcome first", () => {
