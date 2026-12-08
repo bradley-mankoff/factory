@@ -18,9 +18,12 @@
 # and completes. The person's own pi is never touched.
 #
 # A test points the release at a local archive with FACTORY_RELEASE_TARBALL and names its
-# version and source with FACTORY_VERSION and FACTORY_SOURCE, so no run here reaches the
-# network; it answers the one question through FACTORY_TTY instead of /dev/tty, so a piped
-# run is still asked on the terminal it names.
+# version and source with FACTORY_VERSION and FACTORY_SOURCE, or points the release host
+# at a local server with FACTORY_RELEASE_BASE, so only that run reaches past the Mac; it
+# answers the one question through FACTORY_TTY instead of /dev/tty, so a piped run is
+# still asked on the terminal it names; and it names Homebrew's off-PATH prefixes with
+# FACTORY_BREW_CANDIDATES instead of the Mac's own two, so a stand-in Mac proves the
+# prefix fallback without touching this Mac's Homebrew.
 set -eu
 
 assume_yes=0
@@ -37,6 +40,24 @@ done
 if [ "$(uname -s 2>/dev/null || echo unknown)" != Darwin ]; then
 	echo "The Factory is for Macs only." >&2
 	exit 1
+fi
+
+# Homebrew is often installed but not on PATH: on Apple Silicon it lives in
+# /opt/homebrew/bin, which the shell only finds after the person runs the lines its
+# installer prints, and many newcomers skip that step. Before reporting it missing, look
+# at its prefixes and take in the one's shell lines, so the node, bd, gh and herdr below
+# are found later in this same run.
+if ! command -v brew >/dev/null 2>&1; then
+	candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
+	old_ifs=$IFS
+	IFS=:
+	for candidate in $candidates; do
+		if [ -x "$candidate" ]; then
+			eval "$("$candidate" shellenv)" || true
+			break
+		fi
+	done
+	IFS=$old_ifs
 fi
 
 if ! command -v brew >/dev/null 2>&1; then
@@ -66,6 +87,7 @@ if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
 if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
 if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
 echo "- $factory_line into ~/.local/share/factory"
+echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
 
 if [ "$assume_yes" != 1 ]; then
 	printf 'Install all of this? [y/N] '
@@ -91,44 +113,50 @@ release_dir=$factory/release
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+release_base=${FACTORY_RELEASE_BASE:-https://github.com/bradley-mankoff/factory}
+tarball=$tmp/factory.tar.gz
+version=${FACTORY_VERSION-}
+source=${FACTORY_SOURCE-}
+
 if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
-	tar -xzf "$FACTORY_RELEASE_TARBALL" -C "$tmp"
-	if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
-		unpacked=$tmp/$(ls -A "$tmp")
-	else
-		unpacked=$tmp
-	fi
-	[ -f "$unpacked/scripts/install.sh" ] || {
-		echo "error: the release archive holds no scripts/install.sh" >&2
-		exit 1
-	}
-	mkdir -p "$factory"
-	rm -rf "$release_dir"
-	mv "$unpacked" "$release_dir"
-	sh "$release_dir/scripts/install.sh"
+	cp "$FACTORY_RELEASE_TARBALL" "$tarball"
 else
-	latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/bradley-mankoff/factory/releases/latest)
-	version=$(basename "$latest_url")
-	[ -n "$version" ] && [ "$version" != "/" ] || {
+	latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$release_base/releases/latest") || {
 		echo "error: the newest Factory release cannot be found" >&2
 		exit 1
 	}
-	tarball=$tmp/factory.tar.gz
-	curl -fsSL -o "$tarball" "https://github.com/bradley-mankoff/factory/archive/refs/tags/$version.tar.gz"
-	tar -xzf "$tarball" -C "$tmp"
-	if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
-		unpacked=$tmp/$(ls -A "$tmp")
-	else
-		unpacked=$tmp
-	fi
-	[ -f "$unpacked/scripts/install.sh" ] || {
-		echo "error: the release archive holds no scripts/install.sh" >&2
+	version=$(basename "$latest_url")
+	case "$version" in
+	"" | "." | "/" | releases | latest | tags)
+		echo "error: the newest Factory release cannot be found" >&2
+		exit 1
+		;;
+	esac
+	source="$release_base/releases/tag/$version"
+	curl -fsSL -o "$tarball" "$release_base/archive/refs/tags/$version.tar.gz" || {
+		echo "error: the Factory release $version cannot be downloaded" >&2
 		exit 1
 	}
-	mkdir -p "$factory"
-	rm -rf "$release_dir"
-	mv "$unpacked" "$release_dir"
-	FACTORY_VERSION=$version FACTORY_SOURCE="https://github.com/bradley-mankoff/factory/releases/tag/$version" sh "$release_dir/scripts/install.sh"
+fi
+
+tar -xzf "$tarball" -C "$tmp"
+rm -f "$tarball"
+if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
+	unpacked=$tmp/$(ls -A "$tmp")
+else
+	unpacked=$tmp
+fi
+[ -f "$unpacked/scripts/install.sh" ] || {
+	echo "error: the release archive holds no scripts/install.sh" >&2
+	exit 1
+}
+mkdir -p "$factory"
+rm -rf "$release_dir"
+mv "$unpacked" "$release_dir"
+if [ -n "${version-}" ]; then
+	FACTORY_VERSION=$version FACTORY_SOURCE=${source:-unknown} sh "$release_dir/scripts/install.sh"
+else
+	sh "$release_dir/scripts/install.sh"
 fi
 
 echo "The Factory is installed."

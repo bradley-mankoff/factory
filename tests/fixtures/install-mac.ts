@@ -304,6 +304,12 @@ exit 0`;
 
 	// The release asset a download gets, and the checksums file that names it: a binary for
 	// the pinned release, so a Mac on an earlier one can be moved without the network.
+	// Anything addressed to this Mac itself (127.0.0.1 or localhost) is passed to the real
+	// curl, so the one-command installer can run its true GitHub download path against a
+	// local release server; anything else unknown fails, so no test reaches the network.
+	const realCurl =
+		["/usr/bin/curl", "/bin/curl", "/opt/homebrew/bin/curl"].find((p) => existsSync(p)) ??
+		"/usr/bin/curl";
 	const asset = join(dir, "archon-release");
 	const assetName = `archon-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 	writeFileSync(asset, `#!/bin/sh\n${archonStub(pinnedArchon)}\n`);
@@ -311,6 +317,13 @@ exit 0`;
 	stub(
 		join(bin, "curl"),
 		`printf '%s\\n' "$*" >> "$CURL_LOG"
+for arg in "$@"; do
+\tcase "$arg" in
+\t\thttp://127.0.0.1*|http://localhost*)
+\t\t\texec "${realCurl}" "$@"
+\t\t\t;;
+\tesac
+done
 url=''
 out=''
 while [ $# -gt 0 ]; do
@@ -448,6 +461,12 @@ exit 0`,
 		stub(
 			join(bin, "brew"),
 			`printf '%s\\n' "$*" >> "$BREW_LOG"
+case "$1" in
+\tshellenv)
+\t\tprintf 'export PATH="%s:$HOME/.homebrew/bin:$PATH"\\n' "$(cd "$(dirname "$0")" && pwd)"
+\t\texit 0
+\t\t;;
+esac
 [ "$1" = install ] || exit 0
 mkdir -p "$HOME/.homebrew/bin"
 case "$2" in
