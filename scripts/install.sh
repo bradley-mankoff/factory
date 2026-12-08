@@ -14,8 +14,9 @@
 # Everything the Factory installs is under ~/.local/share/factory, its one root (the
 # Human, 2026-10-21), except Archon's home, which the Profile names; the settings a person
 # edits are in ~/.config/factory. Steps outside those folders are opt-in add-ons the
-# Profile names: `commands` links the Factory's commands into ~/.local/bin and drops a
-# retired Factory link from ~/.agents/skills, and `login-jobs` writes the launchd jobs
+# Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
+# retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
+# PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, so a neutral Profile's install
 # writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
@@ -383,7 +384,7 @@ ensure_commands_on_login_path() {
 	commands_need_new_terminal=1
 	line='export PATH="$HOME/.local/bin:$PATH" # factory-commands'
 	zprofile=$HOME/.zprofile
-	if [ -f "$zprofile" ] && grep -qsF '# factory-commands' "$zprofile"; then return 0; fi
+	if [ -f "$zprofile" ] && grep -qF '# factory-commands' "$zprofile"; then return 0; fi
 	if [ -s "$zprofile" ] && [ -n "$(tail -c 1 "$zprofile")" ]; then printf '\n' >> "$zprofile"; fi
 	printf '%s\n' "$line" >> "$zprofile"
 }

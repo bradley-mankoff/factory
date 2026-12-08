@@ -36,7 +36,7 @@ void test("with commands ticked and ~/.local/bin off PATH install adds one marke
 	try {
 		// The stand-in Mac's PATH holds its own bin and Homebrew's, never the person's
 		// ~/.local/bin, the way a blank Mac's terminal PATH reads.
-		assert.ok(!(mac.env.PATH ?? "").split(":").includes(join(mac.home, ".local", "bin")));
+		assert.equal((mac.env.PATH ?? "").split(":").includes(join(mac.home, ".local", "bin")), false);
 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -46,7 +46,6 @@ void test("with commands ticked and ~/.local/bin off PATH install adds one marke
 		const text = readFileSync(zprofile, "utf8");
 		const marked = text.split("\n").filter((line) => line.includes(".local/bin") && line.includes("factory"));
 		assert.equal(marked.length, 1, `one marked line puts ~/.local/bin on PATH: ${JSON.stringify(text)}`);
-		assert.match(text, /\.local\/bin/, "the marked line names ~/.local/bin");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
