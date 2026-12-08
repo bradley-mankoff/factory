@@ -1,0 +1,289 @@
+/**
+ * The root Bead of a project (fac-3s1x.1): one Epic in each project's own Beads standing
+ * for the project itself, carrying its priority, due date, tags and whether it is active,
+ * paused or retired, with every Epic of the project nested under it. The Foreman reads
+ * these to order projects. Setting a project up for the Factory (the install step for one
+ * project, which a full install runs for every listed project and factory new runs for a
+ * new one) makes the root Bead when the project has none, and moves every open top-level
+ * Epic under it keeping their ids. It is safe to run again, and never resets a root Bead
+ * the person or the Foreman already set. The seam is the installed setup step and the
+ * installed factory new, run on the stand-in Mac with scratch projects: git and bd are
+ * the real ones, herdr and GitHub are stand-ins at the system's edge. The test misses
+ * what the real herdr does with the Manager, which a live run proves.
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import type { Mac } from "./fixtures/install-mac.ts";
+
+/** The label the root Bead carries, which names it as its project's root. */
+const rootLabel = "project-root";
+
+/** The commit identity the Profile names, as setup github writes it: GitHub's private address. */
+const identity = "GIT_NAME='Test Newcomer'\nGIT_EMAIL=4242+test-newcomer@users.noreply.github.com\n";
+
+/** The Factory root on the stand-in Mac, where install keeps its copies. */
+const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "factory");
+
+/** Run a test's body on its own temporary Mac, then remove the Mac. */
+const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
+	try {
+		body(mac);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+};
+
+/** A Mac with the Factory installed, keeping its work local, signed in to GitHub. */
+const installedMac = (): Mac => {
+	const mac = makeMac({ profile: squashProfile, profileExtra: identity, ghSignedIn: true });
+	const installed = mac.install();
+	assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+
+	return mac;
+};
+
+/** One scratch project on the Mac: git, a commit identity, and a real Beads database. */
+const scratchProject = (mac: Mac, name: string): string => {
+	const repo = join(mac.home, "projects", name);
+	mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	execFileSync("git", ["-C", repo, "config", "user.name", "Test Newcomer"]);
+	execFileSync("git", ["-C", repo, "config", "user.email", "4242+test-newcomer@users.noreply.github.com"]);
+	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
+
+	return repo;
+};
+
+/** The JSON values a parsed Bead can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed Bead, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a number before the test reads it as one. */
+function isNumber(value: unknown): value is number {
+	return typeof value === "number";
+}
+
+/** A guard that checks the labels before the test reads which ones a Bead carries. */
+function isStringList(value: unknown): value is Array<string> {
+	return Array.isArray(value) && value.every(isString);
+}
+
+/** Run `bd` in a project and read its JSON answer, which is always a list of Beads. */
+const bdBeads = (repo: string, args: Array<string>): Array<JsonRecord> => {
+	const result = spawnSync("bd", args, { cwd: repo, encoding: "utf8" });
+	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
+	const parsed: unknown = JSON.parse(result.stdout);
+	assert.ok(Array.isArray(parsed) && parsed.every(isRecord), `bd ${args.join(" ")} answered a list of Beads`);
+
+	return parsed;
+};
+
+/** Every Bead in a project, including closed ones. */
+const allBeads = (repo: string): Array<JsonRecord> => bdBeads(repo, ["list", "--all", "--json", "-n", "0"]);
+
+/** The project's root Beads: the Epics labelled as its root. */
+const rootBeads = (repo: string): Array<JsonRecord> =>
+	allBeads(repo).filter((bead) => isStringList(bead["labels"]) && bead["labels"].includes(rootLabel));
+
+/** Make one open Epic in a project, handing back its id. */
+const makeEpic = (repo: string, title: string): string => {
+	const result = spawnSync("bd", ["create", "--silent", "--type=epic", `--title=${title}`], {
+		cwd: repo,
+		encoding: "utf8",
+	});
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.match(result.stdout.trim(), /^[a-z]+-[a-z0-9]+$/, "bd hands back the new Epic's id");
+
+	return result.stdout.trim();
+};
+
+/** Run `bd` in a project for its side effect, failing the test when bd exits non-zero. */
+const runBd = (repo: string, args: Array<string>): void => {
+	const result = spawnSync("bd", args, { cwd: repo, encoding: "utf8" });
+	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
+};
+
+/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
+const herdrStub = (mac: Mac): { dir: string; log: string } => {
+	const dir = join(mac.home, "herdr-stub");
+	const log = join(mac.home, "herdr.log");
+	stub(
+		join(dir, "herdr"),
+		`printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"workspace create")
+		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
+		;;
+esac
+exit 0`,
+	);
+
+	return { dir, log };
+};
+
+/** Run the installed `factory new` with the herdr stand-in first on PATH. */
+const factoryNew = (mac: Mac, name: string) => {
+	const herdr = herdrStub(mac);
+
+	return spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", name], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+	});
+};
+
+/** Run the installed setup step for one project, the way a full install runs it per project. */
+const setupProject = (mac: Mac, repo: string, check = "true") =>
+	spawnSync(join(factoryRoot(mac), "scripts", "install.sh"), [repo, check], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: mac.env,
+	});
+
+/** A stable snapshot of a project's Beads: each Bead's id, title, type, status, priority,
+ * due date, labels and parent, sorted by id, so two snapshots read equal when setup changed
+ * no Bead. */
+const beadSnapshot = (repo: string): string => {
+	const beads = allBeads(repo).map((bead) =>
+		JSON.stringify({
+			id: bead["id"],
+			title: bead["title"],
+			type: bead["issue_type"],
+			status: bead["status"],
+			priority: bead["priority"],
+			due: bead["due_at"] ?? null,
+			labels: bead["labels"] ?? [],
+			parent: bead["parent"] ?? null,
+		}),
+	);
+
+	beads.sort();
+
+	return beads.join("\n");
+};
+
+void test("setting up a scratch project with open top-level Epics gives it one root Bead and moves the Epics under it with their ids unchanged", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		const first = makeEpic(repo, "First Epic");
+		const second = makeEpic(repo, "Second Epic");
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1, "the project holds exactly one root Bead");
+		assert.equal(roots[0]["title"], "demo", "the root Bead is titled with the project's name");
+		assert.equal(roots[0]["issue_type"], "epic", "the root Bead is an Epic");
+
+		const byId = new Map(allBeads(repo).map((bead) => [bead["id"], bead]));
+		assert.equal(byId.get(first)?.["parent"], roots[0]["id"], "the first Epic moved under the root");
+		assert.equal(byId.get(second)?.["parent"], roots[0]["id"], "the second Epic moved under the root");
+		assert.ok(byId.has(first) && byId.has(second), "both Epics kept their ids");
+	});
+});
+
+void test("factory new gives a new project its root Bead", () => {
+	onMac(installedMac(), (mac) => {
+		const result = factoryNew(mac, "demo-project");
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const repo = join(mac.home, "Projects", "demo-project");
+		assert.ok(existsSync(join(repo, ".beads")), "the new project has a Beads database");
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1, "the new project holds exactly one root Bead");
+		assert.equal(roots[0]["title"], "demo-project", "the root Bead is titled with the new project's name");
+		assert.equal(roots[0]["issue_type"], "epic", "the root Bead is an Epic");
+	});
+});
+
+void test("a project whose Beads already hold a root Bead keeps it as it is", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		const created = spawnSync(
+			"bd",
+			["create", "--silent", "--type=epic", "--title=Roadmap", "--labels=project-root,roadmap", "--priority=0", "--due=2026-12-31"],
+			{ cwd: repo, encoding: "utf8" },
+		);
+
+		assert.equal(created.status, 0, created.stderr || created.stdout);
+		const root = created.stdout.trim();
+
+		runBd(repo, ["update", root, "--status=deferred"]);
+
+		const orphan = makeEpic(repo, "Later Epic");
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1, "setup makes no second root Bead");
+		assert.equal(roots[0]["id"], root, "the root Bead is the one the project already held");
+		assert.equal(isString(roots[0]["title"]) && roots[0]["title"], "Roadmap", "its title is not reset to the project's name");
+		assert.equal(isNumber(roots[0]["priority"]) && roots[0]["priority"], 0, "its priority is not reset");
+		assert.match(String(roots[0]["due_at"] ?? ""), /2026-12-31/, "its due date is not reset");
+		const labels = roots[0]["labels"];
+		assert.ok(isStringList(labels), "its labels read back as a list");
+		assert.deepEqual([...labels].sort(), ["project-root", "roadmap"], "its labels are not reset");
+		assert.equal(roots[0]["status"], "deferred", "its status is not reset");
+
+		const after = allBeads(repo);
+		assert.equal(
+			after.find((bead) => bead["id"] === orphan)?.["parent"],
+			root,
+			"an open top-level Epic still nests under the kept root",
+		);
+	});
+});
+
+void test("setting up leaves a closed top-level Epic top-level", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		const open = makeEpic(repo, "Open Epic");
+		const closed = makeEpic(repo, "Closed Epic");
+		runBd(repo, ["close", closed]);
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1);
+		const byId = new Map(allBeads(repo).map((bead) => [bead["id"], bead]));
+		assert.equal(byId.get(open)?.["parent"], roots[0]["id"], "the open Epic moves under the root");
+		assert.ok(byId.has(closed), "the closed Epic keeps its id");
+		const closedAgain = bdBeads(repo, ["show", closed, "--json"])[0];
+		assert.equal(closedAgain["parent"] ?? null, null, "the closed Epic stays top-level");
+	});
+});
+
+void test("setting the same project up a second time changes no Bead", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		makeEpic(repo, "First Epic");
+		makeEpic(repo, "Second Epic");
+		assert.equal(setupProject(mac, repo).status, 0);
+		const before = beadSnapshot(repo);
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(beadSnapshot(repo), before, "no Bead changed on the second setup");
+		assert.equal(rootBeads(repo).length, 1, "the second setup makes no second root Bead");
+	});
+});

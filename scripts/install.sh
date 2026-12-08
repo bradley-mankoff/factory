@@ -954,6 +954,60 @@ if merged != data:
 EOF
 }
 
+# The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
+# the project itself, labelled project-root and titled with the project's folder name. The
+# Foreman reads these to order projects. Made when the project has none, with every open
+# top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
+# and its children); a root the person or the Foreman already set is never changed, so a
+# second run is safe. "Open" reads as not closed, so paused work still nests while closed
+# history stays top-level. A project whose Beads cannot be read keeps its setup without
+# one, with a note, so one broken project never stops the rest.
+ensure_root_bead() {
+	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $1 keeps no root Bead" >&2; return 0; }
+	python3 - "$1" "$(basename "$1")" <<'EOF'
+import json, subprocess, sys
+repo, name = sys.argv[1], sys.argv[2]
+label = "project-root"
+
+def bd(*args):
+    return subprocess.run(["bd", *args], cwd=repo, capture_output=True, text=True)
+
+def read(args):
+    done = bd(*args)
+    if done.returncode != 0:
+        return None
+    try:
+        parsed = json.loads(done.stdout)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, list) else None
+
+roots = read(["list", "--all", "--label", label, "--json", "-n", "0"])
+top = read(["list", "--no-parent", "-t", "epic", "--json", "-n", "0"])
+if roots is None or top is None:
+    sys.stderr.write(f"note: {repo} has no readable Beads database, so it keeps no root Bead\n")
+    sys.exit(0)
+if roots:
+    roots.sort(key=lambda bead: bead.get("created_at", ""))
+    root = roots[0]["id"]
+else:
+    made = bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
+               "-d", f"The roadmap entry for the {name} project. It carries the project's priority, "
+               "due date, tags and whether it is active, paused or retired. "
+               "Every Epic of the project sits under it.")
+    if made.returncode != 0:
+        sys.stderr.write(f"note: {repo} keeps no root Bead: {(made.stderr or made.stdout).strip()}\n")
+        sys.exit(0)
+    root = made.stdout.strip()
+for bead in top:
+    if bead.get("id") == root or label in (bead.get("labels") or []):
+        continue
+    moved = bd("update", bead["id"], "--parent", root)
+    if moved.returncode != 0:
+        sys.stderr.write(f"note: {bead['id']} stays top-level: {(moved.stderr or moved.stdout).strip()}\n")
+EOF
+}
+
 setup_project() {
 	repo=$(cd "$1" && pwd)
 	# A per-project run through the installed copy (`factory new` calls the installed
@@ -1041,6 +1095,10 @@ EOF
 	# repo, so the Manager's folder trusts it too.
 	merge_json "$pi_dir/trust.json" "{\"$repo\": true}"
 	merge_json "$pm_dir/trust.json" "{\"$repo\": true}"
+
+	# The project's root Bead, which a full install gives every listed project and
+	# `factory new` gives a new one through this same step (fac-3s1x.1).
+	ensure_root_bead "$repo"
 
 	mkdir -p "$config"
 	grep -qxF "$repo" "$config/projects" 2>/dev/null || echo "$repo" >> "$config/projects"
