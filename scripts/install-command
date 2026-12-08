@@ -1,0 +1,162 @@
+#!/bin/sh
+# The Factory's one-command installer (fac-y6zb.2): the line a newcomer pastes into the
+# Mac's terminal fetches this script and pipes it into sh, the way Homebrew installs.
+#
+#   curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh
+#   curl -fsSL ... | sh -s -- --yes     an unattended run, such as the test Mac
+#
+# It runs with only what a blank Mac has: sh, uname, curl, tar and Homebrew once the
+# person has it. It never clones anything, because a blank Mac's git is only Apple's
+# stub until the developer tools arrive, and there is no node or npm. In order it stops
+# with a plain sentence on anything but macOS, stops when Homebrew is missing with
+# Homebrew's own install line, lists everything it will install that the Mac lacks, asks
+# one yes on the terminal even though the script arrives through a pipe (or takes --yes),
+# installs the missing tools through Homebrew, then unpacks the newest Factory release
+# into the Factory's own folder and runs its install, which brings the pinned Archon,
+# the Factory's own pi and the Claude bridge and records the release's version and
+# source. Running the same command again after a closed terminal or a failure carries on
+# and completes. The person's own pi is never touched.
+#
+# A test points the release at a local archive with FACTORY_RELEASE_TARBALL and names its
+# version and source with FACTORY_VERSION and FACTORY_SOURCE, or points the release host
+# at a local server with FACTORY_RELEASE_BASE, so only that run reaches past the Mac; it
+# answers the one question through FACTORY_TTY instead of /dev/tty, so a piped run is
+# still asked on the terminal it names; and it names Homebrew's off-PATH prefixes with
+# FACTORY_BREW_CANDIDATES instead of the Mac's own two, so a stand-in Mac proves the
+# prefix fallback without touching this Mac's Homebrew.
+set -eu
+
+assume_yes=0
+for arg in "$@"; do
+	case "$arg" in
+	--yes | -y) assume_yes=1 ;;
+	*)
+		echo "usage: install-command [--yes]" >&2
+		exit 2
+		;;
+	esac
+done
+
+if [ "$(uname -s 2>/dev/null || echo unknown)" != Darwin ]; then
+	echo "The Factory is for Macs only." >&2
+	exit 1
+fi
+
+# Homebrew is often installed but not on PATH: on Apple Silicon it lives in
+# /opt/homebrew/bin, which the shell only finds after the person runs the lines its
+# installer prints, and many newcomers skip that step. Before reporting it missing, look
+# at its prefixes and take in the one's shell lines, so the node, bd, gh and herdr below
+# are found later in this same run.
+if ! command -v brew >/dev/null 2>&1; then
+	candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
+	old_ifs=$IFS
+	IFS=:
+	for candidate in $candidates; do
+		if [ -x "$candidate" ]; then
+			eval "$("$candidate" shellenv)" || true
+			break
+		fi
+	done
+	IFS=$old_ifs
+fi
+
+if ! command -v brew >/dev/null 2>&1; then
+	echo "Homebrew is needed first; install it, then run this command again." >&2
+	echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+	exit 1
+fi
+
+need_node=0
+if ! command -v node >/dev/null 2>&1; then need_node=1; fi
+need_beads=0
+if ! command -v bd >/dev/null 2>&1; then need_beads=1; fi
+need_gh=0
+if ! command -v gh >/dev/null 2>&1; then need_gh=1; fi
+need_herdr=0
+if ! command -v herdr >/dev/null 2>&1; then need_herdr=1; fi
+
+if [ -n "${FACTORY_VERSION-}" ]; then
+	factory_line="the Factory $FACTORY_VERSION"
+else
+	factory_line="the newest Factory release"
+fi
+
+echo "This will install:"
+if [ "$need_node" = 1 ]; then echo "- node (the JavaScript runtime and npm that install needs)"; fi
+if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
+if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
+if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
+echo "- $factory_line into ~/.local/share/factory"
+echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
+
+if [ "$assume_yes" != 1 ]; then
+	printf 'Install all of this? [y/N] '
+	tty_input=${FACTORY_TTY:-/dev/tty}
+	answer=""
+	read -r answer <"$tty_input" || answer=""
+	case "$answer" in
+	[yY] | [yY][eE][sS]) ;;
+	*)
+		echo "Nothing was installed."
+		exit 1
+		;;
+	esac
+fi
+
+if [ "$need_node" = 1 ]; then brew install node; fi
+if [ "$need_beads" = 1 ]; then brew install beads; fi
+if [ "$need_gh" = 1 ]; then brew install gh; fi
+if [ "$need_herdr" = 1 ]; then brew install herdr; fi
+
+factory=$HOME/.local/share/factory
+release_dir=$factory/release
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+release_base=${FACTORY_RELEASE_BASE:-https://github.com/bradley-mankoff/factory}
+tarball=$tmp/factory.tar.gz
+version=${FACTORY_VERSION-}
+release_source=${FACTORY_SOURCE-}
+
+if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
+	cp "$FACTORY_RELEASE_TARBALL" "$tarball"
+else
+	latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$release_base/releases/latest") || {
+		echo "error: the newest Factory release cannot be found" >&2
+		exit 1
+	}
+	version=$(basename "$latest_url")
+	case "$version" in
+	"" | "." | "/" | releases | latest | tags)
+		echo "error: the newest Factory release cannot be found" >&2
+		exit 1
+		;;
+	esac
+	release_source="$release_base/releases/tag/$version"
+	curl -fsSL -o "$tarball" "$release_base/archive/refs/tags/$version.tar.gz" || {
+		echo "error: the Factory release $version cannot be downloaded" >&2
+		exit 1
+	}
+fi
+
+tar -xzf "$tarball" -C "$tmp"
+rm -f "$tarball"
+if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
+	unpacked=$tmp/$(ls -A "$tmp")
+else
+	unpacked=$tmp
+fi
+[ -f "$unpacked/scripts/install.sh" ] || {
+	echo "error: the release archive holds no scripts/install.sh" >&2
+	exit 1
+}
+mkdir -p "$factory"
+rm -rf "$release_dir"
+mv "$unpacked" "$release_dir"
+if [ -n "${version-}" ]; then
+	FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh"
+else
+	sh "$release_dir/scripts/install.sh"
+fi
+
+echo "The Factory is installed."
