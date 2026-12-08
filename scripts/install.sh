@@ -963,17 +963,18 @@ EOF
 # history stays top-level. A project whose Beads cannot be read keeps its setup without
 # one, with a note, so one broken project never stops the rest.
 ensure_root_bead() {
-	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $1 keeps no root Bead" >&2; return 0; }
-	python3 - "$1" "$(basename "$1")" <<'EOF'
+	repo=$1
+	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $repo keeps no root Bead" >&2; return 0; }
+	python3 - "$repo" "$(basename "$repo")" <<'EOF'
 import json, subprocess, sys
 repo, name = sys.argv[1], sys.argv[2]
 label = "project-root"
 
-def bd(*args):
+def run_bd(*args):
     return subprocess.run(["bd", *args], cwd=repo, capture_output=True, text=True)
 
-def read(args):
-    done = bd(*args)
+def read_bead_list(args):
+    done = run_bd(*args)
     if done.returncode != 0:
         return None
     try:
@@ -982,8 +983,8 @@ def read(args):
         return None
     return parsed if isinstance(parsed, list) else None
 
-roots = read(["list", "--all", "--label", label, "--json", "-n", "0"])
-top = read(["list", "--no-parent", "-t", "epic", "--json", "-n", "0"])
+roots = read_bead_list(["list", "--all", "--label", label, "--json", "-n", "0"])
+top = read_bead_list(["list", "--no-parent", "-t", "epic", "--json", "-n", "0"])
 if roots is None or top is None:
     sys.stderr.write(f"note: {repo} has no readable Beads database, so it keeps no root Bead\n")
     sys.exit(0)
@@ -991,7 +992,7 @@ if roots:
     roots.sort(key=lambda bead: bead.get("created_at", ""))
     root = roots[0]["id"]
 else:
-    made = bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
+    made = run_bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
                "-d", f"The roadmap entry for the {name} project. It carries the project's priority, "
                "due date, tags and whether it is active, paused or retired. "
                "Every Epic of the project sits under it.")
@@ -1002,7 +1003,7 @@ else:
 for bead in top:
     if bead.get("id") == root or label in (bead.get("labels") or []):
         continue
-    moved = bd("update", bead["id"], "--parent", root)
+    moved = run_bd("update", bead["id"], "--parent", root)
     if moved.returncode != 0:
         sys.stderr.write(f"note: {bead['id']} stays top-level: {(moved.stderr or moved.stdout).strip()}\n")
 EOF

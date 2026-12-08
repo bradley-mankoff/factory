@@ -150,8 +150,8 @@ const factoryNew = (mac: Mac, name: string) => {
 };
 
 /** Run the installed setup step for one project, the way a full install runs it per project. */
-const setupProject = (mac: Mac, repo: string, check = "true") =>
-	spawnSync(join(factoryRoot(mac), "scripts", "install.sh"), [repo, check], {
+const setupProject = (mac: Mac, repo: string, checkCommand = "true") =>
+	spawnSync(join(factoryRoot(mac), "scripts", "install.sh"), [repo, checkCommand], {
 		cwd: mac.home,
 		encoding: "utf8",
 		env: mac.env,
@@ -236,8 +236,10 @@ void test("a project whose Beads already hold a root Bead keeps it as it is", ()
 		const roots = rootBeads(repo);
 		assert.equal(roots.length, 1, "setup makes no second root Bead");
 		assert.equal(roots[0]["id"], root, "the root Bead is the one the project already held");
-		assert.equal(isString(roots[0]["title"]) && roots[0]["title"], "Roadmap", "its title is not reset to the project's name");
-		assert.equal(isNumber(roots[0]["priority"]) && roots[0]["priority"], 0, "its priority is not reset");
+		assert.ok(isString(roots[0]["title"]), "its title reads back as text");
+		assert.equal(roots[0]["title"], "Roadmap", "its title is not reset to the project's name");
+		assert.ok(isNumber(roots[0]["priority"]), "its priority reads back as a number");
+		assert.equal(roots[0]["priority"], 0, "its priority is not reset");
 		assert.match(String(roots[0]["due_at"] ?? ""), /2026-12-31/, "its due date is not reset");
 		const labels = roots[0]["labels"];
 		assert.ok(isStringList(labels), "its labels read back as a list");
@@ -264,7 +266,7 @@ void test("setting up leaves a closed top-level Epic top-level", () => {
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const roots = rootBeads(repo);
-		assert.equal(roots.length, 1);
+		assert.equal(roots.length, 1, "the project holds exactly one root Bead");
 		const byId = new Map(allBeads(repo).map((bead) => [bead["id"], bead]));
 		assert.equal(byId.get(open)?.["parent"], roots[0]["id"], "the open Epic moves under the root");
 		assert.ok(byId.has(closed), "the closed Epic keeps its id");
