@@ -61,15 +61,15 @@ own_pane=
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	own_pane=$HERDR_PANE_ID
 fi
-if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
-	manager_workspace=${manager_target%% *}
-	manager_tab=${manager_target#* }
+if foreman_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
+	foreman_workspace=${foreman_target%% *}
+	foreman_tab=${foreman_target#* }
 	if [ -z "$own_pane" ]; then
 		echo "foreman: the Foreman is already running in herdr" >&2
 		exit 1
 	fi
-	herdr workspace focus "$manager_workspace" >/dev/null 2>&1 || true
-	herdr tab focus "$manager_tab" >/dev/null 2>&1 || true
+	herdr workspace focus "$foreman_workspace" >/dev/null 2>&1 || true
+	herdr tab focus "$foreman_tab" >/dev/null 2>&1 || true
 	herdr pane close "$own_pane" >/dev/null 2>&1 || true
 	exit 0
 fi

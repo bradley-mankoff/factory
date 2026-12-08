@@ -33,7 +33,7 @@ function readLaunch(capture: string): Launch {
   return launch;
 }
 
-function makeHarness(options: { shippedSettings?: boolean; profile?: string } = {}) {
+function makeHarness() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-foreman-"));
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
@@ -49,16 +49,13 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string } = 
 
   fs.writeFileSync(
     path.join(home, ".config", "factory", "profile"),
-    options.profile ??
-      (options.shippedSettings
-        ? fs.readFileSync(path.join(repoRoot, "config", "profile"), "utf8")
-        : [
-            "# Settings the test chose, not the Factory's defaults.",
-            "PM_MODEL=test-provider/chosen-model",
-            `PROJECTS_DIR=${projects}`,
-            "LIBRARY=$HOME/.local/share/factory/archon/workflows",
-            "ARCHON_HOME=$HOME/.local/share/factory/archon",
-          ].join("\n") + "\n"),
+    [
+      "# Settings the test chose, not the Factory's defaults.",
+      "PM_MODEL=test-provider/chosen-model",
+      `PROJECTS_DIR=${projects}`,
+      "LIBRARY=$HOME/.local/share/factory/archon/workflows",
+      "ARCHON_HOME=$HOME/.local/share/factory/archon",
+    ].join("\n") + "\n",
   );
 
   const pi = path.join(bin, "pi");
