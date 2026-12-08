@@ -14,8 +14,11 @@
 # installs the missing tools through Homebrew, then unpacks the newest Factory release
 # into the Factory's own folder and runs its install, which brings the pinned Archon,
 # the Factory's own pi and the Claude bridge and records the release's version and
-# source. Running the same command again after a closed terminal or a failure carries on
-# and completes. The person's own pi is never touched.
+# source. It then opens the Factory's own pi, the copy in the Factory's root and never
+# a pi the person installed themselves, with the setup guide, where the person signs in
+# to a model if the Factory's pi has no sign-in yet and pi guides only the choices that
+# are theirs. Running the same command again after a closed terminal or a failure carries on
+# and completes, opening pi again to finish the choices. The person's own pi is never touched.
 #
 # A test points the release at a local archive with FACTORY_RELEASE_TARBALL and names its
 # version and source with FACTORY_VERSION and FACTORY_SOURCE, or points the release host
@@ -160,3 +163,18 @@ else
 fi
 
 echo "The Factory is installed."
+
+# Finish in the Factory's own pi with the setup guide (fac-y6zb.3): the copy in the
+# Factory's root, never a pi the person installed themselves. There the person signs in
+# to a model if the Factory's pi has no sign-in yet, and pi guides only the choices that
+# are theirs. Running the same command again after a closed terminal finds the core
+# installed and opens pi again to finish the choices.
+factory_pi="$factory/commands/pi"
+[ -x "$factory_pi" ] || factory_pi="$factory/pi/node_modules/.bin/pi"
+if [ -x "$factory_pi" ]; then
+	echo "Opening the Factory's own pi to finish setup..."
+	PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory"
+else
+	echo "Finish setup in the Factory's own pi with: $factory_pi @$release_dir/SETUP.md" >&2
+	exit 1
+fi

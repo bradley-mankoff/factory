@@ -17,38 +17,32 @@ The Factory holds four pi extensions of its own: `project-manager/status-check.t
 
 ## Install
 
-A newcomer asks pi, in loose words, to set the Factory up, and the agent follows `SETUP.md`:
-it installs Archon, Beads, the GitHub command line tool and herdr, one at a time, each after
-a line on why the Factory uses it and the person's yes, offers to connect GitHub in the
-browser with a skip that leaves every project on the Mac until they connect, and then
-installs the Factory itself. It then sets the model roles, sends a person with no model
-sign-in to pi's own `/login` and points them at the Chains file, picks the folder new projects
-go in with `~/Projects` suggested, opening the Mac's own folder chooser when the person wants
-another folder without naming one, shows the Factory's own add-ons ticked and the vetted
-extensions unticked, and offers Heeler with a reason and a yes, leaving the phone off on a no. A no stops the run and leaves the Mac as it was.
-Each step is a command of its own,
-`scripts/setup <archon|beads|gh|github|herdr|factory|models|projects|addons|phone>`, which
-prints the same line or its lists and changes only after the yes; connecting is
-`scripts/setup github --yes`, or `--skip`, and it sets the commit name and email from the
-GitHub account, the private noreply address unless the person types a real one and is warned.
-Nothing in setup adds to the person's own pi or changes its version: the Factory keeps its own
-pinned copy under `~/.local/share/factory/pi/`.
+Paste one command into the Mac's terminal:
 
 ```bash
-scripts/install.sh
+curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh
 ```
 
-It follows the Mac's Profile, `~/.config/factory/profile`: install ships `config/profile`, the one neutral example, when that file is missing and never overwrites it, and a Mac whose Profile chooses otherwise puts its own file in place before its first install. This puts the Factory's installed files under one root, `~/.local/share/factory/` (except Archon's home, which the Profile names): it copies the Project Manager's definition, its skills and `GLOSSARY.md` there, installs the pi packages the Factory depends on, writes the archon wrapper for the Profile's Archon home into the `commands/` folder under that root and links it to `~/.local/bin/archon`, sets up both Factory pi folders there, the Run folder `pi-agent/` and the Managers' folder `pm-agent/` (`pi-agent/README.md` explains them), and starts herdr's default server as the launchd job `factory.herdr`. It also builds the Factory map, `~/.local/share/factory/map.html`: a collapsible page, opened in any browser, of every folder and file on this Mac that makes up or serves the Factory, built from `map/paths.txt`. The settings a person edits are in `~/.config/factory/`: `profile` (this Mac's Profile: how Runs land, the protected targets, the workspace shape, the Chains file, the Archon home and the Workflow library, and the Project Manager's Chain), `chains.json` (the Chains: each role's ordered models and thinking levels, copied from `config/chains.json` to the path the Profile names the first time and never overwritten) and `projects`, the list of Factory projects, each set up again on every run. Archon's tiers and @aliases are set to those Chain roles by `bin/archon-roles` on every install. Run it again after changing anything in this repo; a second run changes nothing.
+It says what it will install, asks one yes, and installs the core: Archon, Beads, the
+GitHub command line tool, herdr, and the Factory with its own pi. It keeps no folder
+to look after. It then opens the Factory's own pi with the setup guide, where you sign
+in to a model if the Factory's pi has none yet and pi guides only the choices that are
+yours: the GitHub account, the models, the folder new projects go in, the add-ons and
+the phone. Running the command again after a closed terminal carries on and finishes.
+Nothing it installs adds to your own pi or changes its version: the Factory keeps its own
+pinned copy under `~/.local/share/factory/pi/`.
 
-It installs the versions of Archon (with its pi provider), the Factory's own pi and pi-claude-bridge written at its top, which are upgraded together; the pi the person runs is never installed over or upgraded. It needs npm and curl, and `scripts/setup` installs the core it needs, herdr, `bd` and `gh`, each after a yes.
+It follows the Mac's Profile, `~/.config/factory/profile`: the install ships the neutral example when that file is missing and never overwrites it, and a Mac whose Profile chooses otherwise puts its own file in place before its first install. This puts the Factory's installed files under one root, `~/.local/share/factory/` (except Archon's home, which the Profile names): the Project Manager's definition, its skills and the glossary there, the pi packages the Factory depends on, the archon wrapper for the Profile's Archon home in the `commands/` folder under that root linked to `~/.local/bin/archon`, both Factory pi folders there, the Run folder `pi-agent/` and the Managers' folder `pm-agent/`, and herdr's default server as the launchd job `factory.herdr`. The settings a person edits are in `~/.config/factory/`: `profile` (this Mac's Profile: how Runs land, the protected targets, the workspace shape, the Chains file, the Archon home and the Workflow library, and the Project Manager's Chain), `chains.json` (the Chains: each role's ordered models and thinking levels, copied to the path the Profile names the first time and never overwritten) and `projects`, the list of Factory projects. Running the command again after a closed terminal carries on and finishes; a second run once the choices are done changes nothing.
+
+It installs the versions of Archon (with its pi provider), the Factory's own pi and the Claude bridge together; the pi the person runs is never installed over or upgraded. It needs only what a blank Mac has, plus Homebrew once the person has it: the JavaScript runtime comes through Homebrew where the Mac lacks it.
 
 ## Set up a project
 
 ```bash
-scripts/install.sh <path to the project's repo> "<its check command>"
+factory new <name>
 ```
 
-The repo needs git, a GitHub remote and Beads (`bd init --role maintainer`: `bd` infers `contributor` in a fork, then reads the empty contributor planning store instead of the repo's own Beads). Setup writes the role into the repo's git config as well, so install repairs a fork whose Beads came from `bd init` without the flag, the next time it sets that project up (fac-3zx). This writes its uncommitted `.archon/.env` (the Factory's pi folder, the Project Manager's pane name, the check command and the identity its Runs commit as), trusts the repo in the Factory's pi folder, and adds it to `~/.config/factory/projects`. The check command is needed the first time only.
+It makes the project's folder under the projects folder the setup guide recorded (`~/Projects` unless the person picked another), git on `main` with a first commit, a Beads database, and a blank Project Manager in a herdr pane. With GitHub connected the repo is a private GitHub repo and the project lands by pull request; without GitHub every project stays on this Mac until `factory publish` moves it there.
 
 Then give the Project Manager an Idea for the project in its pane, or tell it to get the project to work. Open the project's pane if it is closed, and start one you opened yourself with `pm`; close the pane to stop its Project Manager; watch the panes in your own herdr windows, which attach to the same server.
 
