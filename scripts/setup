@@ -166,12 +166,22 @@ raise SystemExit(0 if data else 1)' "$file" 2>/dev/null && return 0
 
 # A sign-in made after the Factory installed reaches its Managers and Runs. install links the
 # person's auth.json into each Factory pi folder only when that file exists at install time, so
-# this links it into the folders that exist now, the way install does (fac-amz.3).
+# this links it into the folders that exist now, the way install does (fac-amz.3). A sign-in
+# made inside the Factory's own pi lives in pm-agent/auth.json as a real file, because the
+# command opens pi with PI_CODING_AGENT_DIR set there and /login writes there; with no
+# person's auth.json that file is linked into the Run folder instead (fac-y6zb.3).
 link_sign_in() {
-	[ -s "$HOME/.pi/agent/auth.json" ] || return 0
-	for dir in "$HOME/.local/share/factory/pm-agent" "$HOME/.local/share/factory/pi-agent"; do
-		[ -d "$dir" ] && ln -sfn "$HOME/.pi/agent/auth.json" "$dir/auth.json"
-	done
+	if [ -s "$HOME/.pi/agent/auth.json" ]; then
+		for dir in "$HOME/.local/share/factory/pm-agent" "$HOME/.local/share/factory/pi-agent"; do
+			[ -d "$dir" ] && ln -sfn "$HOME/.pi/agent/auth.json" "$dir/auth.json"
+		done
+		return 0
+	fi
+	pm_auth="$HOME/.local/share/factory/pm-agent/auth.json"
+	pi_dir="$HOME/.local/share/factory/pi-agent"
+	if [ -s "$pm_auth" ] && [ ! -L "$pm_auth" ] && [ -d "$pi_dir" ]; then
+		ln -sfn "$pm_auth" "$pi_dir/auth.json"
+	fi
 	return 0
 }
 

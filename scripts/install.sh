@@ -185,10 +185,24 @@ install_code_review_graph() {
 
 # The person's one pi login, linked into a Factory pi folder rather than copied, so one OAuth
 # login serves their own sessions and every Factory session and no second refresh token can
-# go stale. Answers 1 and links nothing on a Mac that has no personal pi.
+# go stale. Answers 1 and links nothing on a Mac that has no personal pi. A sign-in made
+# inside the Factory's own pi lives in pm-agent/auth.json as a real file, because the command
+# opens pi with PI_CODING_AGENT_DIR set there; a reinstall then links that file into the Run
+# folder instead, so every Run uses it (fac-y6zb.3).
 link_login() {
-	[ -e "$HOME/.pi/agent/auth.json" ] || return 1
-	ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
+	if [ -e "$HOME/.pi/agent/auth.json" ]; then
+		ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
+		return 0
+	fi
+	pm_auth="$HOME/.local/share/factory/pm-agent/auth.json"
+	if [ -s "$pm_auth" ] && [ ! -L "$pm_auth" ]; then
+		if [ "$1" = "$pm_dir" ]; then
+			return 0
+		fi
+		ln -sfn "$pm_auth" "$1/auth.json"
+		return 0
+	fi
+	return 1
 }
 
 # Archon's own archon-cli skill, taken from the pinned Archon into the Managers' pi
@@ -555,8 +569,13 @@ WRAPPER
 	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	# A Manager borrows the person's login, never a copy. The installer says so in one line,
 	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
+	# A reinstall after a sign-in made inside the Factory's pi keeps that sign-in instead.
 	if link_login "$pm_dir"; then
-		echo "Project Managers use your pi login at ~/.pi/agent/auth.json; no separate login is needed."
+		if [ -e "$HOME/.pi/agent/auth.json" ]; then
+			echo "Project Managers use your pi login at ~/.pi/agent/auth.json; no separate login is needed."
+		else
+			echo "Project Managers keep the sign-in made in the Factory's pi; no separate login is needed."
+		fi
 	else
 		echo "Project Managers have no pi login yet; log in once with: PI_CODING_AGENT_DIR=$pm_dir $factory/commands/pi"
 	fi
