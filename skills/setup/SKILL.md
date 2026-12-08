@@ -4,12 +4,13 @@ description: "Change the Factory's setup from any Project Manager pane: models t
 ---
 
 Run this skill when the person wants to change how the Factory is set up, from any Project
-Manager pane. The guided first run lives in SETUP.md in the Factory repo, and each of its
-steps is one `scripts/setup <step> --yes` command, run in the Factory repo after the
-person's yes. Name the step that owns each choice, so a change in any pane runs the same
-command the first run did. Never re-run a step unasked: each Profile key carries a default,
-and an update never overwrites the Profile, so a change touches only the key the person
-asked about.
+Manager pane. The guided first run lives in SETUP.md, and each of its steps is one
+`~/.local/share/factory/release/scripts/setup <step> --yes` command, run after the
+person's yes. That installed copy is the Factory's own folder, so the command works on a
+Mac that keeps no clone of the Factory's repo. Name the step that owns each choice, so a
+change in any pane runs the same command the first run did. Never re-run a step unasked:
+each Profile key carries a default, and an update never overwrites the Profile, so a change
+touches only the key the person asked about.
 
 ## Models
 
@@ -21,14 +22,14 @@ agent and the Scout.
 To show the person what each role runs on, run:
 
 ```bash
-scripts/setup models --yes
+~/.local/share/factory/release/scripts/setup models --yes
 ```
 
 It prints one line per role with its model and names the Chains file. To change a role,
 run:
 
 ```bash
-scripts/setup models --yes --edit
+~/.local/share/factory/release/scripts/setup models --yes --edit
 ```
 
 It opens that file; the change applies at the next install. In a Manager pane, `/chains`
@@ -42,15 +43,15 @@ all, the models step sends the person to pi's own `/login` first.
 
 ## The other choices
 
-Each step runs in the Factory repo, after the person's yes:
+Each step runs through the installed setup command, after the person's yes:
 
-- Connect GitHub and set the commit email: `scripts/setup github --yes`, or with
+- Connect GitHub and set the commit email: `~/.local/share/factory/release/scripts/setup github --yes`, or with
   `--email <address>` to commit with a real address after its warning. A skip leaves
   every project on this Mac, and `factory publish` later moves a local project to GitHub.
-- Pick the folder new projects go in: `scripts/setup projects --yes [--path <folder>]`,
+- Pick the folder new projects go in: `~/.local/share/factory/release/scripts/setup projects --yes [--path <folder>]`,
   `~/Projects` unless the person picks another.
-- Tick the Factory's add-ons and the vetted extensions: `scripts/setup addons` shows the
-  two lists, and `scripts/setup addons --yes` with `--on <name>` and `--off <name>`
+- Tick the Factory's add-ons and the vetted extensions: `~/.local/share/factory/release/scripts/setup addons` shows the
+  two lists, and `~/.local/share/factory/release/scripts/setup addons --yes` with `--on <name>` and `--off <name>`
   records the changes. Nothing outside the Factory installs unless the person ticks it.
-- Reach the Factory from a phone: `scripts/setup phone --yes --heeler` sets up Heeler,
+- Reach the Factory from a phone: `~/.local/share/factory/release/scripts/setup phone --yes --heeler` sets up Heeler,
   and `--none` leaves the phone off.
