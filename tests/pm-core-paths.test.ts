@@ -22,6 +22,7 @@ void test("the Manager's instructions and the core router name no fixed path for
 		assert.doesNotMatch(text, /~\/Developer/, `${name} names a home developer folder`);
 		assert.doesNotMatch(text, /\/Users\//, `${name} names a Mac home folder`);
 		assert.doesNotMatch(text, /Developer\/projects\/factory/, `${name} names the Factory's repo by path`);
+		assert.doesNotMatch(text, /\bother\//, `${name} names the Human's own group by its fixed name`);
 	}
 });
 
