@@ -150,6 +150,16 @@ WORKSPACE=project
 # Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
 # own folders below. The library holds the core group factory/ that install writes, and
 # the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own
-# paths, such as beside its worktrees. Hand-edited; no setup step writes it.
+# paths, such as beside its worktrees. A Mac with no library yet gets a new one of its
+# own, unless LIBRARY_REPO below names a repo to clone. Hand-edited; no setup step
+# writes it.
 ARCHON_HOME=$HOME/.local/share/factory/archon
 LIBRARY=$HOME/.local/share/factory/archon/workflows
+
+# The repo to clone as the Workflow library when this Mac has none. Default: none, so a
+# fresh install makes the library as the person's own new git repo with a first commit and
+# no remote; pushing it somewhere is the person's choice later. A person who keeps their
+# library in a repo of their own and sets up a second Mac names that repo here, and
+# install clones it as the library instead. A library that already exists is never touched
+# either way. Hand-edited; no setup step writes it.
+# LIBRARY_REPO=git@github.com:you/workflows.git
