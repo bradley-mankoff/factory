@@ -17,6 +17,7 @@ reads it from there instead of from a label.
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
+    factory update                                                 bring this Mac to the newest release
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -63,6 +64,15 @@ its turn describing a thing it has already done, and the command says so in its 
 because the answer in state is what the Project Manager's status check finds, and reports
 the Notice it could not leave.
 
+`factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
+and the source install left, fetches the newest release from that source and installs it in
+place of the current one, replacing the Factory's own release folder whole. It refuses
+while any Run is running or paused, naming the Run it waits for, because an install under
+a live Run breaks it. It never touches what is the person's own: the Profile, the Chains
+file, the person's Workflow groups in the library or their projects. When it is done it
+says that running Project Managers pick the change up at their next start. On a Mac
+installed from a clone it says so and changes nothing.
+
 `factory quiet --project <repo>` answers by exit status the one question a surface asks
 without asking the Human: is a Run of this project still moving while nothing waits on him?
 It exits 0 only when three quick script reads, never a model call, all answer completely:
@@ -81,6 +91,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
@@ -110,7 +121,7 @@ USAGE = (
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
-    " | factory version"
+    " | factory version | factory update"
 )
 NEW_USAGE = "usage: factory new <name>"
 PUBLISH_USAGE = "usage: factory publish [<name>]"
@@ -970,6 +981,24 @@ def publish(argv):
     print(f"factory: {name} is now private on GitHub at {url} with pull-request landing.")
 
 
+def read_version_record():
+    """The version and the source install recorded, or the command ends naming the install again.
+
+    `factory version` and `factory update` read the same record, so one helper reads it
+    for both: a missing file, a broken one or one that holds no record is a Mac the
+    install never finished on.
+    """
+    path = os.path.join(FACTORY_ROOT, "version.json")
+    try:
+        with open(path) as handle:
+            record = json.load(handle)
+        if not isinstance(record, dict):
+            raise ValueError(f"{path} holds no version record")
+    except (OSError, ValueError):
+        sys.exit(f"factory: no version is recorded at {path}; run the Factory's install again")
+    return record.get("version", "unknown"), record.get("source", "unknown")
+
+
 def version(argv):
     """Prints which version of the Factory this Mac runs and where it was installed from.
 
@@ -979,15 +1008,300 @@ def version(argv):
     """
     if argv:
         sys.exit(f"factory: version takes no arguments\n{USAGE}")
-    path = os.path.join(FACTORY_ROOT, "version.json")
+    current, source = read_version_record()
+    print(f"version: {current}\nsource: {source}")
+
+
+def find_archon():
+    """The Archon to ask about Runs in flight, or None when this Mac names none.
+
+    The wrapper install keeps in ~/.local/bin answers with the Profile's Archon home,
+    so a copy on PATH is asked first and that wrapper second, the way
+    project-manager/start looks one up.
+    """
+    found = shutil.which("archon")
+    if found:
+        return found
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin", "archon")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return None
+
+
+def find_run_scope():
+    """The folder to ask Archon from about every project, or None when no repo names one.
+
+    `workflow runs --all` lists across all projects whatever folder it runs in, but
+    Archon still needs a git repo to run from, so outside any repo the first project
+    that is one names the folder, the way project-manager/start does.
+    """
     try:
-        with open(path) as handle:
-            record = json.load(handle)
-        if not isinstance(record, dict):
-            raise ValueError(f"{path} holds no version record")
-    except (OSError, ValueError):
-        sys.exit(f"factory: no version is recorded at {path}; run the Factory's install again")
-    print(f"version: {record.get('version', 'unknown')}\nsource: {record.get('source', 'unknown')}")
+        here = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except OSError:
+        here = None
+    if here is not None and here.returncode == 0 and here.stdout.strip():
+        return here.stdout.strip()
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")) as handle:
+            projects = [line.strip() for line in handle if line.strip()]
+    except OSError:
+        return None
+    for repo in projects:
+        try:
+            found = subprocess.run(
+                ["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True
+            )
+        except OSError:
+            continue
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    return None
+
+
+def runs_in_flight():
+    """Every Run Archon lists as running or paused, or None when Archon cannot be read.
+
+    An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
+    start, but the Run's nodes call the live helpers the install replaces, so a check
+    that cannot see the state refuses rather than guess.
+    """
+    archon = find_archon()
+    scope = find_run_scope()
+    if not archon or not scope:
+        return None
+    try:
+        result = subprocess.run(
+            [archon, "workflow", "runs", "--all", "--json"], cwd=scope, capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        runs = json.loads(result.stdout).get("runs", [])
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(runs, list):
+        return None
+    return [
+        (str(one.get("id", "?")), str(one.get("status", "?")))
+        for one in runs
+        if isinstance(one, dict) and one.get("status") in ("running", "paused")
+    ]
+
+
+def normalize_version(value):
+    """A version without its leading v, so v1.1 and 1.1 name the same release."""
+    value = value.strip()
+    return value[1:] if value[:1] in ("v", "V") else value
+
+
+def version_key(value):
+    """A version as comparable parts, so 1.10 sorts after 1.9 and a leading v is ignored."""
+    key = []
+    for part in re.split(r"[.\-+_]", normalize_version(value)):
+        if part.isdigit():
+            key.append((0, int(part), ""))
+        else:
+            key.append((1, 0, part))
+    return key
+
+
+def split_release_source(source):
+    """The release channel a source names, and whether it names one tagged version.
+
+    A source ending in /releases/tag/<version> names one release of a channel, so the
+    channel is what stands before it and the new record names the new tag there;
+    anything else names its channel outright.
+    """
+    match = re.match(r"(.*)/releases/tag/[^/]+$", source.strip().rstrip("/"))
+    if match:
+        return match.group(1), True
+    if source.startswith("file://"):
+        return source[len("file://"):], False
+    return source, False
+
+
+def local_newest(source):
+    """The newest release a local source holds, as its version and where it is.
+
+    A local source is the folder the install recorded, holding one unpacked tree per
+    version, named for it, or one archive per version, <version>.tar.gz. A `latest`
+    file names the newest outright; otherwise the highest version wins. The tree or
+    archive handed back is only read from, never written to.
+    """
+    try:
+        entries = sorted(os.listdir(source))
+    except OSError as failure:
+        sys.exit(f"factory: could not read the release source at {source}: {failure}")
+    candidates = {}
+    for entry in entries:
+        if entry == "latest":
+            continue
+        full = os.path.join(source, entry)
+        if os.path.isdir(full):
+            candidates[entry] = full
+        elif entry.endswith(".tar.gz"):
+            candidates[entry[: -len(".tar.gz")]] = full
+        elif entry.endswith(".tgz"):
+            candidates[entry[: -len(".tgz")]] = full
+    if not candidates:
+        sys.exit(f"factory: the release source at {source} holds no release, so nothing was installed")
+    latest_file = os.path.join(source, "latest")
+    if os.path.isfile(latest_file):
+        try:
+            with open(latest_file) as handle:
+                wanted = handle.read().strip()
+        except OSError:
+            wanted = ""
+        if wanted and wanted in candidates:
+            return wanted, candidates[wanted]
+    newest = max(candidates, key=version_key)
+    return newest, candidates[newest]
+
+
+def unpack_archive(archive):
+    """Unpacks a release archive under a temporary folder and hands back its tree.
+
+    A source archive carries one top folder; a tree laid down without one is the
+    archive's own folder. Either way the tree handed back is the one holding
+    scripts/install.sh, so the install below runs the release's own steps.
+    """
+    tmp = tempfile.mkdtemp(prefix="factory-release-")
+    unpacked = subprocess.run(["tar", "-xzf", archive, "-C", tmp])
+    if unpacked.returncode != 0:
+        sys.exit(f"factory: could not unpack the newest release from {archive}, so nothing was installed")
+    if os.path.isfile(os.path.join(tmp, "scripts", "install.sh")):
+        return tmp
+    try:
+        subdirs = [name for name in sorted(os.listdir(tmp)) if os.path.isdir(os.path.join(tmp, name))]
+    except OSError:
+        subdirs = []
+    for name in subdirs:
+        if os.path.isfile(os.path.join(tmp, name, "scripts", "install.sh")):
+            return os.path.join(tmp, name)
+    sys.exit(f"factory: the newest release in {archive} holds no install, so nothing was installed")
+
+
+def github_slug(channel):
+    """The owner/repo a GitHub release channel names, or the command ends naming it."""
+    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", channel.strip().rstrip("/"))
+    if not match:
+        sys.exit(f"factory: the release source {channel} names no GitHub repo, so nothing was installed")
+    return match.group(1)
+
+
+def github_newest(slug):
+    """The newest release tag GitHub holds for the repo, read through gh."""
+    gh = shutil.which("gh")
+    if not gh:
+        sys.exit("factory: gh is not on PATH, so the newest release cannot be read")
+    try:
+        result = subprocess.run(
+            [gh, "release", "view", "--repo", slug, "--json", "tagName", "--jq", ".tagName"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError as failure:
+        sys.exit(f"factory: could not read the newest release of {slug}: {failure}")
+    tag = result.stdout.strip()
+    if result.returncode != 0 or not tag:
+        detail = result.stderr.strip()
+        sys.exit(
+            f"factory: could not read the newest release of {slug}, so nothing was installed"
+            + (f": {detail}" if detail else "")
+        )
+    return tag
+
+
+def fetch_github_tree(slug, tag):
+    """Fetches the tag's source archive from GitHub and hands back its unpacked tree."""
+    tmp_dir = tempfile.mkdtemp(prefix="factory-release-")
+    archive = os.path.join(tmp_dir, "release.tar.gz")
+    url = f"https://github.com/{slug}/archive/refs/tags/{tag}.tar.gz"
+    fetched = subprocess.run(["curl", "-fsSL", "-o", archive, url])
+    if fetched.returncode != 0:
+        sys.exit(f"factory: could not fetch {tag} from {slug}, so nothing was installed")
+    return unpack_archive(archive)
+
+
+def install_tree(tree, release_version, release_source):
+    """Installs the release tree in place of the current one, or ends naming what failed.
+
+    The release's own scripts/install.sh does the work, so an update reaches every
+    place an install does: the release folder whole, the helpers, the prompts, the
+    skills and the core Workflows, while what is the person's own stays as it is the
+    way install leaves it: the Profile, the Chains file, the person's Workflow groups
+    and their projects.
+    """
+    script = os.path.join(tree, "scripts", "install.sh")
+    if not os.path.isfile(script):
+        sys.exit(f"factory: the newest release at {tree} holds no install, so nothing was installed")
+    env = dict(os.environ, FACTORY_VERSION=release_version, FACTORY_SOURCE=release_source)
+    done = subprocess.run(["sh", script], cwd=os.path.expanduser("~"), env=env)
+    if done.returncode != 0:
+        sys.exit(f"factory: installing {release_version} failed, so this Mac still runs its earlier release")
+
+
+def update(argv):
+    """Brings this Mac to the newest release, refusing while a Run is in flight (fac-y6zb.4).
+
+    It reads the version and the source the install left, fetches the newest release
+    from that source and installs it in place of the current one, replacing the
+    Factory's own release folder whole. It refuses while any Run is running or
+    paused, naming the Run it waits for, because an install under a live Run breaks
+    it. It never touches what is the person's own: the Profile, the Chains file, the
+    person's Workflow groups in the library or their projects. On a Mac installed
+    from a clone it says so and changes nothing.
+    """
+    if argv:
+        sys.exit(f"factory: update takes no arguments\n{USAGE}")
+    current, source = read_version_record()
+    if source == "clone" or current.startswith("clone at commit"):
+        print(
+            f"factory: this Mac installs from a clone ({current}), so factory update changes nothing. "
+            "Install from a release to update the way a customer does."
+        )
+        return
+    in_flight = runs_in_flight()
+    if in_flight is None:
+        sys.exit(
+            "factory: Archon could not be read, so no Run in flight could be ruled out "
+            "and factory update changes nothing"
+        )
+    if len(in_flight) == 1:
+        run_id, status = in_flight[0]
+        sys.exit(
+            f"factory: Run {run_id} ({status}) is still in flight, so factory update changes nothing; "
+            "run it again when the Run lands"
+        )
+    if in_flight:
+        names = ", ".join(f"{run_id} ({status})" for run_id, status in in_flight)
+        sys.exit(
+            f"factory: Runs {names} are still in flight, so factory update changes nothing; "
+            "run it again when the Runs land"
+        )
+    channel, tagged = split_release_source(source)
+    is_local = os.path.isdir(channel)
+    if is_local:
+        newest, found = local_newest(channel)
+        new_source = source
+    else:
+        slug = github_slug(channel)
+        newest = github_newest(slug)
+        new_source = f"{channel}/releases/tag/{newest}" if tagged else source
+    if normalize_version(newest) == normalize_version(current):
+        print(f"factory: already at the newest release {current}, so factory update changes nothing.")
+        return
+    if is_local:
+        tree = found if os.path.isdir(found) else unpack_archive(found)
+    else:
+        tree = fetch_github_tree(slug, newest)
+    install_tree(tree, newest, new_source)
+    print(
+        f"factory: updated from {current} to {newest} from {new_source}. "
+        "Running Project Managers pick the change up at their next start."
+    )
 
 
 def main(argv):
@@ -1008,6 +1322,8 @@ def main(argv):
         publish(rest)
     elif verb == "version":
         version(rest)
+    elif verb == "update":
+        update(rest)
     elif verb == "sessions":
         # The store's own command holds the schema and the query, so the timeline a person
         # reads and the one the extensions write are one file; this verb only gives it the
