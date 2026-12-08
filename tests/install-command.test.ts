@@ -491,10 +491,11 @@ void test("when a Homebrew install reads standard input to the end, the piped ru
 
 void test("a truncated copy of the command piped into sh installs nothing", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
-		// A partly downloaded command, as a closed terminal leaves it: the last lines
-		// never arrived, so the run must stop before installing anything.
-		const lines = piped().split("\n");
-		const truncated = lines.slice(0, lines.length - 30).join("\n");
+		// A partly downloaded command, as a closed terminal leaves it: the final call
+		// that runs the whole script never arrived, so the run must stop before
+		// installing anything.
+		const text = piped();
+		const truncated = text.slice(0, text.lastIndexOf('main "$@"'));
 		const env = {
 			...mac.env,
 			FACTORY_RELEASE_TARBALL: join(dirname(mac.home), "no-such-archive.tar.gz"),

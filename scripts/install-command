@@ -24,8 +24,8 @@
 # own installer does (fac-y6zb.8). The shell must read and parse the whole function before
 # it runs any step, so a partly downloaded command runs nothing at all. For the same
 # reason no child the command starts may read the pipe carrying the script: sh's standard
-# input is that pipe, and the first child that reads it (a real brew install did, on the
-# blank test Mac) eats the rest of the script and ends the install silently with no
+# input is that pipe, and the first child that reads it (a real brew install did, on a
+# blank Mac) eats the rest of the script and ends the install silently with no
 # Factory. Every child that needs no input reads /dev/null instead; only the one yes and
 # pi keep reading the terminal, through FACTORY_TTY or /dev/tty as now.
 #
