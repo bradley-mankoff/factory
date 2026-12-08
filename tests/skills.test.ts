@@ -133,8 +133,18 @@ void test("the to-spec skill writes the Spec into the Epic the grilling opened",
 	assert.match(line, /rather than making another/);
 });
 
-void test("the to-spec skill creates no new Epic", () => {
-	assert.doesNotMatch(installedSkill("to-spec"), /bd create --type=epic/);
+void test("every Epic the to-spec skill makes opens under the project's root Bead", () => {
+	// Wayfinding ends by writing each Spec in the Destination with to-spec, which makes
+	// one Epic per Spec under the project's root Bead (fac-3s1x.3), so the roadmap tree
+	// stays whole. The grilling path still writes into the Epic grilling opened.
+	const text = installedSkill("to-spec");
+	const makes = text.split("\n").filter((each) => each.includes("bd create --type=epic"));
+	assert.ok(makes.length > 0, "to-spec names the Epic it makes for a Map's Spec");
+
+	for (const line of makes) {
+		assert.match(line, /--parent=<root id>/, `an Epic to-spec makes opens under the root: ${line}`);
+		assert.match(line, /--no-inherit-labels/, `it carries none of the root's labels: ${line}`);
+	}
 });
 
 void test("the to-spec skill creates a repo's Beads with the maintainer role, so a fork reads its own Beads", () => {

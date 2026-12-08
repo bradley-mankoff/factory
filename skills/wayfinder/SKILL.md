@@ -44,7 +44,7 @@ Questions you can tell are coming but cannot yet state precisely.
 - <gist> (<id of the closed map Bead, if any>): why it lies beyond the Destination.
 ```
 
-Create it with `bd create --type=epic --labels=wayfinder:map --title="<the Idea in a few words>" --stdin`, the description in a quoted heredoc. Change it with `bd update <map id> --stdin`, passing the whole new description.
+Find the project's root Bead first: the one Epic labelled `project-root`, which `bd list --all --label project-root --json` holds exactly one of. Then create the Map under the project's root Bead with `bd create --type=epic --parent=<root id> --no-inherit-labels --labels=wayfinder:map --title="<the Idea in a few words>" --stdin`, the description in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. Change it with `bd update <map id> --stdin`, passing the whole new description.
 
 ## Map Beads
 
@@ -92,4 +92,4 @@ Settle one map Bead at a time; only research runs in parallel. Everything you le
 
 ## When the way is clear
 
-When no open map Beads remain and Not yet specified is empty, write each Spec in the Destination with `to-spec`, which makes one Epic per Spec. Then close the Map with a reason naming those Epics.
+When no open map Beads remain and Not yet specified is empty, write each Spec in the Destination with `to-spec`, which makes one Epic per Spec under the project's root Bead. Then close the Map with a reason naming those Epics.

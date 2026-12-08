@@ -14,13 +14,15 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
 
 2. Sketch the seams at which the work will be tested. Prefer existing seams to new ones, and the highest seam possible. If a new seam is needed, propose it at the highest point you can. The fewer seams across the codebase, the better; the ideal number is one. Choose the seams yourself; do not ask the Human about them. Use the `tdd` and `codebase-design` skills for where seams go and what to test at them.
 
-3. Write the Spec into the Epic's description with the template below, passing the text on standard input. Grilling opened the Epic, so this writes into it rather than making another:
+3. Write the Spec into the Epic's description with the template below, passing the text on standard input. Grilling opened that Epic under the project's root Bead, so this writes into it rather than making another:
 
    ```bash
    bd update <epic id> --stdin <<'SPEC'
    <the whole Spec>
    SPEC
    ```
+
+   When this skill makes a new Epic instead, as it does for each Spec in a Map's Destination, open it under the project's root Bead: find the one Epic labelled `project-root`, which `bd list --all --label project-root --json` holds exactly one of, then `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Spec in a few words>" --stdin`, the Spec in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change.
 
    One Spec makes exactly one Epic, and the Epic's description holds the whole Spec. Never write the Spec as a file in the project repo, so specs do not pile up as documents.
 
