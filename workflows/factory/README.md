@@ -1,12 +1,11 @@
 # Factory Workflows
 
 The core Workflows, which ship with the Factory core: this folder in the Factory's repo,
-`workflows/factory/` (`~/Developer/projects/factory/workflows/factory/` on the personal
-Mac), copied into the Workflow library (`$LIBRARY/factory/`) by `scripts/install.sh`, which
-replaces the group whole. Change a core Workflow here, in the core repo, and install; never
-in the installed copy, which the next install overwrites. A Workflow of the person's own, or
-a fork for one Mac or one project, goes in a group of their own in the library, which
-install never writes to.
+`workflows/factory/`, copied into the Workflow library (`$LIBRARY/factory/`) by install, which
+replaces the group whole. The core Workflows are part of the installed Factory and are never
+edited in place: changing one is the maintainer's work in the Factory's repo. A Workflow of
+the person's own, or a fork of a core one for one Mac or one project, goes in a group of the
+person's own in the library, which install never writes to.
 
 A Project Manager reads this page, then opens only the Workflow it picks. Each Workflow is a
 folder holding one YAML file and its `fixtures/`; the folder and the file carry the Workflow's
