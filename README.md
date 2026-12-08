@@ -23,7 +23,8 @@ a line on why the Factory uses it and the person's yes, offers to connect GitHub
 browser with a skip that leaves every project on the Mac until they connect, and then
 installs the Factory itself. It then sets the model roles, sends a person with no model
 sign-in to pi's own `/login` and points them at the Chains file, picks the folder new projects
-go in with `~/Projects` suggested, shows the Factory's own add-ons ticked and the vetted
+go in with `~/Projects` suggested, opening the Mac's own folder chooser when the person wants
+another folder without naming one, shows the Factory's own add-ons ticked and the vetted
 extensions unticked, and offers Heeler with a reason and a yes, leaving the phone off on a no. A no stops the run and leaves the Mac as it was.
 Each step is a command of its own,
 `scripts/setup <archon|beads|gh|github|herdr|factory|models|projects|addons|phone>`, which

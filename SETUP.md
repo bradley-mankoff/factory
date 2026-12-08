@@ -157,13 +157,23 @@ Say: "New projects go in one folder. I suggest `~/Projects`."
 
 Ask: "Use `~/Projects`, or name another folder?"
 
-On their answer, run:
+On a yes, run:
 
 ```bash
 scripts/setup projects --yes
 ```
 
-or, for a folder they named:
+On "another" with no path named, run:
+
+```bash
+scripts/setup projects --yes --choose
+```
+
+The Mac's own folder chooser opens, starting in their home folder, so they pick the folder
+the way they do in every other app, and can make a new folder from inside it. If they
+press Cancel, the step changes nothing and says how to run it again.
+
+On an answer that names a path, run:
 
 ```bash
 scripts/setup projects --yes --path <folder>

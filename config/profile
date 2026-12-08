@@ -43,8 +43,8 @@ BOARD_PORT=3917
 CHAINS=$HOME/.config/factory/chains.json
 
 # The folder new projects go in. Default: ~/Projects. Set it with
-# scripts/setup projects --yes [--path <folder>], which asks once and suggests
-# ~/Projects; the new-project command makes a project's folder under it (fac-amz.3,
+# scripts/setup projects --yes [--path <folder> | --choose], which asks once and suggests
+# ~/Projects, or opens the Mac's own folder chooser with --choose; the new-project command makes a project's folder under it (fac-amz.3,
 # fac-amz.4). A Profile that names none leaves the command its own default.
 PROJECTS_DIR=$HOME/Projects
 

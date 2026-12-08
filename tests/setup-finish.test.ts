@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, repoRoot } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** The Chains a test writes, with models and levels that are not the shipped example's. */
@@ -199,6 +199,36 @@ void test("the projects step takes the folder the person picks, spaces and all",
 		setupWithYes(mac, "projects", "--path", picked);
 		assert.ok(existsSync(picked), "the picked folder is made");
 		assert.equal(profile(mac, "PROJECTS_DIR"), picked, "the Profile names the picked folder");
+	});
+});
+
+void test("the projects step with the chooser records the folder the person picks", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		const picked = join(mac.home, "work", "my chosen");
+		const binDir = String(mac.env.PATH).split(":")[0];
+		stub(join(binDir, "osascript"), `printf '%s\\n' '${picked}'`);
+		const result = setup(mac, "projects", "--yes", "--choose");
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(existsSync(picked), "the chosen folder is made");
+		assert.equal(profile(mac, "PROJECTS_DIR"), picked, "the Profile names the chosen folder");
+		assert.ok(result.stdout.includes(picked), "the person is told where new projects will go");
+	});
+});
+
+void test("the projects step with the chooser changes nothing when the person cancels", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		mkdirSync(dirname(mac.profile), { recursive: true });
+		const before = "PROJECTS_DIR=/before/path\nPHONE=none\n";
+		writeFileSync(mac.profile, before);
+		const binDir = String(mac.env.PATH).split(":")[0];
+		stub(join(binDir, "osascript"), `printf 'User canceled.\\n' >&2\nexit 1`);
+		const result = setup(mac, "projects", "--yes", "--choose");
+		assert.notEqual(result.status, 0, "a cancelled chooser exits nonzero");
+		assert.equal(readFileSync(mac.profile, "utf8"), before, "an existing Profile is left byte for byte as it was");
+		assert.ok(!existsSync(join(mac.home, "Projects")), "no folder is made");
+		assert.equal(result.stdout.trim().split("\n").length, 1, "the step prints one line");
+		assert.match(result.stdout, /No folder was chosen/, "the line says no folder was chosen");
+		assert.match(result.stdout, /scripts\/setup projects --yes --choose/, "the line says how to run the step again");
 	});
 });
 

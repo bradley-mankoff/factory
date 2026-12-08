@@ -16,7 +16,7 @@
 #   scripts/setup factory --yes   install the Factory core with scripts/install.sh
 #   scripts/setup models --yes    explain each model role and where its Chains live; --edit
 #                                 opens the Chains file after the explanation
-#   scripts/setup projects --yes [--path <folder>]
+#   scripts/setup projects --yes [--path <folder> | --choose]
 #                                 pick the folder new projects go in, ~/Projects by default
 #   scripts/setup addons --yes [--on <name>]... [--off <name>]...
 #                                 tick the Factory's add-ons and the vetted extensions
@@ -45,7 +45,7 @@ usage() {
 	echo "usage: scripts/setup <archon|beads|gh|herdr|factory> --yes" >&2
 	echo "       scripts/setup github --yes [--email <address>] | --skip" >&2
 	echo "       scripts/setup models --yes [--edit]" >&2
-	echo "       scripts/setup projects --yes [--path <folder>]" >&2
+	echo "       scripts/setup projects --yes [--path <folder> | --choose]" >&2
 	echo "       scripts/setup addons --yes [--on <name>]... [--off <name>]..." >&2
 	echo "       scripts/setup phone --yes [--heeler|--none]" >&2
 }
@@ -281,8 +281,26 @@ PY
 }
 
 # The folder new projects go in (fac-amz.3): ~/Projects unless the person picks another,
-# written into the Profile where the new-project command reads it.
+# written into the Profile where the new-project command reads it. With --choose the Mac's
+# own folder chooser opens instead of taking a typed path, starting in the person's home
+# folder (fac-7st3.2).
 projects_step() {
+	if [ -n "$choose" ] && [ -n "$path" ]; then
+		echo "error: --path and --choose cannot be used together" >&2
+		exit 2
+	fi
+	if [ -n "$choose" ]; then
+		if [ "$yes" != --yes ]; then
+			refuse_without_yes projects
+		fi
+		chosen=
+		chosen=$(osascript -e 'POSIX path of (choose folder with prompt "Choose where new projects go" default location (POSIX file "'"$HOME"'"))' 2>/dev/null) || chosen=
+		[ -n "$chosen" ] || {
+			echo "No folder was chosen: run scripts/setup projects --yes --choose again to pick one."
+			exit 1
+		}
+		path=$chosen
+	fi
 	folder=${path:-$HOME/Projects}
 	case "$folder" in
 	"~") folder=$HOME ;;
@@ -423,6 +441,7 @@ yes=
 skip=
 email=
 path=
+choose=
 edit=
 phone_choice=
 on_list=
@@ -441,6 +460,7 @@ while [ $# -gt 0 ]; do
 		path=$2
 		shift
 		;;
+	--choose) choose=1 ;;
 	--edit) edit=1 ;;
 	--heeler) phone_choice=heeler ;;
 	--none) phone_choice=none ;;
