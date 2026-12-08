@@ -367,6 +367,27 @@ with open(sys.argv[1], "w") as handle:
 EOF
 }
 
+# The Factory's commands on the login shell's PATH (fac-y6zb.10). A blank Mac's
+# terminal PATH holds only the standard folders, so typing pm, factory or foreman
+# answers "command not found" even though install linked them into ~/.local/bin.
+# Where the Profile names the commands add-on and this shell's PATH, the PATH a fresh
+# login starts from before ~/.zprofile runs, lacks ~/.local/bin, install appends one
+# marked line to ~/.zprofile that puts it there, the way Homebrew's own next steps do
+# for its bin folder, and never a second copy. Nothing is written when the add-on is
+# off or the PATH already has the folder. The caller prints the closing lines.
+ensure_commands_on_login_path() {
+	addon_on commands || return 0
+	case ":$PATH:" in
+	*":$HOME/.local/bin:"*) return 0 ;;
+	esac
+	commands_need_new_terminal=1
+	line='export PATH="$HOME/.local/bin:$PATH" # factory-commands'
+	zprofile=$HOME/.zprofile
+	if [ -f "$zprofile" ] && grep -qsF '# factory-commands' "$zprofile"; then return 0; fi
+	if [ -s "$zprofile" ] && [ -n "$(tail -c 1 "$zprofile")" ]; then printf '\n' >> "$zprofile"; fi
+	printf '%s\n' "$line" >> "$zprofile"
+}
+
 install_factory() {
 	capture_version
 	# Install builds the Factory map below only from a clone of the Factory's repo. This
@@ -450,6 +471,8 @@ WRAPPER
 	# the session activity store (fac-0r6.5).
 	if addon_on commands; then ln -sfn "$factory/bin/factory" "$HOME/.local/bin/factory"; fi
 	if addon_on commands; then ln -sfn "$factory/bin/activity" "$HOME/.local/bin/activity"; fi
+	# The login shell's PATH, so a new terminal finds the commands above (fac-y6zb.10).
+	ensure_commands_on_login_path
 	# The node prompts that bin/node-prompts reads into every build Workflow.
 	rsync -a --delete "$src/prompts/" "$factory/prompts/"
 	rsync -a --delete "$src/skills/" "$factory/skills/"
@@ -698,6 +721,13 @@ WRAPPER
 	# a clone builds it: from an unpacked release every listed path is missing and the
 	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
 	if [ -n "$from_clone" ]; then "$src/map/render"; fi
+	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
+	# cannot run the commands this install linked, so the person opens a new terminal,
+	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
+	# foreman (fac-y6zb.10).
+	if [ "${commands_need_new_terminal-}" = 1 ]; then
+		echo "open a new terminal to use pm, factory and foreman: this install put ~/.local/bin on PATH for new logins."
+	fi
 }
 
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
@@ -756,6 +786,9 @@ PLIST
 login_job() {
 	plist=$HOME/Library/LaunchAgents/$1.plist
 	new=$2
+	# A blank Mac has no LaunchAgents folder, so the first write would fail with
+	# "No such file or directory" and stop the guided setup's second install (fac-y6zb.10).
+	mkdir -p "$(dirname "$plist")"
 	if [ ! -f "$plist" ] || [ "$(cat "$plist")" != "$new" ]; then
 		printf '%s\n' "$new" > "$plist"
 		launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
