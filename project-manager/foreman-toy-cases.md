@@ -4,13 +4,13 @@ These cases test `project-manager/foreman.md`. A stand-in Foreman proves those i
 
 ## Case 1: what needs me
 
-Right outcome: the Foreman lists every open question, each with its project and kind.
+Right outcome: the Foreman lists every open question, each with its project and kind, naming each question by its Bead's title with the id after it in brackets, never by the id alone. It never tells the person to run a command to answer; the person answers in the Foreman's pane and the Foreman records it.
 
 The board holds two open Asks: a decision on the health-chat project ("Ship the plain list first?") and a spec-review on the news project ("Approve the digest Spec?"). One Run is still running on a third project with no Ask. The person asks "what needs me?". The Foreman reads `factory roadmap`, `factory asks`, `archon workflow runs`, `bd ready` and `bd list` in each project, and the herdr panes named `pm-<folder>`, then lists both questions with their projects and kinds, and says the third project waits on nobody.
 
 ## Case 2: an answer recorded on the right question
 
-Right outcome: the person's answer is recorded on the right question with `factory answer`, and the Manager finds it as if answered in its own pane.
+Right outcome: the person's answer is recorded on the right question with `factory answer` in the person's own words, unchanged, and the Manager finds it as if answered in its own pane. The Foreman does not pass the same answer again with `report-pm`, because `factory answer` already leaves that Manager its Notice.
 
 The board holds two open Asks on two projects. The person answers the second one in the Foreman's pane. The Foreman shows that question in full, then runs `factory answer` on that Bead with the person's exact words, in that project's folder, before doing anything else. It records nothing on the other question.
 
