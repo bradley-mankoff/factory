@@ -30,10 +30,26 @@
 # exists, and never overwrites one (fac-qpv.6.3).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
+#
+# A customer keeps no clone: the one-command installer unpacks a release into the
+# release tree, ~/.local/share/factory/release, which each update replaces whole and
+# which is never edited. A full install syncs the tree it ran from there first (dropping
+# the git folder, the Beads database and the live project environment, which a release
+# never ships), so install, project setup and the guided setup all read the installed
+# tree and keep working after the unpacked copy is gone (fac-y6zb.1). The guided setup's
+# scripts/setup runs from that tree, and factory new calls the installed
+# scripts/install.sh, which reads it too.
+#
+# Install records which version it installed and where from in
+# ~/.local/share/factory/version.json: the release's version and its source when the
+# installer passes FACTORY_VERSION and FACTORY_SOURCE, or "a clone at commit <sha>"
+# when it runs from a git checkout. `factory version` prints that record.
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
 factory=$HOME/.local/share/factory
+# The unpacked release tree install keeps inside its own root (fac-y6zb.1).
+release_dir=$factory/release
 # The archon wrapper install keeps for itself and links into ~/.local/bin. The wrapper
 # lives in the Factory's own folder rather than at the link's path, so replacing the link
 # never writes through a link a Mac's earlier Factory left into the file it points at
@@ -278,7 +294,51 @@ link_profile_extensions() {
 	done
 }
 
+# The unpacked release tree, synced from the tree install ran from (fac-y6zb.1). Every
+# step after reads the installed tree, so install keeps working after the copy it ran
+# from is gone. The sync drops the git folder, the Beads database and the live project
+# environment, which a release never ships. Each update replaces the tree whole and it
+# is never edited. When install already runs from the tree itself, the sync is a no-op.
+sync_release() {
+	mkdir -p "$release_dir"
+	if [ "$(cd "$src" && pwd -P)" = "$(cd "$release_dir" && pwd -P)" ]; then return 0; fi
+	rsync -a --delete --exclude .git --exclude .beads --exclude .archon "$src/" "$release_dir/"
+	src=$release_dir
+}
+
+# Which version this install records in the Factory's root (fac-y6zb.1): the release's
+# version and its source when the installer passes them in FACTORY_VERSION and
+# FACTORY_SOURCE, else "a clone at commit <sha>" when this runs from a git checkout, as
+# on the Human's Macs today. Read before the release sync, so a clone's commit is read
+# from the checkout rather than from the synced tree, which keeps no git folder.
+capture_version() {
+	if [ -n "${FACTORY_VERSION-}" ]; then
+		record_version=$FACTORY_VERSION
+		record_source=${FACTORY_SOURCE-unknown}
+	elif record_commit=$(git -C "$src" rev-parse HEAD 2>/dev/null); then
+		record_version="clone at commit $record_commit"
+		record_source=clone
+	else
+		record_version=unknown
+		record_source=unknown
+	fi
+}
+
+# The record of which version this Mac runs and where it was installed from, in the
+# Factory's root: `factory version` prints it and `factory update` reads it to decide
+# what to do. Written last, so a failed install never claims its version.
+write_version() {
+	python3 - "$factory/version.json" "$record_version" "$record_source" <<'EOF'
+import json, sys
+with open(sys.argv[1], "w") as handle:
+    json.dump({"version": sys.argv[2], "source": sys.argv[3]}, handle, indent=2)
+    handle.write("\n")
+EOF
+}
+
 install_factory() {
+	capture_version
+	sync_release
 	ship_profile
 	read_profile
 	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
@@ -585,6 +645,10 @@ WRAPPER
 	# names the login-jobs add-on, so a neutral install writes no LaunchAgent (fac-amz.5).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
+	# Which version this Mac runs and where it was installed from, so a problem report
+	# can name it. Written after every other step, so a failed install never claims its
+	# version (fac-y6zb.1).
+	write_version
 	# The Factory map, a page of every Factory path, built from map/paths.txt; it names
 	# any listed path that is missing, so a stale entry shows up on every install. Last,
 	# so paths the steps above create are not reported missing on a first install.
@@ -875,6 +939,13 @@ EOF
 
 setup_project() {
 	repo=$(cd "$1" && pwd)
+	# A per-project run through the installed copy (`factory new` calls the installed
+	# scripts/install.sh, whose own folder holds no source tree) reads the installed
+	# release tree instead, so setting up a project keeps working with no clone on the
+	# Mac (fac-y6zb.1). A run from a checkout or an unpacked copy keeps its own tree.
+	if [ ! -d "$src/workflows/factory" ] && [ -d "$release_dir/workflows/factory" ]; then
+		src=$release_dir
+	fi
 	[ -d "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
 	# bd infers the contributor role in a repo that has an `upstream` remote (a fork), then
 	# reads the empty contributor planning store instead of the repo's own .beads, so bd ready

@@ -16,6 +16,7 @@ reads it from there instead of from a label.
     factory quiet --project <repo>                                 is a Run moving, nobody waiting?
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
+    factory version                                                print which version this Mac runs, and where from
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -100,11 +101,16 @@ FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory
 # project's .archon/.env as FACTORY_DEMOS. It stands in for a project set up before that
 # key existed, so a gate's video is still found (fac-3mz.7).
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
+# The guided setup's command on a Mac with no clone: the setup step in the installed
+# release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
+# connect GitHub name this command, never a path in a repo the Mac does not keep.
+SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
 USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
+    " | factory version"
 )
 NEW_USAGE = "usage: factory new <name>"
 PUBLISH_USAGE = "usage: factory publish [<name>]"
@@ -872,7 +878,7 @@ def new(argv):
     author = file_value(PROFILE, "GIT_NAME")
     email = file_value(PROFILE, "GIT_EMAIL")
     if connected and (not author or not email):
-        sys.exit("factory: the Profile names no commit identity, which GitHub's sign-in sets. In the Factory's repo, run scripts/setup github --yes first.")
+        sys.exit(f"factory: the Profile names no commit identity, which GitHub's sign-in sets. Run {SETUP_COMMAND} github --yes first.")
     if author and email:
         # Git reads these variables before any config, so a shell that exports the Mac's own identity
         # would put it on every commit below; they carry the Profile's identity for this command only.
@@ -910,7 +916,7 @@ def new(argv):
     if connected:
         print(f"factory: {name} is at {folder}, private on GitHub at {url}. Its Project Manager is in herdr, in the workspace {name}.")
     else:
-        print(f"factory: {name} is at {folder}, on this Mac at {bare} with squash landing. Connect GitHub later with scripts/setup github --yes, then run factory publish {name}.")
+        print(f"factory: {name} is at {folder}, on this Mac at {bare} with squash landing. Connect GitHub later with {SETUP_COMMAND} github --yes, then run factory publish {name}.")
 
 
 def publish(argv):
@@ -934,11 +940,11 @@ def publish(argv):
     if not (os.path.isdir(os.path.join(folder, ".git")) and os.path.isdir(os.path.join(folder, ".beads"))):
         sys.exit(f"factory: {folder} is not a project, so nothing was published")
     if not github_connected():
-        sys.exit("factory: GitHub is not connected, so the project cannot move there yet. In the Factory's repo, run scripts/setup github --yes, then this command again.")
+        sys.exit(f"factory: GitHub is not connected, so the project cannot move there yet. Run {SETUP_COMMAND} github --yes, then this command again.")
     author = file_value(PROFILE, "GIT_NAME")
     email = file_value(PROFILE, "GIT_EMAIL")
     if not author or not email:
-        sys.exit("factory: the Profile names no commit identity, which GitHub's sign-in sets. In the Factory's repo, run scripts/setup github --yes first.")
+        sys.exit(f"factory: the Profile names no commit identity, which GitHub's sign-in sets. Run {SETUP_COMMAND} github --yes first.")
     address, error = run_command(["git", "remote", "get-url", "origin"], folder)
     if error is None and "github.com" in (address or ""):
         sys.exit(f"factory: {name} is already on GitHub at {(address or '').strip()}, so nothing was published")
@@ -964,6 +970,24 @@ def publish(argv):
     print(f"factory: {name} is now private on GitHub at {url} with pull-request landing.")
 
 
+def version(argv):
+    """Prints which version of the Factory this Mac runs and where it was installed from.
+
+    The install records a release's version and its source, or "a clone at commit <sha>"
+    when it ran from a git checkout; a problem report names this record (fac-y6zb.1).
+    factory update reads the same record to decide what to do.
+    """
+    if argv:
+        sys.exit(f"factory: version takes no arguments\n{USAGE}")
+    path = os.path.join(FACTORY_ROOT, "version.json")
+    try:
+        with open(path) as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        sys.exit(f"factory: no version is recorded at {path}; run the Factory's install again")
+    print(f"version: {record.get('version', 'unknown')}\nsource: {record.get('source', 'unknown')}")
+
+
 def main(argv):
     if not argv:
         sys.exit(USAGE)
@@ -980,6 +1004,8 @@ def main(argv):
         new(rest)
     elif verb == "publish":
         publish(rest)
+    elif verb == "version":
+        version(rest)
     elif verb == "sessions":
         # The store's own command holds the schema and the query, so the timeline a person
         # reads and the one the extensions write are one file; this verb only gives it the
