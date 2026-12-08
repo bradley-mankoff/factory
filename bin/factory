@@ -348,6 +348,19 @@ def project_name(repo):
     return os.path.basename(os.path.realpath(repo))
 
 
+def listed_repos():
+    """Every repo on the Mac's project list, in the order the projects file names them.
+
+    The projects file may be missing, and either way the caller gets a list: asks and
+    roadmap both read it, so one helper holds the reading rather than two copies.
+    """
+    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
+    if not os.path.isfile(projects_file):
+        return []
+    with open(projects_file) as handle:
+        return [line.strip() for line in handle if line.strip()]
+
+
 def same_repo(one, other):
     """True when two paths name the same folder, with ~, a relative path and a link resolved.
 
@@ -534,11 +547,7 @@ def asks(argv):
             argv = argv[2:]
         else:
             sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
-    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
-    repos = []
-    if os.path.isfile(projects_file):
-        with open(projects_file) as handle:
-            repos = [line.strip() for line in handle if line.strip()]
+    repos = listed_repos()
     if wanted is not None:
         # The projects file names main checkouts, so a worktree a Project Manager leads
         # resolves to its main checkout before the comparison. Matching either spelling
@@ -655,9 +664,9 @@ def due_moment(stamp):
 def project_roadmap(repo):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    The root Bead is the Epic labelled as the project's root, made by setup and titled
+    The root Bead is the Epic labelled as the project's root and titled
     with the project's name; the earliest one wins when a project holds more than one,
-    the way setup keeps the first. Its priority orders the project, its due date breaks
+    the way the first one kept is the one setup made. Its priority orders the project, its due date breaks
     ties, its other labels are the person's tags, and its status says whether the
     project is active, paused (deferred) or retired (closed). A Beads bd cannot read is
     reported on stderr and named as having no entry, so one broken project never hides
@@ -670,10 +679,10 @@ def project_roadmap(repo):
         return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
     if not roots:
         return {"project": project, "state": "no-root", "note": "has no root Bead"}
-    roots.sort(key=lambda bead: bead.get("created_at", ""))
+    roots.sort(key=lambda root: root.get("created_at", ""))
     bead = roots[0]
     priority = bead.get("priority")
-    if not isinstance(priority, int):
+    if isinstance(priority, bool) or not isinstance(priority, int):
         priority = 2
     due = bead.get("due_at")
     if not isinstance(due, str) or not due:
@@ -735,11 +744,7 @@ def roadmap(argv):
             argv = argv[1:]
         else:
             sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{USAGE}")
-    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
-    repos = []
-    if os.path.isfile(projects_file):
-        with open(projects_file) as handle:
-            repos = [line.strip() for line in handle if line.strip()]
+    repos = listed_repos()
     entries = []
     for repo in repos:
         if not os.path.isdir(repo):
