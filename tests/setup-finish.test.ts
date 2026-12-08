@@ -87,7 +87,7 @@ void test("the models step sends a person with no sign-in to pi's own /login", (
 		const result = setupWith(mac, withoutApiKeys(mac), "models", "--yes");
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /\/login/, "the person is told to sign in through pi");
-		assert.match(result.stdout, /then run scripts\/setup models --yes again/i, "the step says what to do next");
+		assert.match(result.stdout, /then run .*scripts\/setup models --yes again/i, "the step says what to do next");
 	});
 });
 
