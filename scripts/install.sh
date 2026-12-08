@@ -75,7 +75,6 @@ web_search=pi-web-access@0.48.0
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4
-library_repo=https://github.com/bradley-mankoff/archon-workflows.git
 # The port the local server for the demo folder listens on, on the loopback address alone.
 # The login job factory.demos and the tailscale serve command that forwards /demos to it
 # both read it from here, so the two cannot name different ports (fac-3mz.10). 8793 was free
@@ -472,9 +471,11 @@ WRAPPER
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
 	# models start without a notice.
 	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
-	# The folders a Manager trusts, so pi does not stop at a trust prompt; project setup adds
-	# the project's repo in the same file below.
-	merge_json "$pm_dir/trust.json" "$src/pi-agent/trust.json"
+	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
+	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
+	# rather than shipped as one person's path, so a stranger's Managers trust their own
+	# folders; project setup adds the project's repo in the same file below.
+	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	# A Manager borrows the person's login, never a copy. The installer says so in one line,
 	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
 	if link_login "$pm_dir"; then
@@ -484,12 +485,22 @@ WRAPPER
 	fi
 	# The Workflow library, at the path the Profile names, holds the core group factory/
 	# and the person's own groups beside it. The person's groups are their own git repo
-	# that Project Managers add to (fac-60v.24), so it is cloned when missing and never
-	# overwritten. Archon refuses a .git folder there, so the repo's git folder sits beside
-	# it, named here by its full path because the Profile may put the library anywhere.
+	# that Project Managers add to (fac-60v.24), so a library that already exists is never
+	# touched: both of the Human's Macs keep theirs as it is. When the Mac has none, the
+	# Profile's LIBRARY_REPO names the repo to clone, for a person who keeps their library
+	# in a repo of their own and sets up a second Mac; otherwise install makes the library
+	# as the person's own new git repo with a first commit and no remote, pushing it
+	# somewhere the person's choice later. Either way the git folder sits beside the
+	# library under the Archon home, because Archon refuses a .git folder inside the
+	# library, named here by its full path because the Profile may put the library anywhere.
 	if [ ! -e "$LIBRARY/.git" ]; then
 		mkdir -p "$(dirname "$LIBRARY")"
-		git clone -q --separate-git-dir="$ARCHON_HOME/library.git" "$library_repo" "$LIBRARY"
+		if [ -n "${LIBRARY_REPO-}" ]; then
+			git clone -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY_REPO" "$LIBRARY"
+		else
+			git init -q --separate-git-dir="$ARCHON_HOME/library.git" "$LIBRARY"
+			git -C "$LIBRARY" -c user.name="${GIT_NAME:-Factory}" -c user.email="${GIT_EMAIL:-factory@localhost}" commit -q --allow-empty -m "Initial commit"
+		fi
 		printf 'gitdir: %s\n' "$ARCHON_HOME/library.git" > "$LIBRARY/.git"
 	fi
 	# The core Workflows ship with the core (fac-qpv.6.2): they are copied from this repo,
@@ -538,7 +549,9 @@ WRAPPER
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	merge_json "$pi_dir/trust.json" "$src/pi-agent/trust.json"
+	# The folders a Run trusts, written for the Mac install runs on the same way: that
+	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
+	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
 	merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
 	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
 	# RUN_PACKAGES lists sources as pi install takes them, such as
