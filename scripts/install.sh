@@ -194,7 +194,7 @@ link_login() {
 		ln -sfn "$HOME/.pi/agent/auth.json" "$1/auth.json"
 		return 0
 	fi
-	pm_auth="$HOME/.local/share/factory/pm-agent/auth.json"
+	pm_auth="$pm_dir/auth.json"
 	if [ -s "$pm_auth" ] && [ ! -L "$pm_auth" ]; then
 		if [ "$1" = "$pm_dir" ]; then
 			return 0

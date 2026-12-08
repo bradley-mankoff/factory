@@ -185,7 +185,6 @@ if [ -x "$factory_pi" ]; then
 	if [ "$assume_yes" = 1 ]; then
 		echo "Finish setup in the Factory's own pi with: $setup_line"
 	else
-		tty_input=${FACTORY_TTY:-/dev/tty}
 		if [ ! -r "$tty_input" ]; then
 			echo "Finish setup in the Factory's own pi with: $setup_line"
 		else
@@ -194,6 +193,6 @@ if [ -x "$factory_pi" ]; then
 		fi
 	fi
 else
-	echo "Finish setup in the Factory's own pi with: $factory_pi @$release_dir/SETUP.md" >&2
+	echo "Finish setup in the Factory's own pi with: $setup_line" >&2
 	exit 1
 fi

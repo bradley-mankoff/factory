@@ -34,6 +34,7 @@ set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
 config=$HOME/.config/factory
 profile=$config/profile
+factory_root=$HOME/.local/share/factory
 
 reason_archon="Archon runs each Workflow in its own worktree, one Run at a time."
 reason_beads="Beads records the work a project has and what blocks what."
@@ -152,7 +153,7 @@ list_remove() {
 # the shell does not count: a Manager or Run that launchd starts may not have it, so only a
 # sign-in the Factory's folders read is one (fac-amz.3).
 signed_in() {
-	for file in "$HOME/.pi/agent/auth.json" "$HOME/.local/share/factory/pm-agent/auth.json"; do
+	for file in "$HOME/.pi/agent/auth.json" "$factory_root/pm-agent/auth.json"; do
 		[ -s "$file" ] || continue
 		python3 -c 'import json, sys
 try:
@@ -172,13 +173,13 @@ raise SystemExit(0 if data else 1)' "$file" 2>/dev/null && return 0
 # person's auth.json that file is linked into the Run folder instead (fac-y6zb.3).
 link_sign_in() {
 	if [ -s "$HOME/.pi/agent/auth.json" ]; then
-		for dir in "$HOME/.local/share/factory/pm-agent" "$HOME/.local/share/factory/pi-agent"; do
+		for dir in "$factory_root/pm-agent" "$factory_root/pi-agent"; do
 			[ -d "$dir" ] && ln -sfn "$HOME/.pi/agent/auth.json" "$dir/auth.json"
 		done
 		return 0
 	fi
-	pm_auth="$HOME/.local/share/factory/pm-agent/auth.json"
-	pi_dir="$HOME/.local/share/factory/pi-agent"
+	pm_auth="$factory_root/pm-agent/auth.json"
+	pi_dir="$factory_root/pi-agent"
 	if [ -s "$pm_auth" ] && [ ! -L "$pm_auth" ] && [ -d "$pi_dir" ]; then
 		ln -sfn "$pm_auth" "$pi_dir/auth.json"
 	fi
