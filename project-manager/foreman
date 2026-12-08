@@ -1,0 +1,109 @@
+#!/bin/sh
+# Starts the Foreman: the Factory's own pi in the Profile's projects folder, with the
+# Foreman's instructions and the glossary appended to its system prompt. One Foreman per
+# Mac, in a pane named foreman, over the Project Managers.
+#
+#   project-manager/foreman [pi arguments...]
+#
+# The person types foreman in any folder and lands in the Foreman's pane. The command
+# always starts in the folder the Profile names as PROJECTS_DIR, never inside a project:
+# pi loads the AGENTS.md of the folder it starts in and of every folder above, and the
+# Beads context of the repo it is in, so a Foreman started inside a project would read
+# that project's rules and work as its own and lean toward it (the Human, 2026-12-08).
+# In the projects folder it reads only the person's rules for all projects.
+#
+# It starts the Factory's own pi the way a Project Manager is started
+# (project-manager/start is the model): in the Managers' pi folder and on the Managers'
+# Chain, with the Foreman's instructions file and the glossary appended in place of a
+# Manager's instructions. A second start finds that pane and jumps to it, as a second pm
+# does. It loads no Notice reader: it reads state each time it is prompted rather than
+# being told as things happen.
+# readlink -f resolves the ~/.local/bin/foreman link install makes, as pm does, so the
+# Factory folder is the checkout's, never the link's folder, when foreman is typed on PATH.
+here=$(dirname "$(readlink -f "$0")")
+factory=$(cd "$here/.." && pwd)
+
+# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
+# so the Foreman runs the version the Factory set and never the person's own. A checkout
+# with no install behind it falls back to the pi on PATH, which the tests use.
+pi=$factory/commands/pi
+[ -x "$pi" ] || pi=pi
+
+# The Profile, this Mac's settings file: install.sh ships the personal one when it is
+# missing. Without one, say how to make it rather than start with no model.
+profile=$HOME/.config/factory/profile
+[ -f "$profile" ] || { echo "foreman: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
+# PM_MODEL, WORKSPACE and PROJECTS_DIR belong to the Mac, so nothing inherited chooses them.
+unset PM_MODEL WORKSPACE PROJECTS_DIR
+# shellcheck source=/dev/null
+. "$profile"
+WORKSPACE=${WORKSPACE:-project}
+PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
+
+# A Foreman reads state when prompted rather than being told as things happen, so the
+# project's settings and the parent shell's Run state never reach it: the projects
+# folder carries no .archon/.env to read, and an inherited Notices file, branch, check
+# or demos folder would point it at one project's inbox.
+unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS
+
+mkdir -p "$PROJECTS_DIR" || exit 2
+cd "$PROJECTS_DIR" || exit 2
+
+pane=foreman
+
+# One Foreman per Mac (fac-3s1x): before renaming this pane, look for a Foreman that is
+# already running under this name. bin/pm-find-manager makes the one test, the pane's
+# name plus an agent in it; this pane never counts as another, so restarting in its own
+# pane starts as today. On a jump the launcher focuses the running Foreman's workspace
+# and tab, then closes its own pane last, because that ends its own shell, and says
+# nothing about which pane holds the Foreman. Outside herdr there is no pane to close,
+# so it prints one line and exits nonzero. When herdr is missing or answers nothing
+# usable, the helper exits 2 and the start goes on as today, so a failed herdr never
+# blocks the Foreman.
+own_pane=
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
+	own_pane=$HERDR_PANE_ID
+fi
+if foreman_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
+	foreman_workspace=${foreman_target%% *}
+	foreman_tab=${foreman_target#* }
+	if [ -z "$own_pane" ]; then
+		echo "foreman: the Foreman is already running in herdr" >&2
+		exit 1
+	fi
+	herdr workspace focus "$foreman_workspace" >/dev/null 2>&1 || true
+	herdr tab focus "$foreman_tab" >/dev/null 2>&1 || true
+	herdr pane close "$own_pane" >/dev/null 2>&1 || true
+	exit 0
+fi
+
+export LIBRARY ARCHON_HOME WORKSPACE
+export PI_SKIP_VERSION_CHECK=1
+# The Factory's own pi folder, which scripts/install.sh sets up: the Foreman loads only
+# its own folder's packages, skills, extensions and the login linked into it, as a
+# Manager does.
+PI_CODING_AGENT_DIR=$factory/pm-agent
+export PI_CODING_AGENT_DIR
+# No session folder override: pi resolves new sessions to this folder's
+# sessions/--<cwd>--, where the Foreman's sessions live.
+export FACTORY_PM_AGENT="$pane"
+# The pane's own chains file, so a scoped edit reaches only this pane. pi-chains reads
+# PI_CHAINS_FILE with a fall-through to the Mac-wide file when it is missing, so the
+# pane starts on the shared routing and diverges alone after its first scoped save.
+PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
+export PI_CHAINS_FILE
+# No Notice reader: the Foreman reads state each time it is prompted, so
+# FACTORY_NOTICES_FILE stays unset and the Notices extension delivers nothing. pi-links
+# still makes each Bead id a link to the board on the port the Profile names.
+BEADS_BOARD_PORT=${BOARD_PORT:-3917}
+export BEADS_BOARD_PORT
+
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
+	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
+fi
+
+exec "$pi" \
+	--model "$PM_MODEL" \
+	--append-system-prompt "$factory/project-manager/foreman.md" \
+	--append-system-prompt "$factory/GLOSSARY.md" \
+	"$@"
