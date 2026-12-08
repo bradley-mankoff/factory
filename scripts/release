@@ -1,0 +1,84 @@
+#!/bin/sh
+# scripts/release <version>: cuts a release of the Factory, the named version the
+# one-command installer and factory update fetch (fac-y6zb.5). A release is a tag on the
+# Factory's repo with a GitHub release. The script runs the Factory's full check and
+# refuses when the check fails, when the tree has uncommitted or unpushed changes, or when
+# the version's tag already exists, so a failing tree can never ship; otherwise it tags the
+# commit, pushes the tag and publishes the GitHub release.
+#
+# The script is part of shipping the Factory, not of what install puts on a Mac, so
+# scripts/install.sh never copies it and it counts toward no size.
+set -eu
+
+refuse() {
+	echo "release: $*" >&2
+	exit 1
+}
+
+[ $# -eq 1 ] || {
+	echo "usage: scripts/release <version>" >&2
+	exit 2
+}
+version=$1
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "$PWD is not in a git repo"
+
+# A release ships the committed tree, so uncommitted changes refuse before the check runs.
+[ -z "$(git status --porcelain)" ] || refuse "the tree has uncommitted changes, so no release was cut"
+
+# A release ships what is pushed, so unpushed commits refuse: the branch needs an upstream
+# with nothing on it the remote lacks.
+branch=$(git rev-parse --abbrev-ref HEAD) || refuse "no branch is checked out, so no release was cut"
+[ "$branch" != HEAD ] || refuse "no branch is checked out, so no release was cut"
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || refuse "$branch has no upstream, so no release was cut"
+ahead=$(git rev-list --count "$upstream..HEAD") || refuse "the unpushed commits cannot be counted, so no release was cut"
+[ "$ahead" -eq 0 ] || refuse "$branch is $ahead commit(s) ahead of $upstream, so no release was cut"
+
+# A version names its tag once, so a tag the version already has refuses, here or on the
+# remote, before the check runs.
+if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+	refuse "tag $version already exists, so no release was cut"
+fi
+remote_tags=$(git ls-remote --tags origin "refs/tags/$version") || refuse "the remote's tags cannot be read, so no release was cut"
+[ -z "$remote_tags" ] || refuse "tag $version already exists on the remote, so no release was cut"
+
+# The full check: the repo's own scripts/check, unless FACTORY_CHECK names another one,
+# the way a Run's check nodes read it.
+check=${FACTORY_CHECK:-$top/scripts/check}
+if ! out=$(sh -c "$check" 2>&1); then
+	printf '%s\n' "$out" | tail -40 >&2
+	refuse "the check failed, so no release was cut"
+fi
+
+# The GitHub command line tool, looked up the way bin/land looks it up: the one on PATH
+# first, so a stand-in there wins, then the folders a Mac installs tools in.
+gh_folders="$HOME/.local/bin /opt/homebrew/bin /usr/local/bin"
+gh_command() {
+	if gh_found=$(command -v gh 2>/dev/null); then
+		printf '%s\n' "$gh_found"
+		return 0
+	fi
+	for folder in $gh_folders; do
+		if [ -x "$folder/gh" ]; then
+			printf '%s\n' "$folder/gh"
+			return 0
+		fi
+	done
+	return 1
+}
+gh=$(gh_command) || refuse "gh is neither on PATH nor in $gh_folders, so no release was cut"
+
+# Otherwise the commit is tagged, the tag is pushed and the GitHub release is published.
+# A push or publish that fails removes the tag again, here and on the remote, so another
+# run is refused nothing the failed one left behind.
+git tag -a -m "Release $version" "$version" || refuse "tag $version cannot be cut, so no release was cut"
+if ! git push -q origin "$version" 2>&1; then
+	git tag -d "$version" >/dev/null
+	refuse "tag $version cannot be pushed, so no release was cut"
+fi
+if ! "$gh" release create "$version" --generate-notes 2>&1; then
+	git push -q --delete origin "$version" >/dev/null 2>&1 || true
+	git tag -d "$version" >/dev/null
+	refuse "the GitHub release for $version cannot be published, so the tag was removed again"
+fi
+printf 'released %s\n' "$version"
