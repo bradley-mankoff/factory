@@ -59,8 +59,14 @@ const unpackedCopy = (): string => {
 	return copy;
 };
 
-/** Installs from an unpacked copy with the release's version and source, then deletes it. */
-const installFromUnpacked = (mac: Mac, extraEnv: NodeJS.ProcessEnv = {}): void => {
+/**
+ * Installs from an unpacked copy with the release's version and source, then deletes it.
+ * Returns what install printed, so a test reads its lines.
+ */
+const installFromUnpacked = (
+	mac: Mac,
+	extraEnv: NodeJS.ProcessEnv = {},
+): { status: number | null; stdout: string; stderr: string } => {
 	const copy = unpackedCopy();
 
 	try {
@@ -70,6 +76,8 @@ const installFromUnpacked = (mac: Mac, extraEnv: NodeJS.ProcessEnv = {}): void =
 			env: { ...mac.env, FACTORY_VERSION: releaseVersion, FACTORY_SOURCE: releaseSource, ...extraEnv },
 		});
 		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		return result;
 	} finally {
 		rmSync(copy, { recursive: true, force: true });
 	}
@@ -130,6 +138,33 @@ void test("install from an unpacked copy with no .git lays the release tree in t
 		}
 
 		assert.equal(existsSync(join(releaseDir(mac), ".git")), false, "the installed tree keeps no git folder");
+	});
+});
+
+void test("an install from an unpacked release prints no line of the maintainer's map and builds no map", () => {
+	onMac(makeMac({}), (mac) => {
+		const result = installFromUnpacked(mac);
+
+		const printed = `${result.stdout}\n${result.stderr}`;
+		assert.equal(
+			printed.split("\n").filter((line) => line.startsWith("missing: ")).length,
+			0,
+			"no line names one of the maintainer's listed paths as missing",
+		);
+		assert.equal(printed.includes("no core view"), false, "no line says the core view is missing");
+		assert.equal(existsSync(join(factoryRoot(mac), "map.html")), false, "the release install builds no map");
+	});
+});
+
+void test("an install from a clone still builds the Factory map", () => {
+	onMac(makeMac({}), (mac) => {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.ok(
+			existsSync(join(factoryRoot(mac), "map.html")),
+			"the clone install builds the Factory map as today",
+		);
 	});
 });
 

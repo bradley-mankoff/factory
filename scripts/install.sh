@@ -369,6 +369,11 @@ EOF
 
 install_factory() {
 	capture_version
+	# Install builds the Factory map below only from a clone of the Factory's repo. This
+	# is read before the release sync moves src into the installed tree, which keeps no
+	# git folder. The map is the maintainer's tool for keeping the Factory's own paths
+	# straight, so an install from an unpacked release never names them (fac-y6zb.9).
+	if [ -e "$src/.git" ]; then from_clone=1; else from_clone=; fi
 	sync_release
 	ship_profile
 	read_profile
@@ -689,8 +694,10 @@ WRAPPER
 	write_version
 	# The Factory map, a page of every Factory path, built from map/paths.txt; it names
 	# any listed path that is missing, so a stale entry shows up on every install. Last,
-	# so paths the steps above create are not reported missing on a first install.
-	"$src/map/render"
+	# so paths the steps above create are not reported missing on a first install. Only
+	# a clone builds it: from an unpacked release every listed path is missing and the
+	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
+	if [ -n "$from_clone" ]; then "$src/map/render"; fi
 }
 
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
