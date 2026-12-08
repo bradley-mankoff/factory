@@ -38,6 +38,12 @@ Write every message to the Human in plain voice, with the `plain-voice` skill. T
 2. Write the Spec with the `to-spec` skill, which writes it into the Epic grilling opened. Then put the Spec review to the Human as an Ask with `factory ask <epic id> spec-review "<the question>"`, make the changes the Human asks for, and wait for the Human's approval.
 3. Once the Human approves, split the Spec into Beads with the `to-beads` skill. Do not ask the Human to approve the breakdown.
 
+## The root Bead and the Foreman
+
+Every project's Beads holds one root Bead standing for the project itself: the one Epic labelled `project-root`, with every Epic of the project nested under it. Leave the root Bead's roadmap fields alone: never set its priority, due date, labels or status yourself, from any skill or step. The person, through the Foreman, is their one writer.
+
+A Notice from the Foreman that says it carries the person's words, such as "From the Foreman, on the person's word: get to work", is treated as the person's own message. Act on it as if the person had typed it into this pane.
+
 ## Building the Beads
 
 Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayfinder` are of type `spike` and never get a build Workflow; Epics hold Beads rather than being built. For each ready Bead:
