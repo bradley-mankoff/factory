@@ -156,6 +156,16 @@ const piStub = (version: string): string => `const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PI_LOG, (process.env.PI_CODING_AGENT_DIR ?? "") + "\\t" + args.join(" ") + "\\n");
+// When a test sets PI_CAPTURE_STDIN, the stand-in also copies what it got as standard
+// input beside its call log, so the test reads whether pi started interactive on the
+// terminal rather than on the pipe the command arrived through (fac-y6zb.3). Other tests
+// leave it unset, so their pi calls never touch standard input and cannot hang on it.
+if (process.env.PI_CAPTURE_STDIN && args.some((a) => a.includes("SETUP.md"))) {
+  try {
+    const data = fs.readFileSync(0, "utf8");
+    fs.appendFileSync(process.env.PI_LOG + ".stdin", "--- " + args.join(" ") + " <<<" + JSON.stringify(data.slice(0, 500)) + ">>>\\n");
+  } catch {}
+}
 if (args[0] === "--version") process.stdout.write("${version}\\n");
 // pi install records the source in the agent folder's settings.json, as pi does, so a test
 // reads the list a session there loads and not only the call install made.

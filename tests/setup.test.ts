@@ -1,11 +1,12 @@
 /**
- * The guided first run (fac-amz.1): a newcomer's agent follows SETUP.md, which asks a yes
- * after one line on why the Factory needs each core tool. The seam is setup's command,
- * `scripts/setup <step>`, run on a temporary Mac with stand-ins at the system's edges (brew,
- * npm, pi, the release's curl and the rest of the install fixture), and SETUP.md read the
- * way a newcomer's agent reads it. The test checks the Mac each step leaves behind and the
- * log of the command it ran; it misses what real Homebrew and a real login do, which the
- * Bead's live run proves.
+ * The core tools setup still installs (fac-amz.1): the command the one-command installer
+ * ran, kept here for repair. SETUP.md no longer guides them: after the one command
+ * installs the core, the guide keeps only the person's own choices (fac-y6zb.3). The seam
+ * is setup's command, `scripts/setup <step>`, run on a temporary Mac with stand-ins at
+ * the system's edges (brew, npm, pi, the release's curl and the rest of the install
+ * fixture), and SETUP.md read the way a newcomer's agent reads it. The test checks the
+ * Mac each step leaves behind and the log of the command it ran; it misses what real
+ * Homebrew and a real login do, which the Bead's live run proves.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -151,15 +152,33 @@ void test("the first run pins the Factory's own pi in the Factory root", () => {
 	});
 });
 
-for (const [step, reason] of Object.entries(reasons)) {
-	void test(`SETUP.md gives the ${step} step its reason and its yes-gated command`, () => {
+for (const step of ["github", "models", "projects", "addons", "phone"]) {
+	void test(`SETUP.md guides the ${step} choice the person makes`, () => {
 		const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-		assert.ok(guide.includes(reason), `SETUP.md gives ${step}'s one-line reason`);
-		assert.ok(guide.includes(`scripts/setup ${step} --yes`), `SETUP.md runs ${step}'s install only after the yes`);
+		assert.ok(guide.includes(`scripts/setup ${step}`), `SETUP.md guides the ${step} choice`);
 	});
 }
 
-void test("SETUP.md asks the person for a yes before each install", () => {
+void test("SETUP.md installs nothing the one command installed and asks no yes per core tool", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.match(guide, /ask[^\n]*\byes\b/i, "SETUP.md asks the person for a yes before each install");
+	for (const step of ["archon", "beads", "herdr", "factory"]) {
+		assert.equal(
+			guide.includes(`scripts/setup ${step} --yes`),
+			false,
+			`SETUP.md names no ${step} install`,
+		);
+	}
+	assert.equal(guide.includes("scripts/setup gh --yes"), false, "SETUP.md names no GitHub tool install");
+	for (const reason of Object.values(reasons)) {
+		assert.equal(guide.includes(reason), false, "SETUP.md gives no core tool's one-line install reason");
+	}
+});
+
+void test("SETUP.md starts with the model's sign-in when the Factory's pi has none", () => {
+	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
+	assert.match(guide, /`\/login`/, "SETUP.md names pi's own sign-in");
+	assert.ok(
+		guide.indexOf("/login") < guide.indexOf("Connect GitHub"),
+		"the sign-in comes before the first choice",
+	);
 });
