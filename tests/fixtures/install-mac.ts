@@ -120,6 +120,7 @@ const profileKeys = [
 	"WORKSPACE",
 	"DEMOS_URL",
 	"DEMOS_SERVE",
+	"LIBRARY_REPO",
 ];
 
 /** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
@@ -168,6 +169,9 @@ if (args[0] === "install") {
 export const makeMac = (options: {
 	profile?: string;
 	profileExtra?: string;
+	// Starts the Mac with no Workflow library, so a test sees what install does when the
+	// folder is missing (fac-gk3q). Without it the Mac starts with a library in place.
+	noLibrary?: boolean;
 	archonVersion?: string;
 	// Makes herdr's pi integration fail, as a broken integration does, so a test sees whether
 	// an install keeps going without it.
@@ -308,10 +312,12 @@ case "$url" in
 	*) printf 'curl: not a release URL: %s\\n' "$url" >&2; exit 22 ;;
 esac`,
 	);
-	mkdirSync(library, { recursive: true });
-	writeFileSync(join(library, ".git"), "gitdir: ../library.git\n");
-	mkdirSync(join(library, "other", "mine"), { recursive: true });
-	writeFileSync(join(library, "other", "mine", "mine.yaml"), "name: mine\n");
+	if (!options.noLibrary) {
+		mkdirSync(library, { recursive: true });
+		writeFileSync(join(library, ".git"), "gitdir: ../library.git\n");
+		mkdirSync(join(library, "other", "mine"), { recursive: true });
+		writeFileSync(join(library, "other", "mine", "mine.yaml"), "name: mine\n");
+	}
 
 	// The installed files the version checks read, so install never reaches for the network.
 	// A bare Mac has none of them: install fetches the bridge through pi and playwright
