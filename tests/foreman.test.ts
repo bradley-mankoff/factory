@@ -143,7 +143,7 @@ exit 0
     };
   }
 
-  return { root, home, repo, projects, herdrLog, childEnv, run, readLaunch };
+  return { root, home, repo, projects, bin, herdrLog, childEnv, run, readLaunch };
 }
 
 void test("foreman typed inside a scratch project starts pi in the Profile's projects folder, not the project", () => {
@@ -159,6 +159,57 @@ void test("foreman typed inside a scratch project starts pi in the Profile's pro
     fs.realpathSync(h.projects),
     "pi starts in PROJECTS_DIR even when foreman is typed inside a project",
   );
+});
+
+void test("foreman started through a link on PATH starts the Factory's pi in the projects folder", () => {
+  const h = makeHarness();
+  // The link install makes: ~/.local/bin/foreman points at the Factory's own file, and the
+  // person types the link's name on PATH. Without resolving the link the launcher would take
+  // the link's folder as the Factory folder and load the wrong pi folder and instructions.
+  fs.symlinkSync(path.join(repoRoot, "project-manager", "foreman"), path.join(h.bin, "foreman"));
+  const result = h.run("foreman", { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  assert.equal(
+    fs.realpathSync(launch.cwd),
+    fs.realpathSync(h.projects),
+    "pi starts in PROJECTS_DIR even when foreman is reached through its link",
+  );
+  assert.deepEqual(launch.args, [
+    "--model",
+    "test-provider/chosen-model",
+    "--append-system-prompt",
+    path.join(repoRoot, "project-manager", "foreman.md"),
+    "--append-system-prompt",
+    path.join(repoRoot, "GLOSSARY.md"),
+  ]);
+  assert.equal(
+    launch.env.PI_CODING_AGENT_DIR,
+    path.join(repoRoot, "pm-agent"),
+    "the link resolves to the Factory's pi folder, not the link's folder",
+  );
+  assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "foreman.json"));
+});
+
+void test("a second foreman through a link jumps to the running pane and starts no second pi", () => {
+  const h = makeHarness();
+  fs.symlinkSync(path.join(repoRoot, "project-manager", "foreman"), path.join(h.bin, "foreman"));
+  const panes = JSON.stringify([
+    { label: "foreman", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+  ]);
+  const result = h.run("foreman", {
+    env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!fs.existsSync(result.capture), "no pi starts when the Foreman is already running");
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "workspace focus w9",
+    "tab focus w9:t2",
+    "pane close w1:p1",
+  ]);
 });
 
 void test("the pane is named foreman, with the Foreman's instructions and the glossary, in the Managers' pi folder, and no Notice file", () => {

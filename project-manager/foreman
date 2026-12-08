@@ -18,7 +18,10 @@
 # Manager's instructions. A second start finds that pane and jumps to it, as a second pm
 # does. It loads no Notice reader: it reads state each time it is prompted rather than
 # being told as things happen.
-factory=$(cd "$(dirname "$0")/.." && pwd)
+# readlink -f resolves the ~/.local/bin/foreman link install makes, as pm does, so the
+# Factory folder is the checkout's, never the link's folder, when foreman is typed on PATH.
+here=$(dirname "$(readlink -f "$0")")
+factory=$(cd "$here/.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
 # so the Foreman runs the version the Factory set and never the person's own. A checkout
