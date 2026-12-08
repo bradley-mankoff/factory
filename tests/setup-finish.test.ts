@@ -169,6 +169,24 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 	});
 });
 
+void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		installFactory(mac);
+		const factory = join(mac.home, ".local", "share", "factory");
+		const pmAuth = join(factory, "pm-agent", "auth.json");
+		mkdirSync(dirname(pmAuth), { recursive: true });
+		writeFileSync(pmAuth, '{"test-provider":{"type":"oauth","access":"token"}}\n');
+		assert.ok(!existsSync(join(mac.home, ".pi", "agent", "auth.json")), "the person's own pi has no sign-in");
+		const printed = setupWithYes(mac, "models");
+		assert.match(printed, /now reaches the Factory's Project Managers and Runs/, "the step says the sign-in reaches both folders");
+		assert.equal(
+			readFileSync(join(factory, "pi-agent", "auth.json"), "utf8"),
+			readFileSync(pmAuth, "utf8"),
+			"the Run folder reads the Factory pi's sign-in",
+		);
+	});
+});
+
 void test("the models step offers to open the Chains file for editing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		const path = writeChains(mac, testChains);
@@ -417,9 +435,10 @@ void test("SETUP.md runs install again after the add-ons, and says two add-ons w
 	);
 });
 
-void test("SETUP.md keeps herdr from blocking the start", () => {
+void test("SETUP.md says the core is already installed and names no herdr install", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.match(guide, /prints a note and finishes/, "SETUP.md says a herdr integration failure does not stop install");
+	assert.match(guide, /already installed the core/, "SETUP.md says the one command already installed the core");
+	assert.equal(guide.includes("scripts/setup herdr --yes"), false, "SETUP.md names no herdr install");
 });
 
 void test("SETUP.md offers Heeler with a reason and a yes, and names the command for later on a no", () => {
