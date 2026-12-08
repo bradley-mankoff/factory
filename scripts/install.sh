@@ -417,6 +417,8 @@ WRAPPER
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands add-on (fac-amz.5).
 	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
+	# foreman: the one pane over the Project Managers, beside pm on PATH under the same add-on.
+	if addon_on commands; then ln -sfn "$factory/project-manager/foreman" "$HOME/.local/bin/foreman"; fi
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
 	rsync -a --delete "$src/bin/" "$factory/bin/"
 	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
