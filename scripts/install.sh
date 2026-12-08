@@ -369,10 +369,10 @@ EOF
 
 install_factory() {
 	capture_version
-	# Whether install runs from a clone of the Factory's repo, read before the release
-	# sync moves src into the installed tree, which keeps no git folder: only a clone
-	# builds the Factory map below, the maintainer's tool for keeping the Factory's own
-	# paths straight, so an install from an unpacked release never names them (fac-y6zb.9).
+	# Install builds the Factory map below only from a clone of the Factory's repo. This
+	# is read before the release sync moves src into the installed tree, which keeps no
+	# git folder. The map is the maintainer's tool for keeping the Factory's own paths
+	# straight, so an install from an unpacked release never names them (fac-y6zb.9).
 	if [ -e "$src/.git" ]; then from_clone=1; else from_clone=; fi
 	sync_release
 	ship_profile
