@@ -54,10 +54,10 @@ usage() {
 # the conversation it reads SETUP.md in.
 refuse_without_yes() {
 	# The rerun hints below name this same script by its absolute path ($src), never a
-# relative scripts/setup: the agent runs them from a Manager pane, whose working folder
-# is a project, not the Factory's tree, and on a Mac with no clone a relative path names
-# nothing (fac-y6zb.1).
-echo "Nothing was installed: ask the person for a yes, then run: $src/scripts/setup $1 --yes"
+	# relative scripts/setup: the agent runs them from a Manager pane, whose working folder
+	# is a project, not the Factory's tree, and on a Mac with no clone a relative path names
+	# nothing (fac-y6zb.1).
+	echo "Nothing was installed: ask the person for a yes, then run: $src/scripts/setup $1 --yes"
 	exit 1
 }
 

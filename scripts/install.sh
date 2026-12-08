@@ -307,6 +307,13 @@ sync_release() {
 	src=$release_dir
 }
 
+# One field of the version record an earlier install left, or unknown when the record
+# is missing or unusable (fac-y6zb.1). A reinstall from the installed tree itself carries
+# no new version and no git folder, so it keeps what the earlier install left.
+saved_field() {
+	python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],"unknown"))' "$factory/version.json" "$1" 2>/dev/null || echo unknown
+}
+
 # Which version this install records in the Factory's root (fac-y6zb.1): the release's
 # version and its source when the installer passes them in FACTORY_VERSION and
 # FACTORY_SOURCE, else "a clone at commit <sha>" when this runs from a git checkout, as
@@ -326,8 +333,8 @@ capture_version() {
 		record_version="clone at commit $record_commit"
 		record_source=clone
 	elif [ -f "$factory/version.json" ]; then
-		record_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version","unknown"))' "$factory/version.json" 2>/dev/null || echo unknown)
-		record_source=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("source","unknown"))' "$factory/version.json" 2>/dev/null || echo unknown)
+		record_version=$(saved_field version)
+		record_source=$(saved_field source)
 	else
 		record_version=unknown
 		record_source=unknown

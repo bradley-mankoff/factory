@@ -158,9 +158,9 @@ void test("a release install inside a home folder kept in git still records the 
 		// A person who keeps their settings in git: the home folder itself is a repo, so a
 		// clone check that searches parent folders would find it from the installed tree.
 		execFileSync("git", ["init", "-q", mac.home]);
-		const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
-		execFileSync("git", ["-C", mac.home, ...identity, "add", "-A"]);
-		execFileSync("git", ["-C", mac.home, ...identity, "commit", "-qm", "home"]);
+		const gitIdentity = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+		execFileSync("git", ["-C", mac.home, ...gitIdentity, "add", "-A"]);
+		execFileSync("git", ["-C", mac.home, ...gitIdentity, "commit", "-qm", "home"]);
 		const homeCommit = execFileSync("git", ["-C", mac.home, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 
 		installFromUnpacked(mac);
