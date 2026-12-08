@@ -116,7 +116,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 release_base=${FACTORY_RELEASE_BASE:-https://github.com/bradley-mankoff/factory}
 tarball=$tmp/factory.tar.gz
 version=${FACTORY_VERSION-}
-source=${FACTORY_SOURCE-}
+release_source=${FACTORY_SOURCE-}
 
 if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
 	cp "$FACTORY_RELEASE_TARBALL" "$tarball"
@@ -132,7 +132,7 @@ else
 		exit 1
 		;;
 	esac
-	source="$release_base/releases/tag/$version"
+	release_source="$release_base/releases/tag/$version"
 	curl -fsSL -o "$tarball" "$release_base/archive/refs/tags/$version.tar.gz" || {
 		echo "error: the Factory release $version cannot be downloaded" >&2
 		exit 1
@@ -154,7 +154,7 @@ mkdir -p "$factory"
 rm -rf "$release_dir"
 mv "$unpacked" "$release_dir"
 if [ -n "${version-}" ]; then
-	FACTORY_VERSION=$version FACTORY_SOURCE=${source:-unknown} sh "$release_dir/scripts/install.sh"
+	FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh"
 else
 	sh "$release_dir/scripts/install.sh"
 fi

@@ -563,10 +563,16 @@ exit 0`,
 	const homebrewBin = join(home, ".homebrew", "bin");
 	let searchPath = `${bin}:${homebrewBin}:${process.env.PATH}`;
 
-	if (withoutCore) {
+	// A Mac with no Homebrew anywhere on PATH links this Mac's own commands except brew:
+	// the stub is left out above, and the system's own brew is filtered here, so the
+	// installer must refuse (fac-y6zb.2). It starts from the same links as a Mac before
+	// the core is on it, which hides the commands the core installs instead.
+	const hideBrew = withoutCore || options.noBrew === true;
+
+	if (hideBrew) {
 		const real = join(dir, "real-bin");
 		mkdirSync(real, { recursive: true });
-		const absent = new Set(["archon", "bd", "gh", "herdr", "pi", "brew", ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
+		const absent = new Set(["brew", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) {continue;}
@@ -581,35 +587,6 @@ exit 0`,
 
 			for (const name of names) {
 				if (absent.has(name) || existsSync(join(real, name))) {continue;}
-
-				try {
-					symlinkSync(join(folder, name), join(real, name));
-				} catch {
-					// A folder that vanished or a name another folder already linked.
-				}
-			}
-		}
-
-		searchPath = `${bin}:${homebrewBin}:${real}`;
-	} else if (options.noBrew === true) {
-		// No Homebrew anywhere on PATH: the stub is left out above, and the system's own
-		// brew is filtered here, so the installer must refuse (fac-y6zb.2).
-		const real = join(dir, "real-bin");
-		mkdirSync(real, { recursive: true });
-
-		for (const folder of (process.env.PATH ?? "").split(":")) {
-			if (!folder) {continue;}
-
-			let names: Array<string>;
-
-			try {
-				names = readdirSync(folder);
-			} catch {
-				continue;
-			}
-
-			for (const name of names) {
-				if (name === "brew" || existsSync(join(real, name))) {continue;}
 
 				try {
 					symlinkSync(join(folder, name), join(real, name));

@@ -171,27 +171,27 @@ void test("on a blank Mac, a yes installs the missing tools through Homebrew and
 
 		try {
 			const result = pipedRun(mac, env);
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const brewed = logOf(mac.logs.brew).trim().split("\n");
+			const brewed = logOf(mac.logs.brew).trim().split("\n");
 
-		for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
-			assert.ok(brewed.includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
-		}
+			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
+				assert.ok(brewed.includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
+			}
 
-		assert.ok(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), "the release was unpacked into the Factory's own folder");
-		assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
-		assert.ok(existsSync(join(factoryRoot(mac), "project-manager", "start")), "the Project Manager is installed");
-		assert.deepEqual(
-			JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
-			{ version: release.version, source: release.source },
-			"the install records the release's version and source",
-		);
+			assert.ok(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), "the release was unpacked into the Factory's own folder");
+			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
+			assert.ok(existsSync(join(factoryRoot(mac), "project-manager", "start")), "the Project Manager is installed");
+			assert.deepEqual(
+				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+				{ version: release.version, source: release.source },
+				"the install records the release's version and source",
+			);
 
 			const printed = spawnSync(join(factoryRoot(mac), "bin", "factory"), ["version"], { cwd: mac.home, encoding: "utf8", env });
-		assert.equal(printed.status, 0, printed.stderr || printed.stdout);
-		assert.ok(printed.stdout.includes(release.version), "factory version prints the release's version");
-		assert.ok(printed.stdout.includes(release.source), "factory version prints where it was installed from");
+			assert.equal(printed.status, 0, printed.stderr || printed.stdout);
+			assert.ok(printed.stdout.includes(release.version), "factory version prints the release's version");
+			assert.ok(printed.stdout.includes(release.source), "factory version prints where it was installed from");
 		} finally {
 			rmSync(release.archive, { force: true });
 		}
