@@ -296,13 +296,14 @@ link_profile_extensions() {
 
 # The unpacked release tree, synced from the tree install ran from (fac-y6zb.1). Every
 # step after reads the installed tree, so install keeps working after the copy it ran
-# from is gone. The sync drops the git folder, the Beads database and the live project
-# environment, which a release never ships. Each update replaces the tree whole and it
-# is never edited. When install already runs from the tree itself, the sync is a no-op.
+# from is gone. The sync drops the git folder, the Beads database, the live project
+# environment and the build tooling, which a release never ships. Each update replaces
+# the tree whole and it is never edited. When install already runs from the tree itself,
+# the sync is a no-op.
 sync_release() {
 	mkdir -p "$release_dir"
 	if [ "$(cd "$src" && pwd -P)" = "$(cd "$release_dir" && pwd -P)" ]; then return 0; fi
-	rsync -a --delete --exclude .git --exclude .beads --exclude .archon "$src/" "$release_dir/"
+	rsync -a --delete --exclude .git --exclude .beads --exclude .archon --exclude node_modules "$src/" "$release_dir/"
 	src=$release_dir
 }
 
@@ -310,7 +311,10 @@ sync_release() {
 # version and its source when the installer passes them in FACTORY_VERSION and
 # FACTORY_SOURCE, else "a clone at commit <sha>" when this runs from a git checkout, as
 # on the Human's Macs today. Read before the release sync, so a clone's commit is read
-# from the checkout rather than from the synced tree, which keeps no git folder.
+# from the checkout rather than from the synced tree, which keeps no git folder. A
+# reinstall from the installed tree itself (the guided setup's factory step) carries no
+# new version and no git folder, so it keeps the record an earlier install left rather
+# than claiming unknown over it.
 capture_version() {
 	if [ -n "${FACTORY_VERSION-}" ]; then
 		record_version=$FACTORY_VERSION
@@ -318,6 +322,9 @@ capture_version() {
 	elif record_commit=$(git -C "$src" rev-parse HEAD 2>/dev/null); then
 		record_version="clone at commit $record_commit"
 		record_source=clone
+	elif [ -f "$factory/version.json" ]; then
+		record_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version","unknown"))' "$factory/version.json" 2>/dev/null || echo unknown)
+		record_source=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("source","unknown"))' "$factory/version.json" 2>/dev/null || echo unknown)
 	else
 		record_version=unknown
 		record_source=unknown

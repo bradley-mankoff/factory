@@ -49,14 +49,12 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 /**
  * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
  * working tree's files, including uncommitted changes, minus the git folder, the Beads
- * database and the live secrets a release never ships.
+ * database, the live secrets and the build tooling a release never ships.
  */
 const unpackedCopy = (): string => {
 	const copy = join(tmpdir(), `factory-release-${process.pid}-${Date.now()}`);
 	mkdirSync(copy, { recursive: true });
-	execFileSync("cp", ["-R", `${repoRoot}/.`, copy]);
-
-	for (const name of [".git", ".beads", ".archon"]) {rmSync(join(copy, name), { recursive: true, force: true });}
+	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
 
 	return copy;
 };
@@ -212,6 +210,11 @@ void test("the factory step reinstalls the Factory from its own folder after the
 		assert.ok(
 			existsSync(join(releaseDir(mac), "workflows", "factory", "factory-build", "factory-build.yaml")),
 			"the installed release tree still holds the core Workflows",
+		);
+		assert.deepEqual(
+			JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+			{ version: releaseVersion, source: releaseSource },
+			"reinstalling from the installed tree keeps the release's version",
 		);
 	});
 });
