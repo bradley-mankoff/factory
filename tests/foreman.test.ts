@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
 // The seam is the foreman command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
 // inside the launcher. Prior art: tests/pm.test.ts.
@@ -146,6 +147,24 @@ exit 0
   return { root, home, repo, projects, bin, herdrLog, childEnv, run, readLaunch };
 }
 
+// The pi invocation every fresh start makes: the chosen model with the Foreman's
+// instructions and the glossary appended, in the Bead's words.
+function expectedArgs(): Array<string> {
+  return [
+    "--model",
+    "test-provider/chosen-model",
+    "--append-system-prompt",
+    path.join(repoRoot, "project-manager", "foreman.md"),
+    "--append-system-prompt",
+    path.join(repoRoot, "GLOSSARY.md"),
+  ];
+}
+
+// The link install makes, so the person types foreman on PATH instead of its file.
+function linkForeman(h: { bin: string }): void {
+  fs.symlinkSync(path.join(repoRoot, "project-manager", "foreman"), path.join(h.bin, "foreman"));
+}
+
 void test("foreman typed inside a scratch project starts pi in the Profile's projects folder, not the project", () => {
   const h = makeHarness();
   const result = h.run(path.join(repoRoot, "project-manager", "foreman"), {
@@ -166,7 +185,7 @@ void test("foreman started through a link on PATH starts the Factory's pi in the
   // The link install makes: ~/.local/bin/foreman points at the Factory's own file, and the
   // person types the link's name on PATH. Without resolving the link the launcher would take
   // the link's folder as the Factory folder and load the wrong pi folder and instructions.
-  fs.symlinkSync(path.join(repoRoot, "project-manager", "foreman"), path.join(h.bin, "foreman"));
+  linkForeman(h);
   const result = h.run("foreman", { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
@@ -176,14 +195,7 @@ void test("foreman started through a link on PATH starts the Factory's pi in the
     fs.realpathSync(h.projects),
     "pi starts in PROJECTS_DIR even when foreman is reached through its link",
   );
-  assert.deepEqual(launch.args, [
-    "--model",
-    "test-provider/chosen-model",
-    "--append-system-prompt",
-    path.join(repoRoot, "project-manager", "foreman.md"),
-    "--append-system-prompt",
-    path.join(repoRoot, "GLOSSARY.md"),
-  ]);
+  assert.deepEqual(launch.args, expectedArgs());
   assert.equal(
     launch.env.PI_CODING_AGENT_DIR,
     path.join(repoRoot, "pm-agent"),
@@ -194,7 +206,7 @@ void test("foreman started through a link on PATH starts the Factory's pi in the
 
 void test("a second foreman through a link jumps to the running pane and starts no second pi", () => {
   const h = makeHarness();
-  fs.symlinkSync(path.join(repoRoot, "project-manager", "foreman"), path.join(h.bin, "foreman"));
+  linkForeman(h);
   const panes = JSON.stringify([
     { label: "foreman", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
   ]);
@@ -220,14 +232,7 @@ void test("the pane is named foreman, with the Foreman's instructions and the gl
 
   assert.equal(result.status, 0, result.stderr);
   const launch = h.readLaunch(result.capture);
-  assert.deepEqual(launch.args, [
-    "--model",
-    "test-provider/chosen-model",
-    "--append-system-prompt",
-    path.join(repoRoot, "project-manager", "foreman.md"),
-    "--append-system-prompt",
-    path.join(repoRoot, "GLOSSARY.md"),
-  ]);
+  assert.deepEqual(launch.args, expectedArgs());
   assert.equal(
     launch.env.PI_CODING_AGENT_DIR,
     path.join(repoRoot, "pm-agent"),
@@ -292,11 +297,7 @@ void test("foreman restarts in its own pane as today when the name is on its own
   ]);
 });
 
-void test("install links foreman beside pm when the commands add-on is on, and neither when it is off", async () => {
-  const { makeMac, squashProfile } = await import("./fixtures/install-mac.ts");
-  const { existsSync, lstatSync, realpathSync, rmSync } = await import("node:fs");
-  const { dirname, join } = await import("node:path");
-
+void test("install links foreman beside pm when the commands add-on is on, and neither when it is off", () => {
   const addonsProfile = (addons: string): string =>
     squashProfile.replace(/^FACTORY_ADDONS=.*$/m, `FACTORY_ADDONS="${addons}"`);
 
@@ -307,19 +308,19 @@ void test("install links foreman beside pm when the commands add-on is on, and n
     try {
       const result = mac.install();
       assert.equal(result.status, 0, result.stderr || result.stdout);
-      const factory = join(mac.home, ".local", "share", "factory");
+      const factory = path.join(mac.home, ".local", "share", "factory");
       for (const name of ["pm", "foreman"]) {
-        const link = join(mac.home, ".local", "bin", name);
-        assert.ok(lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
+        const link = path.join(mac.home, ".local", "bin", name);
+        assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
         assert.equal(
-          realpathSync(link),
-          realpathSync(join(factory, "project-manager", name === "pm" ? "pm" : "foreman")),
+          fs.realpathSync(link),
+          fs.realpathSync(path.join(factory, "project-manager", name === "pm" ? "pm" : "foreman")),
           `~/.local/bin/${name} resolves to the Factory's own file`,
         );
       }
-      assert.ok(existsSync(join(factory, "project-manager", "foreman.md")), "the Foreman's instructions are installed");
+      assert.ok(fs.existsSync(path.join(factory, "project-manager", "foreman.md")), "the Foreman's instructions are installed");
     } finally {
-      rmSync(dirname(mac.home), { recursive: true, force: true });
+      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
     }
   }
 
@@ -330,9 +331,9 @@ void test("install links foreman beside pm when the commands add-on is on, and n
     try {
       const result = mac.install();
       assert.equal(result.status, 0, result.stderr || result.stdout);
-      assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
+      assert.equal(fs.existsSync(path.join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
     } finally {
-      rmSync(dirname(mac.home), { recursive: true, force: true });
+      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
     }
   }
 });
