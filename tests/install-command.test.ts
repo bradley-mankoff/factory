@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, releaseArchive, repoRoot, stub } from "./fixtures/install-mac.ts";
@@ -450,5 +450,62 @@ void test("a person's own pi folder is byte for byte the same after the install 
 		} finally {
 			rmSync(release.archive, { force: true });
 		}
+	});
+});
+
+void test("when a Homebrew install reads standard input to the end, the piped run still installs every missing tool and the Factory", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		// A Homebrew that reads its standard input to the end on every call, as a real
+		// brew install did on the blank test Mac, before running the stand-in's own
+		// install: the run proves the pipe the command arrived through survives it.
+		const binDir = mac.env.PATH.split(":")[0];
+		const real = join(binDir, "brew.real");
+		renameSync(join(binDir, "brew"), real);
+		stub(join(binDir, "brew"), `cat > /dev/null\nexec "${real}" "$@"`);
+
+		const release = releaseArchive();
+		let env = answerFile(mac, "yes");
+		env = { ...env, FACTORY_RELEASE_TARBALL: release.archive, FACTORY_VERSION: release.version, FACTORY_SOURCE: release.source };
+
+		try {
+			const result = pipedRun(mac, env);
+			const output = `${result.stdout}${result.stderr}`;
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+
+			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
+				assert.ok(logOf(mac.logs.brew).includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
+			}
+
+			assert.ok(existsSync(join(factoryRoot(mac), "bin", "factory")), "the Factory's commands are installed");
+			assert.deepEqual(
+				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+				{ version: release.version, source: release.source },
+				"the install records the release's version and source",
+			);
+			assert.match(output, /The Factory is installed/, "the run prints that the Factory is installed");
+		} finally {
+			rmSync(release.archive, { force: true });
+		}
+	});
+});
+
+void test("a truncated copy of the command piped into sh installs nothing", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		// A partly downloaded command, as a closed terminal leaves it: the last lines
+		// never arrived, so the run must stop before installing anything.
+		const lines = piped().split("\n");
+		const truncated = lines.slice(0, lines.length - 30).join("\n");
+		const env = {
+			...mac.env,
+			FACTORY_RELEASE_TARBALL: join(dirname(mac.home), "no-such-archive.tar.gz"),
+			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
+		};
+		const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: truncated });
+		const output = `${result.stdout}${result.stderr}`;
+		assert.equal(logOf(mac.logs.brew), "", "a truncated command installs no tool");
+		assert.equal(logOf(mac.logs.curl), "", "a truncated command downloads nothing");
+		assert.equal(existsSync(join(factoryRoot(mac), "release")), false, "no release was unpacked");
+		assert.equal(existsSync(join(factoryRoot(mac), "version.json")), false, "no version was recorded");
+		assert.equal(output.includes("The Factory is installed"), false, "a truncated command never prints that the Factory is installed");
 	});
 });
