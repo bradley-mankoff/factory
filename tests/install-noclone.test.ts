@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -150,6 +150,50 @@ void test("factory version prints the release's version and where it was install
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.ok(result.stdout.includes(releaseVersion), "the version command prints the release's version");
 		assert.ok(result.stdout.includes(releaseSource), "the version command prints where it was installed from");
+	});
+});
+
+void test("a release install inside a home folder kept in git still records the release, never the home repo's commit", () => {
+	onMac(makeMac({}), (mac) => {
+		// A person who keeps their settings in git: the home folder itself is a repo, so a
+		// clone check that searches parent folders would find it from the installed tree.
+		execFileSync("git", ["init", "-q", mac.home]);
+		const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+		execFileSync("git", ["-C", mac.home, ...identity, "add", "-A"]);
+		execFileSync("git", ["-C", mac.home, ...identity, "commit", "-qm", "home"]);
+		const homeCommit = execFileSync("git", ["-C", mac.home, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+		installFromUnpacked(mac);
+
+		assert.deepEqual(
+			JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+			{ version: releaseVersion, source: releaseSource },
+			"the install records the release's version, not the home repo's commit",
+		);
+
+		const reinstalled = installedSetup(mac, "factory", "--yes");
+		assert.equal(reinstalled.status, 0, reinstalled.stderr || reinstalled.stdout);
+		assert.deepEqual(
+			JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
+			{ version: releaseVersion, source: releaseSource },
+			"reinstalling from the installed tree inside a git home keeps the release's version",
+		);
+
+		const printed = spawnSync(factoryCommand(mac), ["version"], { cwd: mac.home, encoding: "utf8", env: mac.env });
+		assert.equal(printed.status, 0, printed.stderr || printed.stdout);
+		assert.equal(printed.stdout.includes(homeCommit), false, "the version command never names the home repo's commit");
+	});
+});
+
+void test("factory version with a version file that holds no record names the install again, never a traceback", () => {
+	onMac(makeMac({}), (mac) => {
+		installFromUnpacked(mac);
+		writeFileSync(join(factoryRoot(mac), "version.json"), "[]\n");
+
+		const result = spawnSync(factoryCommand(mac), ["version"], { cwd: mac.home, encoding: "utf8", env: mac.env });
+		assert.notEqual(result.status, 0, "the command stops with no usable record");
+		assert.ok(result.stderr.includes("no version is recorded"), `the person is told to install again: ${result.stderr}`);
+		assert.equal(result.stderr.includes("Traceback"), false, "the person sees no traceback");
 	});
 });
 

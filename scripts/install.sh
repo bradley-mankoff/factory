@@ -314,12 +314,15 @@ sync_release() {
 # from the checkout rather than from the synced tree, which keeps no git folder. A
 # reinstall from the installed tree itself (the guided setup's factory step) carries no
 # new version and no git folder, so it keeps the record an earlier install left rather
-# than claiming unknown over it.
+# than claiming unknown over it. The checkout check looks for the git folder in the tree
+# install runs from, never a parent folder's: the installed tree sits inside the home
+# folder, which some people keep in git, and git would otherwise find that repo and the
+# reinstall would overwrite the release's record with the home repo's commit (fac-y6zb.1).
 capture_version() {
 	if [ -n "${FACTORY_VERSION-}" ]; then
 		record_version=$FACTORY_VERSION
 		record_source=${FACTORY_SOURCE-unknown}
-	elif record_commit=$(git -C "$src" rev-parse HEAD 2>/dev/null); then
+	elif [ -e "$src/.git" ] && record_commit=$(git -C "$src" rev-parse HEAD 2>/dev/null); then
 		record_version="clone at commit $record_commit"
 		record_source=clone
 	elif [ -f "$factory/version.json" ]; then

@@ -983,6 +983,8 @@ def version(argv):
     try:
         with open(path) as handle:
             record = json.load(handle)
+        if not isinstance(record, dict):
+            raise ValueError(f"{path} holds no version record")
     except (OSError, ValueError):
         sys.exit(f"factory: no version is recorded at {path}; run the Factory's install again")
     print(f"version: {record.get('version', 'unknown')}\nsource: {record.get('source', 'unknown')}")

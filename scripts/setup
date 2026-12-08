@@ -53,7 +53,11 @@ usage() {
 # A step that changes the Mac runs only after the person's yes, which the agent brings from
 # the conversation it reads SETUP.md in.
 refuse_without_yes() {
-	echo "Nothing was installed: ask the person for a yes, then run: scripts/setup $1 --yes"
+	# The rerun hints below name this same script by its absolute path ($src), never a
+# relative scripts/setup: the agent runs them from a Manager pane, whose working folder
+# is a project, not the Factory's tree, and on a Mac with no clone a relative path names
+# nothing (fac-y6zb.1).
+echo "Nothing was installed: ask the person for a yes, then run: $src/scripts/setup $1 --yes"
 	exit 1
 }
 
@@ -185,7 +189,7 @@ chains_path() {
 # email never reaches a public repo; a person who types one is warned before it is used.
 github_step() {
 	if [ -n "$skip" ]; then
-		echo "GitHub is skipped for now: every project stays on this Mac until you connect with scripts/setup github --yes, then move it with factory publish <name>."
+		echo "GitHub is skipped for now: every project stays on this Mac until you connect with $src/scripts/setup github --yes, then move it with factory publish <name>."
 		exit 0
 	fi
 	if [ "$yes" != --yes ]; then
@@ -245,11 +249,11 @@ models_step() {
 		refuse_without_yes models
 	fi
 	if ! signed_in; then
-		echo "No model account is signed in yet. In this pi session, type /login and sign in to the account the Factory should use, then run scripts/setup models --yes again."
+		echo "No model account is signed in yet. In this pi session, type /login and sign in to the account the Factory should use, then run $src/scripts/setup models --yes again."
 		exit 0
 	fi
 	if [ ! -f "$chains" ]; then
-		echo "No model roles are set yet: $chains is missing. Install the Factory first with scripts/setup factory --yes." >&2
+		echo "No model roles are set yet: $chains is missing. Install the Factory first with $src/scripts/setup factory --yes." >&2
 		exit 1
 	fi
 	link_sign_in
@@ -273,7 +277,7 @@ for role, purpose in roles:
     level = f" at {thinking}" if thinking else ""
     print(f"  {role}: {purpose} ({model}{level})")
 PY
-	echo "To change a role, edit $chains, or run scripts/setup models --yes --edit to open it."
+	echo "To change a role, edit $chains, or run $src/scripts/setup models --yes --edit to open it."
 	echo "This step changes no model. Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
@@ -296,7 +300,7 @@ projects_step() {
 		chosen=
 		chosen=$(osascript -e 'POSIX path of (choose folder with prompt "Choose where new projects go" default location (POSIX file "'"$HOME"'"))' 2>/dev/null) || chosen=
 		[ -n "$chosen" ] || {
-			echo "No folder was chosen: run scripts/setup projects --yes --choose again to pick one."
+			echo "No folder was chosen: run $src/scripts/setup projects --yes --choose again to pick one."
 			exit 1
 		}
 		path=$chosen
@@ -403,7 +407,7 @@ phone_step() {
 	esac
 	if [ "$yes" != --yes ]; then
 		echo "Heeler shows each Project Manager on your phone, and whether one waits on you. Set it up?"
-		echo "Yes: scripts/setup phone --yes --heeler. No: scripts/setup phone --yes --none, and Heeler can be added later."
+		echo "Yes: $src/scripts/setup phone --yes --heeler. No: $src/scripts/setup phone --yes --none, and Heeler can be added later."
 		refuse_without_yes phone
 	fi
 	ship_profile
@@ -411,7 +415,7 @@ phone_step() {
 	case "$choice" in
 	none)
 		echo "No phone connection is set up: you reach the Factory in the Project Manager's pane."
-		echo "To add one later, run: scripts/setup phone --yes --heeler."
+		echo "To add one later, run: $src/scripts/setup phone --yes --heeler."
 		;;
 	heeler) heeler_guide ;;
 	esac
