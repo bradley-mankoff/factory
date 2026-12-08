@@ -88,3 +88,20 @@ void test("the toy cases cover each required outcome with its right outcome firs
   assert.match(words, /one-off|no project|needs no Factory/i, "a case judges a one-off to need no project");
   assert.match(words, /Right outcome/i, "each case states its right outcome first");
 });
+
+void test("the instructions record the person's own words once and never send the person to a command", () => {
+  const words = text();
+  assert.match(words, /own words, unchanged/, "it records the person's answer in their own words, unchanged");
+  assert.match(words, /not pass the same answer again with .*report-pm/i, "it does not pass the same answer again with report-pm");
+  assert.match(words, /factory answer.*already leaves.*Manager.*Notice/s, "factory answer already leaves that Manager its Notice");
+  assert.match(words, /never tell.*run a command to answer/i, "it never tells the person to run a command to answer");
+  assert.match(words, /answers in the Foreman's pane/i, "the person answers in the Foreman's pane");
+});
+
+void test("the toy cases carry the answer and asking rules in cases 1 and 2", () => {
+  const words = cases();
+  assert.match(words, /own words, unchanged/, "case 2 records the answer in the person's own words, unchanged");
+  assert.match(words, /not pass the same answer again with .*report-pm/i, "case 2 does not pass the same answer again with report-pm");
+  assert.match(words, /never tells? the person to run a command/i, "case 1 never tells the person to run a command to answer");
+  assert.match(words, /title with the id after it in brackets, never by the id alone/, "case 1 names each question by title with the id in brackets");
+});
