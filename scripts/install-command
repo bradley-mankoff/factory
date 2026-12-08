@@ -20,6 +20,15 @@
 # are theirs. Running the same command again after a closed terminal or a failure carries on
 # and completes, opening pi again to finish the choices. The person's own pi is never touched.
 #
+# The whole script runs inside one function, called on the last line, the way Homebrew's
+# own installer does (fac-y6zb.8). The shell must read and parse the whole function before
+# it runs any step, so a partly downloaded command runs nothing at all. For the same
+# reason no child the command starts may read the pipe carrying the script: sh's standard
+# input is that pipe, and the first child that reads it (a real brew install did, on a
+# blank Mac) eats the rest of the script and ends the install silently with no
+# Factory. Every child that needs no input reads /dev/null instead; only the one yes and
+# pi keep reading the terminal, through FACTORY_TTY or /dev/tty as now.
+#
 # A test points the release at a local archive with FACTORY_RELEASE_TARBALL and names its
 # version and source with FACTORY_VERSION and FACTORY_SOURCE, or points the release host
 # at a local server with FACTORY_RELEASE_BASE, so only that run reaches past the Mac; it
@@ -29,170 +38,174 @@
 # prefix fallback without touching this Mac's Homebrew.
 set -eu
 
-assume_yes=0
-for arg in "$@"; do
-	case "$arg" in
-	--yes | -y) assume_yes=1 ;;
-	*)
-		echo "usage: install-command [--yes]" >&2
-		exit 2
-		;;
-	esac
-done
-
-if [ "$(uname -s 2>/dev/null || echo unknown)" != Darwin ]; then
-	echo "The Factory is for Macs only." >&2
-	exit 1
-fi
-
-# Homebrew is often installed but not on PATH: on Apple Silicon it lives in
-# /opt/homebrew/bin, which the shell only finds after the person runs the lines its
-# installer prints, and many newcomers skip that step. Before reporting it missing, look
-# at its prefixes and take in the one's shell lines, so the node, bd, gh and herdr below
-# are found later in this same run.
-if ! command -v brew >/dev/null 2>&1; then
-	candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
-	old_ifs=$IFS
-	IFS=:
-	for candidate in $candidates; do
-		if [ -x "$candidate" ]; then
-			eval "$("$candidate" shellenv)" || true
-			break
-		fi
+main() {
+	assume_yes=0
+	for arg in "$@"; do
+		case "$arg" in
+		--yes | -y) assume_yes=1 ;;
+		*)
+			echo "usage: install-command [--yes]" >&2
+			exit 2
+			;;
+		esac
 	done
-	IFS=$old_ifs
-fi
 
-if ! command -v brew >/dev/null 2>&1; then
-	echo "Homebrew is needed first; install it, then run this command again." >&2
-	echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
-	exit 1
-fi
-
-need_node=0
-if ! command -v node >/dev/null 2>&1; then need_node=1; fi
-need_beads=0
-if ! command -v bd >/dev/null 2>&1; then need_beads=1; fi
-need_gh=0
-if ! command -v gh >/dev/null 2>&1; then need_gh=1; fi
-need_herdr=0
-if ! command -v herdr >/dev/null 2>&1; then need_herdr=1; fi
-
-if [ -n "${FACTORY_VERSION-}" ]; then
-	factory_line="the Factory $FACTORY_VERSION"
-else
-	factory_line="the newest Factory release"
-fi
-
-echo "This will install:"
-if [ "$need_node" = 1 ]; then echo "- node (the JavaScript runtime and npm that install needs)"; fi
-if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
-if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
-if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
-echo "- $factory_line into ~/.local/share/factory"
-echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
-
-if [ "$assume_yes" != 1 ]; then
-	printf 'Install all of this? [y/N] '
-	tty_input=${FACTORY_TTY:-/dev/tty}
-	if [ ! -r "$tty_input" ]; then
-		echo "There is no terminal to answer on; run again with --yes for an unattended install." >&2
+	if [ "$(uname -s 2>/dev/null || echo unknown)" != Darwin ]; then
+		echo "The Factory is for Macs only." >&2
 		exit 1
 	fi
-	answer=""
-	read -r answer <"$tty_input" || answer=""
-	case "$answer" in
-	[yY] | [yY][eE][sS]) ;;
-	*)
-		echo "Nothing was installed."
+
+	# Homebrew is often installed but not on PATH: on Apple Silicon it lives in
+	# /opt/homebrew/bin, which the shell only finds after the person runs the lines its
+	# installer prints, and many newcomers skip that step. Before reporting it missing, look
+	# at its prefixes and take in the one's shell lines, so the node, bd, gh and herdr below
+	# are found later in this same run.
+	if ! command -v brew >/dev/null 2>&1; then
+		candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
+		old_ifs=$IFS
+		IFS=:
+		for candidate in $candidates; do
+			if [ -x "$candidate" ]; then
+				eval "$("$candidate" shellenv < /dev/null)" || true
+				break
+			fi
+		done
+		IFS=$old_ifs
+	fi
+
+	if ! command -v brew >/dev/null 2>&1; then
+		echo "Homebrew is needed first; install it, then run this command again." >&2
+		echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
 		exit 1
-		;;
-	esac
-fi
+	fi
 
-if [ "$need_node" = 1 ]; then brew install node; fi
-if [ "$need_beads" = 1 ]; then brew install beads; fi
-if [ "$need_gh" = 1 ]; then brew install gh; fi
-if [ "$need_herdr" = 1 ]; then brew install herdr; fi
+	need_node=0
+	if ! command -v node >/dev/null 2>&1; then need_node=1; fi
+	need_beads=0
+	if ! command -v bd >/dev/null 2>&1; then need_beads=1; fi
+	need_gh=0
+	if ! command -v gh >/dev/null 2>&1; then need_gh=1; fi
+	need_herdr=0
+	if ! command -v herdr >/dev/null 2>&1; then need_herdr=1; fi
 
-factory=$HOME/.local/share/factory
-release_dir=$factory/release
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
-
-release_base=${FACTORY_RELEASE_BASE:-https://github.com/bradley-mankoff/factory}
-tarball=$tmp/factory.tar.gz
-version=${FACTORY_VERSION-}
-release_source=${FACTORY_SOURCE-}
-
-if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
-	cp "$FACTORY_RELEASE_TARBALL" "$tarball"
-else
-	latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$release_base/releases/latest") || {
-		echo "error: the newest Factory release cannot be found" >&2
-		exit 1
-	}
-	version=$(basename "$latest_url")
-	case "$version" in
-	"" | "." | "/" | releases | latest | tags)
-		echo "error: the newest Factory release cannot be found" >&2
-		exit 1
-		;;
-	esac
-	release_source="$release_base/releases/tag/$version"
-	curl -fsSL -o "$tarball" "$release_base/archive/refs/tags/$version.tar.gz" || {
-		echo "error: the Factory release $version cannot be downloaded" >&2
-		exit 1
-	}
-fi
-
-tar -xzf "$tarball" -C "$tmp"
-rm -f "$tarball"
-if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
-	unpacked=$tmp/$(ls -A "$tmp")
-else
-	unpacked=$tmp
-fi
-[ -f "$unpacked/scripts/install.sh" ] || {
-	echo "error: the release archive holds no scripts/install.sh" >&2
-	exit 1
-}
-mkdir -p "$factory"
-rm -rf "$release_dir"
-mv "$unpacked" "$release_dir"
-if [ -n "${version-}" ]; then
-	FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh"
-else
-	sh "$release_dir/scripts/install.sh"
-fi
-
-echo "The Factory is installed."
-
-# Finish in the Factory's own pi with the setup guide (fac-y6zb.3): the copy in the
-# Factory's root, never a pi the person installed themselves. There the person signs in
-# to a model if the Factory's pi has no sign-in yet, and pi guides only the choices that
-# are theirs. Because the person runs this command as curl ... | sh, sh's standard input
-# is the pipe, so pi must read the terminal instead (the same terminal the one yes above
-# already read), or it would start in print mode with nobody to answer it. An unattended
-# run (--yes, or no terminal to read from) opens no pi itself: it prints the one line that
-# opens the Factory's pi for setup, so the person runs it later, which is also the path
-# the blank test Mac uses. Running the same command again after a closed terminal finds
-# the core installed and opens pi again to finish the choices.
-factory_pi="$factory/commands/pi"
-[ -x "$factory_pi" ] || factory_pi="$factory/pi/node_modules/.bin/pi"
-setup_line="PI_CODING_AGENT_DIR=$factory/pm-agent $factory_pi @$release_dir/SETUP.md \"Set up the Factory\""
-if [ -x "$factory_pi" ]; then
-	if [ "$assume_yes" = 1 ]; then
-		echo "Finish setup in the Factory's own pi with: $setup_line"
+	if [ -n "${FACTORY_VERSION-}" ]; then
+		factory_line="the Factory $FACTORY_VERSION"
 	else
+		factory_line="the newest Factory release"
+	fi
+
+	echo "This will install:"
+	if [ "$need_node" = 1 ]; then echo "- node (the JavaScript runtime and npm that install needs)"; fi
+	if [ "$need_beads" = 1 ]; then echo "- beads (Beads, the bd command)"; fi
+	if [ "$need_gh" = 1 ]; then echo "- gh (the GitHub command line tool)"; fi
+	if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
+	echo "- $factory_line into ~/.local/share/factory"
+	echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
+
+	if [ "$assume_yes" != 1 ]; then
+		printf 'Install all of this? [y/N] '
+		tty_input=${FACTORY_TTY:-/dev/tty}
 		if [ ! -r "$tty_input" ]; then
+			echo "There is no terminal to answer on; run again with --yes for an unattended install." >&2
+			exit 1
+		fi
+		answer=""
+		read -r answer <"$tty_input" || answer=""
+		case "$answer" in
+		[yY] | [yY][eE][sS]) ;;
+		*)
+			echo "Nothing was installed."
+			exit 1
+			;;
+		esac
+	fi
+
+	if [ "$need_node" = 1 ]; then brew install node < /dev/null; fi
+	if [ "$need_beads" = 1 ]; then brew install beads < /dev/null; fi
+	if [ "$need_gh" = 1 ]; then brew install gh < /dev/null; fi
+	if [ "$need_herdr" = 1 ]; then brew install herdr < /dev/null; fi
+
+	factory=$HOME/.local/share/factory
+	release_dir=$factory/release
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT INT TERM
+
+	release_base=${FACTORY_RELEASE_BASE:-https://github.com/bradley-mankoff/factory}
+	tarball=$tmp/factory.tar.gz
+	version=${FACTORY_VERSION-}
+	release_source=${FACTORY_SOURCE-}
+
+	if [ -n "${FACTORY_RELEASE_TARBALL-}" ]; then
+		cp "$FACTORY_RELEASE_TARBALL" "$tarball"
+	else
+		latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$release_base/releases/latest" < /dev/null) || {
+			echo "error: the newest Factory release cannot be found" >&2
+			exit 1
+		}
+		version=$(basename "$latest_url")
+		case "$version" in
+		"" | "." | "/" | releases | latest | tags)
+			echo "error: the newest Factory release cannot be found" >&2
+			exit 1
+			;;
+		esac
+		release_source="$release_base/releases/tag/$version"
+		curl -fsSL -o "$tarball" "$release_base/archive/refs/tags/$version.tar.gz" < /dev/null || {
+			echo "error: the Factory release $version cannot be downloaded" >&2
+			exit 1
+		}
+	fi
+
+	tar -xzf "$tarball" -C "$tmp" < /dev/null
+	rm -f "$tarball"
+	if [ "$(ls -A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -A "$tmp")" ]; then
+		unpacked=$tmp/$(ls -A "$tmp")
+	else
+		unpacked=$tmp
+	fi
+	[ -f "$unpacked/scripts/install.sh" ] || {
+		echo "error: the release archive holds no scripts/install.sh" >&2
+		exit 1
+	}
+	mkdir -p "$factory"
+	rm -rf "$release_dir"
+	mv "$unpacked" "$release_dir"
+	if [ -n "${version-}" ]; then
+		FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh" < /dev/null
+	else
+		sh "$release_dir/scripts/install.sh" < /dev/null
+	fi
+
+	echo "The Factory is installed."
+
+	# Finish in the Factory's own pi with the setup guide (fac-y6zb.3): the copy in the
+	# Factory's root, never a pi the person installed themselves. There the person signs in
+	# to a model if the Factory's pi has no sign-in yet, and pi guides only the choices that
+	# are theirs. Because the person runs this command as curl ... | sh, sh's standard input
+	# is the pipe, so pi must read the terminal instead (the same terminal the one yes above
+	# already read), or it would start in print mode with nobody to answer it. An unattended
+	# run (--yes, or no terminal to read from) opens no pi itself: it prints the one line that
+	# opens the Factory's pi for setup, so the person runs it later, which is also the path
+	# the blank test Mac uses. Running the same command again after a closed terminal finds
+	# the core installed and opens pi again to finish the choices.
+	factory_pi="$factory/commands/pi"
+	[ -x "$factory_pi" ] || factory_pi="$factory/pi/node_modules/.bin/pi"
+	setup_line="PI_CODING_AGENT_DIR=$factory/pm-agent $factory_pi @$release_dir/SETUP.md \"Set up the Factory\""
+	if [ -x "$factory_pi" ]; then
+		if [ "$assume_yes" = 1 ]; then
 			echo "Finish setup in the Factory's own pi with: $setup_line"
 		else
-			echo "Opening the Factory's own pi to finish setup..."
-			PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory" <"$tty_input"
+			if [ ! -r "$tty_input" ]; then
+				echo "Finish setup in the Factory's own pi with: $setup_line"
+			else
+				echo "Opening the Factory's own pi to finish setup..."
+				PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory" <"$tty_input"
+			fi
 		fi
+	else
+		echo "Finish setup in the Factory's own pi with: $setup_line" >&2
+		exit 1
 	fi
-else
-	echo "Finish setup in the Factory's own pi with: $setup_line" >&2
-	exit 1
-fi
+}
+
+main "$@"
