@@ -32,7 +32,11 @@ Run:
 
 If it says no account is signed in, ask the person to type `/login` in this session and
 sign in to the account the Factory should use, then run the step again once they have.
-Do not go on until a sign-in reaches this session.
+Do not go on until a sign-in reaches this session. If the person signed in
+after the Factory installed, this step also links that sign-in into the Factory's Project
+Manager and Run folders, so they use it. The step also prints one line for
+each role, naming the model that role uses, so there is no need to run it again in
+step 3 unless the person wants to change a role.
 
 ## 2. Connect GitHub
 
@@ -74,34 +78,23 @@ Every project stays on this Mac until they connect later with `~/.local/share/fa
 
 ## 3. Models
 
-Say: "The Factory's roles run on models you choose. If nothing is signed in yet, sign in once
-in this pi session with `/login`; pi keeps that sign-in, and every Factory session uses it."
-
-Ask: "Are you signed in to the model account you want the Factory to use?"
-
-On a yes, run:
-
-```bash
-~/.local/share/factory/release/scripts/setup models --yes
-```
-
-It prints one line for each role, naming the model that role uses and the file that sets all
+Say: "The Factory's roles run on the models you chose in step 1." The step there already
+printed one line for each role, naming the model that role uses and the file that sets all
 of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
 review, the work agent and the Scout. The step changes no model and installs no sign-in.
 Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
 `claude auth login` once in a terminal. Without that sign-in Claude is simply not used, and
-each role runs on the next model in its Chain, with no other harm. If the person signed in
-after the Factory installed, this step also links that sign-in into the Factory's Project
-Manager and Run folders, so they use it.
+each role runs on the next model in its Chain, with no other harm.
 
-If they want to change a role now, run:
+Ask: "Do you want to change any role now?"
+
+On a yes, run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup models --yes --edit
 ```
 
-or tell them to edit the Chains file by hand. If the step says no account is signed in, ask
-them to type `/login` in this session and run the step again once they have.
+or tell them to edit the Chains file by hand.
 
 ## 4. The projects folder
 

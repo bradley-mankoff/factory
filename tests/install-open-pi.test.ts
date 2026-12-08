@@ -38,6 +38,11 @@ const piped = (): string => readFileSync(command, "utf8");
 const pipedRun = (mac: Mac, env: NodeJS.ProcessEnv, args: Array<string> = []) =>
 	spawnSync("sh", args, { cwd: mac.home, encoding: "utf8", env, input: piped() });
 
+/** What the Factory's own pi got as its standard input, beside its call log. The stand-in
+ * writes it only when the run sets PI_CAPTURE_STDIN (see tests/fixtures/install-mac.ts).
+ */
+const stdinOf = (mac: Mac): string => logOf(`${mac.logs.pi}.stdin`);
+
 void test("after a yes, it opens the Factory's own pi with the setup guide, never the person's", () => {
 	onMac(makeMac({ blank: true, personalPiVersion: "1.2.0" }), (mac) => {
 		// The person's own pi, as a decoy logging elsewhere: any guide call through it
@@ -59,6 +64,7 @@ void test("after a yes, it opens the Factory's own pi with the setup guide, neve
 		writeFileSync(tty, "yes\n");
 		const env = {
 			...mac.env,
+			PI_CAPTURE_STDIN: "1",
 			FACTORY_TTY: tty,
 			FACTORY_RELEASE_TARBALL: release.archive,
 			FACTORY_VERSION: release.version,
@@ -92,6 +98,16 @@ void test("after a yes, it opens the Factory's own pi with the setup guide, neve
 				false,
 				"the person's own pi was never opened with the guide",
 			);
+			const stdinSeen = stdinOf(mac);
+			assert.ok(
+				stdinSeen.includes("yes"),
+				`the Factory's pi read its standard input from the terminal, not the pipe:\n${stdinSeen}`,
+			);
+			assert.equal(
+				stdinSeen.includes("#!/bin/sh") || stdinSeen.includes("This will install"),
+				false,
+				`the Factory's pi was not fed the pipe the command arrived through:\n${stdinSeen}`,
+			);
 			assert.equal(
 				spawnSync("pi", ["--version"], { encoding: "utf8", env }).stdout,
 				"1.2.0\n",
@@ -120,6 +136,84 @@ void test("a no opens no pi at all", () => {
 			const result = pipedRun(mac, env);
 			assert.notEqual(result.status, 0, "a no stops the install");
 			assert.equal(logOf(mac.logs.pi), "", "no pi was started on a no");
+		} finally {
+			rmSync(release.archive, { force: true });
+		}
+	});
+});
+
+void test("an unattended run installs and prints the line that opens the Factory's pi, opening none itself", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		const release = releaseArchive();
+		const env = {
+			...mac.env,
+			PI_CAPTURE_STDIN: "1",
+			FACTORY_RELEASE_TARBALL: release.archive,
+			FACTORY_VERSION: release.version,
+			FACTORY_SOURCE: release.source,
+		};
+
+		try {
+			const result = pipedRun(mac, env, ["-s", "--", "--yes"]);
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.equal(logOf(mac.logs.pi).includes("SETUP.md"), false, "an unattended run opens no pi itself");
+			assert.equal(stdinOf(mac), "", "an unattended run starts no pi to read standard input");
+			assert.equal(existsSync(join(factoryRoot(mac), "bin", "factory")), true, "the unattended run still installs the Factory");
+			const output = `${result.stdout}${result.stderr}`;
+			assert.ok(output.includes("Factory's own pi"), `the run names the Factory's own pi:\n${output}`);
+			assert.ok(output.includes("SETUP.md"), `the printed line opens the setup guide:\n${output}`);
+			assert.ok(
+				output.includes(join(factoryRoot(mac), "release", "SETUP.md")),
+				`the printed line names the installed release's guide:\n${output}`,
+			);
+		} finally {
+			rmSync(release.archive, { force: true });
+		}
+	});
+});
+
+void test("with no terminal to read, it stops at the question and installs nothing", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		const release = releaseArchive();
+		const env = {
+			...mac.env,
+			PI_CAPTURE_STDIN: "1",
+			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
+			FACTORY_RELEASE_TARBALL: release.archive,
+			FACTORY_VERSION: release.version,
+			FACTORY_SOURCE: release.source,
+		};
+
+		try {
+			const result = pipedRun(mac, env);
+			assert.notEqual(result.status, 0, "with no terminal the install asks nothing and stops");
+			assert.equal(logOf(mac.logs.pi).includes("SETUP.md"), false, "no pi was started with no terminal to read");
+			assert.equal(stdinOf(mac), "", "no pi started to read standard input");
+			assert.equal(existsSync(join(factoryRoot(mac), "release", "scripts", "install.sh")), false, "nothing was installed with no terminal");
+		} finally {
+			rmSync(release.archive, { force: true });
+		}
+	});
+});
+
+void test("a guided step runs from the unpacked release with no clone", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		const release = releaseArchive();
+		const env = {
+			...mac.env,
+			FACTORY_RELEASE_TARBALL: release.archive,
+			FACTORY_VERSION: release.version,
+			FACTORY_SOURCE: release.source,
+		};
+
+		try {
+			const installed = pipedRun(mac, env, ["-s", "--", "--yes"]);
+			assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+			const setup = join(factoryRoot(mac), "release", "scripts", "setup");
+			assert.equal(existsSync(setup), true, "the unpacked release holds the setup step");
+			const result = spawnSync(setup, ["projects", "--yes"], { cwd: mac.home, encoding: "utf8", env: mac.env });
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.equal(existsSync(join(mac.home, "Projects")), true, "the projects step made the folder from the release copy");
 		} finally {
 			rmSync(release.archive, { force: true });
 		}

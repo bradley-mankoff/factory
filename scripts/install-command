@@ -95,6 +95,10 @@ echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that 
 if [ "$assume_yes" != 1 ]; then
 	printf 'Install all of this? [y/N] '
 	tty_input=${FACTORY_TTY:-/dev/tty}
+	if [ ! -r "$tty_input" ]; then
+		echo "There is no terminal to answer on; run again with --yes for an unattended install." >&2
+		exit 1
+	fi
 	answer=""
 	read -r answer <"$tty_input" || answer=""
 	case "$answer" in
@@ -167,13 +171,28 @@ echo "The Factory is installed."
 # Finish in the Factory's own pi with the setup guide (fac-y6zb.3): the copy in the
 # Factory's root, never a pi the person installed themselves. There the person signs in
 # to a model if the Factory's pi has no sign-in yet, and pi guides only the choices that
-# are theirs. Running the same command again after a closed terminal finds the core
-# installed and opens pi again to finish the choices.
+# are theirs. Because the person runs this command as curl ... | sh, sh's standard input
+# is the pipe, so pi must read the terminal instead (the same terminal the one yes above
+# already read), or it would start in print mode with nobody to answer it. An unattended
+# run (--yes, or no terminal to read from) opens no pi itself: it prints the one line that
+# opens the Factory's pi for setup, so the person runs it later, which is also the path
+# the blank test Mac uses. Running the same command again after a closed terminal finds
+# the core installed and opens pi again to finish the choices.
 factory_pi="$factory/commands/pi"
 [ -x "$factory_pi" ] || factory_pi="$factory/pi/node_modules/.bin/pi"
+setup_line="PI_CODING_AGENT_DIR=$factory/pm-agent $factory_pi @$release_dir/SETUP.md \"Set up the Factory\""
 if [ -x "$factory_pi" ]; then
-	echo "Opening the Factory's own pi to finish setup..."
-	PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory"
+	if [ "$assume_yes" = 1 ]; then
+		echo "Finish setup in the Factory's own pi with: $setup_line"
+	else
+		tty_input=${FACTORY_TTY:-/dev/tty}
+		if [ ! -r "$tty_input" ]; then
+			echo "Finish setup in the Factory's own pi with: $setup_line"
+		else
+			echo "Opening the Factory's own pi to finish setup..."
+			PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory" <"$tty_input"
+		fi
+	fi
 else
 	echo "Finish setup in the Factory's own pi with: $factory_pi @$release_dir/SETUP.md" >&2
 	exit 1
