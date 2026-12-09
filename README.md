@@ -49,7 +49,7 @@ flowchart TD
     end
 ```
 
-Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any tab, and the answer goes back to the one that asked. When you prompt it, the GM gathers every open question across projects so you can see them in one place. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land.
+Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane, and the answer goes back to the one that asked. When you prompt it, the GM gathers every open question across projects so you can see them in one place. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land.
 
 ## What you need
 

@@ -20,6 +20,9 @@ const at = (marker: string): number => {
 	return index;
 };
 
+/** The one Mermaid diagram, from its opening fence to the fence that closes it. */
+const diagram = readme.slice(at("```mermaid"), readme.indexOf("```", at("```mermaid") + 3));
+
 void test("the README opens with what sets the Factory apart, in the Human's four points", () => {
 	const firstScreen = readme.slice(0, at("```mermaid"));
 	assert.match(firstScreen, /several ways in/i, "the first point is several ways in");
@@ -34,7 +37,6 @@ void test("the README opens with what sets the Factory apart, in the Human's fou
 });
 
 void test("one Mermaid diagram shows both the nesting of the tools and the chain of agents", () => {
-	const diagram = readme.slice(at("```mermaid"), readme.indexOf("```", at("```mermaid") + 3));
 	for (const word of ["Terminal", "herdr", "pi", "Beads", "Archon"]) {
 		assert.match(diagram, new RegExp(word, "i"), `the diagram names ${word}`);
 	}
@@ -58,26 +60,25 @@ void test("the first screen runs in order: apart, diagram, what you need, the on
 });
 
 void test("what you need names a model provider, the Mac it was tested on, and Homebrew", () => {
-	const needed = readme.slice(at("## What you need"), at("## Install"));
-	assert.match(needed, /at least one model provider/i, "it says a person needs at least one model provider");
-	assert.match(needed, /anything pi accepts/i, "it says anything pi accepts works");
-	assert.match(needed, /Claude bridge/i, "it names the Claude bridge for a Claude subscription");
-	assert.match(needed, /Apple-silicon/i, "it names an Apple-silicon Mac");
-	assert.match(needed, /macOS 26/, "it names macOS 26");
-	assert.match(needed, /untested/i, "anything else is called untested");
-	assert.match(needed, /Homebrew/, "it names Homebrew");
+	const neededSection = readme.slice(at("## What you need"), at("## Install"));
+	assert.match(neededSection, /at least one model provider/i, "it says a person needs at least one model provider");
+	assert.match(neededSection, /anything pi accepts/i, "it says anything pi accepts works");
+	assert.match(neededSection, /Claude bridge/i, "it names the Claude bridge for a Claude subscription");
+	assert.match(neededSection, /Apple-silicon/i, "it names an Apple-silicon Mac");
+	assert.match(neededSection, /macOS 26/, "it names macOS 26");
+	assert.match(neededSection, /untested/i, "anything else is called untested");
+	assert.match(neededSection, /Homebrew/, "it names Homebrew");
 });
 
 void test("what happens next says how long Homebrew, the install and the guided setup take", () => {
-	const next = readme.slice(at("## Install"), at("## Set up a project"));
-	assert.match(next, /Homebrew first/i, "it says Homebrew comes first when missing");
-	assert.match(next, /15 to 35 minutes/, "it times Homebrew on a blank Mac");
-	assert.match(next, /about 20 minutes/, "it times the install at about 20 minutes");
-	assert.match(next, /guided setup/i, "it names the short guided setup");
+	const installSection = readme.slice(at("## Install"), at("## Set up a project"));
+	assert.match(installSection, /Homebrew first/i, "it says Homebrew comes first when missing");
+	assert.match(installSection, /15 to 35 minutes/, "it times Homebrew on a blank Mac");
+	assert.match(installSection, /about 20 minutes/, "it times the install at about 20 minutes");
+	assert.match(installSection, /guided setup/i, "it names the short guided setup");
 });
 
 void test("questions reach the Human directly from the EM and the PM that asked, and the GM gathers them without forwarding answers down a chain", () => {
-	const diagram = readme.slice(at("```mermaid"), readme.indexOf("```", at("```mermaid") + 3));
 	assert.match(diagram, /EM\s*-->\|"questions to the Human/, "the diagram shows an EM asking the Human directly");
 	assert.match(diagram, /PM\s*-->\|"questions to the Human/, "the diagram shows a PM asking the Human directly");
 	assert.match(diagram, /reads every open question/, "the diagram shows the GM reading every open question");
@@ -94,9 +95,9 @@ void test("the moved run-folder list keeps its original wording", () => {
 });
 
 void test("the design detail sits below the first screen under its own heading, and no line count is claimed under 5,000", () => {
-	const built = readme.indexOf("## How the Factory is built");
-	assert.ok(built > at("factory new <name>"), "the built heading sits below your first project");
-	assert.ok(readme.indexOf("project-manager/status-check.ts", built) > built, "the extensions detail sits under that heading");
+	const builtHeadingIndex = readme.indexOf("## How the Factory is built");
+	assert.ok(builtHeadingIndex > at("factory new <name>"), "the built heading sits below your first project");
+	assert.ok(readme.indexOf("project-manager/status-check.ts", builtHeadingIndex) >= 0, "the extensions detail sits under that heading");
 	assert.doesNotMatch(readme, /under 5,?000/i, "the README claims no count under 5,000 lines");
 	assert.doesNotMatch(readme, /fewer than 5,?000/i, "the README claims no count under 5,000 lines");
 });
