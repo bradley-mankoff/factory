@@ -255,6 +255,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		const result = setup(mac, "addons");
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /\[x\] archon-bar — a menu bar item that lists the Runs in flight/);
+		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] bead-preview — opens a Bead as a rendered page beside the pane/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login/);
@@ -267,7 +268,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar bead-preview commands login-jobs", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web bead-preview commands login-jobs", "the Factory's add-ons are ticked");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "", "no vetted extension is ticked");
 	});
 });
@@ -275,7 +276,7 @@ void test("the add-ons step records every Factory add-on and no vetted extension
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "bead-preview commands login-jobs", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web bead-preview commands login-jobs", "the Factory add-on the person unticked is off");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
 	});
 });
