@@ -200,7 +200,8 @@ prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`,
 
 ### The Bead and the prompts (`bead`, `prompts`)
 
-`bead` prints the Bead from the end of the Run's message, so each later node takes it from
+`bead` first records the repo's shared git config (`bin/git-config-guard record`, fac-as77.3),
+then prints the Bead from the end of the Run's message, so each later node takes it from
 `$bead.output`. `prompts` prints the Factory's prompts as JSON and one Flows marker for each file in
 the Workflow's `flows/`, and fails, naming the file, when a Flows file names no node or a prompt
 asks for a marker no Flows file produces. It also appends `prompts/second-pass.md` to the `work`
@@ -210,21 +211,39 @@ this Workflow's folder, so change it to yours.
 
 ```yaml
   - id: bead
-    bash: '"$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"'
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
     bash: '"$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"'
+```
+
+### The shared git config (`git-config`)
+
+A Run's worktree shares the main checkout's git config, so a `git config` write in the work or
+task node would rewrite the live repo. The `bead` node (`bin/git-config-guard record`) copies that
+shared config into the Run's artifacts before any agent node; this node, immediately after the
+work or task node, compares its hash against the copy and, when it changed, writes the difference
+to `git-config-changed.txt` in the artifacts and restores the recorded copy. With no change it
+writes nothing. A build's `work-finished` names the difference on the Bead, so the Project
+Manager hears of the leak (fac-as77.3).
+
+```yaml
+  - id: git-config
+    depends_on: [work]
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 ```
 
 ### The checks (`checks`)
 
 Runs the project's check command, `FACTORY_CHECK` from the project's `.archon/.env`, and prints its
 last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. The work agent was held to the same check
-by its Flows file while it worked; this runs it in a shell node after the agent has finished.
+by its Flows file while it worked; this runs it in a shell node after the agent has finished and the shared git config has been restored (`git-config` above).
 
 ```yaml
   - id: checks
-    depends_on: [work]
+    depends_on: [git-config]
     bash: |
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
@@ -236,7 +255,7 @@ research answer from a change.
 
 ```yaml
   - id: checks
-    depends_on: [task]
+    depends_on: [git-config]
     bash: |
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"

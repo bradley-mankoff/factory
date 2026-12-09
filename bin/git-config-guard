@@ -1,0 +1,55 @@
+#!/bin/sh
+# git-config-guard record|restore: a Run's worktree shares the main checkout's config, so
+# a `git config` write in a work or task node rewrites the live repo (fac-as77.3).
+#
+# `record`, run by a Workflow's first shell node, copies the shared config
+# ($(git rev-parse --git-common-dir)/config) into the Run's artifacts and writes its hash
+# beside the copy. `restore`, run by the node after the work or task node, compares the
+# hash: when the config changed it writes the difference to git-config-changed.txt in the
+# artifacts, puts the recorded copy back, and prints what it restored, so the leak is
+# undone inside the Run that made it. When nothing changed it writes nothing. A build's
+# bin/work-finished then names the difference on the Bead. Run it from the Run's worktree,
+# where git finds the shared config; $ARTIFACTS_DIR names the Run's artifacts folder.
+set -eu
+mode=${1:?git-config-guard: give record or restore}
+artifacts=${ARTIFACTS_DIR:?git-config-guard: a Run gives this node $ARTIFACTS_DIR}
+mkdir -p "$artifacts"
+recorded="$artifacts/git-config.before"
+recorded_hash="$artifacts/git-config.before.hash"
+changed="$artifacts/git-config-changed.txt"
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+config="$common_dir/config"
+
+case $mode in
+record)
+	[ -f "$config" ] || { printf 'git-config-guard: no shared git config at %s.\n' "$config" >&2; exit 1; }
+	cp "$config" "$recorded"
+	git hash-object "$recorded" >"$recorded_hash"
+	printf 'git-config-guard: recorded the shared git config at %s.\n' "$config"
+	;;
+restore)
+	[ -f "$recorded" ] && [ -f "$recorded_hash" ] || {
+		printf 'git-config-guard: no recorded shared git config in %s; the record node did not run.\n' "$artifacts" >&2
+		exit 1
+	}
+	current_hash=$(git hash-object "$config" 2>/dev/null || printf 'missing')
+	recorded_hash_value=$(cat "$recorded_hash")
+	if [ "$current_hash" = "$recorded_hash_value" ]; then
+		printf 'git-config-guard: the shared git config did not change.\n'
+		exit 0
+	fi
+	# The difference, kept before the restore removes the evidence: the Run's artifacts
+	# hold it, and work-finished names it on the Bead.
+	{
+		printf 'The shared git config (%s) changed during this Run and was restored to the recorded copy.\n' "$config"
+		diff -u "$recorded" "$config" || true
+	} >"$changed"
+	cp "$recorded" "$config"
+	printf 'git-config-guard: restored the shared git config; the difference is in %s.\n' "$changed"
+	cat "$changed"
+	;;
+*)
+	printf 'git-config-guard: %s is neither record nor restore.\n' "$mode" >&2
+	exit 1
+	;;
+esac

@@ -150,6 +150,24 @@ void test("the Run node prompts say where scratch and throwaway repos go, who cl
 	assertPutWorkDownConventions(putWorkDown(buildPrompts.work));
 });
 
+/** The paragraph that forbids a git config write in a Run's worktree, which shares the live repo's config (fac-as77.3). */
+const assertNoGitConfigWrite = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Never run `git config` with a value in this Run's worktree/);
+	assert.match(flat, /shares the live repo's shared git config|worktree shares the live repo/);
+	assert.match(flat, /changes the live repo for the Project Manager and every other Run/);
+	assert.match(flat, /commit identity is already set by the project's `\.archon\/\.env` \(`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the emails\)/);
+	assert.match(flat, /commit as it stands/);
+};
+
+void test("the work prompt forbids a git config write in the Run's worktree and says to commit as it stands", () => {
+	assertNoGitConfigWrite(buildPrompts.work);
+});
+
+void test("the task prompt forbids a git config write in the Run's worktree and says to commit as it stands", () => {
+	assertNoGitConfigWrite(taskPrompts.task);
+});
+
 void test("the work prompt keeps Beads and git experiments in a scratch repo, never in the Run's worktree", () => {
 	const line = lineMatching(buildPrompts.work, /BEADS_DIR/);
 	assert.match(line, /Beads or git experiments/);
