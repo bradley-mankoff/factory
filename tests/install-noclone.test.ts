@@ -321,7 +321,7 @@ void test("the models, projects, addons and phone steps run from the installed c
 		assert.ok(existsSync(join(mac.home, "Projects")), "the projects step makes the suggested folder");
 		assert.equal(profileValue(mac.home, mac.profile, "PROJECTS_DIR"), join(mac.home, "Projects"));
 		setupWithYes(mac, "addons");
-		assert.equal(profileValue(mac.home, mac.profile, "FACTORY_ADDONS"), "archon-bar bead-preview commands login-jobs");
+		assert.equal(profileValue(mac.home, mac.profile, "FACTORY_ADDONS"), "archon-bar archon-web bead-preview commands login-jobs");
 		assert.match(setupWithYes(mac, "phone"), /No phone connection is set up/, "the phone stays off by default");
 		assert.equal(profileValue(mac.home, mac.profile, "PHONE"), "none");
 	});

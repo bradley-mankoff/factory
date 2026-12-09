@@ -14,10 +14,44 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { pathToFileURL } from "node:url";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
+
+/**
+ * pi's own frontmatter reader, loaded the way pi loads it. A clone with its dev
+ * dependencies installed resolves the package pin in package.json; a fresh worktree or
+ * clone without node_modules falls back to the Factory's own installed pi, whose reader
+ * is the one the Managers' skills load with. With neither, the package error stands, so
+ * the test fails loudly rather than passing with no reader behind it.
+ */
+const piParseFrontmatter = async (): Promise<(text: string) => { frontmatter: Record<string, string> }> => {
+	try {
+		const pi = await import("@earendil-works/pi-coding-agent");
+
+		// SAFETY: pi's reader returns each frontmatter value as unknown; the test reads only
+		// "name", which pi writes as the skill's string name, so narrowing the record to
+		// string values is proved by the equality the caller asserts on it.
+		return pi.parseFrontmatter as (text: string) => { frontmatter: Record<string, string> };
+	} catch (packageError) {
+		const installed = join(
+			process.env.HOME ?? "",
+			".local", "share", "factory", "pi", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js",
+		);
+
+		if (!existsSync(installed)) {
+			throw packageError;
+		}
+
+		// SAFETY: the fallback is the Factory's own installed pi, installed from the pinned
+		// package, whose parseFrontmatter has this shape; a missing or reshaped reader makes
+		// the caller's read throw rather than pass.
+		const pi = (await import(pathToFileURL(installed).href)) as { parseFrontmatter: (text: string) => { frontmatter: Record<string, string> } };
+
+		return pi.parseFrontmatter;
+	}
+};
 
 /** The Managers' pi folder, which pi reads skills from when a Project Manager starts. */
 const managerPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pm-agent");
@@ -50,7 +84,7 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 	return { ...base, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, CAPTURE: capture, HERDR_LOG: herdrLog };
 }
 
-void test("the installed archon-cli still parses with pi's own frontmatter reader", () => {
+void test("the installed archon-cli still parses with pi's own frontmatter reader", async () => {
 	// The gate stamp once went before the frontmatter block, so pi's parseFrontmatter
 	// found no frontmatter and the skill loaded with no name (fac-2oty). The seam is
 	// installation: install runs whole on a temporary Mac and the test reads back the
@@ -63,6 +97,7 @@ void test("the installed archon-cli still parses with pi's own frontmatter reade
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const text = readFileSync(installedSkill(mac.home), "utf8");
+		const parseFrontmatter = await piParseFrontmatter();
 		const { frontmatter } = parseFrontmatter(text);
 		assert.equal(frontmatter["name"], "archon-cli", "pi's own parseFrontmatter finds the skill name");
 	} finally {
