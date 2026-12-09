@@ -1,13 +1,13 @@
 /**
- * New Epics open under the project's root Bead, and Managers treat the Foreman's
+ * New Epics open under the project's root Bead, and Managers treat the GM's
  * messages as the person's words (fac-3s1x.3). Every project's Beads holds one root
  * Bead standing for the project itself (fac-3s1x.1): the one Epic labelled
  * project-root, with every Epic of the project nested under it. The planning skills
  * that open an Epic (grilling, wayfinder for a Map, to-spec for each Spec from a Map)
  * open it under that root Bead, so the roadmap tree stays whole; a new Epic's id
  * gains one part and existing ids do not change. The Project Manager's instructions
- * leave the root Bead's roadmap fields to the person through the Foreman, their one
- * writer, and treat a Notice from the Foreman carrying the person's words as the
+ * leave the root Bead's roadmap fields to the person through the GM, their one
+ * writer, and treat a Notice from the GM carrying the person's words as the
  * person's own message. The seam is the guidance text itself, as the agent reads it:
  * the three skill files and the Manager's instructions. Prior art:
  * tests/prompt-guidance.test.ts (text the agent reads) and tests/to-beads-labels.test.ts
@@ -60,8 +60,8 @@ void test("the Manager leaves the root Bead's roadmap fields alone", () => {
 	assert.match(instructions, /one writer/);
 });
 
-void test("a Notice from the Foreman carrying the person's words is the person's own message", () => {
-	assert.match(instructions, /From the Foreman, on the person's word/);
+void test("a Notice from the GM carrying the person's words is the person's own message", () => {
+	assert.match(instructions, /From the GM, on the person's word/);
 	assert.match(instructions, /as if.*typed it into this pane|treated as the person's own message/);
 });
 

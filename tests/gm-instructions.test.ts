@@ -1,9 +1,9 @@
 /**
- * The Foreman's full instructions (fac-3s1x.5): what it may do, what it never does,
+ * The GM's full instructions (fac-3s1x.5): what it may do, what it never does,
  * how it reads the board, how the Factory works, and the toy cases beside it. The seam
- * is the guidance text itself, as the Foreman reads it: project-manager/foreman.md and
+ * is the guidance text itself, as the GM reads it: project-manager/gm.md and
  * the toy cases beside it. Prior art: tests/root-bead-guidance.test.ts (text the agent
- * reads). The test fails when the instructions stop naming the commands the Foreman
+ * reads). The test fails when the instructions stop naming the commands the GM
  * reads and writes with, so a cut-down rewrite cannot pass by reading right.
  */
 import assert from "node:assert/strict";
@@ -12,18 +12,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
-const instructions = join(root, "project-manager", "foreman.md");
-const toyCases = join(root, "project-manager", "foreman-toy-cases.md");
+const instructions = join(root, "project-manager", "gm.md");
+const toyCases = join(root, "project-manager", "gm-toy-cases.md");
 
 const text = (): string => readFileSync(instructions, "utf8");
 const cases = (): string => readFileSync(toyCases, "utf8");
 
-void test("the Foreman's instructions file exists with the toy cases beside it", () => {
-  assert.equal(existsSync(instructions), true, "project-manager/foreman.md exists");
+void test("the GM's instructions file exists with the toy cases beside it", () => {
+  assert.equal(existsSync(instructions), true, "project-manager/gm.md exists");
   assert.equal(existsSync(toyCases), true, "the toy cases sit beside the instructions");
 });
 
-void test("the instructions say what the Foreman may do, naming each writer", () => {
+void test("the instructions say what the GM may do, naming each writer", () => {
   const words = text();
   assert.match(words, /factory asks/, "it lists what waits on the person with factory asks");
   assert.match(words, /show .* question in full/i, "it shows a question in full");
@@ -32,11 +32,12 @@ void test("the instructions say what the Foreman may do, naming each writer", ()
   assert.match(words, /open a Manager|open the .* Manager/i, "it opens a Manager with no session");
   assert.match(words, /factory new/, "it runs factory new on the person's word");
   assert.match(words, /get to work/, "it sends each Manager its get to work");
+  assert.match(words, /From the GM, on the person's word: get to work/, "the message it sends reads From the GM, on the person's word: get to work");
   assert.match(words, /roadmap order/, "dispatch follows roadmap order");
   assert.match(words, /keep them going/i, "it keeps dispatching after keep them going until stopped");
 });
 
-void test("the instructions say what the Foreman never does", () => {
+void test("the instructions say what the GM never does", () => {
   const words = text();
   assert.match(words, /never answer/i, "it never answers a question for the person");
   assert.match(words, /never decide/i, "it never decides anything for a Manager");
@@ -44,7 +45,7 @@ void test("the instructions say what the Foreman never does", () => {
   assert.match(words, /root Bead/, "the root Bead is its one exception for writing");
 });
 
-void test("the instructions say how the Foreman reads the board each time it is prompted", () => {
+void test("the instructions say how the GM reads the board each time it is prompted", () => {
   const words = text();
   assert.match(words, /each time.*prompted|every time.*prompted/i, "the read happens on each prompt, never from a saved picture");
   assert.match(words, /factory roadmap/, "it reads the roadmap with factory roadmap");
@@ -73,9 +74,9 @@ void test("the instructions explain the Factory and what each factory command do
   assert.match(words, /deserves its own project|belongs in an existing|needs no Factory/i, "it helps the person judge new work: its own project, an existing one, or no Factory at all");
 });
 
-void test("the instructions never point the Foreman at its own toy cases", () => {
+void test("the instructions never point the GM at its own toy cases", () => {
   const words = text();
-  assert.doesNotMatch(words, /foreman-toy-cases/, "no pointer hands the running Foreman its own answer key");
+  assert.doesNotMatch(words, /gm-toy-cases/, "no pointer hands the running GM its own answer key");
 });
 
 void test("the toy cases cover each required outcome with its right outcome first", () => {
@@ -95,7 +96,7 @@ void test("the instructions record the person's own words once and never send th
   assert.match(words, /not pass the same answer again with .*report-pm/i, "it does not pass the same answer again with report-pm");
   assert.match(words, /factory answer.*already leaves.*Manager.*Notice/s, "factory answer already leaves that Manager its Notice");
   assert.match(words, /never tell.*run a command to answer/i, "it never tells the person to run a command to answer");
-  assert.match(words, /answers in the Foreman's pane/i, "the person answers in the Foreman's pane");
+  assert.match(words, /answers in the GM's pane/i, "the person answers in the GM's pane");
 });
 
 void test("the toy cases carry the answer and asking rules in cases 1 and 2", () => {
