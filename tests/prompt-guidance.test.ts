@@ -154,7 +154,7 @@ void test("the Run node prompts say where scratch and throwaway repos go, who cl
 const assertNoGitConfigWrite = (prompt: string): void => {
 	const flat = prompt.replaceAll(/\s+/g, " ");
 	assert.match(flat, /Never run `git config` with a value in this Run's worktree/);
-	assert.match(flat, /shares the live repo's shared git config|worktree shares the live repo/);
+	assert.match(flat, /shares the live repo's git config/);
 	assert.match(flat, /changes the live repo for the Project Manager and every other Run/);
 	assert.match(flat, /commit identity is already set by the project's `\.archon\/\.env` \(`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the emails\)/);
 	assert.match(flat, /commit as it stands/);

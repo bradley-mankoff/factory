@@ -55,10 +55,10 @@ const runGuard = (scratch: Scratch, mode: string) =>
 		env: { ...process.env, ARTIFACTS_DIR: scratch.artifacts },
 	});
 
-/** The shared config's value as the main checkout reads it, or nothing when it is unset. */
+/** The shared config's local value as the main checkout reads it, or nothing when unset. */
 const sharedConfig = (repo: string, key: string): string => {
 	try {
-		return git(repo, ["config", "--get", key]).trim();
+		return git(repo, ["config", "--local", "--get", key]).trim();
 	} catch {
 		return "";
 	}
@@ -212,8 +212,7 @@ void test("the core build Workflows and factory-task record the shared config be
 		["factory-build-gated", "work"],
 		["factory-task", "task"],
 	] as const) {
-		assert.match(workflowNode(name, "bead"), /git-config-guard" record \|\| exit 1/, `${name}'s first shell node fails the Run when the record fails, before its ${agent} node spends any work`);
-		assert.match(workflowNode(name, "bead"), /git-config-guard" record/, `${name}'s first shell node records the shared config, before its ${agent} node`);
+		assert.match(workflowNode(name, "bead"), /git-config-guard" record \|\| exit 1/, `${name}'s first shell node records the shared config before its ${agent} node and fails the Run when the record fails, before its ${agent} node spends any work`);
 		const restore = workflowNode(name, "git-config");
 		assert.match(restore, new RegExp(`depends_on: \\[${agent}\\]`), `${name}'s git-config node runs after its ${agent} node`);
 		assert.match(restore, /git-config-guard" restore/, `${name}'s git-config node restores the shared config`);

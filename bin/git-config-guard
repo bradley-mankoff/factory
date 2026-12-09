@@ -27,7 +27,7 @@ mkdir -p "$artifacts"
 recorded="$artifacts/git-config.before"
 changed="$artifacts/git-config-changed.txt"
 common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
-config="$common_dir/config"
+shared_config="$common_dir/config"
 
 # The keys of a config listing (one `key=value` or bare `key` per line), deduplicated:
 # the key itself never contains the first `=`, which separates it from its value.
@@ -49,12 +49,12 @@ format_values() {
 
 case $mode in
 record)
-	if [ -f "$config" ]; then
-		cp "$config" "$recorded"
+	if [ -f "$shared_config" ]; then
+		cp "$shared_config" "$recorded"
 	else
 		: >"$recorded"
 	fi
-	printf 'git-config-guard: recorded the shared git config at %s.\n' "$config"
+	printf 'git-config-guard: recorded the shared git config at %s.\n' "$shared_config"
 	;;
 restore)
 	[ -f "$recorded" ] || {
