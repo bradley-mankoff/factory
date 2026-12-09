@@ -857,3 +857,48 @@ void test("the push is still refused when the remote branch moved under the Run,
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
+
+void test("a landed Run's record on its Bead carries its Archon web UI address after the Run id", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const landed = mac.land();
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+
+		// The node after the landing writes the Run's record on the Bead; a stand-in bd at
+		// the edge records the comment it was given, as in tests/close-bead.test.ts.
+		const bdLog = join(mac.dir, "bd.log");
+		writeFileSync(
+			join(mac.dir, "bin", "bd"),
+			[
+				"#!/bin/sh",
+				String.raw`printf '%s\n' "$*" >> "$BD_LOG"`,
+				String.raw`if [ "$1" = show ]; then printf '%s\n' '[{"id":"fac-1"}]'; fi`,
+				"",
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: mac.home,
+			PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+			ARTIFACTS_DIR: mac.artifacts,
+			WORKFLOW_ID: "run-123",
+			BD_LOG: bdLog,
+		};
+		delete env.ADOPTED_RUN_DIR;
+
+		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
+		assert.equal(closed.status, 0, closed.stderr || closed.stdout);
+
+		const calls = readFileSync(bdLog, "utf8");
+		assert.ok(
+			calls.includes(
+				"comments add fac-1 Run run-123 http://127.0.0.1:3090/console/r/run-123, Workflow factory-build: squashed onto pm/branch and pushed it\n",
+			),
+			`the record carries the Run's address after its id:\n${calls}`,
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
