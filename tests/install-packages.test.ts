@@ -15,26 +15,9 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, squashProfile } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
-
-/** The pi calls install made, by the agent folder each ran for.
- *
- * A call can name no folder: install probes `pi --version` with no agent folder to
- * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
- * The parse stays total over those lines (folder "", command the probe), because
- * trimming the log would eat the leading tab that marks the empty folder and leave a
- * line with no command to read (fac-8rq). */
-const piCalls = (log: string): Array<{ folder: string; command: string }> =>
-	log
-		.split("\n")
-		.filter((line) => line !== "")
-		.map((line) => {
-			const tab = line.indexOf("\t");
-
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
-		});
 
 /** The Run pi folder, which every Run node reads. */
 const runPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pi-agent");
@@ -176,7 +159,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 			rmSync(join(folder, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true, force: true });
 			mkdirSync(join(folder, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
 			writeFileSync(join(folder, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
-			writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [`npm:${"pi-claude-bridge"}@0.9.3`] })}\n`);
+			writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: ["npm:pi-claude-bridge@0.9.3"] })}\n`);
 		}
 
 		const result = mac.install();

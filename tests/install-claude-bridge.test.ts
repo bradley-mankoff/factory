@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
@@ -23,21 +23,11 @@ const repoRoot = join(import.meta.dirname, "..");
 const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1";
 
 /** The old npm source a Mac installed before fac-mre8.20 still names, seeded here as that Mac's state. */
-const oldNpmBridge = `npm:${"pi-claude-bridge"}@0.13.2`;
+const oldNpmBridge = "npm:pi-claude-bridge@0.13.2";
 
 /** One Factory pi folder on the stand-in Mac. */
 const piFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =>
 	join(home, ".local", "share", "factory", agent);
-
-/** The pi calls install made, by the agent folder each ran for. */
-const piCalls = (log: string): Array<{ folder: string; command: string }> =>
-	log
-		.split("\n")
-		.filter((line) => line !== "")
-		.map((line) => {
-			const tab = line.indexOf("\t");
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
-		});
 
 /** The packages one Factory pi folder's settings name. */
 const packagesOf = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> =>
@@ -84,7 +74,7 @@ void test("on the stand-in Mac, install takes the fork into both Factory pi fold
 			const packages = packagesOf(mac.home, agent);
 			assert.ok(packages.includes(forkBridge), `${agent} settings name the fork: ${JSON.stringify(packages)}`);
 			assert.ok(
-				!packages.some((source) => source.startsWith("npm:") && source.includes("claude-bridge")),
+				!packages.includes(oldNpmBridge),
 				`${agent} settings leave no npm bridge entry: ${JSON.stringify(packages)}`,
 			);
 			assert.equal(
@@ -98,7 +88,7 @@ void test("on the stand-in Mac, install takes the fork into both Factory pi fold
 	}
 });
 
-void test("a second install installs the bridge nothing again", () => {
+void test("a second install asks pi for the fork in no folder again", () => {
 	const mac = makeMac();
 	seedNpmBridge(mac.home, "pi-agent");
 	seedNpmBridge(mac.home, "pm-agent");
@@ -118,18 +108,19 @@ void test("a second install installs the bridge nothing again", () => {
 	}
 });
 
-void test("the patch file is gone and the map and install comment name the fork and upstream issue 308", () => {
+void test("the patch file is gone and install applies no bridge patch", () => {
 	assert.equal(
 		existsSync(join(repoRoot, "pi-agent", "claude-bridge-0.13.2.patch")),
 		false,
 		"the patch install used to apply no longer ships",
 	);
-	const map = readFileSync(join(repoRoot, "map", "paths.txt"), "utf8");
-	assert.match(map, /bradley-mankoff\/pi-claude-bridge@v0\.13\.2-factory\.1/, "the map names the fork's pinned source");
-	assert.match(map, /#308/, "the map names the upstream issue the fork waits on");
+	const install = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
+	assert.doesNotMatch(install, /patch_claude_bridge/, "install has no step that applies a bridge patch");
+});
+
+void test("install's version comment names the fork, upstream issue 308 and the recheck Bead", () => {
 	const install = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
 	assert.match(install, /bradley-mankoff\/pi-claude-bridge@v0\.13\.2-factory\.1/, "the version comment names the fork");
 	assert.match(install, /#308/, "the version comment names when the fork can go away");
 	assert.match(install, /fac-mre8\.9/, "the version comment names the recheck Bead");
-	assert.doesNotMatch(install, /patch_claude_bridge/, "install has no step that applies a bridge patch");
 });

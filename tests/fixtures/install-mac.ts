@@ -723,3 +723,19 @@ export const projectRepo = (mac: Mac): string => {
 
 /** Read a log a stand-in wrote; a command never run leaves no file. */
 export const logOf = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** The pi calls install made, by the agent folder each ran for.
+ *
+ * A call can name no folder: install probes `pi --version` with no agent folder to
+ * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
+ * The parse stays total over those lines (folder "", command the probe), because
+ * trimming the log would eat the leading tab that marks the empty folder and leave a
+ * line with no command to read (fac-8rq). */
+export const piCalls = (log: string): Array<{ folder: string; command: string }> =>
+	log
+		.split("\n")
+		.filter((line) => line !== "")
+		.map((line) => {
+			const tab = line.indexOf("\t");
+			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
+		});

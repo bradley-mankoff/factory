@@ -196,34 +196,18 @@ pi_packages() {
 # pinned source. Each Factory pi folder gets its own copy, so the Factory borrows nothing
 # from the person's pi but the login (the Human, 2026-10-21), and a Chain may name a
 # claude-bridge model in a Manager's session as it does in a Run's. A folder that still
-# holds the old npm bridge loses that bridge's settings entry and its npm copy when the git
-# one is added, because pi identifies an npm package by name and a git package by its
-# repository URL, so leaving both would load both copies and register the claude-bridge
-# provider twice. A second install that already has the fork asks pi for nothing again and
-# leaves no npm copy behind.
+# holds the old npm bridge loses its npm copy here, because pi identifies an npm package by
+# name and a git package by its repository URL, so leaving both would load both copies and
+# register the claude-bridge provider twice; its settings entry goes with the settings merge
+# that follows in both folders, which replaces the package list with the shipped one naming
+# the fork. A second install that already has the fork asks pi for nothing again and leaves
+# no npm copy behind.
 install_bridge() {
 	bridge_git_dir="$1/git/github.com/bradley-mankoff/pi-claude-bridge"
 	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$1/settings.json"; then
 		pi_install "$1" "$bridge"
 	fi
 	rm -rf "$1/npm/node_modules/pi-claude-bridge"
-	[ -f "$1/settings.json" ] || return 0
-	python3 - "$1/settings.json" <<'EOF'
-import json, sys
-path = sys.argv[1]
-try:
-	data = json.load(open(path))
-except Exception:
-	sys.exit(0)
-packages = data.get("packages")
-if not isinstance(packages, list):
-	sys.exit(0)
-kept = [p for p in packages if not (isinstance(p, str) and p.startswith("npm:") and "claude-bridge" in p)]
-if kept != packages:
-	data["packages"] = kept
-	json.dump(data, open(path, "w"), indent=2)
-	open(path, "a").write("\n")
-EOF
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
