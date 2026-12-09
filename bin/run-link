@@ -1,0 +1,25 @@
+#!/bin/sh
+# Prints a Run's address in Archon's web UI, from its id (fac-mre8.17):
+#
+#   run-link <run id>
+#
+# One click from a Bead's record of a Run opens the Run's page, so the record carries
+# this address right after the Run id. It is the loopback address at the port the
+# archon-web login job serves Archon's web page on, and the Run page's path in that
+# web UI, /console/r/<run id> in Archon 0.18.0 (`archon serve --download-only` fetches
+# the web UI that path was read from).
+#
+# The port is not named here a second time: it is read from the archon_web_port pin in
+# the scripts/install.sh beside this helper, the one place the login job reads too
+# (fac-mre8.16). Install copies that file beside bin/ in an installed Factory as in a
+# checkout, so the pin travels with the helper either way.
+set -eu
+run=${1:?usage: run-link <run id>}
+here=$(cd "$(dirname "$0")" && pwd)
+install_sh=$here/../scripts/install.sh
+port=$(sed -n 's/^archon_web_port=//p' "$install_sh" 2>/dev/null | head -n 1)
+[ -n "$port" ] || {
+	echo "run-link: no archon_web_port pin in $install_sh, so the Run's address cannot be printed" >&2
+	exit 1
+}
+printf 'http://127.0.0.1:%s/console/r/%s\n' "$port" "$run"

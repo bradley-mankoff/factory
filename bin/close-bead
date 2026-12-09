@@ -10,10 +10,11 @@
 # Project Manager puts the `after-landing` label on a Bead whose steps follow its landing,
 # and the label is read here; no model decides anything.
 #
-# The Run record is one comment on the Bead: the Run's id, the Workflow's name and the
-# landing as bin/land wrote it. Then the Bead is closed with the landing as its reason. A
-# Bead carrying `after-landing` is left open for those steps, and the Project Manager closes
-# it once they are done.
+# The Run record is one comment on the Bead: the Run's id with its address in Archon's
+# web UI right after it (bin/run-link, fac-mre8.17), so one click from the Bead opens
+# the Run's page, the Workflow's name and the landing as bin/land wrote it. Then the
+# Bead is closed with the landing as its reason. A Bead carrying `after-landing` is
+# left open for those steps, and the Project Manager closes it once they are done.
 #
 # How the Bead was left goes in the Run's artifacts as the `bead-state` note, one line,
 # which bin/finish composes into the Notice: a node's own output cannot be read back after
@@ -21,6 +22,7 @@
 # because Archon skips a node whose dependency failed, and it fails on its own when the
 # landing note is missing rather than closing a Bead for a landing that did not happen.
 set -eu
+here=$(cd "$(dirname "$0")" && pwd)
 bead=${1:?close-bead: give the Bead id}
 workflow=${2:?close-bead: give the name of the Workflow}
 run=${WORKFLOW_ID:?close-bead: a Run gives this node \$WORKFLOW_ID}
@@ -51,7 +53,12 @@ if printf '%s\n' "$labels" | grep -qx after-landing; then
 	exit 0
 fi
 
-comment="Run $run, Workflow $workflow: $landing"
+# The address right after the Run id, so the Bead links to the Run's page. A helper that
+# cannot print it leaves the record as it was rather than losing the landing's record.
+run_link=$("$here/run-link" "$run" 2>/dev/null || true)
+comment="Run $run"
+[ -z "$run_link" ] || comment="$comment $run_link"
+comment="$comment, Workflow $workflow: $landing"
 printf '%s\n' "$comment"
 bd comments add "$bead" "$comment"
 bd close "$bead" --reason "$landing"

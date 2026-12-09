@@ -108,7 +108,7 @@ void test("a landed Bead with no after-landing label is closed with its Run reco
 		assert.equal(result.status, 0, result.stderr);
 		assert.deepEqual(mac.beadCalls(), [
 			["show", "fac-1", "--json"],
-			["comments", "add", "fac-1", `Run run-123, Workflow factory-build: ${landing}`],
+			["comments", "add", "fac-1", `Run run-123 http://127.0.0.1:3090/console/r/run-123, Workflow factory-build: ${landing}`],
 			["close", "fac-1", "--reason", landing],
 		]);
 

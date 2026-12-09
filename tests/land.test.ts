@@ -857,3 +857,52 @@ void test("the push is still refused when the remote branch moved under the Run,
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
+
+void test("a landed Run's record on its Bead carries its Archon web UI address after the Run id", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const landed = mac.land();
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+
+		// The node after the landing writes the Run's record on the Bead; a stand-in bd at
+		// the edge records every call it was given, one argument per line as in
+		// tests/close-bead.test.ts, so the record's words stay one argument.
+		const bdLog = join(mac.dir, "bd.log");
+		writeFileSync(
+			join(mac.dir, "bin", "bd"),
+			[
+				"#!/bin/sh",
+				String.raw`for arg in "$@"; do printf '%s\n' "$arg"; done >> "$BD_LOG"`,
+				String.raw`printf -- '---\n' >> "$BD_LOG"`,
+				String.raw`if [ "$1" = show ]; then printf '%s\n' '[{"id":"fac-1"}]'; fi`,
+				"",
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: mac.home,
+			PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+			ARTIFACTS_DIR: mac.artifacts,
+			WORKFLOW_ID: "run-123",
+			BD_LOG: bdLog,
+		};
+		delete env.ADOPTED_RUN_DIR;
+
+		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
+		assert.equal(closed.status, 0, closed.stderr || closed.stdout);
+
+		const calls = readFileSync(bdLog, "utf8")
+			.split("---\n")
+			.filter((record) => record !== "")
+			.map((record) => record.split("\n").slice(0, -1));
+		assert.deepEqual(calls, [
+			["show", "fac-1", "--json"],
+			["comments", "add", "fac-1", "Run run-123 http://127.0.0.1:3090/console/r/run-123, Workflow factory-build: squashed onto pm/branch and pushed it"],
+			["close", "fac-1", "--reason", "squashed onto pm/branch and pushed it"],
+		]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
