@@ -38,12 +38,15 @@ const onMac = (body: (mac: Mac) => void, options: Parameters<typeof makeMac>[0] 
  * herdr. FACTORY_BREW_CANDIDATES names that one prefix brew the way the one-command
  * installer lets a test name its prefixes, so the run never touches this Mac's Homebrew.
  */
-const prefixOnlyMac = (mac: Mac): { prefixBin: string; env: NodeJS.ProcessEnv } => {
-	for (const formula of ["node", "beads", "gh", "herdr"]) {
+const seedFormulas = (mac: Mac, formulas: string[]): void => {
+	for (const formula of formulas) {
 		const seeded = spawnSync("brew", ["install", formula], { cwd: mac.home, encoding: "utf8", env: mac.env });
 		assert.equal(seeded.status, 0, `the fixture's brew installs ${formula}: ${seeded.stderr || seeded.stdout}`);
 	}
+};
 
+/** Move the fixture's brew and every tool it installed into a prefix folder off PATH. */
+const hideInPrefix = (mac: Mac): { prefixBin: string; env: NodeJS.ProcessEnv } => {
 	const prefixBin = join(dirname(mac.home), "brew-prefix", "bin");
 	mkdirSync(prefixBin, { recursive: true });
 	const stubBin = mac.env.PATH.split(":")[0];
@@ -53,6 +56,13 @@ const prefixOnlyMac = (mac: Mac): { prefixBin: string; env: NodeJS.ProcessEnv } 
 	}
 	rmSync(join(mac.home, ".homebrew", "bin"), { recursive: true, force: true });
 
+	return { prefixBin, env: { ...mac.env, FACTORY_BREW_CANDIDATES: join(prefixBin, "brew") } };
+};
+
+const prefixOnlyMac = (mac: Mac): { prefixBin: string; env: NodeJS.ProcessEnv } => {
+	seedFormulas(mac, ["node", "beads", "gh", "herdr"]);
+	const hidden = hideInPrefix(mac);
+
 	const missing = spawnSync("sh", ["-c", "command -v brew || command -v npm || command -v bd || command -v gh || command -v herdr"], {
 		cwd: mac.home,
 		encoding: "utf8",
@@ -60,7 +70,7 @@ const prefixOnlyMac = (mac: Mac): { prefixBin: string; env: NodeJS.ProcessEnv } 
 	});
 	assert.equal(missing.stdout.trim(), "", "the terminal starts with no Homebrew tool on PATH");
 
-	return { prefixBin, env: { ...mac.env, FACTORY_BREW_CANDIDATES: join(prefixBin, "brew") } };
+	return hidden;
 };
 
 void test("install.sh with Homebrew only at its prefix completes through Homebrew's own environment", () => {
@@ -87,15 +97,8 @@ void test("install.sh with Homebrew only at its prefix completes through Homebre
 
 void test("scripts/setup gh with Homebrew only at its prefix finds gh through its shell lines", () => {
 	onMac((mac) => {
-		const seeded = spawnSync("brew", ["install", "gh"], { cwd: mac.home, encoding: "utf8", env: mac.env });
-		assert.equal(seeded.status, 0, `the fixture's brew installs gh: ${seeded.stderr || seeded.stdout}`);
-
-		const prefixBin = join(dirname(mac.home), "brew-prefix", "bin");
-		mkdirSync(prefixBin, { recursive: true });
-		const stubBin = mac.env.PATH.split(":")[0];
-		renameSync(join(stubBin, "brew"), join(prefixBin, "brew"));
-		renameSync(join(mac.home, ".homebrew", "bin", "gh"), join(prefixBin, "gh"));
-		const env: NodeJS.ProcessEnv = { ...mac.env, FACTORY_BREW_CANDIDATES: join(prefixBin, "brew") };
+		seedFormulas(mac, ["gh"]);
+		const { env } = hideInPrefix(mac);
 
 		const result = spawnSync(join(repoRoot, "scripts", "setup"), ["gh", "--yes"], { cwd: mac.home, encoding: "utf8", env });
 		const output = `${result.stdout}${result.stderr}`;
