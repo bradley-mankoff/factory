@@ -510,3 +510,26 @@ void test("a truncated copy of the command piped into sh installs nothing", () =
 		assert.equal(output.includes("The Factory is installed"), false, "a truncated command never prints that the Factory is installed");
 	});
 });
+
+void test("after an unattended install, the closing lines name factory new as the step after setup", () => {
+	onMac(makeMac({ blank: true }), (mac) => {
+		const release = releaseArchive();
+		const env = {
+			...mac.env,
+			FACTORY_RELEASE_TARBALL: release.archive,
+			FACTORY_VERSION: release.version,
+			FACTORY_SOURCE: release.source,
+			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
+		};
+
+		try {
+			const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: piped() });
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+			const output = `${result.stdout}${result.stderr}`;
+			assert.ok(output.includes("factory new <name>"), "the closing lines name factory new as the step after setup");
+			assert.match(output, /Project Manager/, "the closing lines say the new project opens its Project Manager");
+		} finally {
+			rmSync(release.archive, { force: true });
+		}
+	});
+});
