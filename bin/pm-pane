@@ -27,6 +27,12 @@ fi
 sanitize() {
 	printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n-' '-'
 }
+# Print $1 cut to 25 characters, a dash and a 6-hex-digit hash of $2: the form a
+# name over herdr's limit takes where a shorter cut could name another pane alike.
+hashed_name() {
+	hash=$(printf '%s' "$2" | cksum | awk '{printf "%06x", $1 % 16777215}')
+	printf '%s-%s\n' "$(printf '%s' "$1" | cut -c1-25)" "$hash"
+}
 repo=$(basename "$path")
 parent=$(dirname "$path")
 owner=$(basename "$parent")
@@ -77,22 +83,19 @@ if [ -n "$epic" ]; then
 	if [ "${#emfull}" -le 32 ] && [ "$collision" -ne 2 ]; then
 		printf '%s\n' "$emfull"
 	elif [ "$collision" -ge 1 ]; then
-		hash=$(printf '%s' "em-$owner-$repo-$epic" | cksum | awk '{printf "%06x", $1 % 16777215}')
-		printf '%s-%s\n' "$(printf '%s' "$emfull" | cut -c1-25)" "$hash"
+		hashed_name "$emfull" "em-$owner-$repo-$epic"
 	else
-		keep=$((32 - 4 - ${#epic_s}))
-		if [ "$keep" -ge 1 ]; then
-			printf 'em-%s-%s\n' "$(printf '%s' "$project_part" | cut -c1-$keep)" "$epic_s"
+		project_keep=$((32 - 4 - ${#epic_s}))
+		if [ "$project_keep" -ge 1 ]; then
+			printf 'em-%s-%s\n' "$(printf '%s' "$project_part" | cut -c1-$project_keep)" "$epic_s"
 		else
-			hash=$(printf '%s' "$emfull" | cksum | awk '{printf "%06x", $1 % 16777215}')
-			printf '%s-%s\n' "$(printf '%s' "$emfull" | cut -c1-25)" "$hash"
+			hashed_name "$emfull" "$emfull"
 		fi
 	fi
 elif [ "${#full}" -le 32 ] && [ "$collision" -ne 2 ]; then
 	printf '%s\n' "$full"
 elif [ "$collision" -ge 1 ]; then
-	hash=$(printf '%s' "pm-$owner-$repo" | cksum | awk '{printf "%06x", $1 % 16777215}')
-	printf '%s-%s\n' "$(printf '%s' "$full" | cut -c1-25)" "$hash"
+	hashed_name "$full" "pm-$owner-$repo"
 else
 	printf '%s\n' "$full" | cut -c1-32
 fi
