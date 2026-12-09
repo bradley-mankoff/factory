@@ -61,6 +61,10 @@ const makeMac = (options: {
 	// `factory new` writes squash for a local start and `factory publish` switches it to
 	// pull-request, and bin/land prefers it over the Mac's Profile (fac-amz.5).
 	projectLanding?: string;
+	// The branch an open Epic in this project names in its epic-branch label, when the Run
+	// lands on one: the stand-in bd answers bd list with that Epic, and the branch exists
+	// beside main, develop and the Project Manager's branch (fac-as77.1.2).
+	epicBranch?: string;
 }): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-land-"));
 	const home = join(dir, "home");
@@ -192,6 +196,15 @@ exit 0
 		{ mode: 0o755 },
 	);
 
+	// Beads, at the edge: bd list answers with the one open Epic naming options.epicBranch
+	// in its epic-branch label, or with no Epic at all, which bin/land reads to tell an
+	// Epic branch from any other base branch (fac-as77.1.2). A test that needs another bd
+	// answer writes its own stand-in over this one, as the close-bead record test does.
+	const epicAnswer = options.epicBranch
+		? `[{"id":"fac-9","issue_type":"epic","status":"open","labels":["epic-branch:${options.epicBranch}"]}]`
+		: "[]";
+	writeFileSync(join(bin, "bd"), `#!/bin/sh\nprintf '%s\\n' '${epicAnswer}'\n`, { mode: 0o755 });
+
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
 	writeFileSync(join(main, "README.md"), "the starting tree\n");
 	execFileSync("git", ["-C", main, "add", "README.md"]);
@@ -212,7 +225,8 @@ exit 0
 	execFileSync("git", ["-C", main, "push", "-q", "origin", "main"]);
 
 	// The other branches the Mac may land on, all from the starting commit.
-	for (const branch of ["develop", "pm/branch"]) {
+	const branches = ["develop", "pm/branch", ...(options.epicBranch ? [options.epicBranch] : [])];
+	for (const branch of branches) {
 		execFileSync("git", ["-C", main, "branch", branch, "main"]);
 		execFileSync("git", ["-C", main, "push", "-q", "origin", branch]);
 	}
@@ -395,6 +409,66 @@ void test("a project's own squash landing wins over a Profile that says pull-req
 		);
 		assert.equal(ghCalls(mac), "", "no pull request is opened");
 		assert.equal(landingNote(mac), "squashed onto main and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a Run whose base is an open Epic's branch lands by squash onto that branch and pushes it, even when the project lands by pull request", () => {
+	// The shipped Profile lands by pull request and names no repo in PROTECTED_TARGETS, so
+	// only the Epic branch rule turns this landing into a squash (fac-as77.1.2).
+	const mac = makeMac({
+		profile: shippedProfile(),
+		repo: "myrepo",
+		base: "fac-9-three-tiers",
+		epicBranch: "fac-9-three-tiers",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		const before = { main: ref(mac, "main"), develop: ref(mac, "develop"), epic: ref(mac, "fac-9-three-tiers") };
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "fac-9-three-tiers"), before.epic, "the Epic branch moved");
+		assert.equal(fileAt(mac, "fac-9-three-tiers", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "rev-list", "--count", "fac-9-three-tiers"], { encoding: "utf8" }).trim(),
+			"2",
+			"the Run's commits are one commit over the Epic branch",
+		);
+		assert.equal(subject(mac, "fac-9-three-tiers"), "Bead fac-1, landed by Archon Run run-123");
+		assert.equal(ref(mac, "main"), before.main, "main never moves");
+		assert.equal(ref(mac, "develop"), before.develop, "develop never moves");
+		assert.equal(ghCalls(mac), "", "no pull request is opened into the Epic branch");
+		assert.equal(landingNote(mac), "squashed onto fac-9-three-tiers and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic branch the Profile protects is still refused, and nothing moves", () => {
+	const mac = makeMac({
+		profile: shippedProfile() + 'PROTECTED_TARGETS="myrepo:fac-9-three-tiers"\n',
+		repo: "myrepo",
+		base: "fac-9-three-tiers",
+		epicBranch: "fac-9-three-tiers",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		const before = ref(mac, "fac-9-three-tiers");
+
+		const result = mac.land();
+		assert.notEqual(result.status, 0, "the protected Epic branch is refused");
+		assert.match(result.stderr, /fac-9-three-tiers/, "the refusal names the target");
+		assert.match(result.stderr, /myrepo/, "the refusal names the repo");
+		assert.match(result.stderr, /Profile/, "the refusal names where the protection is set");
+
+		assert.equal(ref(mac, "fac-9-three-tiers"), before, "the Epic branch does not move");
+		assert.equal(ghCalls(mac), "", "no gh pull request command runs");
+		assert.match(landingNote(mac), /^refused to land: .*myrepo/);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

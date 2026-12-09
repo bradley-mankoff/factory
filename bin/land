@@ -14,6 +14,11 @@
 #   squash        squash the Run's commits onto the base branch, run the check again on
 #                 that tree and push the branch, as the work Mac lands: it opens no pull
 #                 request, so only the Human opens one into an engineering branch.
+#   epic branch   when the base branch is the branch some open Epic names in its
+#                 epic-branch label, the Run lands by squash onto that branch and pushes
+#                 it, whatever the project's own landing is, and never through a pull
+#                 request (fac-as77.1.2): the gate guards the whole Epic's landing on
+#                 develop or main later, never a single Bead's landing on its Epic branch.
 #
 #   --hold        stop before the base branch moves, for a Workflow that puts a Human gate
 #                 in between: open the pull request, or build and check the squash.
@@ -25,7 +30,8 @@
 # it (fac-a0h).
 #
 # Before any git command that moves a branch it refuses a target the Profile protects for
-# the repo, and, under the squash landing, any target of a repo the Profile does not name.
+# the repo, and, under the ordinary squash landing, any target of a repo the Profile does
+# not name; an Epic branch landing is exempt from the second refusal, never the first.
 # The repo is the folder of the repo's main checkout, which is the name the Profile uses.
 # How the landing ended is left in "$ARTIFACTS_DIR/landing", one line, for the Workflow's
 # last node, through bin/finish, to tell the Project Manager: a node's own output cannot be
@@ -133,6 +139,53 @@ gh_pr() {
 		"$gh" pr "$@"
 	fi
 }
+# bd_command: the bd the Epic branch check runs, looked up the way gh_command looks up
+# gh: the one on PATH first, then gh_folders, so a Run on launchd's bare PATH still
+# finds it (fac-as77.1.2).
+bd_command() {
+	if bd_found=$(command -v bd 2>/dev/null); then
+		printf '%s\n' "$bd_found"
+		return 0
+	fi
+	for folder in $gh_folders; do
+		if [ -x "$folder/bd" ]; then
+			printf '%s\n' "$folder/bd"
+			return 0
+		fi
+	done
+	return 1
+}
+# is_epic_branch <branch>: whether <branch> is the branch some open Epic in this project
+# names in its epic-branch label (fac-as77.1.2). main and develop are never Epic branches,
+# so they are answered here without asking bd, and a bd that cannot be read names no Epic
+# branch, so a project bd cannot read lands exactly as it did before Epic branches existed.
+is_epic_branch() {
+	case $1 in
+	main | develop) return 1 ;;
+	esac
+	bd_exe=$(bd_command) || return 1
+	branches=$("$bd_exe" list --type epic --label-pattern 'epic-branch:*' --status open,in_progress,blocked,deferred --json --limit 0 2>/dev/null | python3 -c '
+import json, sys
+try:
+    beads = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(beads, list):
+    raise SystemExit(0)
+for bead in beads:
+    if not isinstance(bead, dict):
+        continue
+    for label in bead.get("labels") or []:
+        if isinstance(label, str) and label.startswith("epic-branch:"):
+            print(label[len("epic-branch:"):])
+' 2>/dev/null || true)
+	for branch_name in $branches; do
+		if [ "$branch_name" = "$1" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
 # then refuse, so a failure reads as one message instead of a bare exit.
 fail() {
@@ -171,7 +224,17 @@ fi
 case ",$protected_branches," in
 *",$base,"*) refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it" ;;
 esac
-if [ "$landing" = squash ] && [ -z "$entry" ]; then
+# An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
+# a pull request is never opened into it. The protected check above has already refused a
+# protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
+# squash landing only, since a pull-request project names no repo in PROTECTED_TARGETS
+# and its Epic Runs must still land.
+epic=
+if is_epic_branch "$base"; then
+	epic=1
+	landing=squash
+fi
+if [ "$landing" = squash ] && [ -z "$entry" ] && [ -z "$epic" ]; then
 	refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
 fi
 # The branch the landing moves. Both landings need it, so it is refused once here rather
