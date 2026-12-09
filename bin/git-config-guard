@@ -1,0 +1,98 @@
+#!/bin/sh
+# git-config-guard record: the Run's first shell node copies the repo's shared git config
+# ($(git rev-parse --git-common-dir)/config, which a linked worktree shares with the main
+# checkout) into the Run's artifacts, so the recorded values stand beside the Run however
+# the config moves afterwards. Run it from the Run's worktree, where git finds the shared
+# config; $ARTIFACTS_DIR names the Run's artifacts folder.
+#
+# git-config-guard restore: the node after the work or task node. It guards every key
+# outside the `branch.*` and `remote.*` sections — `user.*`, `core.*`, `commit.*`,
+# `gpg.*`, `includeIf.*` and the rest — and leaves those two sections alone: `bin/land`'s
+# `git push -u`, `archon complete` and other parallel Runs write and delete `branch.*`
+# sections in the same shared file during this Run's window, and restoring them would
+# undo their work and blame this Run for it. For each guarded key whose values differ
+# from the recorded copy, restore writes one line per changed key to
+# git-config-changed.txt in the artifacts — no header line of its own, because each
+# reader (bin/work-finished, bin/finish) frames the lines as its own output needs —
+# naming the key and its changed and restored values, and puts the recorded values
+# back with `git config` set or unset — never by copying the whole file back, so
+# concurrent writes to unguarded sections survive. When no guarded key changed it writes
+# nothing. A build's bin/work-finished names the changed keys on the Bead, and bin/finish
+# names them in every Workflow's Notice, so the Project Manager hears of a leak
+# (fac-as77.3).
+set -eu
+mode=${1:?git-config-guard: give record or restore}
+artifacts=${ARTIFACTS_DIR:?git-config-guard: a Run gives this node $ARTIFACTS_DIR}
+mkdir -p "$artifacts"
+recorded="$artifacts/git-config.before"
+changed="$artifacts/git-config-changed.txt"
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+shared_config="$common_dir/config"
+
+# The keys of a config listing (one `key=value` or bare `key` per line), deduplicated:
+# the key itself never contains the first `=`, which separates it from its value.
+keys_of() {
+	git config --no-includes "$@" --list 2>/dev/null | sed 's/=.*$//' | sort -u
+}
+
+# format_values <present 0|1> <values>: how a key's values read in the report —
+# `unset` when the key is absent, else every value quoted, joined as a reader would list them.
+format_values() {
+	if [ "$1" = 0 ]; then
+		printf 'unset'
+	else
+		printf '%s' "$2" | awk 'NR > 1 {printf ", "} {printf "\"%s\"", $0}'
+	fi
+}
+
+case $mode in
+record)
+	if [ -f "$shared_config" ]; then
+		cp "$shared_config" "$recorded"
+	else
+		: >"$recorded"
+	fi
+	printf 'git-config-guard: recorded the shared git config at %s.\n' "$shared_config"
+	;;
+restore)
+	[ -f "$recorded" ] || {
+		printf 'git-config-guard: no recorded shared git config in %s; the record node did not run or could not write it.\n' "$artifacts" >&2
+		exit 1
+	}
+	keys_file=$(mktemp "${TMPDIR:-/tmp}/git-config-guard-keys.XXXXXX")
+	lines_file=$(mktemp "${TMPDIR:-/tmp}/git-config-guard-lines.XXXXXX")
+	trap 'rm -f "$keys_file" "$lines_file"' EXIT INT TERM HUP
+	{ keys_of --file "$recorded"; keys_of --local; } | sort -u >"$keys_file"
+	: >"$lines_file"
+	while IFS= read -r key; do
+		[ -n "$key" ] || continue
+		case $key in
+		branch.* | remote.*) continue ;;
+		esac
+		recorded_values=$(git config --no-includes --file "$recorded" --get-all "$key" 2>/dev/null) && recorded_present=1 || recorded_present=0
+		current_values=$(git config --no-includes --local --get-all "$key" 2>/dev/null) && current_present=1 || current_present=0
+		if [ "$recorded_present" = "$current_present" ] && [ "$recorded_values" = "$current_values" ]; then
+			continue
+		fi
+		# Named before it is restored, while the changed values still stand.
+		printf '%s %s -> %s\n' "$key" "$(format_values "$current_present" "$current_values")" "$(format_values "$recorded_present" "$recorded_values")" >>"$lines_file"
+		git config --local --unset-all "$key" 2>/dev/null || true
+		if [ "$recorded_present" = 1 ]; then
+			printf '%s\n' "$recorded_values" | while IFS= read -r value; do
+				git config --local --add "$key" "$value"
+			done
+		fi
+	done <"$keys_file"
+	if [ ! -s "$lines_file" ]; then
+		printf 'git-config-guard: no guarded shared git config key changed.\n'
+		exit 0
+	fi
+	cat "$lines_file" >"$changed"
+	printf 'git-config-guard: restored the changed shared git config keys; they are named in %s:\n' "$changed"
+	cat "$changed"
+	;;
+*)
+	printf 'git-config-guard: %s is neither record nor restore.\n' "$mode" >&2
+	exit 1
+	;;
+esac
