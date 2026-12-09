@@ -27,6 +27,8 @@ When this Mac's pi loads pi-soft-delete, before a shell command that would throw
 
 Put work down so cleanup is ordinary: scratch files go under `/tmp/<task name>/`, named for the task, where deleting scratch files archives nothing and a restart clears what is left; a throwaway test repo is a standalone clone in `/tmp`, `git clone <repo> /tmp/<task name>/<name>`, which carries the commits and none of your uncommitted changes, and never a linked worktree, because removing one needs `git worktree remove --force`, nor a `cp -R` of a worktree, whose copied `.git` file points back at the original, so a checkout in the copy moves the original's HEAD; branch cleanup is left to `bin/land` and `archon complete`, and you never delete a branch, a remote branch or a tag by hand; and a setting comes from the environment your shell was given, never from reading the project's `.archon/.env`.
 
+Beads or git experiments go in a scratch repo under `/tmp/<task name>/`, never in the Run's worktree, because the worktree reaches the live project's Beads database and `.git/config`: set `BEADS_DIR` to that repo's `.beads` and check `bd where` first, so a `cd` that fails cannot write into the live project.
+
 When the tests pass, commit with the Bead id in the message. Leave the Bead's status alone: the Project Manager closes it once the work merges.
 
 When the prompt carries findings from a review of the previous pass, address every one of them, or say in the commit message why one is wrong.
