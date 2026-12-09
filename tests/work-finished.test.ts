@@ -81,8 +81,8 @@ void test("a restored git config change is named in a comment on the Bead even w
 	const workspace = makeWorkspace();
 
 	try {
-		const diff = "--- a/config\n+++ b/config\n-user.name = Bradley Mankoff\n+user.name = bradley-mankoff";
-		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${diff}\n`);
+		const changed = 'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"';
+		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
 
 		const result = run(workspace, "fac-as77.3");
 		assert.equal(result.status, 0, result.stderr);
@@ -90,7 +90,7 @@ void test("a restored git config change is named in a comment on the Bead even w
 			"comments",
 			"add",
 			"fac-as77.3",
-			`The work node changed the repo's shared git config in Run run-123; the recorded config was restored:\n${diff}`,
+			`During Run run-123, these shared git config keys changed and were restored:\n${changed}`,
 		]);
 		assert.match(result.stdout, /shared git config/);
 	} finally {
@@ -103,9 +103,9 @@ void test("a restored git config change joins the failed-checks comment and the 
 
 	try {
 		const failures = "work: check-passes: the check failed.";
-		const diff = "+user.name = bradley-mankoff";
+		const changed = 'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"';
 		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
-		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${diff}\n`);
+		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
 
 		const result = run(workspace, "fac-as77.3");
 		assert.equal(result.status, 1, result.stderr);
@@ -113,7 +113,7 @@ void test("a restored git config change joins the failed-checks comment and the 
 			"comments",
 			"add",
 			"fac-as77.3",
-			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}\n\nThe work node changed the repo's shared git config in Run run-123; the recorded config was restored:\n${diff}`,
+			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}\n\nDuring Run run-123, these shared git config keys changed and were restored:\n${changed}`,
 		]);
 	} finally {
 		rmSync(workspace.dir, { recursive: true, force: true });

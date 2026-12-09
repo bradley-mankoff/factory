@@ -17,10 +17,11 @@ inputs:
 nodes:
   # The shared git config, recorded before any agent node runs (fac-as77.3): this
   # worktree shares the main checkout's config, so the record here is what the
-  # git-config node after the agent compares against and restores.
+  # git-config node after the agent compares against. A failed record fails this
+  # node, so the Run stops before any work is spent on a guard that never ran.
   - id: bead
     bash: |
-      "$HOME/.local/share/factory/bin/git-config-guard" record
+      "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
@@ -36,9 +37,11 @@ nodes:
 
       $bead.output
 
-  # The node after the task node (fac-as77.3): bin/git-config-guard restores the
-  # shared git config the record node copied, and writes what changed to the Run's
-  # artifacts (git-config-changed.txt). With no change it writes nothing.
+  # The node after the task node (fac-as77.3): bin/git-config-guard restores any
+  # guarded shared git config key the task node changed (every key outside the
+  # branch.* and remote.* sections landing and cleanup own), and writes the keys'
+  # names to the Run's artifacts (git-config-changed.txt), where bin/finish names
+  # them in the Notice. With no change it writes nothing.
   - id: git-config
     depends_on: [task]
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'

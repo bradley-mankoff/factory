@@ -23,6 +23,10 @@
 #   bead-state       bin/close-bead: what became of the Bead, either "closed the Bead"
 #                    or "left the Bead open for its after-landing steps" (fac-enj).
 #   flows-failed.txt pi-flows: the checks a node finished with still failing.
+#   git-config-changed.txt bin/git-config-guard: the shared git config keys that
+#                    changed during the Run and were restored, one per line after its
+#                    header. factory-task has no work-finished node to name them on
+#                    the Bead, so the Notice names them here (fac-as77.3).
 #   findings.md      a research Run's combine node: the answer.
 #
 # The Run leaves its worktree behind, and nothing else removes it, so the Notice ends with
@@ -135,6 +139,13 @@ else
 		how="ended without a landing; $failed_node"
 	fi
 	notice=$(closed "Run $run ($workflow) for Bead $bead $how")
+	# A leak the guard restored is named here as well as on the Bead: a build's
+	# work-finished comments the keys, and a task Run has no such node, so without
+	# this sentence its Notice would never tell the Project Manager (fac-as77.3).
+	if [ -s "$artifacts/git-config-changed.txt" ]; then
+		config_keys=$(tail -n +2 "$artifacts/git-config-changed.txt" | awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}')
+		[ -z "$config_keys" ] || notice="$notice During this Run, these shared git config keys changed and were restored: $config_keys."
+	fi
 fi
 
 # The removal line names the Run's branch, read where bin/finish runs: Archon runs a node in
