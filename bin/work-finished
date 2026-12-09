@@ -37,13 +37,13 @@ fi
 if [ -s "$failures" ]; then
 	comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "$run" "$(cat "$failures")")
 	[ -z "$config_section" ] || comment=$(printf '%s\n\n%s' "$comment" "$config_section")
-	comment_failed='could not comment the failed checks'
+	comment_error_message='could not comment the failed checks'
 else
 	comment=$config_section
-	comment_failed='could not comment the shared git config change'
+	comment_error_message='could not comment the shared git config change'
 fi
 printf '%s\n' "$comment"
 if ! bd comments add "$bead" "$comment"; then
-	printf 'work-finished: %s on %s.\n' "$comment_failed" "$bead" >&2
+	printf 'work-finished: %s on %s.\n' "$comment_error_message" "$bead" >&2
 fi
 [ ! -s "$failures" ] || exit 1
