@@ -104,11 +104,12 @@ type Project = {
 	warning?: string;
 };
 
-/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. */
-const askComment = (kind: string, bead: string, question: string, asked: string): string =>
+/** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
+const askComment = (kind: string, bead: string, question: string, asked: string, askedBy?: string): string =>
 	[
 		`Ask: ${kind}`,
 		`Asked: ${asked}`,
+		...(askedBy ? [`Asked by: ${askedBy}`] : []),
 		`How to answer: factory answer ${bead} "<your answer>"`,
 		`Question: ${question}`,
 	].join("\n");
@@ -470,6 +471,39 @@ void test("factory ask puts a dated Ask on the Bead and labels it waiting on the
 	}
 });
 
+void test("factory ask records the pane that asked it, from the caller's FACTORY_PM_AGENT", () => {
+	// An Epic Manager asks about its own Epic from its own pane, so the Ask itself carries
+	// that pane: the answer can then go back to it wherever the Human answers (fac-as77.1.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.setEnv({ FACTORY_PM_AGENT: "em-calc-fac-9" });
+
+		const result = mac.run(["ask", "fac-9", "decision", "Which total?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.calls()[0][3].split("\n");
+		assert.equal(lines[2], "Asked by: em-calc-fac-9", "the comment names the asking pane");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask by a caller naming no pane records no asking pane", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["ask", "fac-1", "decision", "Which total?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.doesNotMatch(mac.calls()[0][3], /Asked by:/, "no pane is invented for a caller that names none");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("each of the three kinds held on Beads is accepted and named in its Ask", () => {
 	const mac = makeMac();
 
@@ -510,7 +544,7 @@ void test("an unknown kind is refused, naming the kinds, and the Bead is left al
 	}
 });
 
-void test("factory asks --json lists each open Ask with its seven fields", () => {
+void test("factory asks --json lists each open Ask with its eight fields", () => {
 	const mac = makeMac();
 
 	try {
@@ -543,6 +577,7 @@ void test("factory asks --json lists each open Ask with its seven fields", () =>
 				question: "Should the total round up?",
 				how_to_answer: 'factory answer fac-1 "<your answer>"',
 				asked: "2026-11-18 09:05",
+				asking_pane: null,
 			},
 			{
 				project: "calc",
@@ -552,6 +587,7 @@ void test("factory asks --json lists each open Ask with its seven fields", () =>
 				question: "Which feeds?",
 				how_to_answer: 'factory answer fac-2 "<your answer>"',
 				asked: "2026-11-17 16:40",
+				asking_pane: null,
 			},
 			{
 				project: "news",
@@ -561,6 +597,7 @@ void test("factory asks --json lists each open Ask with its seven fields", () =>
 				question: "Is the Spec right?",
 				how_to_answer: 'factory answer news-7 "<your answer>"',
 				asked: "2026-11-18 08:15",
+				asking_pane: null,
 			},
 		]);
 	} finally {
@@ -589,6 +626,37 @@ void test("factory asks prints each open Ask's project, Bead, kind, status, ques
 			"  Should the total round up?",
 			'  How to answer: factory answer fac-1 "<your answer>"',
 		]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks names the asking pane on each Ask, in text and in --json", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-9" }],
+				comments: {
+					"fac-9": [
+						{
+							text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-9"),
+						},
+					],
+				},
+			},
+		});
+
+		const text = mac.run(["asks"]);
+		assert.equal(text.status, 0, text.stderr);
+		assert.match(text.stdout, /asked by em-calc-fac-9/, "the text list names the asking pane");
+
+		const json = mac.run(["asks", "--json"]);
+		assert.equal(json.status, 0, json.stderr);
+		assert.equal(JSON.parse(json.stdout)[0].asking_pane, "em-calc-fac-9", "the JSON names the asking pane");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -624,6 +692,7 @@ void test("factory asks --project limits the list to one project's Asks", () => 
 				question: "Which feeds?",
 				how_to_answer: 'factory answer news-7 "<your answer>"',
 				asked: "2026-11-17 16:40",
+				asking_pane: null,
 			},
 		]);
 	} finally {
@@ -661,6 +730,7 @@ void test("factory asks --project lists a project's Asks from a linked worktree,
 				question: "Which total?",
 				how_to_answer: 'factory answer fac-1 "<your answer>"',
 				asked: "2026-11-18 09:05",
+				asking_pane: null,
 			},
 		]);
 	} finally {
@@ -910,6 +980,69 @@ void test("factory answer run from another pane still leaves the Notice for the 
 	}
 });
 
+void test("factory answer from the Project Manager's pane leaves the Notice in the asking Epic Manager's file", () => {
+	// The Human answers in the PM's pane, but the EM asked: the Notice goes back to the EM's
+	// pane, and the PM is told nothing, so its view stays clean (fac-as77.1.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-9") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({ FACTORY_PM_AGENT: "pm-calc" });
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("em-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9 in calc: feed_id wins\.$/,
+			"the asking pane is told",
+		);
+		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the asking pane's Notice file is written");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer to an Ask with no recorded asker still leaves its Notice for the project's Project Manager", () => {
+	// Every Ask made before asking panes were recorded has no Asked by line: it still goes
+	// to the project's PM, so nothing in flight is lost (fac-as77.1.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(mac.notices(), ["pm-calc.md"], "the project's PM pane is told");
+		assert.match(mac.notice("pm-calc").trim(), /The Human answered Ask fac-1 in calc: Yes, round up\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("an answer whose project names no pane is still recorded, and the missing Notice is reported", () => {
 	// The answer is state first: a project whose .archon/.env names no pane loses the
 	// Notice, never the answer (fac-3mz.2).
@@ -1057,6 +1190,7 @@ void test("factory asks --json lists a paused Human gate in every project with i
 				question: "Taste and fit: does the total widget look right?",
 				how_to_answer: 'factory answer f0a1 approve, or factory answer f0a1 reject "<your words>"',
 				asked: "2026-11-18 18:51",
+				asking_pane: "pm-calc",
 			},
 			{
 				project: "news",
@@ -1067,6 +1201,7 @@ void test("factory asks --json lists a paused Human gate in every project with i
 				question: "Taste and fit: does the feed look right?",
 				how_to_answer: 'factory answer b2c3 approve, or factory answer b2c3 reject "<your words>"',
 				asked: "2026-11-18 09:05",
+				asking_pane: "pm-news",
 			},
 		]);
 		assert.deepEqual(
@@ -1202,6 +1337,31 @@ void test("factory answer approves a gate in Archon, comments the answer on its 
 			0,
 			"a gate has no answered label: Archon's queue is its state",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer to a gate leaves its Notice in the pane the Run's message names, not the project's Project Manager", () => {
+	// An EM starts the Run, so its pane heads the Run's message and its gate's question reaches
+	// it there: the answer's Notice goes back to that pane (fac-as77.1.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "em-calc-fac-9 · fac-9" } },
+			},
+		});
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(mac.notices(), ["em-calc-fac-9.md"], "only the pane that started the Run is told");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
