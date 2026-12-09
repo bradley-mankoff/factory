@@ -24,8 +24,8 @@
 #                    or "left the Bead open for its after-landing steps" (fac-enj).
 #   flows-failed.txt pi-flows: the checks a node finished with still failing.
 #   git-config-changed.txt bin/git-config-guard: the shared git config keys that
-#                    changed during the Run and were restored, one per line after its
-#                    header. factory-task has no work-finished node to name them on
+#                    changed during the Run and were restored, one per line.
+#                    factory-task has no work-finished node to name them on
 #                    the Bead, so the Notice names them here (fac-as77.3).
 #   findings.md      a research Run's combine node: the answer.
 #
@@ -143,7 +143,7 @@ else
 	# work-finished comments the keys, and a task Run has no such node, so without
 	# this sentence its Notice would never tell the Project Manager (fac-as77.3).
 	if [ -s "$artifacts/git-config-changed.txt" ]; then
-		config_keys=$(tail -n +2 "$artifacts/git-config-changed.txt" | awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}')
+		config_keys=$(awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}' "$artifacts/git-config-changed.txt")
 		[ -z "$config_keys" ] || notice="$notice During this Run, these shared git config keys changed and were restored: $config_keys."
 	fi
 fi

@@ -27,24 +27,23 @@ if [ -s "$config_change" ]; then
 	config_section=$(printf "During Run %s, these shared git config keys changed and were restored:\n%s" "$run" "$(cat "$config_change")")
 fi
 
-if [ ! -s "$failures" ]; then
-	if [ -z "$config_section" ]; then
-		printf 'work-finished: the work node left no failed checks.\n'
-		exit 0
-	fi
-	printf '%s\n' "$config_section"
-	if ! bd comments add "$bead" "$config_section"; then
-		printf 'work-finished: could not comment the shared git config change on %s.\n' "$bead" >&2
-	fi
+if [ ! -s "$failures" ] && [ -z "$config_section" ]; then
+	printf 'work-finished: the work node left no failed checks.\n'
 	exit 0
 fi
 
-comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "$run" "$(cat "$failures")")
-if [ -n "$config_section" ]; then
-	comment=$(printf '%s\n\n%s' "$comment" "$config_section")
+# One comment, whichever of the two reasons there is to write it: the failed checks,
+# the restored shared git config keys, or both, the config section after the failures.
+if [ -s "$failures" ]; then
+	comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "$run" "$(cat "$failures")")
+	[ -z "$config_section" ] || comment=$(printf '%s\n\n%s' "$comment" "$config_section")
+	comment_failed='could not comment the failed checks'
+else
+	comment=$config_section
+	comment_failed='could not comment the shared git config change'
 fi
 printf '%s\n' "$comment"
 if ! bd comments add "$bead" "$comment"; then
-	printf 'work-finished: could not comment the failed checks on %s.\n' "$bead" >&2
+	printf 'work-finished: %s on %s.\n' "$comment_failed" "$bead" >&2
 fi
-exit 1
+[ ! -s "$failures" ] || exit 1
