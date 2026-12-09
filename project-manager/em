@@ -17,9 +17,10 @@
 # gets an Epic Manager, and a project with no origin remote is refused before anything
 # is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
 # The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
-# its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC and links the project's
-# .archon/.env into the worktree, as the worktree shape does today (fac-u2c), so the
-# archon wrapper adds --base <branch> to each fresh Run the EM starts.
+# its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. project-manager/start, which
+# that shell runs, links the project's .archon/.env into the worktree, as the worktree
+# shape does today (fac-u2c), so the archon wrapper adds --base <branch> to each fresh
+# Run the EM starts.
 #
 # A second em for the same Epic jumps to the running EM's tab and starts no second pi,
 # as a second pm does; it closes nothing, because the pane em was typed in may be the
@@ -292,14 +293,6 @@ fi
 	echo "em: $epic's branch $branch is made, but its epic-branch label could not be added" >&2
 	exit 1
 }
-
-# A linked worktree holds only what is committed, and the project's .archon/.env is
-# never committed, so link the main checkout's file in, as the worktree shape does
-# (fac-u2c): one file behind a symlink, so one edit still reaches every worktree.
-if [ -f "$main/.archon/.env" ] && [ ! -f "$worktree/.archon/.env" ] && [ ! -L "$worktree/.archon/.env" ]; then
-	mkdir -p "$worktree/.archon"
-	ln -s "$main/.archon/.env" "$worktree/.archon/.env"
-fi
 
 # The new tab in the project's space, labelled for the Epic after the PM's tab: herdr
 # creates tabs at the end, so each EM stands after the PM and the EMs before it. It
