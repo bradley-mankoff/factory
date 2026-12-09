@@ -77,6 +77,49 @@ void test("failed checks are commented on the Bead and the node fails, so the re
 	}
 });
 
+void test("a restored git config change is named in a comment on the Bead even when the work node's checks passed", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		const changed = 'user.name "bradley-mankoff" -> "Bradley Mankoff"';
+		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
+
+		const result = run(workspace, "fac-as77.3");
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.3",
+			`During Run run-123, these shared git config keys changed and were restored:\n${changed}`,
+		]);
+		assert.match(result.stdout, /shared git config/);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a restored git config change joins the failed-checks comment and the node still fails", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		const failures = "work: check-passes: the check failed.";
+		const changed = 'user.name "bradley-mankoff" -> "Bradley Mankoff"';
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
+		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
+
+		const result = run(workspace, "fac-as77.3");
+		assert.equal(result.status, 1, result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.3",
+			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failures}\n\nDuring Run run-123, these shared git config keys changed and were restored:\n${changed}`,
+		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
 void test("no failed checks in the artifacts folder lets the node pass without touching the Bead", () => {
 	const workspace = makeWorkspace();
 

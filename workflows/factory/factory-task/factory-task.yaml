@@ -15,8 +15,14 @@ inputs:
     default: ""
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
+  # The shared git config, recorded before any agent node runs (fac-as77.3): this
+  # worktree shares the main checkout's config, so the record here is what the
+  # git-config node after the agent compares against. A failed record fails this
+  # node, so the Run stops before any work is spent on a guard that never ran.
   - id: bead
-    bash: '"$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"'
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-task"'
@@ -31,10 +37,19 @@ nodes:
 
       $bead.output
 
+  # The node after the task node (fac-as77.3): bin/git-config-guard restores any
+  # guarded shared git config key the task node changed (every key outside the
+  # branch.* and remote.* sections landing and cleanup own), and writes the keys'
+  # names to the Run's artifacts (git-config-changed.txt), where bin/finish names
+  # them in the Notice. With no change it writes nothing.
+  - id: git-config
+    depends_on: [task]
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+
   # A node that changed nothing leaves a marker, so the landing skips and the last node
   # can tell an answer from a failure without reading a failed node's output.
   - id: checks
-    depends_on: [task]
+    depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
