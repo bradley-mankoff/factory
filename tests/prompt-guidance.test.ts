@@ -150,6 +150,17 @@ void test("the Run node prompts say where scratch and throwaway repos go, who cl
 	assertPutWorkDownConventions(putWorkDown(buildPrompts.work));
 });
 
+void test("the work prompt keeps Beads and git experiments in a scratch repo, never in the Run's worktree", () => {
+	const line = lineMatching(buildPrompts.work, /BEADS_DIR/);
+	assert.match(line, /Beads or git experiments/);
+	assert.match(line, /scratch repo under `\/tmp/);
+	assert.match(line, /never in the Run's worktree/);
+	assert.match(line, /`BEADS_DIR`.*\.beads/);
+	assert.match(line, /`bd where`/);
+	assert.match(line, /live project's Beads database/);
+	assert.match(line, /\.git\/config/);
+});
+
 void test("the spec review's before-and-after check clones the repo into /tmp rather than a linked worktree", () => {
 	const line = lineMatching(buildPrompts.review_spec, /before the change/);
 	assert.match(line, /`git clone \. \/tmp\/<task name>\/<name>`/);
