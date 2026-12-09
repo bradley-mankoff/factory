@@ -51,7 +51,6 @@ function makeHarness(
 	options: {
 		develop?: boolean;
 		emModel?: string;
-		title?: string;
 		existingBranch?: string;
 		remote?: boolean;
 		issueType?: string;
@@ -108,7 +107,7 @@ function makeHarness(
 			{
 				id: "fac-123",
 				issue_type: options.issueType ?? "epic",
-				title: options.title ?? "Build the Epic Manager",
+				title: "Build the Epic Manager",
 				labels: options.labels ?? [],
 			},
 		]) + "\n",
@@ -243,7 +242,7 @@ exit 0
 		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { root, home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, worktree, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, run, calls };
 }
 
 void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
