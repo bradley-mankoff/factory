@@ -95,7 +95,7 @@ main() {
 	need_board=1
 	profile_file=${HOME:-}/.config/factory/profile
 	if [ -f "$profile_file" ]; then
-		addons=$( ( . "$profile_file" 2>/dev/null; printf '%s %s' "${FACTORY_ADDONS-}" "${VETTED_EXTENSIONS-}" ) )
+		addons=$( . "$profile_file" 2>/dev/null; printf '%s %s' "${FACTORY_ADDONS-}" "${VETTED_EXTENSIONS-}" )
 		case " $addons " in *" login-jobs "*) need_board=1 ;; *) need_board=0 ;; esac
 	fi
 

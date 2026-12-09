@@ -879,10 +879,10 @@ install_bdui() {
 		echo "note: npm is not on PATH, so beads-ui $bdui_version was not installed and the board's login job was skipped" >&2
 		return 1
 	}
-	npm install --silent -g "beads-ui@$bdui_version" >/dev/null 2>&1 && command -v bdui >/dev/null 2>&1 || {
+	if ! npm install --silent -g "beads-ui@$bdui_version" >/dev/null 2>&1 || ! command -v bdui >/dev/null 2>&1; then
 		echo "note: beads-ui $bdui_version could not be installed, so the board's login job was skipped; retry with: npm install -g beads-ui@$bdui_version" >&2
 		return 1
-	}
+	fi
 }
 
 # The Beads board, beads-ui, as its own launchd job started at login (fac-qpv.7.3). A Bead
