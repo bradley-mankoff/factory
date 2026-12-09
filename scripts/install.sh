@@ -98,6 +98,30 @@ photon_version=0.3.4
 # on this Mac's tailnet when the server was added.
 demos_port=8793
 
+# Homebrew's bin folder is often not on a new terminal's PATH: its installer leaves
+# adding it as a hand step, and many skip it. When brew is not on PATH, take in the
+# shell lines of the brew at its prefixes, Apple Silicon's then Intel's, so npm, bd, gh
+# and herdr are found for the rest of the run, the way the one-command installer does
+# (fac-y6zb.2). A test names stand-in prefixes with FACTORY_BREW_CANDIDATES. With no
+# Homebrew anywhere, say in one plain sentence that it is missing and how to get it,
+# instead of dying later with "command not found" (fac-y6zb.11).
+ensure_homebrew_env() {
+	if command -v brew >/dev/null 2>&1; then return 0; fi
+	candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
+	old_ifs=$IFS
+	IFS=:
+	for candidate in $candidates; do
+		if [ -x "$candidate" ]; then
+			eval "$("$candidate" shellenv < /dev/null)" || true
+			break
+		fi
+	done
+	IFS=$old_ifs
+	if command -v brew >/dev/null 2>&1; then return 0; fi
+	echo "Homebrew is needed to install the Factory; get it from https://brew.sh, then run scripts/install.sh again." >&2
+	exit 1
+}
+
 # Whether the Profile names one add-on. Every step install takes outside the Factory's
 # folders runs only when the Profile names its add-on, so a neutral Profile's install
 # writes nothing outside them (fac-amz.5, fac-0r6.2). FACTORY_ADDONS holds the Factory's
@@ -1173,6 +1197,10 @@ EOF
 # through an interpreter (sh scripts/install.sh) $0 names the interpreter, so a $0 check
 # would mistake the run for a source and exit without installing.
 if return 0 2>/dev/null; then return 0; fi
+
+# A terminal whose PATH lacks Homebrew's bin folder still installs: take in its shell
+# lines, or stop with where to get it, before any step calls a Homebrew tool by name.
+ensure_homebrew_env
 
 # The Archon step of the guided first run (SETUP.md, fac-amz.1): install only the pinned
 # Archon and the Factory's own pi, so a newcomer's both arrive before the rest. It
