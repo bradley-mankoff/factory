@@ -205,6 +205,22 @@ has_ref() {
 	git -C "$main" rev-parse --verify -q "$1" >/dev/null 2>&1
 }
 
+# Add $worktree on $1: the branch itself where the project has it, else a new local
+# branch tracking origin's, else, where $2 is given, a new branch cut from $2. Where
+# the branch exists nowhere and no $2 is given it returns nonzero without adding
+# anything, so the caller names the refusal.
+add_worktree() {
+	if has_ref "refs/heads/$1"; then
+		git -C "$main" worktree add -q "$worktree" "$1"
+	elif has_ref "refs/remotes/origin/$1"; then
+		git -C "$main" worktree add -q -b "$1" "$worktree" "origin/$1"
+	elif [ -n "${2:-}" ]; then
+		git -C "$main" worktree add -q -b "$1" "$worktree" "$2"
+	else
+		return 1
+	fi
+}
+
 # Fresh remote refs choose the base: a develop the project has is the base, else main.
 # The origin check above has already refused a project with none, so the fetch and the
 # push below can name origin plainly.
@@ -227,14 +243,10 @@ if [ -e "$worktree/.git" ]; then
 	branch=$worktree_branch
 elif [ -n "$branch" ]; then
 	# An adopted branch, named here or labelled by an earlier em: it must already exist.
-	if has_ref "refs/heads/$branch"; then
-		git -C "$main" worktree add -q "$worktree" "$branch" || exit 1
-	elif has_ref "refs/remotes/origin/$branch"; then
-		git -C "$main" worktree add -q -b "$branch" "$worktree" "origin/$branch" || exit 1
-	else
+	add_worktree "$branch" || {
 		echo "em: branch $branch does not exist in $project, so $epic cannot adopt it" >&2
 		exit 1
-	fi
+	}
 else
 	# A new Epic branch, cut from develop where the project has one, otherwise main,
 	# and named for the Epic: <epic id>-<short slug of its title>.
@@ -256,13 +268,7 @@ else
 	else
 		branch=$epic
 	fi
-	if has_ref "refs/heads/$branch"; then
-		git -C "$main" worktree add -q "$worktree" "$branch" || exit 1
-	elif has_ref "refs/remotes/origin/$branch"; then
-		git -C "$main" worktree add -q -b "$branch" "$worktree" "origin/$branch" || exit 1
-	else
-		git -C "$main" worktree add -q -b "$branch" "$worktree" "$base" || exit 1
-	fi
+	add_worktree "$branch" "$base" || exit 1
 fi
 
 # Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
