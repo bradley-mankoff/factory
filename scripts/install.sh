@@ -79,10 +79,16 @@ profile=$config/profile
 archon_version=0.18.0
 build_pi_version=1.7.0
 manager_pi_version=1.8.0
-# One bridge for both Factory pi folders and the Managers' settings: the newest whose pi floor
-# is at or below the build set's pi. pi-claude-bridge 0.13.2 needs pi >=1.5.1 with no ceiling,
-# so it runs under both the build set's pi 1.7.0 and the Managers' 1.8.0.
-bridge=pi-claude-bridge@0.13.2
+# One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.2-factory.1,
+# which is upstream 0.13.2 plus one commit making bundledClaudeExecutable() find the Claude
+# Agent SDK by walking up from its own folder. The fork exists because Archon 0.18.0 runs Run
+# nodes inside its compiled program, where the stock lookup by bare name fails and every
+# Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.2 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.7.0 and the
+# Managers' 1.8.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -185,42 +191,39 @@ pi_packages() {
 	done
 }
 
-# pi-claude-bridge into a pi folder's own npm folder, unless it is already the pinned
-# version. Each Factory pi folder gets its own copy, so the Factory borrows nothing from the
-# person's pi but the login (the Human, 2026-10-21), and a Chain may name a claude-bridge
-# model in a Manager's session as it does in a Run's.
+# The Factory's fork of pi-claude-bridge into a pi folder's own git folder, unless that fork
+# is already there at the pinned tag: its folder exists and the folder's settings name the
+# pinned source. Each Factory pi folder gets its own copy, so the Factory borrows nothing
+# from the person's pi but the login (the Human, 2026-10-21), and a Chain may name a
+# claude-bridge model in a Manager's session as it does in a Run's. A folder that still
+# holds the old npm bridge loses that bridge's settings entry and its npm copy when the git
+# one is added, because pi identifies an npm package by name and a git package by its
+# repository URL, so leaving both would load both copies and register the claude-bridge
+# provider twice. A second install that already has the fork asks pi for nothing again and
+# leaves no npm copy behind.
 install_bridge() {
-	grep -qs "\"version\": \"${bridge#*@}\"" "$1/npm/node_modules/${bridge%@*}/package.json" ||
-		pi_install "$1" "npm:$bridge"
-}
-
-# The Claude bridge fix for Runs (fac-mre8.8): Archon 0.18.0 runs Run nodes inside its
-# compiled program, where the bridge 0.13.2 cannot resolve the SDK by its bare name, so
-# every Claude call fails and the node falls to the next model. The patch beside the
-# Runs' pi setup walks up from the bridge file to the SDK's package.json instead. It
-# applies only to the folder $1 names after the bridge is installed, only when that
-# bridge is exactly 0.13.2 and the patch is not already in place, so a second install
-# changes nothing. Install passes the Runs' pi folder and never the Managers' folder,
-# because Managers run the Factory's own pi as an ordinary node program, where the stock
-# lookup works. Any other installed version
-# is left alone with one line saying the patch is for 0.13.2 and naming the upstream
-# issue to check.
-patch_claude_bridge() {
-	bridge_dir="$1/npm/node_modules/pi-claude-bridge"
-	pkg="$bridge_dir/package.json"
-	target="$bridge_dir/src/cc-child.ts"
-	patch_file="$src/pi-agent/claude-bridge-0.13.2.patch"
-	[ -f "$pkg" ] && [ -f "$target" ] && [ -f "$patch_file" ] || return 0
-	installed=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$pkg" 2>/dev/null || true)
-	if [ "$installed" != "0.13.2" ]; then
-		echo "note: the Claude bridge patch is for pi-claude-bridge 0.13.2; leaving ${installed:-unknown} alone -- check elidickinson/pi-claude-bridge#308 for whether it is still needed" >&2
-		return 0
+	bridge_git_dir="$1/git/github.com/bradley-mankoff/pi-claude-bridge"
+	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$1/settings.json"; then
+		pi_install "$1" "$bridge"
 	fi
-	if grep -qs "findSdkPackageJson" "$target"; then return 0; fi
-	patch -p1 -d "$bridge_dir" < "$patch_file" >/dev/null || {
-		echo "note: the Claude bridge patch for 0.13.2 did not apply; Runs may not reach Claude -- check elidickinson/pi-claude-bridge#308" >&2
-		return 0
-	}
+	rm -rf "$1/npm/node_modules/pi-claude-bridge"
+	[ -f "$1/settings.json" ] || return 0
+	python3 - "$1/settings.json" <<'EOF'
+import json, sys
+path = sys.argv[1]
+try:
+	data = json.load(open(path))
+except Exception:
+	sys.exit(0)
+packages = data.get("packages")
+if not isinstance(packages, list):
+	sys.exit(0)
+kept = [p for p in packages if not (isinstance(p, str) and p.startswith("npm:") and "claude-bridge" in p)]
+if kept != packages:
+	data["packages"] = kept
+	json.dump(data, open(path, "w"), indent=2)
+	open(path, "a").write("\n")
+EOF
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
@@ -590,7 +593,7 @@ WRAPPER
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
-	# The bridge a Chain's claude-bridge entries need, in this folder's own npm folder.
+	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder.
 	install_bridge "$pm_dir"
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
 	# keeps a hung command from holding the session, the Beads context that adds the
@@ -767,6 +770,9 @@ WRAPPER
 	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
 	# The web search a research or task node searches with (fac-691), pinned as above.
 	pi_install "$pi_dir" "npm:$web_search"
+	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, before
+	# the settings merge below replaces the package list with the shipped one.
+	install_bridge "$pi_dir"
 	# The session activity recorder, the Factory's one extension loaded in both a Project
 	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
 	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's
@@ -801,8 +807,6 @@ WRAPPER
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
-	install_bridge "$pi_dir"
-	patch_claude_bridge "$pi_dir"
 
 	# The demo videos a Run records for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
