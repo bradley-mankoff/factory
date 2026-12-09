@@ -17,8 +17,9 @@
 # Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
-# that start the herdr server and the board at login, so a neutral Profile's install
-# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2). Project Managers
+# that start the herdr server and the board at login, and `archon-web` writes the launchd
+# job that starts Archon's web page at login, so a neutral Profile's install
+# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2, fac-mre8.16). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
@@ -102,6 +103,11 @@ photon_version=0.3.4
 # both read it from here, so the two cannot name different ports (fac-3mz.10). 8793 was free
 # on this Mac's tailnet when the server was added.
 demos_port=8793
+# The port Archon's web page listens on, the page `archon serve` gives (3090 by
+# default in Archon itself). The login job factory.archon-web reads it from here, so the
+# job's port is the Factory's one place for it, and the Run link a Bead carries to the page
+# reads the same pin rather than naming a second port (fac-mre8.16).
+archon_web_port=3090
 
 # Homebrew's bin folder is often not on a new terminal's PATH: its installer leaves
 # adding it as a hand step, and many skip it. When brew is not on PATH, take in the
@@ -806,6 +812,9 @@ WRAPPER
 	# names the login-jobs add-on, so a neutral install writes no LaunchAgent (fac-amz.5).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
+	# Archon's web page at login, only where the Profile names the archon-web add-on: a
+	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
+	if addon_on archon-web; then archon_web_job; fi
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -979,6 +988,31 @@ board_job() {
 PLIST
 )
 	login_job factory.bdui "$new"
+}
+
+# Archon's web page, the page `archon serve` gives, as its own launchd job started at
+# login (fac-mre8.16). A Bead's link to a Run opens that page, so the page has to be
+# running after a reboot on a newcomer's Mac: the job runs the Factory's archon wrapper,
+# so Archon uses the Profile's Archon home, with `serve` at the pinned web port above.
+# Loading the job runs it, so the page is up today. login_job writes the file again and
+# reloads the job only when its text changes, so a second install leaves it running.
+archon_web_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.archon-web</string>
+	<key>ProgramArguments</key>
+	<array><string>$archon_wrapper</string><string>serve</string><string>--port</string><string>$archon_web_port</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.archon-web "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon
