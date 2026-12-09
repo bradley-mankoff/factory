@@ -13,9 +13,8 @@
 # The Run record is one comment on the Bead: the Run's id with its address in Archon's
 # web UI right after it (bin/run-link, fac-mre8.17), so one click from the Bead opens
 # the Run's page, the Workflow's name and the landing as bin/land wrote it. Then the
-# Bead is closed with the landing as its reason. A
-# Bead carrying `after-landing` is left open for those steps, and the Project Manager closes
-# it once they are done.
+# Bead is closed with the landing as its reason. A Bead carrying `after-landing` is
+# left open for those steps, and the Project Manager closes it once they are done.
 #
 # How the Bead was left goes in the Run's artifacts as the `bead-state` note, one line,
 # which bin/finish composes into the Notice: a node's own output cannot be read back after
