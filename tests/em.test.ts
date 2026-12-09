@@ -1,0 +1,481 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+
+// The seam is the em command, run with stand-ins for herdr, pi, bd and Archon on PATH and a
+// scratch repo with a local bare remote. The stand-in herdr writes down each call and, for
+// `pane run`, runs the command in a shell the way a real pane's shell would, so the stand-in
+// pi records the Epic Manager's start. The tests read those logs and the scratch repo back
+// through git and bd's log, never the command's internals (fac-as77.1.3, Epic Seam 1).
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const em = path.join(repoRoot, "project-manager", "em");
+
+type Launch = {
+	cwd: string;
+	args: Array<string>;
+	env: Record<string, string>;
+};
+
+type Result = {
+	status: number | null;
+	stdout: string;
+	stderr: string;
+	capture: string;
+};
+
+function readLaunch(capture: string): Launch {
+	const launch: Launch = { cwd: "", args: [], env: {} };
+
+	for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
+		if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
+		else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
+		else if (line.startsWith("env.")) {
+			const [key, ...rest] = line.slice("env.".length).split("=");
+			launch.env[key] = rest.join("=");
+		}
+	}
+
+	return launch;
+}
+
+function git(repo: string, ...args: Array<string>): string {
+	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+}
+
+function makeHarness(
+	options: {
+		develop?: boolean;
+		emModel?: string;
+		existingBranch?: string;
+		remote?: boolean;
+		issueType?: string;
+		labels?: Array<string>;
+	} = {},
+) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-em-"));
+	const home = path.join(root, "home");
+	const repo = path.join(root, "repo");
+	const remote = path.join(root, "remote.git");
+	const bin = path.join(root, "bin");
+	const herdrLog = path.join(root, "herdr.log");
+	const bdLog = path.join(root, "bd.log");
+	const archonLog = path.join(root, "archon.log");
+	const bdShow = path.join(root, "bd-show.json");
+	fs.mkdirSync(path.join(home, ".config", "factory"), { recursive: true });
+	fs.mkdirSync(bin, { recursive: true });
+	fs.mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	git(repo, "config", "user.name", "Test");
+	git(repo, "config", "user.email", "test@example.com");
+	fs.writeFileSync(path.join(repo, "README.md"), "the repo\n");
+	git(repo, "add", "README.md");
+	git(repo, "commit", "-q", "-m", "first");
+	let developTip = "";
+	if (options.develop ?? true) {
+		git(repo, "checkout", "-q", "-b", "develop");
+		fs.writeFileSync(path.join(repo, "dev.txt"), "from develop\n");
+		git(repo, "add", "dev.txt");
+		git(repo, "commit", "-q", "-m", "develop work");
+		developTip = git(repo, "rev-parse", "HEAD");
+		git(repo, "checkout", "-q", "main");
+	}
+	const mainTip = git(repo, "rev-parse", "HEAD");
+	if (options.existingBranch) {
+		git(repo, "checkout", "-q", "-b", options.existingBranch);
+		fs.writeFileSync(path.join(repo, "feature.txt"), "from the branch\n");
+		git(repo, "add", "feature.txt");
+		git(repo, "commit", "-q", "-m", "branch work");
+		git(repo, "checkout", "-q", "main");
+	}
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	if (options.remote ?? true) {
+		git(repo, "remote", "add", "origin", remote);
+		git(repo, "push", "-q", "-u", "origin", "main");
+		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
+	}
+	fs.mkdirSync(path.join(repo, ".archon"));
+	fs.writeFileSync(path.join(repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
+	fs.writeFileSync(
+		bdShow,
+		JSON.stringify([
+			{
+				id: "fac-123",
+				issue_type: options.issueType ?? "epic",
+				title: "Build the Epic Manager",
+				labels: options.labels ?? [],
+			},
+		]) + "\n",
+	);
+
+	fs.writeFileSync(
+		path.join(home, ".config", "factory", "profile"),
+		[
+			"PM_MODEL=test-provider/pm-model",
+			...(options.emModel ? [`EM_MODEL=${options.emModel}`] : []),
+			"LIBRARY=$HOME/.local/share/factory/archon/workflows",
+			"ARCHON_HOME=$HOME/.local/share/factory/archon",
+		].join("\n") + "\n",
+	);
+	const archon = path.join(home, ".local", "share", "factory", "archon", "bin", "archon");
+	fs.mkdirSync(path.dirname(archon), { recursive: true });
+	fs.writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "$ARCHON_LOG"\nexit 0\n`);
+	fs.chmodSync(archon, 0o755);
+
+	const pi = path.join(bin, "pi");
+	fs.writeFileSync(
+		pi,
+		`#!/bin/sh
+{
+	printf 'cwd=%s\\n' "$PWD"
+	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
+	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
+	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
+	printf 'env.PM_MODEL=%s\\n' "\${PM_MODEL-<unset>}"
+	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
+	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
+} > "$CAPTURE"
+exit 0
+`,
+	);
+	const herdr = path.join(bin, "herdr");
+	fs.writeFileSync(
+		herdr,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"pane list")
+		printf '{"result":{"panes":%s}}\\n' "\${HERDR_PANES:-[]}"
+		;;
+	"workspace list")
+		printf '{"result":{"workspaces":%s}}\\n' "\${HERDR_WORKSPACES:-[]}"
+		;;
+	"pane get")
+		printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"w1","tab_id":"w1:t1","label":"pm-repo"}}}\n' "$3"
+		;;
+	"tab create")
+		prev=""
+		for arg in "$@"; do
+			if [ "$prev" = --cwd ]; then printf '%s' "$arg" > "$TAB_CWD"; fi
+			prev=$arg
+		done
+		printf '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}\\n'
+		;;
+	"pane run")
+		pane=$3
+		shift 3
+		cd "$(cat "$TAB_CWD")" || exit 1
+		HERDR_ENV=1 HERDR_PANE_ID=$pane HERDR_WORKSPACE_ID=w1 sh -c "$*"
+		;;
+esac
+exit 0
+`,
+	);
+	const bd = path.join(bin, "bd");
+	fs.writeFileSync(
+		bd,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$BD_LOG"
+case "$1" in
+	show) cat "$BD_SHOW" ;;
+esac
+exit 0
+`,
+	);
+	fs.chmodSync(pi, 0o755);
+	fs.chmodSync(herdr, 0o755);
+	fs.chmodSync(bd, 0o755);
+
+	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+
+	for (const key of Object.keys(baseEnv)) {
+		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
+	}
+
+	delete baseEnv.FACTORY_CHECK;
+	delete baseEnv.FACTORY_EM_EPIC;
+	delete baseEnv.FACTORY_PM_BRANCH;
+	delete baseEnv.WORKSPACE;
+	delete baseEnv.PM_MODEL;
+	delete baseEnv.EM_MODEL;
+	let count = 0;
+
+	const pmPane = { label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" };
+
+	type RunOptions = {
+		env?: Record<string, string>;
+		args?: Array<string>;
+	};
+
+	function run({ env = {}, args = ["fac-123"] }: RunOptions = {}): Result {
+		const capture = path.join(root, `capture-${++count}`);
+		const result = spawnSync(em, args, {
+			cwd: repo,
+			encoding: "utf8",
+			env: {
+				...baseEnv,
+				HOME: home,
+				PATH: `${bin}:${process.env.PATH}`,
+				CAPTURE: capture,
+				HERDR_LOG: herdrLog,
+				TAB_CWD: path.join(root, "tab-cwd"),
+				BD_LOG: bdLog,
+				BD_SHOW: bdShow,
+				ARCHON_LOG: archonLog,
+				HERDR_ENV: "1",
+				HERDR_PANE_ID: "w1:p1",
+				HERDR_PANES: JSON.stringify([pmPane]),
+				...env,
+			},
+		});
+
+		return { status: result.status, stdout: result.stdout, stderr: result.stderr, capture };
+	}
+
+	const calls = (log: string): Array<string> =>
+		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
+	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
+
+	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, run, calls };
+}
+
+void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.match(creates[0], /^tab create --workspace w1 /);
+	assert.match(creates[0], /--label em-fac-123/);
+	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123");
+});
+
+void test("em names the EM pane em-<project>-<epic id>", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(
+		h.calls(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"),
+		"start renames the new tab's pane through bin/pm-pane's rule",
+	);
+});
+
+void test("em cuts a new Epic branch from develop, pushes it, and labels the Epic with it", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.developTip, "the branch is cut from develop");
+	assert.ok(fs.existsSync(path.join(h.worktree, "dev.txt")), "develop's work is in the worktree");
+	const pushed = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/fac-123-build-the-epic-manager"], {
+		encoding: "utf8",
+	}).trim();
+	assert.equal(pushed, h.developTip, "the new branch is pushed to the remote");
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
+		"the Epic carries its branch label",
+	);
+});
+
+void test("em cuts the Epic branch from main when the project has no develop", () => {
+	const h = makeHarness({ develop: false });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.mainTip, "the branch is cut from main");
+	assert.ok(!fs.existsSync(path.join(h.worktree, "dev.txt")));
+});
+
+void test("em --branch adopts the existing branch instead of cutting one", () => {
+	const h = makeHarness({ existingBranch: "feature-already-under-way" });
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way");
+	assert.ok(fs.existsSync(path.join(h.worktree, "feature.txt")), "the adopted branch's work is in the worktree");
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		"the Epic is labelled with the adopted branch",
+	);
+	const branches = execFileSync("git", ["--git-dir", h.remote, "branch", "--format=%(refname:short)"], { encoding: "utf8" });
+	assert.ok(!branches.includes("fac-123-"), "no new Epic branch was cut");
+});
+
+void test("the EM's environment carries the Epic branch, the Epic id, the linked .env and the EM model by default", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.env.FACTORY_PM_BRANCH, "fac-123-build-the-epic-manager");
+	assert.equal(launch.env.FACTORY_EM_EPIC, "fac-123");
+	assert.equal(launch.env.PM_MODEL, "chain/em", "with no EM_MODEL in the Profile, the EM starts on chain/em");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
+	assert.equal(launch.env.WORKSPACE, "worktree", "the archon wrapper adds --base from FACTORY_PM_BRANCH under the worktree shape");
+	const link = path.join(h.worktree, ".archon", ".env");
+	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
+	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
+	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
+	const instructions = launch.args.indexOf(path.join(repoRoot, "project-manager", "instructions.md"));
+	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
+	assert.match(launch.args[instructions + 2] ?? "", /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
+});
+
+void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
+	const h = makeHarness({ emModel: "test-provider/em-model" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.env.PM_MODEL, "test-provider/em-model");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/em-model"]);
+});
+
+void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
+	const h = makeHarness();
+	const running = [
+		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t9" },
+	];
+	const result = h.run({ env: { HERDR_PANES: JSON.stringify(running) } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no second pi starts");
+	const calls = h.calls(h.herdrLog);
+	assert.deepEqual(calls, ["pane list", "workspace focus w9", "tab focus w9:t9"]);
+	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "epics")), "no second worktree is made");
+});
+
+void test("em refuses --branch naming a branch other than the one its standing worktree leads", () => {
+	const h = makeHarness({ existingBranch: "feature-already-under-way" });
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+
+	const second = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.notEqual(second.status, 0, "the explicit branch is refused, not silently ignored");
+	assert.match(second.stderr, /feature-already-under-way/);
+	assert.match(second.stderr, new RegExp(branch));
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the standing worktree still leads its own branch");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens");
+	assert.ok(!fs.existsSync(second.capture), "no second pi starts on the wrong branch");
+});
+
+void test("em --branch naming the branch its standing worktree leads restarts the EM on it", () => {
+	const h = makeHarness();
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+
+	const second = h.run({ args: ["fac-123", "--branch", branch] });
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch);
+	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch, "the explicit branch is the one exported");
+});
+
+void test("em --branch overrides the branch an earlier em labelled the Epic with", () => {
+	const h = makeHarness({
+		existingBranch: "feature-already-under-way",
+		labels: ["epic-branch:develop"],
+	});
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the explicit branch is adopted, not the labelled one");
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_BRANCH, "feature-already-under-way");
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--remove-label epic-branch:develop")),
+		"the stale epic-branch label is removed",
+	);
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		"the Epic is labelled with the adopted branch",
+	);
+});
+
+void test("em refuses a Bead that is not an Epic before making anything", () => {
+	const h = makeHarness({ issueType: "task" });
+	const result = h.run();
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /not an Epic/);
+	assert.ok(!fs.existsSync(h.worktree), "no worktree is made for a task");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the task is not labelled an Epic branch");
+});
+
+void test("em refuses a project with no origin remote before making anything, since the branch could not be pushed", () => {
+	const h = makeHarness({ remote: false });
+	const result = h.run();
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /no origin remote/);
+	assert.ok(!fs.existsSync(h.worktree), "no worktree is made on an unpushable branch");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+});
+
+void test("install links em beside pm when the commands add-on is on", () => {
+	const mac = makeMac({ profile: squashProfile.replace(/^FACTORY_ADDONS=.*$/m, 'FACTORY_ADDONS="commands"') });
+	const factory = path.join(mac.home, ".local", "share", "factory");
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		for (const name of ["pm", "em"]) {
+			const link = path.join(mac.home, ".local", "bin", name);
+			assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
+			assert.equal(
+				fs.realpathSync(link),
+				fs.realpathSync(path.join(factory, "project-manager", name)),
+				`~/.local/bin/${name} resolves to the Factory's own file`,
+			);
+		}
+	} finally {
+		fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("em again after the EM stopped reuses its worktree and branch in a new tab", () => {
+	const h = makeHarness();
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+	const head = git(h.worktree, "rev-parse", "HEAD");
+
+	const second = h.run();
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the same branch leads again");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), head, "no new branch was cut");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 2, "a new tab opens for the restarted EM");
+	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch);
+});
+
+void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's limits", () => {
+	const printed = execFileSync(path.join(repoRoot, "bin", "pm-pane"), ["/somewhere/repo", "fac-123"], {
+		encoding: "utf8",
+	});
+	assert.equal(printed, "em-repo-fac-123\n");
+
+	const long = execFileSync(
+		path.join(repoRoot, "bin", "pm-pane"),
+		[`/somewhere/${"a".repeat(40)}`, "fac-123"],
+		{ encoding: "utf8" },
+	).trim();
+	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
+	assert.match(long, /^em-a+-fac-123$/);
+});

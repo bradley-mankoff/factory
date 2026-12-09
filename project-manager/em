@@ -1,0 +1,321 @@
+#!/bin/sh
+# Opens an Epic Manager for one Epic: a new tab in the project's herdr space, labelled
+# em-<epic id> after the Project Manager's tab, with a Manager started in it by
+# project-manager/start as an EM (fac-as77.1.3).
+#
+#   em <epic id> [--branch <name>]
+#
+# Run in a project, by its Project Manager or the person. The EM leads a worktree under
+# the Factory's root, ~/.local/share/factory/epics/<project>/<epic id>, never in the
+# projects folder, on the Epic's own branch: a new branch <epic id>-<short slug of the
+# Epic's title> cut from develop where the project has one, otherwise from main, and
+# pushed so Archon can cut Runs from it; --branch <name> adopts an existing branch
+# instead. An explicit --branch is honoured before any branch a standing worktree or an
+# earlier em's label names: a worktree standing on another branch refuses it by name
+# rather than starting the EM on the wrong branch. The Epic is labelled
+# epic-branch:<name>, so every command finds its branch. Only a Bead bd calls an epic
+# gets an Epic Manager, and a project with no origin remote is refused before anything
+# is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
+# The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
+# its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. project-manager/start, which
+# that shell runs, links the project's .archon/.env into the worktree, as the worktree
+# shape does today (fac-u2c), so the archon wrapper adds --base <branch> to each fresh
+# Run the EM starts.
+#
+# A second em for the same Epic jumps to the running EM's tab and starts no second pi,
+# as a second pm does; it closes nothing, because the pane em was typed in may be the
+# Project Manager's own. An EM whose pi has stopped but whose worktree stands is started
+# again in a new tab on the same branch, its label naming it.
+#
+# The alternative passed over: starting the EM in the caller's own pane. The EM is a
+# second Manager beside the PM, so it needs a tab of its own in the project's space,
+# where the person can watch or talk to one Epic without the others in the way.
+here=$(dirname "$(readlink -f "$0")")
+factory=$(cd "$here/.." && pwd)
+
+usage() {
+	echo "usage: em <epic id> [--branch <name>]" >&2
+	exit 2
+}
+
+epic=
+branch=
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--branch)
+			[ "$#" -ge 2 ] || usage
+			branch=$2
+			shift 2
+			;;
+		--branch=*)
+			branch=${1#--branch=}
+			shift
+			;;
+		-*)
+			usage
+			;;
+		*)
+			[ -z "$epic" ] || usage
+			epic=$1
+			shift
+			;;
+	esac
+done
+[ -n "$epic" ] || usage
+# The branch named on the command line, kept apart from $branch below: the explicit
+# choice outranks a standing worktree's branch and a labelled one, and is refused
+# outright where it disagrees with a worktree that stands.
+explicit_branch=$branch
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || {
+	echo "em: not inside a git project (this is $PWD)" >&2
+	exit 2
+}
+# The project's main checkout: the folder the worktree is cut from, the pane name is
+# taken from and the Epic's Beads are read in, whatever checkout em was typed in.
+main=$(git -C "$top" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+[ -n "$main" ] || main=$top
+main=$(cd "$main" && pwd -P) || exit 1
+project=$(basename "$main")
+pane=$("$factory/bin/pm-pane" "$main" "$epic")
+pm_pane=$("$factory/bin/pm-pane" "$main")
+
+command -v herdr >/dev/null 2>&1 || {
+	echo "em: no herdr on PATH, so no tab can open for $epic" >&2
+	exit 1
+}
+
+# The Epic itself, settled before anything is made or focused: its title slugs a new
+# branch, and a branch label an earlier em left adopts that branch again, so a stopped
+# EM restarts on the branch it led. A Bead bd does not call an epic gets no Epic
+# Manager: em <task id> would otherwise label a task with an Epic branch.
+epic_json=$(cd "$main" && bd show "$epic" --json 2>/dev/null) || {
+	echo "em: $epic is not an Epic in $project that bd can show" >&2
+	exit 1
+}
+parsed=$(printf '%s' "$epic_json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    title = str(bead.get("title", "")) if isinstance(bead, dict) else ""
+    issue_type = str(bead.get("issue_type", "")) if isinstance(bead, dict) else ""
+    labels = bead.get("labels", []) if isinstance(bead, dict) else []
+except Exception:
+    sys.exit(1)
+branch = ""
+for label in labels if isinstance(labels, list) else []:
+    if isinstance(label, str) and label.startswith("epic-branch:"):
+        branch = label[len("epic-branch:"):]
+print(title)
+print(branch)
+print(issue_type)
+') || {
+	echo "em: bd named no Epic $epic in $project" >&2
+	exit 1
+}
+title=$(printf '%s\n' "$parsed" | sed -n '1p')
+labelled_branch=$(printf '%s\n' "$parsed" | sed -n '2p')
+issue_type=$(printf '%s\n' "$parsed" | sed -n '3p')
+[ "$issue_type" = epic ] || {
+	echo "em: $epic is not an Epic in $project (bd calls it ${issue_type:-unnamed}), so no Epic Manager can open for it" >&2
+	exit 1
+}
+# The branch the Epic will lead, in the order the caller named it: --branch here, else
+# the label an earlier em left. A standing worktree is checked against the explicit
+# choice below, and its branch replaces a stale label when neither was named.
+if [ -z "$branch" ]; then
+	branch=$labelled_branch
+fi
+
+# One EM per Epic (fac-as77.1.3): before making anything, look for the EM already
+# running under this Epic's pane name, through bin/pm-find-manager, the one test the
+# launchers make. On a jump, focus its workspace and tab -- its own pane is never
+# closed, because em may have been typed in the Project Manager's pane. Outside herdr
+# there is no tab to focus, so it prints one line and exits nonzero, as pm does.
+own_pane=
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
+	own_pane=$HERDR_PANE_ID
+fi
+if em_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
+	if [ -z "$em_target" ]; then
+		echo "em: the Epic Manager $pane is already running in herdr" >&2
+		exit 1
+	fi
+	em_workspace=${em_target%% *}
+	em_tab=${em_target#* }
+	herdr workspace focus "$em_workspace" >/dev/null 2>&1 || true
+	herdr tab focus "$em_tab" >/dev/null 2>&1 || true
+	exit 0
+fi
+
+# An Epic branch Archon cannot see is a Run that cannot start, so a project with no
+# origin remote is refused here, before any worktree or tab is made, rather than
+# starting an EM on a branch that was never pushed and naming the failure later.
+# A running EM above has already been jumped to: re-focusing it creates nothing.
+if ! git -C "$main" remote | grep -qx origin; then
+	echo "em: $project has no origin remote, so $epic's branch could not be pushed for Archon to cut Runs from it" >&2
+	exit 1
+fi
+
+# The project's herdr space: the caller's own workspace here in it, else the workspace
+# this pane stands in, else the workspace the Project Manager's pane stands in, else
+# the workspace named for the project.
+# Found before anything is made, so a missing space leaves no worktree behind.
+workspace=${HERDR_WORKSPACE_ID:-}
+if [ -z "$workspace" ] && [ -n "$own_pane" ]; then
+	# Typed in the Project Manager's own pane, the finder below excludes that pane, so
+	# ask for this pane itself: herdr names its workspace.
+	workspace=$(herdr pane get "$own_pane" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    pane = result.get("pane", {}) if isinstance(result, dict) else {}
+    print(str(pane.get("workspace_id", "")) if isinstance(pane, dict) else "")
+except Exception:
+    pass
+')
+fi
+if [ -z "$workspace" ]; then
+	if pm_target=$("$factory/bin/pm-find-manager" "$pm_pane" "$own_pane" 2>/dev/null) && [ -n "$pm_target" ]; then
+		workspace=${pm_target%% *}
+	fi
+fi
+if [ -z "$workspace" ]; then
+	workspace=$(herdr workspace list 2>/dev/null | WORKSPACE_LABEL="$project" python3 -c '
+import json, os, sys
+try:
+    data = json.load(sys.stdin)
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    spaces = result.get("workspaces", []) if isinstance(result, dict) else []
+except Exception:
+    sys.exit(0)
+for entry in spaces if isinstance(spaces, list) else []:
+    if isinstance(entry, dict) and entry.get("label") == os.environ.get("WORKSPACE_LABEL", ""):
+        print(str(entry.get("workspace_id", "")))
+        break
+')
+fi
+[ -n "$workspace" ] || {
+	echo "em: cannot find the herdr space of $project, so no tab can open for $epic" >&2
+	exit 1
+}
+
+has_ref() {
+	git -C "$main" rev-parse --verify -q "$1" >/dev/null 2>&1
+}
+
+# Add $worktree on $1: the branch itself where the project has it, else a new local
+# branch tracking origin's, else, where $2 is given, a new branch cut from $2. Where
+# the branch exists nowhere and no $2 is given it returns nonzero without adding
+# anything, so the caller names the refusal.
+add_worktree() {
+	if has_ref "refs/heads/$1"; then
+		git -C "$main" worktree add -q "$worktree" "$1"
+	elif has_ref "refs/remotes/origin/$1"; then
+		git -C "$main" worktree add -q -b "$1" "$worktree" "origin/$1"
+	elif [ -n "${2:-}" ]; then
+		git -C "$main" worktree add -q -b "$1" "$worktree" "$2"
+	else
+		return 1
+	fi
+}
+
+# Fresh remote refs choose the base: a develop the project has is the base, else main.
+# The origin check above has already refused a project with none, so the fetch and the
+# push below can name origin plainly.
+git -C "$main" fetch -q origin 2>/dev/null || true
+
+worktree=$HOME/.local/share/factory/epics/$project/$epic
+mkdir -p "$(dirname "$worktree")" || exit 1
+
+if [ -e "$worktree/.git" ]; then
+	# The EM stopped but its worktree stands: start again on the branch it stands on,
+	# unless --branch named that very branch. A --branch naming another branch is
+	# refused by name before any tab opens: silently starting the EM on the standing
+	# branch would export it as FACTORY_PM_BRANCH and base every Run there.
+	worktree_branch=$(git -C "$worktree" branch --show-current)
+	[ -n "$worktree_branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch" >&2; exit 1; }
+	if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$worktree_branch" ]; then
+		echo "em: $epic's worktree at $worktree stands on $worktree_branch, not on the --branch $explicit_branch named here, so em refuses to start its Epic Manager on either branch by mistake; remove the worktree or name $worktree_branch" >&2
+		exit 1
+	fi
+	branch=$worktree_branch
+elif [ -n "$branch" ]; then
+	# An adopted branch, named here or labelled by an earlier em: it must already exist.
+	add_worktree "$branch" || {
+		echo "em: branch $branch does not exist in $project, so $epic cannot adopt it" >&2
+		exit 1
+	}
+else
+	# A new Epic branch, cut from develop where the project has one, otherwise main,
+	# and named for the Epic: <epic id>-<short slug of its title>.
+	if has_ref "refs/remotes/origin/develop"; then
+		base=origin/develop
+	elif has_ref "refs/heads/develop"; then
+		base=develop
+	elif has_ref "refs/remotes/origin/main"; then
+		base=origin/main
+	elif has_ref "refs/heads/main"; then
+		base=main
+	else
+		echo "em: $project has neither develop nor main to cut $epic from" >&2
+		exit 1
+	fi
+	slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')
+	if [ -n "$slug" ]; then
+		branch="$epic-$slug"
+	else
+		branch=$epic
+	fi
+	add_worktree "$branch" "$base" || exit 1
+fi
+
+# Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
+# Origin is required above, so its absence can never defer this failure to a Run that
+# cannot start.
+git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
+	echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+	exit 1
+}
+
+# The Epic records its branch, so every command finds it: an earlier label naming a
+# different branch (an explicit --branch adopted over it, or a standing worktree's
+# branch) is removed first, so one epic-branch label always names the branch led.
+if [ -n "$labelled_branch" ] && [ "$labelled_branch" != "$branch" ]; then
+	(cd "$main" && bd update "$epic" --remove-label "epic-branch:$labelled_branch") || {
+		echo "em: $epic's branch $branch is made, but its old epic-branch:$labelled_branch label could not be removed" >&2
+		exit 1
+	}
+fi
+(cd "$main" && bd update "$epic" --add-label "epic-branch:$branch") || {
+	echo "em: $epic's branch $branch is made, but its epic-branch label could not be added" >&2
+	exit 1
+}
+
+# The new tab in the project's space, labelled for the Epic after the PM's tab: herdr
+# creates tabs at the end, so each EM stands after the PM and the EMs before it. It
+# takes focus, so the person lands in the EM they just opened.
+created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "em-$epic" --focus) || {
+	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
+	exit 1
+}
+new_pane=$(printf '%s' "$created" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    print(str(data["result"]["root_pane"]["pane_id"]))
+except Exception:
+    sys.exit(1)
+') || {
+	echo "em: herdr opened a tab for $epic but named no pane in it" >&2
+	exit 1
+}
+
+# The EM itself: project-manager/start as an EM, which the Epic and branch exports make
+# it. The exports ride on the command the new pane's shell runs.
+herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start" || {
+	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
+	exit 1
+}
