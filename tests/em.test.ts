@@ -48,7 +48,15 @@ function git(repo: string, ...args: Array<string>): string {
 }
 
 function makeHarness(
-	options: { develop?: boolean; emModel?: string; title?: string; existingBranch?: string } = {},
+	options: {
+		develop?: boolean;
+		emModel?: string;
+		title?: string;
+		existingBranch?: string;
+		remote?: boolean;
+		issueType?: string;
+		labels?: Array<string>;
+	} = {},
 ) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-em-"));
 	const home = path.join(root, "home");
@@ -86,15 +94,24 @@ function makeHarness(
 		git(repo, "checkout", "-q", "main");
 	}
 	execFileSync("git", ["init", "-q", "--bare", remote]);
-	git(repo, "remote", "add", "origin", remote);
-	git(repo, "push", "-q", "-u", "origin", "main");
-	if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
-	if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
+	if (options.remote ?? true) {
+		git(repo, "remote", "add", "origin", remote);
+		git(repo, "push", "-q", "-u", "origin", "main");
+		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
+	}
 	fs.mkdirSync(path.join(repo, ".archon"));
 	fs.writeFileSync(path.join(repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
 	fs.writeFileSync(
 		bdShow,
-		JSON.stringify([{ id: "fac-123", title: options.title ?? "Build the Epic Manager", labels: [] }]) + "\n",
+		JSON.stringify([
+			{
+				id: "fac-123",
+				issue_type: options.issueType ?? "epic",
+				title: options.title ?? "Build the Epic Manager",
+				labels: options.labels ?? [],
+			},
+		]) + "\n",
 	);
 
 	fs.writeFileSync(
@@ -341,6 +358,76 @@ void test("a second em for the same Epic jumps to the running tab and starts no 
 	const calls = h.calls(h.herdrLog);
 	assert.deepEqual(calls, ["pane list", "workspace focus w9", "tab focus w9:t9"]);
 	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "epics")), "no second worktree is made");
+});
+
+void test("em refuses --branch naming a branch other than the one its standing worktree leads", () => {
+	const h = makeHarness({ existingBranch: "feature-already-under-way" });
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+
+	const second = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.notEqual(second.status, 0, "the explicit branch is refused, not silently ignored");
+	assert.match(second.stderr, /feature-already-under-way/);
+	assert.match(second.stderr, new RegExp(branch));
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the standing worktree still leads its own branch");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens");
+	assert.ok(!fs.existsSync(second.capture), "no second pi starts on the wrong branch");
+});
+
+void test("em --branch naming the branch its standing worktree leads restarts the EM on it", () => {
+	const h = makeHarness();
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+
+	const second = h.run({ args: ["fac-123", "--branch", branch] });
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch);
+	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch, "the explicit branch is the one exported");
+});
+
+void test("em --branch overrides the branch an earlier em labelled the Epic with", () => {
+	const h = makeHarness({
+		existingBranch: "feature-already-under-way",
+		labels: ["epic-branch:develop"],
+	});
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the explicit branch is adopted, not the labelled one");
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_BRANCH, "feature-already-under-way");
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--remove-label epic-branch:develop")),
+		"the stale epic-branch label is removed",
+	);
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		"the Epic is labelled with the adopted branch",
+	);
+});
+
+void test("em refuses a Bead that is not an Epic before making anything", () => {
+	const h = makeHarness({ issueType: "task" });
+	const result = h.run();
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /not an Epic/);
+	assert.ok(!fs.existsSync(h.worktree), "no worktree is made for a task");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the task is not labelled an Epic branch");
+});
+
+void test("em refuses a project with no origin remote before making anything, since the branch could not be pushed", () => {
+	const h = makeHarness({ remote: false });
+	const result = h.run();
+
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /no origin remote/);
+	assert.ok(!fs.existsSync(h.worktree), "no worktree is made on an unpushable branch");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
 });
 
 void test("install links em beside pm when the commands add-on is on", () => {
