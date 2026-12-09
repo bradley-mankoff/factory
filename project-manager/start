@@ -43,6 +43,14 @@ factory=$(cd "$(dirname "$0")/.." && pwd)
 pi=$factory/commands/pi
 [ -x "$pi" ] || pi=pi
 
+# An Epic Manager start, as project-manager/em starts one in a new tab: FACTORY_EM_EPIC
+# names the Epic it leads and FACTORY_PM_BRANCH its branch. Captured here, before the
+# Profile and the project's .env are read, so neither file can choose or lose them.
+# Reading EM_MODEL below, the EM starts on the EM Chain (chain/em by default) and leads
+# its worktree the way the worktree shape's Managers lead theirs (fac-as77.1.3).
+em_epic=${FACTORY_EM_EPIC:-}
+em_branch=${FACTORY_PM_BRANCH:-}
+
 # The Runs still in flight, one `id (status)` a line, or nothing when none is: a helper
 # changing under a live Run breaks it, so the Runs' folder is refreshed only when this
 # prints nothing. It exits nonzero when Archon cannot be read, because a check that
@@ -152,13 +160,15 @@ profile=$HOME/.config/factory/profile
 read_profile() {
 	[ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 	# PM_MODEL and WORKSPACE belong to the Mac, so a project's file cannot choose either.
-	unset PM_MODEL WORKSPACE
+	unset PM_MODEL WORKSPACE EM_MODEL
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The workspace shape, `project` unless the Profile names another: `worktree` gives this
 	# Project Manager one worktree's branch to lead, the work Mac's shape (fac-qpv.6.5). pi's
 	# shell holds it as $WORKSPACE, and the instructions read it.
 	WORKSPACE=${WORKSPACE:-project}
+	# The EM's model, chain/em unless the Profile names another beside PM_MODEL.
+	EM_MODEL=${EM_MODEL:-chain/em}
 }
 read_profile
 
@@ -168,7 +178,7 @@ read_profile
 # the worktree's Runs read the values the main checkout's do, and one edit still reaches
 # every worktree. The main checkout is the first path in git worktree list, the rule
 # bin/archon-register uses.
-if [ "$WORKSPACE" = worktree ] && [ ! -f .archon/.env ] && [ ! -L .archon/.env ]; then
+if { [ "$WORKSPACE" = worktree ] || [ -n "$em_epic" ]; } && [ ! -f .archon/.env ] && [ ! -L .archon/.env ]; then
 	main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 	if [ -n "$main" ] && [ -f "$main/.archon/.env" ]; then
 		mkdir -p .archon
@@ -184,8 +194,14 @@ fi
 # the Mac's value or the default standing on every key the two files share.
 read_profile
 # The pane's herdr name, from the one rule in bin/pm-pane; install.sh writes the same
-# name into the project's .archon/.env.
-pane=$("$factory/bin/pm-pane" "$PWD")
+# name into the project's .archon/.env. An EM's pane is em-<project>-<epic id> from the
+# same rule, its project the main checkout's: this worktree's folder is the Epic id.
+if [ -n "$em_epic" ]; then
+	main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$em_epic")
+else
+	pane=$("$factory/bin/pm-pane" "$PWD")
+fi
 
 # One Project Manager per project (fac-mfes.1): before renaming this pane or registering
 # anything, look for a Manager that is already running under this project's name.
@@ -217,9 +233,18 @@ fi
 # The branch a Project Manager leads under the worktree shape, which the archon wrapper
 # adds to each Run as --base (fac-02k). It is taken once, here, so a later cd in the pane
 # cannot change which branch the Runs start from and land on.
-if [ "$WORKSPACE" = worktree ]; then
-	FACTORY_PM_BRANCH=$(git branch --show-current)
+if [ "$WORKSPACE" = worktree ] || [ -n "$em_epic" ]; then
+	FACTORY_PM_BRANCH=${em_branch:-$(git branch --show-current)}
 	export FACTORY_PM_BRANCH
+fi
+
+# An EM leads its worktree on every Mac, whatever shape the Profile names for Project
+# Managers: the worktree shape is what makes the archon wrapper add --base to its Runs.
+# Its model is the EM Chain's, named here as PM_MODEL, the variable start execs pi with.
+if [ -n "$em_epic" ]; then
+	WORKSPACE=worktree
+	PM_MODEL=$EM_MODEL
+	export FACTORY_EM_EPIC=$em_epic PM_MODEL
 fi
 
 export LIBRARY ARCHON_HOME WORKSPACE
@@ -261,7 +286,7 @@ fi
 # list that cannot be written never stops the Manager.
 if [ -d .beads ]; then
 	register_repo=$PWD
-	if [ "$WORKSPACE" = worktree ]; then
+	if [ "$WORKSPACE" = worktree ] || [ -n "$em_epic" ]; then
 		main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 		[ -n "$main_checkout" ] && register_repo=$main_checkout
 	fi
@@ -276,7 +301,7 @@ fi
 # only through the repo's main checkout, so that checkout registers before any Run starts
 # here (fac-qpv.6.5). A registration that fails must not stop the Project Manager, whose
 # planning needs no Archon; its Runs say so when they cannot start.
-if [ "$WORKSPACE" = worktree ]; then
+if [ "$WORKSPACE" = worktree ] || [ -n "$em_epic" ]; then
 	"$factory/bin/archon-register" "$PWD" || true
 fi
 
@@ -300,6 +325,18 @@ while [ "$unread" -gt 0 ]; do
 	fi
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
+
+# An EM reads the Project Manager's instructions with a one-line preamble naming the
+# Epic it leads appended after them; the preamble's full wording is a later Bead's
+# (fac-as77.1.3, fac-as77.1.4). A Project Manager's start is unchanged.
+if [ -n "$em_epic" ]; then
+	exec "$pi" \
+		--model "$PM_MODEL" \
+		--append-system-prompt "$factory/project-manager/instructions.md" \
+		--append-system-prompt "You are the Epic Manager for Epic $em_epic. You lead only that Epic, in this worktree on branch $FACTORY_PM_BRANCH; the Project Manager leads the project." \
+		--append-system-prompt "$factory/GLOSSARY.md" \
+		"$@"
+fi
 
 exec "$pi" \
 	--model "$PM_MODEL" \
