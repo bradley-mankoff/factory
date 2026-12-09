@@ -141,9 +141,9 @@ Show the two lists by running:
 
 The first list is the Factory's own add-ons, all ticked: the commands, login jobs and
 Archon's web page install.sh writes outside the Factory's folders, beside archon-bar and
-bead-preview. The
-second is the vetted extensions and plugins, all unticked, so nothing else outside the
-Factory installs unless the person ticks it. Ask which ones to change, then run:
+bead-preview. The second is the vetted extensions and plugins, all unticked, so nothing
+else outside the Factory installs unless the person ticks it. Ask which ones to change,
+then run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup addons --yes

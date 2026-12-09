@@ -29,14 +29,26 @@ const repoRoot = join(import.meta.dirname, "..");
 const piParseFrontmatter = async (): Promise<(text: string) => { frontmatter: Record<string, string> }> => {
 	try {
 		const pi = await import("@earendil-works/pi-coding-agent");
+
+		// SAFETY: pi's reader returns each frontmatter value as unknown; the test reads only
+		// "name", which pi writes as the skill's string name, so narrowing the record to
+		// string values is proved by the equality the caller asserts on it.
 		return pi.parseFrontmatter as (text: string) => { frontmatter: Record<string, string> };
 	} catch (packageError) {
 		const installed = join(
 			process.env.HOME ?? "",
 			".local", "share", "factory", "pi", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js",
 		);
-		if (!existsSync(installed)) {throw packageError;}
+
+		if (!existsSync(installed)) {
+			throw packageError;
+		}
+
+		// SAFETY: the fallback is the Factory's own installed pi, installed from the pinned
+		// package, whose parseFrontmatter has this shape; a missing or reshaped reader makes
+		// the caller's read throw rather than pass.
 		const pi = (await import(pathToFileURL(installed).href)) as { parseFrontmatter: (text: string) => { frontmatter: Record<string, string> } };
+
 		return pi.parseFrontmatter;
 	}
 };

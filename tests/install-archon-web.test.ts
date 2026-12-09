@@ -35,27 +35,54 @@ const wrapper = (mac: Mac): string => join(mac.home, ".local", "share", "factory
 const webPort = pinnedValue("archon_web_port");
 
 /** A guard that checks a string before the test reads it as text. */
-const isString = (value: unknown): value is string => typeof value === "string";
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
 
 /** A guard that checks the launchd job before the test reads its program. */
-const isJob = (value: unknown): value is Job => {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {return false;}
-	if (!("Label" in value) || !("RunAtLoad" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {return false;}
-	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {return false;}
-	if (!Array.isArray(value.ProgramArguments) || !value.ProgramArguments.every(isString)) {return false;}
+function isJob(value: unknown): value is Job {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("Label" in value) || !("RunAtLoad" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {
+		return false;
+	}
+
+	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {
+		return false;
+	}
+
+	if (!Array.isArray(value.ProgramArguments)) {
+		return false;
+	}
+
+	if (!value.ProgramArguments.every(isString)) {
+		return false;
+	}
+
 	const env: unknown = value.EnvironmentVariables;
-	return typeof env === "object" && env !== null && !Array.isArray(env) && Object.values(env).every(isString);
-};
+
+	if (typeof env !== "object" || env === null || Array.isArray(env)) {
+		return false;
+	}
+
+	return Object.values(env).every(isString);
+}
 
 /** The launchd job as launchd reads it. */
 const jobAt = (mac: Mac): Job => {
 	const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath(mac)], { encoding: "utf8" }));
-	if (!isJob(parsed)) {throw new Error("plutil did not print the archon-web job");}
+
+	if (!isJob(parsed)) {
+		throw new Error("plutil did not print the archon-web job");
+	}
+
 	return parsed;
 };
 
 /** The bootstrap and bootout calls for this job: what tells a second install from the first. */
-const boots = (mac: Mac): Array<string> =>
+const bootCalls = (mac: Mac): Array<string> =>
 	logOf(mac.logs.launchctl)
 		.split("\n")
 		.filter((line) => (line.startsWith("bootstrap ") || line.startsWith("bootout ")) && line.includes("factory.archon-web"));
@@ -96,13 +123,13 @@ void test("a second install changes nothing for the archon-web job", () => {
 
 	try {
 		assert.equal(mac.install().status, 0);
-		const before = { job: readFileSync(jobPath(mac), "utf8"), boots: boots(mac) };
+		const before = { job: readFileSync(jobPath(mac), "utf8"), bootCalls: bootCalls(mac) };
 
 		const again = mac.install();
 		assert.equal(again.status, 0, again.stderr || again.stdout);
 
 		assert.equal(readFileSync(jobPath(mac), "utf8"), before.job, "the job file is the one already there");
-		assert.deepEqual(boots(mac), before.boots, "the job is left running, not started again");
+		assert.deepEqual(bootCalls(mac), before.bootCalls, "the job is left running, not started again");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -122,6 +149,10 @@ void test("with archon-web unnamed, install writes no archon-web job", () => {
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
+});
+
+void test("install pins Archon's web port at 3090, Archon's default, in the one place the login job reads", () => {
+	assert.equal(pinnedValue("archon_web_port"), "3090");
 });
 
 void test("the shipped Profile explains the archon-web add-on beside FACTORY_ADDONS", () => {
