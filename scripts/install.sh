@@ -460,16 +460,15 @@ link_gm() {
 	gm_link=$HOME/.local/bin/gm
 	gm_target=$factory/project-manager/gm
 	mkdir -p "$(dirname "$gm_link")"
-	old_gm_link=$HOME/.local/bin/foreman
-	if [ -L "$old_gm_link" ]; then
-		case "$(readlink "$old_gm_link")" in "$factory"/*) rm -f "$old_gm_link" ;; esac
-	fi
-	if [ -L "$gm_link" ] && [ "$(readlink "$gm_link")" = "$gm_target" ]; then
-		ln -sfn "$gm_target" "$gm_link"
-		return 0
+	old_foreman_link=$HOME/.local/bin/foreman
+	if [ -L "$old_foreman_link" ]; then
+		case "$(readlink "$old_foreman_link")" in "$factory"/*) rm -f "$old_foreman_link" ;; esac
 	fi
 	other_gm=
-	if [ -e "$gm_link" ] || [ -L "$gm_link" ]; then
+	if [ -L "$gm_link" ] && [ "$(readlink "$gm_link")" = "$gm_target" ]; then
+		# A link an earlier install made for the GM: replaced as usual below.
+		:
+	elif [ -e "$gm_link" ] || [ -L "$gm_link" ]; then
 		other_gm=$gm_link
 	else
 		other_gm=$(command -v gm 2>/dev/null || true)

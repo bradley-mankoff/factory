@@ -302,9 +302,9 @@ const addonsProfile = (addons: string): string =>
 
 /**
  * Takes every gm off this test Mac's PATH, so the "no other gm" case is the same on a Mac that
- * has GraphicsMagick installed as on one that does not. The folder named stays on PATH except
- * for the gm in it; a shim holding only node keeps the stand-ins' `env node` shebang working
- * when node's own folder was the one holding gm.
+ * has GraphicsMagick installed as on one that does not. A folder holding an executable gm
+ * leaves the PATH whole; a shim holding only node keeps the stand-ins' `env node` shebang
+ * working when node's own folder was the one holding gm.
  */
 function pathWithNoGm(mac: ReturnType<typeof makeMac>): void {
   const shim = path.join(path.dirname(mac.home), "node-shim");
@@ -325,6 +325,24 @@ function pathWithNoGm(mac: ReturnType<typeof makeMac>): void {
     }
   });
   mac.env.PATH = [...entries, shim].join(":");
+}
+
+/** The one disclosure line install prints when another gm keeps the name: it names that gm
+ * and gives the full path that starts the GM. */
+function assertGmDisclosure(
+  result: { stdout: string; stderr: string },
+  otherGm: string,
+  factory: string,
+): void {
+  const disclosure = `${result.stdout}\n${result.stderr}`
+    .split("\n")
+    .filter((line) => line.includes(otherGm));
+  assert.equal(disclosure.length, 1, "exactly one printed line names the other gm");
+  assert.match(disclosure[0], /another gm is installed/, "the line says another gm is installed");
+  assert.ok(
+    disclosure[0].includes(path.join(factory, "project-manager", "gm")),
+    "the line gives the full path that starts the GM",
+  );
 }
 
 void test("install links gm beside pm when the commands add-on is on and no other gm is on PATH, and neither when it is off", () => {
@@ -390,8 +408,8 @@ void test("install replaces a gm link an earlier install made for the GM", () =>
 void test("with another gm on PATH install links nothing at ~/.local/bin/gm and prints one line naming it and the full path to the GM", () => {
   const mac = makeMac({ profile: addonsProfile("commands") });
   const factory = path.join(mac.home, ".local", "share", "factory");
-  const firstBin = (mac.env.PATH ?? "").split(":")[0];
-  const otherGm = path.join(firstBin, "gm");
+  const stubBin = (mac.env.PATH ?? "").split(":")[0];
+  const otherGm = path.join(stubBin, "gm");
   fs.writeFileSync(otherGm, "#!/bin/sh\nexit 0\n");
   fs.chmodSync(otherGm, 0o755);
 
@@ -403,14 +421,7 @@ void test("with another gm on PATH install links nothing at ~/.local/bin/gm and 
       false,
       "nothing is linked at ~/.local/bin/gm over the other gm",
     );
-    const lines = `${result.stdout}\n${result.stderr}`.split("\n");
-    const disclosure = lines.filter((line) => line.includes(otherGm));
-    assert.equal(disclosure.length, 1, "exactly one printed line names the other gm");
-    assert.match(disclosure[0], /another gm is installed/, "the line says another gm is installed");
-    assert.ok(
-      disclosure[0].includes(path.join(factory, "project-manager", "gm")),
-      "the line gives the full path that starts the GM",
-    );
+    assertGmDisclosure(result, otherGm, factory);
   } finally {
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
@@ -428,53 +439,42 @@ void test("with a file already at ~/.local/bin/gm install leaves it and prints o
     const result = mac.install();
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.equal(fs.readFileSync(gmLink, "utf8"), "mine\n", "the person's own file at ~/.local/bin/gm is left alone");
-    const lines = `${result.stdout}\n${result.stderr}`.split("\n");
-    const disclosure = lines.filter((line) => line.includes(gmLink));
-    assert.equal(disclosure.length, 1, "exactly one printed line names the gm already there");
-    assert.match(disclosure[0], /another gm is installed/, "the line says another gm is installed");
-    assert.ok(
-      disclosure[0].includes(path.join(factory, "project-manager", "gm")),
-      "the line gives the full path that starts the GM",
-    );
+    assertGmDisclosure(result, gmLink, factory);
   } finally {
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
 });
 
-void test("install removes an old ~/.local/bin/foreman link into the Factory and leaves a person's own", () => {
-  // An old link into the Factory goes.
-  {
-    const mac = makeMac({ profile: addonsProfile("commands") });
-    pathWithNoGm(mac);
-    const factory = path.join(mac.home, ".local", "share", "factory");
-    const oldLink = path.join(mac.home, ".local", "bin", "foreman");
-    fs.mkdirSync(path.dirname(oldLink), { recursive: true });
-    fs.symlinkSync(path.join(factory, "project-manager", "foreman"), oldLink);
+void test("install removes an old ~/.local/bin/foreman link into the Factory", () => {
+  const mac = makeMac({ profile: addonsProfile("commands") });
+  pathWithNoGm(mac);
+  const factory = path.join(mac.home, ".local", "share", "factory");
+  const oldLink = path.join(mac.home, ".local", "bin", "foreman");
+  fs.mkdirSync(path.dirname(oldLink), { recursive: true });
+  fs.symlinkSync(path.join(factory, "project-manager", "foreman"), oldLink);
 
-    try {
-      const result = mac.install();
-      assert.equal(result.status, 0, result.stderr || result.stdout);
-      assert.equal(fs.existsSync(oldLink), false, "the old Factory link at ~/.local/bin/foreman is removed");
-    } finally {
-      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-    }
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.existsSync(oldLink), false, "the old Factory link at ~/.local/bin/foreman is removed");
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
+});
 
-  // A person's own link elsewhere stays.
-  {
-    const mac = makeMac({ profile: addonsProfile("commands") });
-    pathWithNoGm(mac);
-    const oldLink = path.join(mac.home, ".local", "bin", "foreman");
-    fs.mkdirSync(path.dirname(oldLink), { recursive: true });
-    fs.symlinkSync("/elsewhere/their-own-command", oldLink);
+void test("install leaves a person's own ~/.local/bin/foreman link alone", () => {
+  const mac = makeMac({ profile: addonsProfile("commands") });
+  pathWithNoGm(mac);
+  const oldLink = path.join(mac.home, ".local", "bin", "foreman");
+  fs.mkdirSync(path.dirname(oldLink), { recursive: true });
+  fs.symlinkSync("/elsewhere/their-own-command", oldLink);
 
-    try {
-      const result = mac.install();
-      assert.equal(result.status, 0, result.stderr || result.stdout);
-      assert.ok(fs.lstatSync(oldLink).isSymbolicLink(), "a link not into the Factory is left alone");
-      assert.equal(fs.readlinkSync(oldLink), "/elsewhere/their-own-command");
-    } finally {
-      fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
-    }
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.ok(fs.lstatSync(oldLink).isSymbolicLink(), "a link not into the Factory is left alone");
+    assert.equal(fs.readlinkSync(oldLink), "/elsewhere/their-own-command");
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
 });
