@@ -395,7 +395,15 @@ esac`,
 	const npmStubBody = `const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.NPM_LOG, args.join(" ") + "\\n");
+const joined = args.join(" ");
+fs.appendFileSync(process.env.NPM_LOG, joined + "\\n");
+if (/beads-ui@[^\\s]+/.test(joined)) {
+\tconst dir = (process.env.PATH || "").split(":")[0];
+\tfs.mkdirSync(dir, { recursive: true });
+\tfs.copyFileSync(process.env.BDUI_TEMPLATE, path.join(dir, "bdui"));
+\tfs.chmodSync(path.join(dir, "bdui"), 0o755);
+\tprocess.exit(0);
+}
 const at = args.indexOf("--prefix");
 const prefix = at >= 0 ? args[at + 1] : process.cwd();
 const nodeBin = path.join(prefix, "node_modules", ".bin");
@@ -544,19 +552,26 @@ esac
 exit 0`,
 	);
 	// beads-ui, as far as install can tell: each project's path is one workspace, keyed by
-	// its path the way the running server keeps them, and a start from a folder with no
-	// Beads database registers nothing.
-	stub(
-		join(bin, "bdui"),
-		`printf '%s\\t%s\\n' "$PWD" "$*" >> "$BDUI_LOG"
+	// its path the way the running server keeps them, a start from a folder with no
+	// Beads database registers nothing, and --version reports the version install.sh pins,
+	// so a Mac that already runs it keeps it without install reaching for npm. The same
+	// file is kept as a template outside PATH, so the npm stand-in answers a beads-ui
+	// install by putting this bdui on PATH, the way the real install puts the real one
+	// where the board's login job finds it.
+	const bduiBody = `case "$1" in
+--version|-v) printf '${pinnedValue("bdui_version")}\\n' ;;
+*) printf '%s\\t%s\\n' "$PWD" "$*" >> "$BDUI_LOG" ;;
+esac
 case "$1" in
 start)
 	[ -d "$PWD/.beads" ] || exit 0
 	grep -qxF "$PWD" "$BDUI_REGISTERED" || printf '%s\\n' "$PWD" >> "$BDUI_REGISTERED"
 	;;
 esac
-exit 0`,
-	);
+exit 0`;
+	stub(join(bin, "bdui"), bduiBody);
+	writeFileSync(join(dir, "bdui-template"), `#!/bin/sh\n${bduiBody}\n`);
+	chmodSync(join(dir, "bdui-template"), 0o755);
 
 	// The Swift toolchain and codesign: the Factory installs no app of its own, so these
 	// only record that something tried to build or sign one, and fail so that attempt
@@ -630,6 +645,7 @@ exit 0`,
 		LAUNCHCTL_LOG: logs.launchctl,
 		BDUI_LOG: logs.bdui,
 		BDUI_REGISTERED: logs.registered,
+		BDUI_TEMPLATE: join(dir, "bdui-template"),
 		PI_LOG: logs.pi,
 		NPM_LOG: logs.npm,
 		BREW_LOG: logs.brew,

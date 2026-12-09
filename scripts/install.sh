@@ -86,6 +86,11 @@ bridge=pi-claude-bridge@0.13.2
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
 web_search=pi-web-access@0.48.0
+# The Beads board, beads-ui, which the login-jobs add-on starts at login (fac-mre8.7).
+# A newcomer has no bdui until install brings it with npm, so install installs this
+# version globally before writing the board's login job. 0.12.6 is the version on the
+# Human's Mac (/opt/homebrew/lib/node_modules/beads-ui).
+bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
 # pi 1.7.0 and the Manager set's pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
@@ -864,14 +869,31 @@ PLIST
 	login_job factory.herdr "$new"
 }
 
+# beads-ui at its pinned version, for the board's login job below. A newcomer has no bdui
+# until install brings it, so without this the board's job would never start (fac-mre8.7).
+# A Mac that already runs the pinned version keeps it without reaching for npm; a failed
+# install is reported where the job is skipped rather than stopping the rest.
+install_bdui() {
+	if command -v bdui >/dev/null 2>&1 && [ "$(bdui --version 2>/dev/null)" = "$bdui_version" ]; then return 0; fi
+	command -v npm >/dev/null 2>&1 || {
+		echo "note: npm is not on PATH, so beads-ui $bdui_version was not installed and the board's login job was skipped" >&2
+		return 1
+	}
+	npm install --silent -g "beads-ui@$bdui_version" >/dev/null 2>&1 && command -v bdui >/dev/null 2>&1 || {
+		echo "note: beads-ui $bdui_version could not be installed, so the board's login job was skipped; retry with: npm install -g beads-ui@$bdui_version" >&2
+		return 1
+	}
+}
+
 # The Beads board, beads-ui, as its own launchd job started at login (fac-qpv.7.3). A Bead
 # link in a reply opens the board, so the board has to be running after a reboot and has to
 # know the link's project: the job runs bin/board, which starts the board on the Profile's
-# port and registers every project in ~/.config/factory/projects with it. install runs the
-# same script first, so the board is up today and the job finds a server already listening;
-# loading a job runs it, and a second server there would race for the port.
+# port and registers every project in ~/.config/factory/projects with it. install brings
+# beads-ui itself first, so a newcomer gets the board too, then runs the same script, so
+# the board is up today and the job finds a server already listening; loading a job runs
+# it, and a second server there would race for the port.
 board_job() {
-	command -v bdui >/dev/null 2>&1 || {
+	install_bdui || {
 		echo "skipped the board's login job: bdui (beads-ui) is not installed" >&2
 		return 0
 	}
