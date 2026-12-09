@@ -23,17 +23,31 @@ import { makeMac, pinnedValue } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
+/** A bridge copy inside one Factory pi folder. */
+const bridgeDir = (home: string, agent: "pi-agent" | "pm-agent"): string =>
+	join(home, ".local", "share", "factory", agent, "npm", "node_modules", "pi-claude-bridge");
+
 /** The bridge copy in the Runs' pi folder, which Run nodes load. */
-const runBridgeDir = (home: string): string =>
-	join(home, ".local", "share", "factory", "pi-agent", "npm", "node_modules", "pi-claude-bridge");
+const runBridgeDir = (home: string): string => bridgeDir(home, "pi-agent");
 
 /** The bridge copy in the Managers' pi folder, which Managers load. */
-const managerBridgeDir = (home: string): string =>
-	join(home, ".local", "share", "factory", "pm-agent", "npm", "node_modules", "pi-claude-bridge");
+const managerBridgeDir = (home: string): string => bridgeDir(home, "pm-agent");
 
 /** The stock 0.13.2 cc-child.ts this repo keeps as a fixture, never fetched. */
 const stockCcChild = (): string =>
 	readFileSync(join(repoRoot, "tests", "fixtures", "claude-bridge-stock-cc-child.ts"), "utf8");
+
+/** Runs install on the stand-in Mac and fails the test when install itself fails. */
+const installOk = (mac: ReturnType<typeof makeMac>): { stdout: string; stderr: string } => {
+	const result = mac.install();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	return result;
+};
+
+/** Removes the stand-in Mac's scratch folder. */
+const removeMac = (mac: ReturnType<typeof makeMac>): void => {
+	rmSync(dirname(mac.home), { recursive: true, force: true });
+};
 
 /** A stand-in bridge at one version holding the stock cc-child.ts. */
 const seedBridge = (dir: string, version: string, ccChild: string): void => {
@@ -51,8 +65,7 @@ void test("on the stand-in Mac, install patches a stock 0.13.2 bridge in the Run
 	seedBridge(runBridgeDir(mac.home), "0.13.2", stockCcChild());
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const result = installOk(mac);
 		const patched = readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8");
 		assert.match(patched, /function findSdkPackageJson/, "the patch adds the walker");
 		assert.match(
@@ -76,7 +89,7 @@ void test("on the stand-in Mac, install patches a stock 0.13.2 bridge in the Run
 			"the SDK is required through the walked package.json",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -85,8 +98,7 @@ void test("the patched cc-child.ts finds the SDK by walking up from its own fold
 	seedBridge(runBridgeDir(mac.home), "0.13.2", stockCcChild());
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const result = installOk(mac);
 		const patched = readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8");
 		const found = patched.match(/function findSdkPackageJson\(\): string \{[\s\S]*?\n\}/);
 		assert.ok(found, "the patched file holds the walker");
@@ -109,7 +121,7 @@ void test("the patched cc-child.ts finds the SDK by walking up from its own fold
 			rmSync(sandbox, { recursive: true, force: true });
 		}
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -118,15 +130,13 @@ void test("a second install leaves the patched file byte for byte unchanged", ()
 	seedBridge(runBridgeDir(mac.home), "0.13.2", stockCcChild());
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
+		const first = installOk(mac);
 		const afterFirst = readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8");
-		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
+		const second = installOk(mac);
 		const afterSecond = readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8");
 		assert.equal(afterSecond, afterFirst, "a second install changes nothing");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -137,8 +147,7 @@ void test("the Managers' pi folder's bridge is left unpatched", () => {
 	seedBridge(managerBridgeDir(mac.home), "0.13.2", stock);
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const result = installOk(mac);
 		assert.equal(
 			readFileSync(join(managerBridgeDir(mac.home), "src", "cc-child.ts"), "utf8"),
 			stock,
@@ -150,7 +159,7 @@ void test("the Managers' pi folder's bridge is left unpatched", () => {
 			"the Runs' bridge is still patched",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -160,8 +169,7 @@ void test("with another installed bridge version, install changes nothing and na
 	seedBridge(runBridgeDir(mac.home), "0.14.0", stock);
 
 	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const result = installOk(mac);
 		assert.equal(
 			readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8"),
 			stock,
@@ -172,7 +180,7 @@ void test("with another installed bridge version, install changes nothing and na
 		assert.equal(lines.length, 1, `install prints one line naming the upstream issue, got: ${output}`);
 		assert.match(lines[0], /0\.13\.2/, "that line names the version the patch is for");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -186,11 +194,9 @@ void test("an already patched bridge is left alone with no extra line", () => {
 	seedBridge(runBridgeDir(mac.home), "0.13.2", stockCcChild());
 
 	try {
-		const first = mac.install();
-		assert.equal(first.status, 0, first.stderr || first.stdout);
+		const first = installOk(mac);
 		const patched = readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8");
-		const second = mac.install();
-		assert.equal(second.status, 0, second.stderr || second.stdout);
+		const second = installOk(mac);
 		assert.equal(readFileSync(join(runBridgeDir(mac.home), "src", "cc-child.ts"), "utf8"), patched);
 		const output = `${second.stdout}\n${second.stderr}`;
 		assert.ok(
@@ -198,7 +204,7 @@ void test("an already patched bridge is left alone with no extra line", () => {
 			"an already patched 0.13.2 bridge prints no version line",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
