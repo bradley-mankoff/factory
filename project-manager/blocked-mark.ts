@@ -130,12 +130,14 @@ export default function blockedMark(pi: ExtensionAPI): void {
 		// Ask naming no asking pane, or a session naming no pane, keeps the old count of every
 		// open Ask in the project.
 		const ownPane = process.env.FACTORY_PM_AGENT;
-		const mine = asks.filter((ask) => ask.asking_pane == null || !ownPane || ask.asking_pane === ownPane);
+		const ownAsks = ownPane
+			? asks.filter((ask) => ask.asking_pane == null || ask.asking_pane === ownPane)
+			: asks;
 
-		if (mine.length > 0) {
+		if (ownAsks.length > 0) {
 			if (marked) {return;}
 			marked = true;
-			pi.events.emit("herdr:blocked", { active: true, label: askLabel(mine[0]) });
+			pi.events.emit("herdr:blocked", { active: true, label: askLabel(ownAsks[0]) });
 		} else if (marked) {
 			marked = false;
 			pi.events.emit("herdr:blocked", { active: false });
