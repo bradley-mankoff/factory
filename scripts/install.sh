@@ -543,6 +543,8 @@ WRAPPER
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands add-on (fac-amz.5).
 	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
+	# em: the Epic Manager for one Epic, beside pm under the same add-on (fac-as77.1.3).
+	if addon_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
 	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
 	link_gm
@@ -818,7 +820,7 @@ WRAPPER
 	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
 	# gm (fac-y6zb.10).
 	if [ "${commands_need_new_terminal-}" = 1 ]; then
-		echo "open a new terminal to use pm, factory and gm: this install put ~/.local/bin on PATH for new logins."
+		echo "open a new terminal to use pm, em, factory and gm: this install put ~/.local/bin on PATH for new logins."
 	fi
 }
 
