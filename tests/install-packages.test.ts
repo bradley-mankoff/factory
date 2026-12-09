@@ -15,26 +15,9 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, squashProfile } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
-
-/** The pi calls install made, by the agent folder each ran for.
- *
- * A call can name no folder: install probes `pi --version` with no agent folder to
- * decide whether to fetch pi, and the stand-in records that probe with an empty folder.
- * The parse stays total over those lines (folder "", command the probe), because
- * trimming the log would eat the leading tab that marks the empty folder and leave a
- * line with no command to read (fac-8rq). */
-const piCalls = (log: string): Array<{ folder: string; command: string }> =>
-	log
-		.split("\n")
-		.filter((line) => line !== "")
-		.map((line) => {
-			const tab = line.indexOf("\t");
-
-			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
-		});
 
 /** The Run pi folder, which every Run node reads. */
 const runPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pi-agent");
@@ -90,7 +73,7 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
  * bash timeout, the Beads context, the Bead links and the web search the agents research
  * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
 const neededManagerPackages = [
-	"npm:pi-claude-bridge@0.13.2",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -122,7 +105,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"npm:pi-claude-bridge@0.13.2",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -165,15 +148,18 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 	}
 });
 
-void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.13.2 into both", () => {
-	// The bridge is pinned once for both Factory pi folders, so a Mac on the old pin moves in
-	// the Run folder and the Managers' folder alike.
+void test("a Mac whose Factory pi folders hold the old npm bridge installs the fork into both and removes the npm copy", () => {
+	// The bridge is pinned once for both Factory pi folders, so a Mac on the old npm pin moves
+	// to the fork in the Run folder and the Managers' folder alike, and keeps no npm copy
+	// beside it (fac-mre8.20).
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
+			rmSync(join(folder, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true, force: true });
 			mkdirSync(join(folder, "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
 			writeFileSync(join(folder, "npm", "node_modules", "pi-claude-bridge", "package.json"), '{"version": "0.9.3"}\n');
+			writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: ["npm:pi-claude-bridge@0.9.3"] })}\n`);
 		}
 
 		const result = mac.install();
@@ -183,8 +169,17 @@ void test("a Mac whose Factory pi folders hold bridge 0.9.3 installs 0.13.2 into
 
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
-				commandsFor(log, folder).includes("install npm:pi-claude-bridge@0.13.2"),
-				`${folder} installs the bridge 0.13.2 in its own npm folder`,
+				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				`${folder} installs the fork in its own git folder`,
+			);
+			assert.equal(
+				existsSync(join(folder, "npm", "node_modules", "pi-claude-bridge")),
+				false,
+				`${folder} keeps no npm copy of the bridge`,
+			);
+			assert.ok(
+				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				`${folder} loads the fork`,
 			);
 		}
 	} finally {
