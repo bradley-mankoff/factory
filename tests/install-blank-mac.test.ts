@@ -1,7 +1,7 @@
 /**
  * A blank Mac has no ~/Library/LaunchAgents folder and a terminal PATH without
  * ~/.local/bin, so the guided setup's second install failed at the login jobs and left
- * pm, factory and foreman unusable (fac-y6zb.10). The seam is installation:
+ * pm, factory and gm unusable (fac-y6zb.10). The seam is installation:
  * scripts/install.sh runs on a temporary Mac, and the test reads back the login jobs,
  * ~/.zprofile and what install printed. Nothing here looks inside install.sh.
  */
@@ -70,7 +70,7 @@ void test("a second install adds no second marked line", () => {
 	}
 });
 
-void test("install's closing lines say to open a new terminal to use pm, factory and foreman", () => {
+void test("install's closing lines say to open a new terminal to use pm, factory and gm", () => {
 	const mac = makeMac({ profile: addonsProfile("commands") });
 
 	try {
@@ -80,7 +80,7 @@ void test("install's closing lines say to open a new terminal to use pm, factory
 		const output = `${result.stdout}\n${result.stderr}`;
 		const tail = output.split("\n").slice(-15).join("\n");
 		assert.match(tail, /open a new terminal/i, "the closing lines say to open a new terminal");
-		for (const name of ["pm", "factory", "foreman"]) {
+		for (const name of ["pm", "factory", "gm"]) {
 			assert.ok(tail.includes(name), `the closing lines name ${name}`);
 		}
 	} finally {

@@ -78,7 +78,7 @@ installed from a clone it says so and changes nothing.
 active ones in priority order and then by due date, with overdue ones marked OVERDUE,
 then the paused and retired ones set apart under their own headings, then any listed
 project that has no roadmap entry, with its reason. --json prints the same entries as
-data, in the same order, for the Foreman to read. A listed folder that is missing, a
+data, in the same order, for the GM to read. A listed folder that is missing, a
 project whose Beads cannot be read, or one with no root Bead is named with its reason
 and does not fail the command, so one broken project never hides the rest.
 
@@ -670,7 +670,7 @@ def project_roadmap(repo):
     ties, its other labels are the person's tags, and its status says whether the
     project is active, paused (deferred) or retired (closed). A Beads bd cannot read is
     reported on stderr and named as having no entry, so one broken project never hides
-    the rest. It only reads: setting priorities and dates stays with Beads and the Foreman.
+    the rest. It only reads: setting priorities and dates stays with Beads and the GM.
     """
     project = project_name(repo)
     roots = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
@@ -733,8 +733,8 @@ def roadmap(argv):
     own headings, in the same order. Listed folders with no roadmap entry, a folder that
     is missing, Beads bd cannot read, or Beads with no root Bead, close the list with
     their reasons, in the order the projects file names them. --json prints the same
-    entries as data, in the same order, for the Foreman to read. It only reads Beads and
-    the projects file, never writes, and never reaches the network: the Foreman's first
+    entries as data, in the same order, for the GM to read. It only reads Beads and
+    the projects file, never writes, and never reaches the network: the GM's first
     look across projects stays cheap and the same every time.
     """
     as_json = False

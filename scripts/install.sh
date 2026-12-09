@@ -427,7 +427,7 @@ EOF
 }
 
 # The Factory's commands on the login shell's PATH (fac-y6zb.10). A blank Mac's
-# terminal PATH holds only the standard folders, so typing pm, factory or foreman
+# terminal PATH holds only the standard folders, so typing pm, factory or gm
 # answers "command not found" even though install linked them into ~/.local/bin.
 # Where the Profile names the commands add-on and this shell's PATH, the PATH a fresh
 # login starts from before ~/.zprofile runs, lacks ~/.local/bin, install appends one
@@ -445,6 +445,40 @@ ensure_commands_on_login_path() {
 	if [ -f "$zprofile" ] && grep -qF '# factory-commands' "$zprofile"; then return 0; fi
 	if [ -s "$zprofile" ] && [ -n "$(tail -c 1 "$zprofile")" ]; then printf '\n' >> "$zprofile"; fi
 	printf '%s\n' "$line" >> "$zprofile"
+}
+
+# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on
+# (fac-mre8.14). gm is also GraphicsMagick's command, which many Macs have from Homebrew,
+# and ~/.local/bin goes first on the PATH, so linking over another gm would hide the
+# person's own. Install therefore links ~/.local/bin/gm only when no other gm is on the
+# PATH and no file already sits at that link; otherwise it links nothing there and prints
+# one line naming the other gm and giving the full path that starts the GM. A link an
+# earlier install made for the GM is replaced as usual. The link this command had before
+# the rename is removed when it points into the Factory; a person's own link there stays.
+link_gm() {
+	addon_on commands || return 0
+	gm_link=$HOME/.local/bin/gm
+	gm_target=$factory/project-manager/gm
+	mkdir -p "$(dirname "$gm_link")"
+	old_foreman_link=$HOME/.local/bin/foreman
+	if [ -L "$old_foreman_link" ]; then
+		case "$(readlink "$old_foreman_link")" in "$factory"/*) rm -f "$old_foreman_link" ;; esac
+	fi
+	other_gm=
+	if [ -L "$gm_link" ] && [ "$(readlink "$gm_link")" = "$gm_target" ]; then
+		# A link an earlier install made for the GM: replaced as usual below.
+		:
+	elif [ -e "$gm_link" ] || [ -L "$gm_link" ]; then
+		other_gm=$gm_link
+	else
+		other_gm=$(command -v gm 2>/dev/null || true)
+		if [ "$other_gm" = "$gm_target" ]; then other_gm=; fi
+	fi
+	if [ -n "$other_gm" ]; then
+		echo "note: another gm is installed at $other_gm, so ~/.local/bin/gm was not linked; start the GM with: $gm_target"
+		return 0
+	fi
+	ln -sfn "$gm_target" "$gm_link"
 }
 
 install_factory() {
@@ -516,8 +550,9 @@ WRAPPER
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands add-on (fac-amz.5).
 	if addon_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
-	# foreman: the one pane over the Project Managers, beside pm on PATH under the same add-on.
-	if addon_on commands; then ln -sfn "$factory/project-manager/foreman" "$HOME/.local/bin/foreman"; fi
+	# gm: the one pane over the Project Managers, beside pm on PATH under the same add-on,
+	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
+	link_gm
 	# The helpers, for project-manager/start, the Workflows and the board's login job.
 	rsync -a --delete "$src/bin/" "$factory/bin/"
 	# The per-project step, install.sh <repo> <check>, which `factory new` runs for a project it
@@ -784,9 +819,9 @@ WRAPPER
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,
 	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
-	# foreman (fac-y6zb.10).
+	# gm (fac-y6zb.10).
 	if [ "${commands_need_new_terminal-}" = 1 ]; then
-		echo "open a new terminal to use pm, factory and foreman: this install put ~/.local/bin on PATH for new logins."
+		echo "open a new terminal to use pm, factory and gm: this install put ~/.local/bin on PATH for new logins."
 	fi
 }
 
@@ -1094,9 +1129,9 @@ EOF
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
 # the project itself, labelled project-root and titled with the project's folder name. The
-# Foreman reads these to order projects. Made when the project has none, with every open
+# GM reads these to order projects. Made when the project has none, with every open
 # top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
-# and its children); a root the person or the Foreman already set is never changed, so a
+# and its children); a root the person or the GM already set is never changed, so a
 # second run is safe. "Open" reads as not closed, so paused work still nests while closed
 # history stays top-level. A project whose Beads cannot be read keeps its setup without
 # one, with a note, so one broken project never stops the rest.
