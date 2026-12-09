@@ -55,6 +55,8 @@ type Fixtures = {
 	factoryHolds?: "every" | "first";
 	/** Start pi outside herdr, where the session has no HERDR_PANE_ID. */
 	outsideHerdr?: boolean;
+	/** The pane this session is, as FACTORY_PM_AGENT names it: the pane that asked an Ask is read against it. Unset, the session names no pane. */
+	paneName?: string;
 };
 
 type Machine = {
@@ -237,6 +239,11 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 
 	// A session outside herdr has no pane id at all, so there is no pane to mark.
 	if (machine.fixtures.outsideHerdr) {delete child.HERDR_PANE_ID;}
+
+	// The pane the session is, when the fixture names one: no Ask is matched against a pane
+	// the test did not choose, so the runner's own FACTORY_PM_AGENT never reaches the session.
+	if (machine.fixtures.paneName) {child.FACTORY_PM_AGENT = machine.fixtures.paneName;}
+	else {delete child.FACTORY_PM_AGENT;}
 
 	return child;
 }
@@ -463,6 +470,48 @@ void test("no open Ask raises no event at all", async () => {
 		await waitForLines(machine.factoryRead, 2);
 
 		assert.deepEqual(await quietEvents(machine), []);
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask another pane asked does not mark this pane", async () => {
+	// An Epic Manager's Ask waits on the Human in its own pane, not the Project Manager's, so
+	// the PM's pane stays unblocked and its view stays clean (fac-as77.1.1).
+	const machine = makeMachine({
+		paneName: "pm-calc",
+		asks: [{ ...OPEN_ASK[0], asking_pane: "em-calc-fac-9" }],
+	});
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForLines(machine.factoryRead, 2);
+
+		assert.deepEqual(await quietEvents(machine), [], "another pane's Ask raises no mark here");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("with another pane's Ask open beside its own, the mark names this pane's Ask", async () => {
+	const machine = makeMachine({
+		paneName: "pm-calc",
+		asks: [
+			{ ...OPEN_ASK[0], bead: "fac-9", question: "Which feed_id wins?", asking_pane: "em-calc-fac-9" },
+			{ ...OPEN_ASK[0], asking_pane: "pm-calc" },
+		],
+	});
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		const recorded = await waitForEvents(machine.blockedLog, 1);
+
+		assert.deepEqual(recorded[0], {
+			active: true,
+			label: "fac-1 decision: Ship the smaller screen first?",
+		});
 	} finally {
 		await pi.stop();
 	}

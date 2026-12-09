@@ -23,9 +23,9 @@ reads it from there instead of from a label.
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
-project, kind, Bead, status, question, how to answer and when it was asked: the open Asks,
-and the answered ones beside them until their Project Manager acts on the answer and
-removes the label, so an answer whose Notice was lost still shows. --open leaves the
+project, kind, Bead, status, question, how to answer, when it was asked and the pane that
+asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
+the answer and removes the label, so an answer whose Notice was lost still shows. --open leaves the
 answered ones out. --project limits the list to one project, and resolves a linked worktree
 to the main checkout the projects file names, so a Project Manager leading a worktree under
 WORKSPACE=worktree reads the same Asks as its main checkout. A gate is listed while its
@@ -48,22 +48,27 @@ id, and a label would make `factory asks` read a second, stale copy of it.
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
 in full in the pane: the pane is the only way the Human sees it. It tells no other program
 and starts none, so a Profile that still names retired keys
-changes nothing.
+changes nothing. The Ask's comment also records the pane that asked it, from the caller's
+`FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
+(fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
+recorded, and such an Ask is read as the project's Project Manager's.
 
 `factory answer` is the only writer of answers. It runs in the project's folder, as a screen
 or the Project Manager does. On a Bead Ask it refuses a Bead that no longer carries
 `waiting-on-human`, so a late relay or a second tap changes nothing; on an open Ask it
 writes the dated answer first and swaps the label second, then leaves a Notice for the
-project's Project Manager through bin/tell-pm, the way a Run's ending does. On a Human gate
+pane that asked, through bin/tell-pm, the way a Run's ending does: an Epic Manager's Ask is
+answered back to the Epic Manager's pane wherever the Human answers it, and an Ask with no
+recorded asker still goes to the project's Project Manager (fac-as77.1.1). On a Human gate
 it runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
 project's Archon queue no longer lists, then records the answer on the Run's Bead and
-leaves the same Notice. A gate has no answered label: it is done when Archon no longer
-lists it. A caller whose own FACTORY_PM_AGENT is the project's pane is that Project
-Manager, which recorded the answer itself, so it leaves no Notice: one would arrive after
-its turn describing a thing it has already done, and the command says so in its one line
-(fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT still records the answer,
-because the answer in state is what the Project Manager's status check finds, and reports
-the Notice it could not leave.
+leaves the same Notice, for the pane the Run's message names. A gate has no answered label:
+it is done when Archon no longer lists it. A caller whose own FACTORY_PM_AGENT is the pane
+the Notice would go to recorded the answer itself, so it leaves no Notice: one would arrive
+after its turn describing a thing it has already done, and the command says so in its one
+line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whose Ask
+records no asker, still records the answer, because the answer in state is what the
+Project Manager's status check finds, and reports the Notice it could not leave.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
 and the source install left, fetches the newest release from that source and installs it in
@@ -146,7 +151,16 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 NO_CHECK_YET = "echo no check command yet: set FACTORY_CHECK in .archon/.env >&2; exit 1"
 # The prefix each field of an Ask's comment starts with, apart from the first line, which
 # names the kind. One map writes the comment and reads it back, so the two cannot drift.
-PREFIXES = {"asked": "Asked: ", "how_to_answer": "How to answer: ", "question": "Question: "}
+PREFIXES = {
+    "asked": "Asked: ",
+    "asking_pane": "Asked by: ",
+    "how_to_answer": "How to answer: ",
+    "question": "Question: ",
+}
+# The fields every Ask's comment carries. The asking pane is the one field a comment may
+# lack, recorded only when the caller named a pane, so it is left out here rather than
+# listed a second time where parse_ask checks the fields.
+REQUIRED_FIELDS = tuple(field for field in PREFIXES if field != "asking_pane")
 
 
 def run_bd(*args):
@@ -214,19 +228,23 @@ def archon_list(repo, key, *args):
     return listed if isinstance(listed, list) else None
 
 
-def run_bead(repo, run):
-    """The Bead a Run's message names, or None when its project's Archon cannot say.
+def run_details(repo, run):
+    """The Bead a Run's message names and the pane that started it, or (None, None).
 
-    A Project Manager starts a Run with "<pane> · <bead id>", and bin/bead owns that
-    reading for every Run, so this asks it rather than reading the message its own way.
+    A Project Manager starts a Run with "<pane> · <bead id>", and bin/bead owns reading
+    the Bead from that message, so this asks it for the Bead and reads the pane heading
+    the message itself, in the one Archon read both come from.
     """
     run_row = archon_json(repo, "workflow", "get", run, "--json")
     message = run_row.get("user_message", "") if isinstance(run_row, dict) else ""
     if not message:
-        return None
+        return None, None
     result = subprocess.run([os.path.join(BIN, "bead"), "--id", message], capture_output=True, text=True)
     bead = result.stdout.strip()
-    return bead if result.returncode == 0 and bead else None
+    if result.returncode != 0 or not bead:
+        return None, None
+    pane = message.split(" · ", 1)[0].strip() if " · " in message else ""
+    return bead, (pane if pane and pane != bead else None)
 
 
 def local_date(stamp):
@@ -265,7 +283,7 @@ def file_value(path, key):
 
 
 def ask_record(bead, kind, question):
-    """An Ask as it is written: its fields, its project, folder and pane.
+    """An Ask as it is written: its fields, its project and folder.
 
     A gate records no how to answer: a gate is answered with its Run's id, which only
     Archon's queue names, so its comment is a record rather than a listable Ask.
@@ -274,7 +292,7 @@ def ask_record(bead, kind, question):
     return {
         "project": project_name(repo),
         "repo": repo,
-        "pane": file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None,
+        "asking_pane": os.environ.get("FACTORY_PM_AGENT") or None,
         "bead": bead,
         "kind": kind,
         "question": question,
@@ -284,11 +302,14 @@ def ask_record(bead, kind, question):
 
 
 def ask_comment(record):
-    """An Ask's comment: its kind, when it was asked, how to answer and its question.
+    """An Ask's comment: its kind, when it was asked, the pane that asked it when the caller
+    named one, how to answer and its question.
 
     It reads what `ask_record` built, so the comment and the record cannot disagree.
     """
     lines = [f"Ask: {record['kind']}", PREFIXES["asked"] + record["asked"]]
+    if record.get("asking_pane"):
+        lines.append(PREFIXES["asking_pane"] + record["asking_pane"])
     if record["how_to_answer"]:
         lines.append(PREFIXES["how_to_answer"] + record["how_to_answer"])
     lines.append(PREFIXES["question"] + record["question"])
@@ -333,7 +354,10 @@ def parse_ask(text):
             # A question runs over its lines; every other field is one line.
             if "question" in fields:
                 fields["question"] += "\n" + line
-    if not all(field in fields for field in PREFIXES):
+    # The asking pane is recorded only when the caller named one, so it is the one field an
+    # Ask may lack: an Ask made before panes were recorded has none, and reads as the
+    # project's Project Manager's instead.
+    if not all(field in fields for field in REQUIRED_FIELDS):
         return None
     fields["kind"] = lines[0][len("Ask: ") :].strip()
     return fields
@@ -406,6 +430,9 @@ def project_asks(repo):
     if not os.path.isdir(repo):
         return []
     project = project_name(repo)
+    # An Ask with no recorded asker is the project's Project Manager's, the way every Ask was
+    # before asking panes were recorded, so the list names that pane for it (fac-as77.1.1).
+    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     found = []
     seen = set()
     skipped = False
@@ -438,6 +465,7 @@ def project_asks(repo):
                             "question": fields["question"],
                             "how_to_answer": fields["how_to_answer"],
                             "asked": fields["asked"],
+                            "asking_pane": fields.get("asking_pane") or manager_pane,
                         }
                     )
                     break
@@ -497,6 +525,8 @@ def project_gates(repo):
     if not os.path.isdir(repo):
         return []
     project = project_name(repo)
+    # The project's Project Manager, read once for the gates naming no pane of their own.
+    manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     queue = archon_list(repo, "items", "workflow", "attention", "--json")
     if queue is None:
         print(f"factory: skipped {project} gates: archon could not read its attention queue", file=sys.stderr)
@@ -506,7 +536,7 @@ def project_gates(repo):
         if not is_human_gate(item):
             continue
         run = attention_run(item)
-        bead = run_bead(repo, run) if run else None
+        bead, started_pane = run_details(repo, run) if run else (None, None)
         if not bead:
             print(f"factory: skipped {project} gate {run}: its Bead could not be read", file=sys.stderr)
             continue
@@ -519,6 +549,9 @@ def project_gates(repo):
             "question": item.get("message", ""),
             "how_to_answer": f'factory answer {run} {APPROVE}, or factory answer {run} {REJECT} "<your words>"',
             "asked": local_date(item.get("pausedAt")),
+            # The pane heading the Run's message asked this gate; a message naming none falls
+            # back to the project's Project Manager, as an unrecorded Ask does (fac-as77.1.1).
+            "asking_pane": started_pane or manager_pane,
         }
         # The video is the one thing a gate's Ask adds beyond a question: the Human judges
         # taste and fit from it, and a link lets any screen that shows text play it.
@@ -568,7 +601,10 @@ def asks(argv):
     for index, ask in enumerate(found):
         if index:
             print()
-        print(f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}")
+        heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
+        if ask.get("asking_pane"):
+            heading += f"  asked by {ask['asking_pane']}"
+        print(heading)
         for line in ask["question"].split("\n"):
             print(f"  {line}")
         if ask.get("video"):
@@ -806,21 +842,42 @@ def record_answer(bead, words):
     bd_write(bead, "label", "add", bead, ANSWERED)
 
 
-def tell_project_manager(bead, words):
-    """Leaves the Notice a Run's ending leaves, for the Project Manager of this project.
+def recorded_asking_pane(bead):
+    """The pane an Ask on the Bead records asking it, or None when it records none.
 
-    The command runs in the project's folder, as a screen or the Project Manager does, so
-    that folder's .archon/.env names the pane. A project that names no pane names no
-    Project Manager, so the answer is recorded and the command ends saying so. A caller
-    whose own FACTORY_PM_AGENT is that pane is the Project Manager itself, which recorded
-    the answer: a Notice would arrive after its turn describing a thing it has already done
-    (fac-oa9), so the command leaves none and says so in its one line. Every other caller, a
-    screen or another pane, leaves the Notice the Project Manager would
-    otherwise miss.
+    The latest Ask's comment holds the asker, as it holds the Ask's other fields. An Ask made
+    before asking panes were recorded has no such line, and a Beads that cannot be read here
+    answers None either way: the caller falls back to the project's Project Manager, so an
+    unreadable comment loses a redirection, never the answer (fac-as77.1.1).
+    """
+    comments = bd_json("comments", bead, "--json")
+    if not isinstance(comments, list):
+        return None
+    for comment in reversed(comments):
+        text = comment.get("text", "") if isinstance(comment, dict) else ""
+        fields = parse_ask(text) if isinstance(text, str) else None
+        if fields:
+            return fields.get("asking_pane") or None
+    return None
+
+
+def tell_asking_pane(bead, words, asking_pane):
+    """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
+
+    The command runs in the project's folder, as a screen or the Project Manager does. The
+    pane is the one the Ask records asking it, so an Epic Manager's answer reaches its own
+    pane wherever the Human answered it; an Ask with no recorded asker falls back to the
+    pane the folder's .archon/.env names, the project's Project Manager, as every answer
+    did before asking panes were recorded (fac-as77.1.1). A project naming neither pane
+    names nobody to tell, so the answer is recorded and the command ends saying so. A caller
+    whose own FACTORY_PM_AGENT is that pane recorded the answer itself: a Notice would
+    arrive after its turn describing a thing it has already done (fac-oa9), so the command
+    leaves none and says so in its one line. Every other caller, a screen or another pane,
+    leaves the Notice the asking pane would otherwise miss.
     """
     repo = os.getcwd()
     project = project_name(repo)
-    pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     if not pane:
         sys.exit(
             f"factory: recorded the Human's answer on {bead}, but {repo}/.archon/.env names no "
@@ -828,8 +885,8 @@ def tell_project_manager(bead, words):
         )
     if os.environ.get("FACTORY_PM_AGENT") == pane:
         print(
-            f"factory: recorded the Human's answer on {bead}; {pane} is the Project Manager's own "
-            "pane, so no Notice was left."
+            f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
+            "itself, so no Notice was left."
         )
         return
     tell_pm = os.path.join(BIN, "tell-pm")
@@ -842,8 +899,8 @@ def tell_project_manager(bead, words):
 
 
 def answer_gate(run, words):
-    """Answers a Human gate in Archon, records it on the Run's Bead, tells the Project Manager
-    unless the command runs in that Project Manager's own pane.
+    """Answers a Human gate in Archon, records it on the Run's Bead, tells the pane the Run
+    started from unless the command runs in that pane itself.
 
     Archon's queue is the gate's state, so the answer reaches it first: `approve`, or `reject`
     with the Human's words as the reason its rework reads. The Run resumes in the background
@@ -864,7 +921,7 @@ def answer_gate(run, words):
         command = ["workflow", REJECT, run, "--reason", reason, "--detach"]
         answer = f"rejected gate Run {run}: {reason}"
     repo = os.getcwd()
-    bead = run_bead(repo, run)
+    bead, asking_pane = run_details(repo, run)
     if not bead:
         sys.exit(f"factory: could not read the Bead Run {run} names, so nothing was recorded")
     result = subprocess.run(["archon", *command], cwd=repo, capture_output=True, text=True)
@@ -872,15 +929,15 @@ def answer_gate(run, words):
         sys.stderr.write(result.stderr)
         sys.exit(f"factory: archon could not {decision} Run {run}, so nothing was recorded")
     bd_write(bead, "comments", "add", bead, answer_comment(answer))
-    tell_project_manager(bead, answer)
+    tell_asking_pane(bead, answer, asking_pane)
 
 
 def answer(argv):
-    """Records the Human's answer on an open Ask, then tells its Project Manager, unless the
-    command runs in that Project Manager's own pane.
+    """Records the Human's answer on an open Ask, then tells the pane that asked it, unless the
+    command runs in that pane itself.
 
     The answer goes into state first: an answer whose Notice goes missing is still on the
-    Bead, where the Project Manager's status check finds it. An Ask that is no longer open
+    Bead, where the asking pane's status check finds it. An Ask that is no longer open
     is refused and nothing is written, so a late relay or a second tap changes nothing.
     A gate's answer goes to Archon, whose queue is its state; a Bead id names no Run, so an
     answer to a Bead that begins with "approve" or "reject" still goes to the Bead.
@@ -909,8 +966,10 @@ def answer(argv):
         sys.exit(f"factory: could not read the labels on {ask_id}, so nothing was recorded")
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
+    # The asking pane is read before the answer is written, from the Ask as it was put in.
+    asking_pane = recorded_asking_pane(ask_id)
     record_answer(ask_id, joined)
-    tell_project_manager(ask_id, joined)
+    tell_asking_pane(ask_id, joined, asking_pane)
 
 
 def run_command(args, cwd):
