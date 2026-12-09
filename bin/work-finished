@@ -9,14 +9,39 @@
 # unfinished work (fac-qpv.3.3). The Workflow's last node still tells the Project Manager
 # how the Run ended, because bin/finish reads the notes in the Run's artifacts rather than
 # this node's output. Run it from the Run's worktree, where `bd` finds the project's Beads.
+#
+# bin/git-config-guard writes git-config-changed.txt beside the failures when the work
+# node changed the repo's shared git config and the guard restored it (fac-as77.3). This
+# node names that difference on the Bead too, so the Project Manager hears of the leak;
+# on its own it does not fail the node, because the recorded config already stands again
+# and the reviews can run on the work as committed.
 set -eu
 bead=${1:?work-finished: give the Bead id}
+run=${WORKFLOW_ID:-an unnamed run}
 failures="${ARTIFACTS_DIR:-}/flows-failed.txt"
+config_change="${ARTIFACTS_DIR:-}/git-config-changed.txt"
+
+config_section=
+if [ -s "$config_change" ]; then
+	config_section=$(printf "The work node changed the repo's shared git config in Run %s; the recorded config was restored:\n%s" "$run" "$(cat "$config_change")")
+fi
+
 if [ ! -s "$failures" ]; then
-	printf 'work-finished: the work node left no failed checks.\n'
+	if [ -z "$config_section" ]; then
+		printf 'work-finished: the work node left no failed checks.\n'
+		exit 0
+	fi
+	printf '%s\n' "$config_section"
+	if ! bd comments add "$bead" "$config_section"; then
+		printf 'work-finished: could not comment the shared git config change on %s.\n' "$bead" >&2
+	fi
 	exit 0
 fi
-comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "${WORKFLOW_ID:-an unnamed run}" "$(cat "$failures")")
+
+comment=$(printf 'Work finished with failed checks in Run %s; the reviews did not run, and the commits stay on its branch:\n%s' "$run" "$(cat "$failures")")
+if [ -n "$config_section" ]; then
+	comment=$(printf '%s\n\n%s' "$comment" "$config_section")
+fi
 printf '%s\n' "$comment"
 if ! bd comments add "$bead" "$comment"; then
 	printf 'work-finished: could not comment the failed checks on %s.\n' "$bead" >&2

@@ -29,6 +29,8 @@ Put work down so cleanup is ordinary: scratch files go under `/tmp/<task name>/`
 
 Beads or git experiments go in a scratch repo under `/tmp/<task name>/`, never in the Run's worktree, because the worktree reaches the live project's Beads database and `.git/config`: set `BEADS_DIR` to that repo's `.beads` and check `bd where` first, so a `cd` that fails cannot write into the live project.
 
+Never run `git config` with a value in this Run's worktree: the worktree shares the live repo's shared git config, so a write changes the live repo for the Project Manager and every other Run (a `user.name` write even changes the Beads actor, so a Bead claimed under one name cannot be closed under another). The commit identity is already set by the project's `.archon/.env` (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the emails), so commit as it stands.
+
 When the tests pass, commit with the Bead id in the message. Leave the Bead's status alone: the Project Manager closes it once the work merges.
 
 When the prompt carries findings from a review of the previous pass, address every one of them, or say in the commit message why one is wrong.

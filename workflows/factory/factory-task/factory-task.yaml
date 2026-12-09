@@ -15,8 +15,13 @@ inputs:
     default: ""
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
+  # The shared git config, recorded before any agent node runs (fac-as77.3): this
+  # worktree shares the main checkout's config, so the record here is what the
+  # git-config node after the agent compares against and restores.
   - id: bead
-    bash: '"$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"'
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-task"'
@@ -31,10 +36,17 @@ nodes:
 
       $bead.output
 
+  # The node after the task node (fac-as77.3): bin/git-config-guard restores the
+  # shared git config the record node copied, and writes what changed to the Run's
+  # artifacts (git-config-changed.txt). With no change it writes nothing.
+  - id: git-config
+    depends_on: [task]
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+
   # A node that changed nothing leaves a marker, so the landing skips and the last node
   # can tell an answer from a failure without reading a failed node's output.
   - id: checks
-    depends_on: [task]
+    depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then

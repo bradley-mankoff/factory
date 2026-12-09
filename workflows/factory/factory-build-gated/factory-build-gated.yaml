@@ -14,8 +14,13 @@ inputs:
     default: ""
     description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
+  # The shared git config, recorded before any agent node runs (fac-as77.3): this
+  # worktree shares the main checkout's config, so the record here is what the
+  # git-config node after the agent compares against and restores.
   - id: bead
-    bash: '"$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"'
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   # The Factory's conventions for each kind of AI node (prompts/ in the Factory's repo):
   # every AI node's prompt starts with one of them.
@@ -36,8 +41,16 @@ nodes:
 
       $bead.output
 
-  - id: checks
+  # The node after the work node (fac-as77.3): bin/git-config-guard restores the
+  # shared git config the record node copied, and writes what changed to the Run's
+  # artifacts (git-config-changed.txt), where a build's work-finished names it on the
+  # Bead. With no change it writes nothing.
+  - id: git-config
     depends_on: [work]
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+
+  - id: checks
+    depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
