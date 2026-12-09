@@ -205,18 +205,18 @@ main() {
 	setup_line="PI_CODING_AGENT_DIR=$factory/pm-agent $factory_pi @$release_dir/SETUP.md \"Set up the Factory\""
 	# After setup the person lands where they ran the install, with no worked first
 	# Idea: the hint to run factory new is the last line in every closing (fac-mre8.13).
-	next_step="When setup is done, your Factory is ready: start your first project with factory new <name>, which opens its Project Manager where you describe what you want."
+	first_project_hint="When setup is done, your Factory is ready: start your first project with factory new <name>, which opens its Project Manager where you describe what you want."
 	if [ -x "$factory_pi" ]; then
 		if [ "$assume_yes" = 1 ]; then
 			echo "Finish setup in the Factory's own pi with: $setup_line"
-			echo "$next_step"
+			echo "$first_project_hint"
 		else
 			if [ ! -r "$tty_input" ]; then
 				echo "Finish setup in the Factory's own pi with: $setup_line"
-				echo "$next_step"
+				echo "$first_project_hint"
 			else
 				echo "Opening the Factory's own pi to finish setup..."
-				echo "$next_step"
+				echo "$first_project_hint"
 				PI_CODING_AGENT_DIR="$factory/pm-agent" "$factory_pi" "@$release_dir/SETUP.md" "Set up the Factory" <"$tty_input"
 			fi
 		fi

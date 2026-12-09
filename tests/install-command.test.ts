@@ -524,7 +524,7 @@ void test("after an unattended install, the closing lines name factory new as th
 
 		try {
 			const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: piped() });
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.equal(result.status, 0, result.stderr || result.stdout);
 			const output = `${result.stdout}${result.stderr}`;
 			assert.ok(output.includes("factory new <name>"), "the closing lines name factory new as the step after setup");
 			assert.match(output, /Project Manager/, "the closing lines say the new project opens its Project Manager");

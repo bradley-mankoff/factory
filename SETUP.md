@@ -187,10 +187,10 @@ Tell them the phone stays off, and that they can add Heeler later with
 
 ## 7. Your first project
 
-Say: "Your Factory is ready." Start their first project with:
+Say: "Your Factory is ready." Tell them to start their first project with:
 
 ```bash
 factory new <name>
 ```
 
-It makes the project and opens its Project Manager, where they describe what they want.
+The command makes the project and opens its Project Manager, where the person describes what they want.

@@ -454,6 +454,6 @@ void test("SETUP.md ends by saying the Factory is ready and factory new opens it
 	assert.match(guide, /Factory is ready/, "SETUP.md says the Factory is ready");
 	assert.ok(guide.includes("factory new <name>"), "SETUP.md names factory new as the step after setup");
 	assert.match(guide, /opens its Project Manager/, "SETUP.md says the new project opens its Project Manager");
-	assert.match(guide, /describe what they want/, "SETUP.md says the person describes what they want there");
+	assert.match(guide, /describes? what they want/, "SETUP.md says the person describes what they want there");
 });
 
