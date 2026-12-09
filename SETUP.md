@@ -184,3 +184,13 @@ On a no, run:
 
 Tell them the phone stays off, and that they can add Heeler later with
 `~/.local/share/factory/release/scripts/setup phone --yes --heeler`.
+
+## 7. Your first project
+
+Say: "Your Factory is ready." Tell them to start their first project with:
+
+```bash
+factory new <name>
+```
+
+The command makes the project and opens its Project Manager, where the person describes what they want.

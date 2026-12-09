@@ -449,3 +449,11 @@ void test("SETUP.md offers Heeler with a reason and a yes, and names the command
 	assert.match(guide, /add Heeler later/, "SETUP.md says how a no is changed later");
 });
 
+void test("SETUP.md ends by saying the Factory is ready and factory new opens its Project Manager", () => {
+	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
+	assert.match(guide, /Factory is ready/, "SETUP.md says the Factory is ready");
+	assert.ok(guide.includes("factory new <name>"), "SETUP.md names factory new as the step after setup");
+	assert.match(guide, /opens its Project Manager/, "SETUP.md says the new project opens its Project Manager");
+	assert.match(guide, /describes? what they want/, "SETUP.md says the person describes what they want there");
+});
+
