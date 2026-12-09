@@ -15,6 +15,14 @@
  * check asks `factory asks` for the open ones, and an answered Ask is left out by the
  * command itself. With no open Ask left the extension emits `active: false`.
  *
+ * Only Asks this pane asked mark it. An Ask records the pane that asked it, and this pane
+ * counts only its own: an Epic Manager's Ask blocks the Epic Manager's pane, not the
+ * Project Manager's, so the Project Manager's view stays clean of minute-to-minute
+ * questions (fac-as77.1.1). An Ask naming no
+ * asking pane still counts, as every Ask did before asking panes were recorded;
+ * `factory asks` names the project's Project Manager for such an Ask, so a list from the
+ * current command leaves no Epic Manager counting another pane's old Ask.
+ *
  * The mark is checked at three points: when a run starts (`agent_start`), so the Notice
  * that carries the Human's answer clears the mark at once; at the end of every model turn
  * inside the run (`turn_end`), so the mark clears within moments of the Manager recording
@@ -27,8 +35,9 @@
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-/** The parts of an Ask the pane's label needs, as `factory asks --json` lists them. */
-type Ask = { bead: string; kind: string; question: string };
+/** The parts of an Ask the pane's label needs, as `factory asks --json` lists them. The
+ * asking pane is the pane that asked it, or null when the Ask records none. */
+type Ask = { bead: string; kind: string; question: string; asking_pane?: string | null };
 
 /** A guard that checks a parsed field before the pane's label reads it as text. */
 function isString(value: unknown): value is string {
@@ -45,7 +54,13 @@ function isAsk(value: unknown): value is Ask {
 		return false;
 	}
 
-	return isString(value.bead) && isString(value.kind) && isString(value.question);
+	if (!isString(value.bead) || !isString(value.kind) || !isString(value.question)) {
+		return false;
+	}
+
+	// The asking pane may be absent, as in a list written before asking panes were recorded,
+	// or null when no pane is recorded: neither counts against the Ask.
+	return !("asking_pane" in value) || value.asking_pane === null || isString(value.asking_pane);
 }
 
 /** A guard that checks the parsed `factory asks --json` answer before the mark reads it as an Ask list. */
@@ -110,10 +125,17 @@ export default function blockedMark(pi: ExtensionAPI): void {
 
 		if (asks === undefined) {return;}
 
-		if (asks.length > 0) {
+		// This pane's own Asks: the ones it asked, read against the pane name its session
+		// started with. Another pane's Asks wait on the Human in that pane, not this one. An
+		// Ask naming no asking pane, or a session naming no pane, keeps the old count of every
+		// open Ask in the project.
+		const ownPane = process.env.FACTORY_PM_AGENT;
+		const mine = asks.filter((ask) => ask.asking_pane == null || !ownPane || ask.asking_pane === ownPane);
+
+		if (mine.length > 0) {
 			if (marked) {return;}
 			marked = true;
-			pi.events.emit("herdr:blocked", { active: true, label: askLabel(asks[0]) });
+			pi.events.emit("herdr:blocked", { active: true, label: askLabel(mine[0]) });
 		} else if (marked) {
 			marked = false;
 			pi.events.emit("herdr:blocked", { active: false });

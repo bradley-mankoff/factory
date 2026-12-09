@@ -317,6 +317,26 @@ void test("/status-check sends a check that lists the project's answered Asks no
 	}
 });
 
+void test("/status-check sends a check that names other panes' open Asks as one count line per pane, never their text", async () => {
+	// An Epic Manager's questions are its own pane's business: the Project Manager's check
+	// names each asking pane with a count and no question text, so its view stays clean
+	// (fac-as77.1.1).
+	const machine = makeMachine();
+	const pi = startPi(machine);
+
+	try {
+		await pi.request({ type: "prompt", message: "/status-check" });
+		const [request] = await waitForRequests(machine.log, 1);
+		const sent = conversation(request).split("\n");
+		const line = sent.find((each) => each.includes("one line per asking pane"));
+		assert.ok(line, `the check names other panes' open Asks by count: ${sent.join("\n")}`);
+		assert.match(line, /em-data-fac-12: 2 waiting/, "the check shows the count line's shape");
+		assert.match(line, /never their question text/, "the check keeps other panes' question text out");
+	} finally {
+		await pi.stop();
+	}
+});
+
 void test("/status-check sends a check that runs the worktree report", async () => {
 	const machine = makeMachine();
 	const pi = startPi(machine);
