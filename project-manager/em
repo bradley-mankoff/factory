@@ -10,7 +10,12 @@
 # projects folder, on the Epic's own branch: a new branch <epic id>-<short slug of the
 # Epic's title> cut from develop where the project has one, otherwise from main, and
 # pushed so Archon can cut Runs from it; --branch <name> adopts an existing branch
-# instead. The Epic is labelled epic-branch:<name>, so every command finds its branch.
+# instead. An explicit --branch is honoured before any branch a standing worktree or an
+# earlier em's label names: a worktree standing on another branch refuses it by name
+# rather than starting the EM on the wrong branch. The Epic is labelled
+# epic-branch:<name>, so every command finds its branch. Only a Bead bd calls an epic
+# gets an Epic Manager, and a project with no origin remote is refused before anything
+# is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
 # The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
 # its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC and links the project's
 # .archon/.env into the worktree, as the worktree shape does today (fac-u2c), so the
@@ -56,6 +61,10 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 [ -n "$epic" ] || usage
+# The branch named on the command line, kept apart from $branch below: the explicit
+# choice outranks a standing worktree's branch and a labelled one, and is refused
+# outright where it disagrees with a worktree that stands.
+explicit_branch=$branch
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 	echo "em: not inside a git project (this is $PWD)" >&2
@@ -74,6 +83,49 @@ command -v herdr >/dev/null 2>&1 || {
 	echo "em: no herdr on PATH, so no tab can open for $epic" >&2
 	exit 1
 }
+
+# The Epic itself, settled before anything is made or focused: its title slugs a new
+# branch, and a branch label an earlier em left adopts that branch again, so a stopped
+# EM restarts on the branch it led. A Bead bd does not call an epic gets no Epic
+# Manager: em <task id> would otherwise label a task with an Epic branch.
+epic_json=$(cd "$main" && bd show "$epic" --json 2>/dev/null) || {
+	echo "em: $epic is not an Epic in $project that bd can show" >&2
+	exit 1
+}
+parsed=$(printf '%s' "$epic_json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    title = str(bead.get("title", "")) if isinstance(bead, dict) else ""
+    issue_type = str(bead.get("issue_type", "")) if isinstance(bead, dict) else ""
+    labels = bead.get("labels", []) if isinstance(bead, dict) else []
+except Exception:
+    sys.exit(1)
+branch = ""
+for label in labels if isinstance(labels, list) else []:
+    if isinstance(label, str) and label.startswith("epic-branch:"):
+        branch = label[len("epic-branch:"):]
+print(title)
+print(branch)
+print(issue_type)
+') || {
+	echo "em: bd named no Epic $epic in $project" >&2
+	exit 1
+}
+title=$(printf '%s\n' "$parsed" | sed -n '1p')
+labelled_branch=$(printf '%s\n' "$parsed" | sed -n '2p')
+issue_type=$(printf '%s\n' "$parsed" | sed -n '3p')
+[ "$issue_type" = epic ] || {
+	echo "em: $epic is not an Epic in $project (bd calls it ${issue_type:-unnamed}), so no Epic Manager can open for it" >&2
+	exit 1
+}
+# The branch the Epic will lead, in the order the caller named it: --branch here, else
+# the label an earlier em left. A standing worktree is checked against the explicit
+# choice below, and its branch replaces a stale label when neither was named.
+if [ -z "$branch" ]; then
+	branch=$labelled_branch
+fi
 
 # One EM per Epic (fac-as77.1.3): before making anything, look for the EM already
 # running under this Epic's pane name, through bin/pm-find-manager, the one test the
@@ -94,6 +146,15 @@ if em_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); 
 	herdr workspace focus "$em_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$em_tab" >/dev/null 2>&1 || true
 	exit 0
+fi
+
+# An Epic branch Archon cannot see is a Run that cannot start, so a project with no
+# origin remote is refused here, before any worktree or tab is made, rather than
+# starting an EM on a branch that was never pushed and naming the failure later.
+# A running EM above has already been jumped to: re-focusing it creates nothing.
+if ! git -C "$main" remote | grep -qx origin; then
+	echo "em: $project has no origin remote, so $epic's branch could not be pushed for Archon to cut Runs from it" >&2
+	exit 1
 fi
 
 # The project's herdr space: the caller's own workspace here in it, else the workspace
@@ -140,53 +201,30 @@ fi
 	exit 1
 }
 
-# The Epic itself: its title slugs a new branch, and a branch label an earlier em left
-# adopts that branch again, so a stopped EM restarts on the branch it led.
-epic_json=$(cd "$main" && bd show "$epic" --json 2>/dev/null) || {
-	echo "em: $epic is not an Epic in $project that bd can show" >&2
-	exit 1
-}
-parsed=$(printf '%s' "$epic_json" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    bead = data[0] if isinstance(data, list) and data else data
-    title = str(bead.get("title", "")) if isinstance(bead, dict) else ""
-    labels = bead.get("labels", []) if isinstance(bead, dict) else []
-except Exception:
-    sys.exit(1)
-branch = ""
-for label in labels if isinstance(labels, list) else []:
-    if isinstance(label, str) and label.startswith("epic-branch:"):
-        branch = label[len("epic-branch:"):]
-print(title)
-print(branch)
-') || {
-	echo "em: bd named no Epic $epic in $project" >&2
-	exit 1
-}
-title=$(printf '%s\n' "$parsed" | sed -n '1p')
-labelled_branch=$(printf '%s\n' "$parsed" | sed -n '2p')
-if [ -z "$branch" ] && [ -n "$labelled_branch" ]; then
-	branch=$labelled_branch
-fi
-
 has_ref() {
 	git -C "$main" rev-parse --verify -q "$1" >/dev/null 2>&1
 }
 
 # Fresh remote refs choose the base: a develop the project has is the base, else main.
-if git -C "$main" remote | grep -qx origin; then
-	git -C "$main" fetch -q origin 2>/dev/null || true
-fi
+# The origin check above has already refused a project with none, so the fetch and the
+# push below can name origin plainly.
+git -C "$main" fetch -q origin 2>/dev/null || true
 
 worktree=$HOME/.local/share/factory/epics/$project/$epic
 mkdir -p "$(dirname "$worktree")" || exit 1
 
 if [ -e "$worktree/.git" ]; then
-	# The EM stopped but its worktree stands: start again on the branch it stands on.
-	branch=$(git -C "$worktree" branch --show-current)
-	[ -n "$branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch" >&2; exit 1; }
+	# The EM stopped but its worktree stands: start again on the branch it stands on,
+	# unless --branch named that very branch. A --branch naming another branch is
+	# refused by name before any tab opens: silently starting the EM on the standing
+	# branch would export it as FACTORY_PM_BRANCH and base every Run there.
+	worktree_branch=$(git -C "$worktree" branch --show-current)
+	[ -n "$worktree_branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch" >&2; exit 1; }
+	if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$worktree_branch" ]; then
+		echo "em: $epic's worktree at $worktree stands on $worktree_branch, not on the --branch $explicit_branch named here, so em refuses to start its Epic Manager on either branch by mistake; remove the worktree or name $worktree_branch" >&2
+		exit 1
+	fi
+	branch=$worktree_branch
 elif [ -n "$branch" ]; then
 	# An adopted branch, named here or labelled by an earlier em: it must already exist.
 	if has_ref "refs/heads/$branch"; then
@@ -228,14 +266,22 @@ else
 fi
 
 # Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
-if git -C "$main" remote | grep -qx origin; then
-	git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
-		echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+# Origin is required above, so its absence can never defer this failure to a Run that
+# cannot start.
+git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
+	echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+	exit 1
+}
+
+# The Epic records its branch, so every command finds it: an earlier label naming a
+# different branch (an explicit --branch adopted over it, or a standing worktree's
+# branch) is removed first, so one epic-branch label always names the branch led.
+if [ -n "$labelled_branch" ] && [ "$labelled_branch" != "$branch" ]; then
+	(cd "$main" && bd update "$epic" --remove-label "epic-branch:$labelled_branch") || {
+		echo "em: $epic's branch $branch is made, but its old epic-branch:$labelled_branch label could not be removed" >&2
 		exit 1
 	}
 fi
-
-# The Epic records its branch, so every command finds it.
 (cd "$main" && bd update "$epic" --add-label "epic-branch:$branch") || {
 	echo "em: $epic's branch $branch is made, but its epic-branch label could not be added" >&2
 	exit 1
