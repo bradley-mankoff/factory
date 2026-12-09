@@ -527,6 +527,21 @@ const part = (start: string): string => {
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
+void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
+	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
+	assert.ok(lines.length > 0, "the instructions hold the started comment");
+	for (const line of lines) {
+		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
+		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
+	}
+});
+
+void test("the Project Manager's own Run record carries the Run's Archon web UI address after the Run id", () => {
+	const line = lineMatching(instructions, "Run <run id> <address>, Workflow <name>");
+	assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
+	assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
+});
+
 void test("the Project Manager reaches the Human with factory ask", () => {
 	const line = lineMatching(part("## Reaching the Human"), /factory ask <bead id> <kind>/);
 	assert.match(line, /"<the question>"/);
