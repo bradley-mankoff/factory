@@ -152,6 +152,10 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$top" || exit 2
 
+# The main checkout, taken once below for the .env link, the EM's pane name and the
+# project list: the first path in git worktree list, the rule bin/archon-register uses.
+main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+
 # The Profile, this Mac's settings file: install.sh ships the personal one when it is
 # missing. Without one, say how to make it rather than start with no model. One place reads
 # it because start reads it twice: before the project's .env, for the workspace shape that
@@ -176,13 +180,11 @@ read_profile
 # committed, so a Project Manager's worktree has none of the project's settings (fac-u2c).
 # Under the worktree shape, link the main checkout's file in, one file behind a symlink, so
 # the worktree's Runs read the values the main checkout's do, and one edit still reaches
-# every worktree. The main checkout is the first path in git worktree list, the rule
-# bin/archon-register uses.
+# every worktree.
 if { [ "$WORKSPACE" = worktree ] || [ -n "$em_epic" ]; } && [ ! -f .archon/.env ] && [ ! -L .archon/.env ]; then
-	main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-	if [ -n "$main" ] && [ -f "$main/.archon/.env" ]; then
+	if [ -n "$main_checkout" ] && [ -f "$main_checkout/.archon/.env" ]; then
 		mkdir -p .archon
-		ln -s "$main/.archon/.env" .archon/.env
+		ln -s "$main_checkout/.archon/.env" .archon/.env
 	fi
 fi
 
@@ -208,7 +210,6 @@ fi
 # name into the project's .archon/.env. An EM's pane is em-<project>-<epic id> from the
 # same rule, its project the main checkout's: this worktree's folder is the Epic id.
 if [ -n "$em_epic" ]; then
-	main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$em_epic")
 else
 	pane=$("$factory/bin/pm-pane" "$PWD")
@@ -289,7 +290,6 @@ fi
 if [ -d .beads ]; then
 	register_repo=$PWD
 	if [ "$WORKSPACE" = worktree ]; then
-		main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 		[ -n "$main_checkout" ] && register_repo=$main_checkout
 	fi
 	register_repo=$(cd "$register_repo" 2>/dev/null && pwd -P 2>/dev/null) || register_repo=
@@ -330,18 +330,11 @@ done
 
 # An EM reads the Project Manager's instructions with a one-line preamble naming the
 # Epic it leads appended after them; the preamble's full wording is a later Bead's
-# (fac-as77.1.3, fac-as77.1.4). A Project Manager's start is unchanged.
-if [ -n "$em_epic" ]; then
-	exec "$pi" \
-		--model "$PM_MODEL" \
-		--append-system-prompt "$factory/project-manager/instructions.md" \
-		--append-system-prompt "You are the Epic Manager for Epic $em_epic. You lead only that Epic, in this worktree on branch $FACTORY_PM_BRANCH; the Project Manager leads the project." \
-		--append-system-prompt "$factory/GLOSSARY.md" \
-		"$@"
-fi
+# (fac-as77.1.3, fac-as77.1.4). A Project Manager's start is unchanged. The arguments
+# are built from the back, each step putting what comes earlier in front of what is
+# already there, so both exec pi through the one call below and only the preamble differs.
+set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
+[ -n "$em_epic" ] && set -- --append-system-prompt "You are the Epic Manager for Epic $em_epic. You lead only that Epic, in this worktree on branch $FACTORY_PM_BRANCH; the Project Manager leads the project." "$@"
+set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 
-exec "$pi" \
-	--model "$PM_MODEL" \
-	--append-system-prompt "$factory/project-manager/instructions.md" \
-	--append-system-prompt "$factory/GLOSSARY.md" \
-	"$@"
+exec "$pi" "$@"
