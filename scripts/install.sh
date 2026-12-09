@@ -183,6 +183,34 @@ install_bridge() {
 		pi_install "$1" "npm:$bridge"
 }
 
+# The Claude bridge fix for Runs (fac-mre8.8): Archon 0.18.0 runs Run nodes inside its
+# compiled program, where the bridge 0.13.2 cannot resolve the SDK by its bare name, so
+# every Claude call fails and the node falls to the next model. The patch beside the
+# Runs' pi setup walks up from the bridge file to the SDK's package.json instead. It
+# applies only to the Runs' pi folder after the bridge is installed, only when that
+# bridge is exactly 0.13.2 and the patch is not already in place, so a second install
+# changes nothing. The Managers' folder is left alone: Managers run the Factory's own pi
+# as an ordinary node program, where the stock lookup works. Any other installed version
+# is left alone with one line saying the patch is for 0.13.2 and naming the upstream
+# issue to check.
+patch_claude_bridge() {
+	bridge_dir="$pi_dir/npm/node_modules/pi-claude-bridge"
+	pkg="$bridge_dir/package.json"
+	target="$bridge_dir/src/cc-child.ts"
+	patch_file="$src/pi-agent/claude-bridge-0.13.2.patch"
+	[ -f "$pkg" ] && [ -f "$target" ] && [ -f "$patch_file" ] || return 0
+	installed=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$pkg" 2>/dev/null || true)
+	if [ "$installed" != "0.13.2" ]; then
+		echo "note: the Claude bridge patch is for pi-claude-bridge 0.13.2; leaving $installed alone -- check elidickinson/pi-claude-bridge#308 for whether it is still needed" >&2
+		return 0
+	fi
+	if grep -qs "findSdkPackageJson" "$target"; then return 0; fi
+	patch -p1 -d "$bridge_dir" < "$patch_file" >/dev/null || {
+		echo "note: the Claude bridge patch for 0.13.2 did not apply; Runs may not reach Claude -- check elidickinson/pi-claude-bridge#308" >&2
+		return 0
+	}
+}
+
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
 # reads in a Run's worktree. install ensures a build with the embeddings extra is where that
 # helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
@@ -727,6 +755,7 @@ WRAPPER
 	# Manager folder's notice above already says it for a Mac with neither.
 	link_login "$pi_dir" || true
 	install_bridge "$pi_dir"
+	patch_claude_bridge
 
 	# The demo videos a Run records for a Human gate, in a folder the Factory owns
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
