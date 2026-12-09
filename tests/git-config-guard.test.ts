@@ -38,6 +38,7 @@ const makeScratch = (): Scratch => {
 	git(repo, ["add", "file"]);
 	git(repo, ["-c", "user.name=Factory", "-c", "user.email=factory@example.invalid", "commit", "-q", "-m", "one"]);
 	git(repo, ["config", "user.name", "Bradley Mankoff"]);
+	git(repo, ["config", "user.email", "factory@example.invalid"]);
 	git(repo, ["worktree", "add", "-q", worktree, "-b", "run-branch"]);
 	// A bare origin, so a second worktree can `git push -u` into the shared config.
 	const origin = join(dir, "origin.git");

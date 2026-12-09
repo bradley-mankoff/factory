@@ -81,7 +81,7 @@ void test("a restored git config change is named in a comment on the Bead even w
 	const workspace = makeWorkspace();
 
 	try {
-		const changed = 'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"';
+		const changed = 'user.name "bradley-mankoff" -> "Bradley Mankoff"';
 		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
 
 		const result = run(workspace, "fac-as77.3");
@@ -103,7 +103,7 @@ void test("a restored git config change joins the failed-checks comment and the 
 
 	try {
 		const failures = "work: check-passes: the check failed.";
-		const changed = 'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"';
+		const changed = 'user.name "bradley-mankoff" -> "Bradley Mankoff"';
 		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
 		writeFileSync(join(workspace.artifacts, "git-config-changed.txt"), `${changed}\n`);
 

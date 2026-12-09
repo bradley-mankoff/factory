@@ -11,9 +11,11 @@
 # `git push -u`, `archon complete` and other parallel Runs write and delete `branch.*`
 # sections in the same shared file during this Run's window, and restoring them would
 # undo their work and blame this Run for it. For each guarded key whose values differ
-# from the recorded copy, restore writes one line to git-config-changed.txt in the
-# artifacts naming the key and its changed and restored values, and puts the recorded
-# values back with `git config` set or unset — never by copying the whole file back, so
+# from the recorded copy, restore writes one line per changed key to
+# git-config-changed.txt in the artifacts — no header line of its own, because each
+# reader (bin/work-finished, bin/finish) frames the lines as its own output needs —
+# naming the key and its changed and restored values, and puts the recorded values
+# back with `git config` set or unset — never by copying the whole file back, so
 # concurrent writes to unguarded sections survive. When no guarded key changed it writes
 # nothing. A build's bin/work-finished names the changed keys on the Bead, and bin/finish
 # names them in every Workflow's Notice, so the Project Manager hears of a leak
@@ -33,13 +35,15 @@ keys_of() {
 	git config --no-includes "$@" --list 2>/dev/null | sed 's/=.*$//' | sort -u
 }
 
-# shown <present 0|1> <values>: how a key's values read in the report — `unset` when the
-# key is absent, else every value quoted, joined as a reader would list them.
-shown() {
-	if [ "$1" = 0 ]; then
+# format_values <present 0|1> <values>: how a key's values read in the report —
+# `unset` when the key is absent, else every value quoted, joined as a reader would list them.
+format_values() {
+	present=$1
+	values=$2
+	if [ "$present" = 0 ]; then
 		printf 'unset'
 	else
-		printf '%s' "$2" | awk 'NR > 1 {printf ", "} {printf "\"%s\"", $0}'
+		printf '%s' "$values" | awk 'NR > 1 {printf ", "} {printf "\"%s\"", $0}'
 	fi
 }
 
@@ -73,7 +77,7 @@ restore)
 			continue
 		fi
 		# Named before it is restored, while the changed values still stand.
-		printf '%s %s -> %s\n' "$key" "$(shown "$current_present" "$current_values")" "$(shown "$recorded_present" "$recorded_values")" >>"$lines_file"
+		printf '%s %s -> %s\n' "$key" "$(format_values "$current_present" "$current_values")" "$(format_values "$recorded_present" "$recorded_values")" >>"$lines_file"
 		git config --local --unset-all "$key" 2>/dev/null || true
 		if [ "$recorded_present" = 1 ]; then
 			printf '%s\n' "$recorded_values" | while IFS= read -r value; do
@@ -85,10 +89,7 @@ restore)
 		printf 'git-config-guard: no guarded shared git config key changed.\n'
 		exit 0
 	fi
-	{
-		printf 'The shared git config keys that changed during this Run and were restored:\n'
-		cat "$lines_file"
-	} >"$changed"
+	cat "$lines_file" >"$changed"
 	printf 'git-config-guard: restored the changed shared git config keys; they are named in %s:\n' "$changed"
 	cat "$changed"
 	;;

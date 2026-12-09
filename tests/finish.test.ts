@@ -268,7 +268,7 @@ void test("a task whose shared git config keys were restored names them in its N
 	h.note("no-commits", "");
 	h.note(
 		"git-config-changed.txt",
-		'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"\ncore.hookspath "--show-origin" -> unset\n',
+		'user.name "bradley-mankoff" -> "Bradley Mankoff"\ncore.hookspath "--show-origin" -> unset\n',
 	);
 
 	const result = h.run("factory-task");
