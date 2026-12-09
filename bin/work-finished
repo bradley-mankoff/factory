@@ -10,10 +10,11 @@
 # how the Run ended, because bin/finish reads the notes in the Run's artifacts rather than
 # this node's output. Run it from the Run's worktree, where `bd` finds the project's Beads.
 #
-# bin/git-config-guard writes git-config-changed.txt beside the failures when the work
-# node changed the repo's shared git config and the guard restored it (fac-as77.3). This
-# node names that difference on the Bead too, so the Project Manager hears of the leak;
-# on its own it does not fail the node, because the recorded config already stands again
+# bin/git-config-guard writes git-config-changed.txt beside the failures when a guarded
+# shared git config key changed during the Run and the guard restored it (fac-as77.3):
+# every key outside the branch.* and remote.* sections landing and cleanup own. This
+# node names those keys on the Bead too, so the Project Manager hears of the leak; on
+# its own it does not fail the node, because the recorded values already stand again
 # and the reviews can run on the work as committed.
 set -eu
 bead=${1:?work-finished: give the Bead id}
@@ -23,7 +24,7 @@ config_change="${ARTIFACTS_DIR:-}/git-config-changed.txt"
 
 config_section=
 if [ -s "$config_change" ]; then
-	config_section=$(printf "The work node changed the repo's shared git config in Run %s; the recorded config was restored:\n%s" "$run" "$(cat "$config_change")")
+	config_section=$(printf "During Run %s, these shared git config keys changed and were restored:\n%s" "$run" "$(cat "$config_change")")
 fi
 
 if [ ! -s "$failures" ]; then

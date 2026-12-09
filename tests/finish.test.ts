@@ -260,6 +260,26 @@ void test("a task that changed nothing says its answer is the task node's output
 	);
 });
 
+void test("a task whose shared git config keys were restored names them in its Notice", () => {
+	// factory-task has no work-finished node to comment a leak on the Bead, so the
+	// Project Manager hears of it from the Notice: bin/finish names the restored keys
+	// git-config-changed.txt lists (fac-as77.3).
+	const h = makeHarness();
+	h.note("no-commits", "");
+	h.note(
+		"git-config-changed.txt",
+		'The shared git config keys that changed during this Run and were restored:\nuser.name "bradley-mankoff" -> "Bradley Mankoff"\ncore.hookspath "--show-origin" -> unset\n',
+	);
+
+	const result = h.run("factory-task");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-task) for Bead fac-1 finished without changing files; its answer is the task node's output in archon workflow get run-123. During this Run, these shared git config keys changed and were restored: user.name, core.hookspath.",
+	);
+});
+
 void test("a build whose work finished with failed checks ends without a landing, and the failures are in the Run's log", () => {
 	// pi-flows leaves the checks the work node finished with still failing. bin/work-finished
 	// comments them on the Bead and fails, so nothing lands; the Notice keeps the Workflows'

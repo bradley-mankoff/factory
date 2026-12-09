@@ -201,7 +201,8 @@ prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`,
 ### The Bead and the prompts (`bead`, `prompts`)
 
 `bead` first records the repo's shared git config (`bin/git-config-guard record`, fac-as77.3),
-then prints the Bead from the end of the Run's message, so each later node takes it from
+and fails the node when that record fails, so the Run stops before any work is spent on a
+guard that never ran; then it prints the Bead from the end of the Run's message, so each later node takes it from
 `$bead.output`. `prompts` prints the Factory's prompts as JSON and one Flows marker for each file in
 the Workflow's `flows/`, and fails, naming the file, when a Flows file names no node or a prompt
 asks for a marker no Flows file produces. It also appends `prompts/second-pass.md` to the `work`
@@ -212,7 +213,7 @@ this Workflow's folder, so change it to yours.
 ```yaml
   - id: bead
     bash: |
-      "$HOME/.local/share/factory/bin/git-config-guard" record
+      "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
@@ -224,10 +225,14 @@ this Workflow's folder, so change it to yours.
 A Run's worktree shares the main checkout's git config, so a `git config` write in the work or
 task node would rewrite the live repo. The `bead` node (`bin/git-config-guard record`) copies that
 shared config into the Run's artifacts before any agent node; this node, immediately after the
-work or task node, compares its hash against the copy and, when it changed, writes the difference
-to `git-config-changed.txt` in the artifacts and restores the recorded copy. With no change it
-writes nothing. A build's `work-finished` names the difference on the Bead, so the Project
-Manager hears of the leak (fac-as77.3).
+work or task node, restores the guarded keys that changed and names them in
+`git-config-changed.txt` in the artifacts. A guarded key is every key outside the `branch.*` and
+`remote.*` sections: landing's `git push -u`, `archon complete` and parallel Runs own those
+sections and write them in the same shared file during this Run's window, so the guard restores
+only the keys that changed, by `git config` set or unset, never by copying the whole file back.
+With no guarded change it writes nothing. A build's `work-finished` names the changed keys on the
+Bead and `bin/finish` names them in the Notice — the only place a task Run, which has no
+`work-finished` node, tells the Project Manager (fac-as77.3).
 
 ```yaml
   - id: git-config

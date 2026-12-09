@@ -1,7 +1,7 @@
 bead: "fac-1 · Add subtraction [P2 · OPEN]"
 prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
 work: "Added test_subtract and subtract(); tests pass; committed."
-git-config: "git-config-guard: the shared git config did not change."
+git-config: "git-config-guard: no guarded shared git config key changed."
 checks: "CHECKS PASSED"
 work-finished: "work-finished: the work node left no failed checks."
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
