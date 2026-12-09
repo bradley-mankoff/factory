@@ -1,6 +1,6 @@
 {
   "packages": [
-    "npm:pi-claude-bridge@0.13.2",
+    "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
     "git:github.com/bradley-mankoff/pi-chains",
     "git:github.com/bradley-mankoff/pi-flows",
     "git:github.com/bradley-mankoff/pi-bash-timeout",

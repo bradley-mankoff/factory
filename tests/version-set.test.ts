@@ -74,18 +74,18 @@ void test("the Manager set pins the Factory's own pi at 1.8.0", () => {
 	assert.equal(pinnedValue("manager_pi_version"), "1.8.0");
 });
 
-void test("one pi-claude-bridge, 0.13.2, is pinned for both Factory pi folders", () => {
-	assert.equal(pinnedValue("bridge"), "pi-claude-bridge@0.13.2");
+void test("one pi-claude-bridge fork, v0.13.2-factory.1, is pinned for both Factory pi folders", () => {
+	assert.equal(pinnedValue("bridge"), "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1");
 });
 
-void test("the Run folder's settings name the bridge 0.13.2", () => {
+void test("the Run folder's settings name the bridge fork", () => {
 	const settings = settingsOf("pi-agent/settings.json");
-	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.13.2"), `the Run folder loads ${JSON.stringify(settings.packages)}`);
+	assert.ok(settings.packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"), `the Run folder loads ${JSON.stringify(settings.packages)}`);
 });
 
-void test("the Managers' agent settings name the bridge 0.13.2", () => {
+void test("the Managers' agent settings name the bridge fork", () => {
 	const settings = settingsOf("project-manager/agent-settings.json");
-	assert.ok(settings.packages.includes("npm:pi-claude-bridge@0.13.2"), `the Managers load ${JSON.stringify(settings.packages)}`);
+	assert.ok(settings.packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"), `the Managers load ${JSON.stringify(settings.packages)}`);
 });
 
 void test("the Managers' agent settings turn pi's background cache warming off", () => {
@@ -117,8 +117,9 @@ void test("the map names the two version sets the install pins", () => {
 	const map = read("map/paths.txt");
 	assert.match(
 		map,
-		/its top holds the two version sets: the build set, Archon 0\.18\.0 with the pi it bundles, 1\.7\.0, and the Manager set, the Factory's own pi 1\.8\.0; both Factory pi folders take pi-claude-bridge 0\.13\.2/,
+		/its top holds the two version sets: the build set, Archon 0\.18\.0 with the pi it bundles, 1\.7\.0, and the Manager set, the Factory's own pi 1\.8\.0; both Factory pi folders take the Factory's pi-claude-bridge fork, git:github\.com\/bradley-mankoff\/pi-claude-bridge@v0\.13\.2-factory\.1/,
 	);
+	assert.match(map, /#308/, "the map names the upstream issue the fork waits on");
 	assert.match(map, /Archon 0\.18\.0 runs Workflows on pi/);
 	assert.match(map, /The Archon 0\.18\.0 binary/);
 });
@@ -148,5 +149,5 @@ void test("the pi folder's README names the build set and the Manager set", () =
 });
 
 void test("the pi folder's README names the one bridge both Factory pi folders install", () => {
-	assert.match(read("pi-agent/README.md"), /One pi-claude-bridge, 0\.13\.2, is installed in both folders/);
+	assert.match(read("pi-agent/README.md"), /One Claude bridge is installed in both folders: the Factory's fork, github\.com\/bradley-mankoff\/pi-claude-bridge at v0\.13\.2-factory\.1, which is upstream 0\.13\.2 plus one commit/);
 });
