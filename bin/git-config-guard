@@ -38,12 +38,10 @@ keys_of() {
 # format_values <present 0|1> <values>: how a key's values read in the report —
 # `unset` when the key is absent, else every value quoted, joined as a reader would list them.
 format_values() {
-	present=$1
-	values=$2
-	if [ "$present" = 0 ]; then
+	if [ "$1" = 0 ]; then
 		printf 'unset'
 	else
-		printf '%s' "$values" | awk 'NR > 1 {printf ", "} {printf "\"%s\"", $0}'
+		printf '%s' "$2" | awk 'NR > 1 {printf ", "} {printf "\"%s\"", $0}'
 	fi
 }
 

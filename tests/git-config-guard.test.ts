@@ -8,9 +8,8 @@
  * `branch.*` and `remote.*` sections are guarded: landing (`git push -u`) and cleanup
  * own those sections, and a parallel Run's `branch.*` write during this Run's window must
  * survive its restore, never be blamed on this Run or undone by it (fac-as77.3 review).
- * The seam is the script run in a linked
- * worktree of a scratch repo, read back through `git config` in the main checkout, which
- * is the folder a leak would have changed.
+ * The seam is the script run in a linked worktree of a scratch repo, read back through
+ * `git config` in the main checkout, which is the folder a leak would have changed.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -64,6 +63,17 @@ const sharedConfig = (repo: string, key: string): string => {
 	}
 };
 
+/** A second worktree on its own branch, standing in for a parallel Run or a landing. */
+const secondWorktree = (scratch: Scratch): string => {
+	const other = join(scratch.dir, "other-worktree");
+	git(scratch.repo, ["worktree", "add", "-q", other, "-b", "other-branch"]);
+	writeFileSync(join(other, "other"), "two\n");
+	git(other, ["add", "other"]);
+	git(other, ["commit", "-q", "-m", "two"]);
+
+	return other;
+};
+
 void test("restore undoes a worktree's git config writes in the shared config and writes what changed to the artifacts", () => {
 	const scratch = makeScratch();
 
@@ -110,17 +120,6 @@ void test("restore writes nothing and changes nothing when the shared config did
 		rmSync(scratch.dir, { recursive: true, force: true });
 	}
 });
-
-/** A second worktree on its own branch, standing in for a parallel Run or a landing. */
-const secondWorktree = (scratch: Scratch): string => {
-	const other = join(scratch.dir, "other-worktree");
-	git(scratch.repo, ["worktree", "add", "-q", other, "-b", "other-branch"]);
-	writeFileSync(join(other, "other"), "two\n");
-	git(other, ["add", "other"]);
-	git(other, ["commit", "-q", "-m", "two"]);
-
-	return other;
-};
 
 void test("restore leaves a concurrent git push -u from a second worktree alone and does not resurrect a deleted branch section", () => {
 	const scratch = makeScratch();
