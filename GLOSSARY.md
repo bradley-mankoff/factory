@@ -5,6 +5,7 @@ The one glossary of the Factory. Other files in this repo use these words as def
 - **Factory**: the whole system this repo builds, which turns an Idea into reviewed, merged code in the right project repo.
 - **Human**: the person who owns every project and decides what matters.
 - **Project Manager**: the agent that leads one project. It runs as a pi session in that project's herdr pane.
+- **GM**: the agent over all of a Mac's Project Managers, started by typing `gm` in a pane named `gm`. It shows the Human what waits on them, keeps the roadmap as one root Bead per project, and sets Managers going in that order on the Human's word.
 - **Idea**: a few plain sentences from the Human about what a project should do.
 - **Spec**: the written, domain-modelled version of an Idea, in the project's own words. A Spec is stored as the description of an Epic, not as a file in the project repo, so specs do not pile up as documents.
 - **Epic**: a parent Bead holding one Spec and the Beads made from it.

@@ -1,12 +1,12 @@
 /**
  * The root Bead of a project (fac-3s1x.1): one Epic in each project's own Beads standing
  * for the project itself, carrying its priority, due date, tags and whether it is active,
- * paused or retired, with every Epic of the project nested under it. The Foreman reads
+ * paused or retired, with every Epic of the project nested under it. The GM reads
  * these to order projects. Setting a project up for the Factory (the install step for one
  * project, which a full install runs for every listed project and factory new runs for a
  * new one) makes the root Bead when the project has none, and moves every open top-level
  * Epic under it keeping their ids. It is safe to run again, and never resets a root Bead
- * the person or the Foreman already set. The seam is the installed setup step and the
+ * the person or the GM already set. The seam is the installed setup step and the
  * installed factory new, run on the stand-in Mac with scratch projects: git and bd are
  * the real ones, herdr and GitHub are stand-ins at the system's edge. The test misses
  * what the real herdr does with the Manager, which a live run proves.
