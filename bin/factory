@@ -28,8 +28,8 @@ project, kind, Bead, status, question, how to answer, when it was asked and the 
 asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
 the answer and removes the label, so an answer whose Notice was lost still shows. --open leaves the
 answered ones out. --project limits the list to one project, and resolves a linked worktree
-to the main checkout the projects file names, so a Project Manager leading a worktree under
-WORKSPACE=worktree reads the same Asks as its main checkout. A gate is listed while its
+to the main checkout the projects file names, so an EM leading its Epic's worktree reads
+the same Asks as its project's Project Manager in the main checkout. A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
@@ -409,8 +409,8 @@ def same_repo(one, other):
 def main_checkout(folder):
     """The main checkout of the repo a linked worktree belongs to, or the folder itself.
 
-    On a Mac whose Profile says WORKSPACE=worktree, a Project Manager leads a linked worktree
-    and names that folder, while ~/.config/factory/projects names the main checkout. So a
+    An EM leads its Epic's linked worktree and names that folder, while
+    ~/.config/factory/projects names the main checkout. So a
     folder handed to --project resolves to the worktree's main checkout before it is matched,
     as bin/archon-register resolves one: git lists the main checkout first. A folder that is
     no repo, and a git that cannot answer, are their own main checkout, so an ordinary
@@ -593,7 +593,7 @@ def asks(argv):
             sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
     repos = listed_repos()
     if wanted is not None:
-        # The projects file names main checkouts, so a worktree a Project Manager leads
+        # The projects file names main checkouts, so a worktree an EM leads
         # resolves to its main checkout before the comparison. Matching either spelling
         # also suits a projects file that names a worktree itself.
         main = main_checkout(wanted)
