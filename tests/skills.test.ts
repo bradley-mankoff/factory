@@ -155,6 +155,16 @@ void test("the to-spec skill puts the Spec review on the Epic as an Ask", () => 
 	assert.match(lineContaining(installedSkill("to-spec"), "factory ask"), /factory ask <epic id> spec-review/);
 });
 
+void test("the to-spec skill says what FACTORY_SPEC_REVIEW=ask and =auto each do with a Spec", () => {
+	const flat = installedSkill("to-spec").replaceAll(/\s+/g, " ");
+	assert.match(flat, /`\$FACTORY_SPEC_REVIEW`/, "the skill reads the setting start exported to the shell");
+	assert.match(flat, /ask.*factory ask <epic id> spec-review/s, "ask puts the Spec review to the Human as an Ask");
+	assert.match(flat, /auto/, "auto is named beside ask");
+	assert.match(flat, /do not put[^.]*Ask/i, "auto puts no spec-review Ask");
+	assert.match(flat, /say in this pane[^.]*Spec[^.]*name[^.]*Epic/si, "auto says in the pane the Spec was written and names the Epic where it can be read");
+	assert.match(flat, /Grilling is unchanged either way/, "grilling is unchanged under either value");
+});
+
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
 

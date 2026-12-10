@@ -99,6 +99,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_DEMOS=%s\\n' "\${FACTORY_DEMOS-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
+	printf 'env.FACTORY_SPEC_REVIEW=%s\\n' "\${FACTORY_SPEC_REVIEW-<unset>}\"
 	printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -143,6 +144,10 @@ exit 0
 	// A Run's shell may carry a hold command of its own; a test reads what start set, and
 	// never one inherited from the Run that runs it, unless the test names one itself.
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
+	// A Run's shell may carry the resolved Spec review setting; a test reads what start
+	// resolved from the stand-in Mac's files, never one inherited from the Run (fac-as77.4).
+	delete baseEnv.FACTORY_SPEC_REVIEW;
+	delete baseEnv.SPEC_REVIEW;
 	let count = 0;
 
 	function childEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -482,6 +487,41 @@ void test("the Profile's settings win when a project's .env names the same keys"
 	const launch = h.readLaunch(result.capture);
 	assert.equal(launch.env.WORKSPACE, "<unset>", "WORKSPACE is not read from a project file either");
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
+});
+
+void test("start exports FACTORY_SPEC_REVIEW=auto when the Mac's Profile sets SPEC_REVIEW=auto", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "auto", "the Manager's shell carries the Mac's Spec review setting");
+});
+
+void test("a project's SPEC_REVIEW in its .archon/.env overrides the Mac's Profile for that project", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
+	fs.mkdirSync(path.join(h.repo, ".archon"));
+	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "SPEC_REVIEW=ask\n");
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "the project's value wins over the Mac's");
+});
+
+void test("start exports FACTORY_SPEC_REVIEW=ask when neither the Profile nor the project names SPEC_REVIEW", () => {
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "unset gives ask, the shipped default");
+});
+
+void test("start exports FACTORY_SPEC_REVIEW=ask when the Profile names a value that is neither ask nor auto", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=bogus\n" });
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "an unrecognised value falls back to asking the Human");
 });
 
 /** The name bin/pm-pane prints for a folder, read back exactly as the command prints it. */

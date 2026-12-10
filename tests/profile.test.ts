@@ -317,6 +317,13 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 	}
 });
 
+void test("the one shipped Profile explains SPEC_REVIEW beside the other choices", () => {
+	const profile = shippedProfile();
+	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");
+	assert.match(profile, /^#\s+auto\s+.*go straight on/m, "it says what auto does");
+	assert.match(profile, /\.archon\/\.env/, "it says a project overrides the Mac's value in its .archon/.env");
+});
+
 void test("the one shipped Profile documents DEMOS_URL and DEMOS_SERVE beside the other choices", () => {
 	const profile = shippedProfile();
 	assert.match(profile, /^# DEMOS_URL=/m, "the example shows how DEMOS_URL is written");
@@ -492,6 +499,7 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		assert.equal(value("EM_MODEL"), "chain/em", "the shipped Profile names the EM's Chain beside the PM's");
 		assert.equal(value("GM_MODEL"), "chain/gm", "the shipped Profile names the GM's Chain beside the PM's");
 		assert.equal(value("BOARD_PORT"), "3917");
+		assert.equal(value("SPEC_REVIEW"), "ask", "the shipped Profile names ask, the default a stranger starts with");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

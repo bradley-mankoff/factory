@@ -748,6 +748,23 @@ void test("the instructions' Idea to Beads steps put the Spec review on the Epic
 	assert.match(line, /Spec/);
 });
 
+void test("the Project Manager's instructions say what FACTORY_SPEC_REVIEW=ask and =auto each do with a Spec", () => {
+	const flat = part("## From Idea to Beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /`\$FACTORY_SPEC_REVIEW`/, "the instructions read the setting start exported to the Manager's shell");
+	assert.match(flat, /ask.*factory ask <epic id> spec-review/s, "ask puts every Spec to the Human as a spec-review Ask");
+	assert.match(flat, /auto/, "auto is named beside ask");
+	assert.match(flat, /say[^.]*pane[^.]*Spec[^.]*name[^.]*Epic/s, "auto says in the pane the Spec was written and names the Epic where it can be read");
+	assert.match(flat, /go straight on to step 3/, "auto goes straight on");
+	assert.match(flat, /split the Spec into Beads with the `to-beads` skill/, "step 3 splits the Spec into Beads once it stands");
+	assert.match(flat, /Grilling is unchanged either way/, "grilling is unchanged under either value");
+});
+
+void test("the Project Manager's instructions name FACTORY_SPEC_REVIEW among the settings start exports", () => {
+	const section = part("## Putting work down");
+	const settings = lineMatching(section, "`start` has already exported");
+	assert.match(settings, /`FACTORY_SPEC_REVIEW`/);
+});
+
 void test("the Project Manager's instructions say where scratch and throwaway repos go, who cleans up branches, and where a setting comes from", () => {
 	// Every archive is a copy an agent can lose nothing to, and scratch work that needs no
 	// copy keeps the archives small (fac-iaw.1). The same conventions as the node prompts,
