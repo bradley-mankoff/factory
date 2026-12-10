@@ -631,7 +631,8 @@ void test("the Project Manager's instructions say factory land lands an approved
 	assert.match(flat, /factory land <epic id>/);
 	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
 	assert.match(flat, /through `bin\/land`/);
-	assert.match(flat, /closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /A refused landing leaves the Epic open/);
 	assert.match(flat, /refuses an Epic whose landing Ask is not answered approve/);
 	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
 	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
