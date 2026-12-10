@@ -33,7 +33,7 @@ export const pinnedValue = (name: string): string => {
 
 /**
  * A Profile a Mac that keeps its work local writes for itself: the squash landing, the
- * worktree shape, the outside add-ons ticked, and placeholder repos and
+ * outside add-ons ticked, and placeholder repos and
  * folders. No such Profile ships in this repo (fac-qpv.6.7); a test that needs one writes
  * it here. It names `commands` and `login-jobs`, so its install keeps the command links
  * and login jobs: a test that needs the neutral stranger's install uses no Profile and
@@ -43,7 +43,6 @@ export const squashProfile =
 	[
 		"# A Mac whose Profile keeps its work local.",
 		"LANDING=squash",
-		"WORKSPACE=worktree",
 		'PROTECTED_TARGETS="myrepo:main,develop otherrepo"',
 		'FACTORY_ADDONS="commands login-jobs"',
 		"PM_MODEL=chain/pm",

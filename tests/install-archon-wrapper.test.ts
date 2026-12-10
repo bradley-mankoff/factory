@@ -62,9 +62,31 @@ void test("install replaces a symlinked ~/.local/bin/archon rather than writing 
 	}
 });
 
-void test("under the worktree shape the wrapper starts a fresh Run from the Project Manager's branch", () => {
-	// Archon would cut the Run from the project's default branch instead, and the Run would
-	// land there; the Project Manager's branch is the right default (fac-02k).
+void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old workspace key named", () => {
+	// An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and Archon would cut
+	// the Run from the project's default branch instead, landing it there; the Epic branch
+	// is the right base (fac-02k, fac-as77.1.6).
+	const mac = makeMac();
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(
+			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-1 · fac-1"], {
+				FACTORY_PM_BRANCH: "fac-1-build-the-epic",
+			}),
+			"workflow run factory-build --base fac-1-build-the-epic --detach em-repo-fac-1 · fac-1",
+			"the Run's base is the branch FACTORY_PM_BRANCH names",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("WORKSPACE=worktree alone adds no --base, because no branch is named", () => {
+	// The Mac-wide workspace setting is gone (fac-as77.1.6): a shell that still carries the
+	// old key, but no FACTORY_PM_BRANCH, gets its command unchanged.
 	const mac = makeMac();
 
 	try {
@@ -74,17 +96,16 @@ void test("under the worktree shape the wrapper starts a fresh Run from the Proj
 		assert.equal(
 			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-build-1 · fac-1"], {
 				WORKSPACE: "worktree",
-				FACTORY_PM_BRANCH: "pm/build-1",
 			}),
-			"workflow run factory-build --base pm/build-1 --detach pm-build-1 · fac-1",
-			"the Run's base is the Project Manager's branch",
+			"workflow run factory-build --detach pm-build-1 · fac-1",
+			"the command passes through as it was given, with no --base invented",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
 
-void test("under the worktree shape the wrapper leaves an adopting Run alone, because Archon refuses --base with --adopt", () => {
+void test("the wrapper leaves an adopting Run alone when FACTORY_PM_BRANCH is set, because Archon refuses --base with --adopt", () => {
 	const mac = makeMac();
 
 	try {
@@ -93,7 +114,6 @@ void test("under the worktree shape the wrapper leaves an adopting Run alone, be
 
 		assert.equal(
 			wrapperArgs(mac, ["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "pm-build-1 · fac-1"], {
-				WORKSPACE: "worktree",
 				FACTORY_PM_BRANCH: "pm/build-1",
 			}),
 			"workflow run factory-build --adopt withheld-1 --detach pm-build-1 · fac-1",
@@ -104,7 +124,7 @@ void test("under the worktree shape the wrapper leaves an adopting Run alone, be
 	}
 });
 
-void test("under the worktree shape a --base the Project Manager passed is kept, not doubled", () => {
+void test("a --base the caller passed is kept, not doubled, when FACTORY_PM_BRANCH is set", () => {
 	const mac = makeMac();
 
 	try {
@@ -113,7 +133,6 @@ void test("under the worktree shape a --base the Project Manager passed is kept,
 
 		assert.equal(
 			wrapperArgs(mac, ["workflow", "run", "factory-research", "--base", "release", "--detach", "pm-build-1 · why"], {
-				WORKSPACE: "worktree",
 				FACTORY_PM_BRANCH: "pm/build-1",
 			}),
 			"workflow run factory-research --base release --detach pm-build-1 · why",
@@ -124,9 +143,9 @@ void test("under the worktree shape a --base the Project Manager passed is kept,
 	}
 });
 
-void test("a shell outside the worktree shape gets the wrapper's command unchanged", () => {
-	// FactoryClaw and the Human's own shells call the same archon; only a Project Manager's
-	// shell names the workspace shape, so only its Runs take the branch default.
+void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchanged", () => {
+	// FactoryClaw and the Human's own shells call the same archon; only an EM's shell names
+	// FACTORY_PM_BRANCH, so only its Runs take the branch default.
 	const mac = makeMac();
 
 	try {

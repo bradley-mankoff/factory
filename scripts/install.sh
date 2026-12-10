@@ -27,9 +27,9 @@
 # the Factory's own files.
 #
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
-# land, the workspace shape, the Archon home and the Workflow library, and
-# the Chains file. install reads it and follows it, ships config/profile when no Profile
-# exists, and never overwrites one (fac-qpv.6.3).
+# land, the Archon home and the Workflow library, and the Chains file. install reads it
+# and follows it, ships config/profile when no Profile exists, and never overwrites one
+# (fac-qpv.6.3).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
 #
@@ -164,8 +164,16 @@ ship_profile() {
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
+	# Clear the old key before reading, so only the Profile itself can trigger the notice
+	# below, never a shell that still carries it from an earlier Manager (fac-as77.1.6).
+	unset WORKSPACE
 	# shellcheck source=/dev/null
 	. "$profile"
+	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
+	# Manager per project, so a Profile that still names the old key is ignored, said once
+	# here however often this read runs.
+	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored."; WORKSPACE_NOTED=1; }
+	unset WORKSPACE
 	# bin/archon-roles reads Archon's home from the environment.
 	export ARCHON_HOME
 }
@@ -512,13 +520,12 @@ export ARCHON_HOME="\${ARCHON_HOME:-$ARCHON_HOME}"
 export LIBRARY="\${LIBRARY:-$LIBRARY}"
 export DEFAULT_AI_ASSISTANT="\${DEFAULT_AI_ASSISTANT:-pi}"
 export ARCHON_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 PI_SKIP_VERSION_CHECK=1
-# A Project Manager's shell names the workspace shape and the branch it leads. Under the
-# worktree shape every Run it starts must start from and land on that branch, but Archon
-# cuts a fresh Run from the project's default branch unless --base says otherwise, and
-# refuses --base on an adopting Run (fac-02k). So a fresh Run gets --base with the
-# Project Manager's branch, exported by start as FACTORY_PM_BRANCH; an adopting Run, a
+# An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and every Run that shell
+# starts must start from and land on that branch, but Archon cuts a fresh Run from the
+# project's default branch unless --base says otherwise, and refuses --base on an adopting
+# Run (fac-02k). So a fresh Run gets --base with FACTORY_PM_BRANCH alone; an adopting Run, a
 # lane or base the caller chose, and every other shell pass through unchanged.
-if [ "\${WORKSPACE:-}" = worktree ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ]; then
+if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ]; then
 	chosen=
 	for arg in "\$@"; do
 		case \$arg in
@@ -526,12 +533,7 @@ if [ "\${WORKSPACE:-}" = worktree ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" =
 		esac
 	done
 	if [ -z "\$chosen" ]; then
-		branch=\${FACTORY_PM_BRANCH:-}
-		[ -n "\$branch" ] || branch=\$(git branch --show-current 2>/dev/null || true)
-		[ -n "\$branch" ] || {
-			echo "archon: WORKSPACE=worktree but no FACTORY_PM_BRANCH and no branch here, so this Run has no branch to land on: pass --base <branch>" >&2
-			exit 2
-		}
+		branch=\$FACTORY_PM_BRANCH
 		name=\$3
 		shift 3
 		set -- workflow run "\$name" --base "\$branch" "\$@"

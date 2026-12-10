@@ -465,8 +465,8 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		// A stranger starts with no outer-layer key, no connector, no phone and no add-on
 		// ticked, so installing the Factory changes nothing outside its folders (fac-amz.5).
 		assert.deepEqual(
-			{ landing: value("LANDING"), outer: value("OUTER_LAYER"), workspace: value("WORKSPACE"), connectors: value("CONNECTORS") },
-			{ landing: "pull-request", outer: "", workspace: "project", connectors: "" },
+			{ landing: value("LANDING"), outer: value("OUTER_LAYER"), connectors: value("CONNECTORS") },
+			{ landing: "pull-request", outer: "", connectors: "" },
 		);
 		assert.ok(
 			!readFileSync(example, "utf8").split("\n").some((line) => line.startsWith("OUTER_LAYER=")),

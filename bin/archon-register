@@ -11,8 +11,8 @@
 # Archon 0.12.1). So the main checkout registers first, with the core Workflow
 # factory-register, which runs one shell node and no model (fac-qpv.6.5).
 #
-# project-manager/start runs this under the worktree shape, WORKSPACE=worktree in the
-# Profile. ARCHON_HOME comes from the environment, the Archon home the Profile names, which
+# project-manager/start runs this when an EM starts in its Epic's worktree. ARCHON_HOME
+# comes from the environment, the Archon home the Profile names, which
 # start exports; Archon's own database says whether the main checkout is registered. Without
 # a database, or with one that cannot be read, the registration is tried, which is harmless.
 set -eu
