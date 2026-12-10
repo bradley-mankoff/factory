@@ -116,6 +116,10 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
 		});
 
+/** A pattern matching the given text literally, for naming a folder or package in output. */
+const patternFor = (text: string): RegExp =>
+	new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
 /** Removes the temporary Mac and the local release source beside it. */
 const cleanUp = (mac: Mac, releases?: string): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -291,8 +295,8 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 			],
 			"both folders are refreshed in order, each with exactly update --extensions so pinned versions do not move",
 		);
-		assert.match(result.stdout, new RegExp(managersFolder(mac).replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")), "the output names the Managers' folder");
-		assert.match(result.stdout, new RegExp(runsFolder(mac).replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")), "the output names the Runs' folder");
+		assert.match(result.stdout, patternFor(managersFolder(mac)), "the output names the Managers' folder");
+		assert.match(result.stdout, patternFor(runsFolder(mac)), "the output names the Runs' folder");
 		assert.match(result.stdout, /restart each Manager pane with pm/, "running Managers are told a restart picks the new code up");
 		assert.equal(versionRecord(mac), before, "an extensions refresh installs no release");
 	} finally {
@@ -362,8 +366,13 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(
 			result.stdout,
-			new RegExp(local.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&") + " is a local checkout the Profile chose"),
+			new RegExp(patternFor(local).source + " is a local checkout the Profile chose"),
 			"the exception the Profile chose is named instead of silently passed over",
+		);
+		const after: unknown = JSON.parse(readFileSync(settings, "utf8"));
+		assert.ok(
+			after !== null && typeof after === "object" && "packages" in after && Array.isArray(after.packages) && after.packages.includes(local),
+			"the local checkout the Profile chose is still in the package list, left as it is",
 		);
 	} finally {
 		cleanUp(mac, releases);

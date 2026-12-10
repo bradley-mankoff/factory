@@ -1498,7 +1498,7 @@ def update_extensions():
 
 
 def update(argv):
-    """Brings this Mac to the newest release, refusing while a Run is in flight (fac-y6zb.4).
+    """Brings this Mac to the newest release, or refreshes its extensions with `--extensions`, refusing a release update while a Run is in flight (fac-y6zb.4).
 
     It reads the version and the source the install left, fetches the newest release
     from that source and installs it in place of the current one, replacing the
