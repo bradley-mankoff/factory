@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
@@ -39,7 +39,7 @@ function readLaunch(capture: string): Launch {
 }
 
 function makeHarness(options: { shippedSettings?: boolean; profile?: string; worktree?: boolean } = {}) {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-"));
+	const root = scratchDir("factory-pm-");
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
 	const bin = path.join(root, "bin");
@@ -138,7 +138,7 @@ exit 0
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.FACTORY_PM_BRANCH;
 	// A Run an EM started carries the Epic it leads: start would take this test's PM for
-	// that EM, so the test reads a Project Manager start and never the Run's Epic.
+	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
 	delete baseEnv.FACTORY_EM_EPIC;
 	// A Run's shell may carry a hold command of its own; a test reads what start set, and
 	// never one inherited from the Run that runs it, unless the test names one itself.

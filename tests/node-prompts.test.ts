@@ -7,10 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -34,7 +34,7 @@ const marker = (prompts: Record<string, string>, node: string): Record<string, s
 };
 
 void test("bin/node-prompts puts a marker naming the node, folders and check in each checked node's prompt, and no Bead", () => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-node-prompts-"));
+	const dir = scratchDir("factory-node-prompts-");
 
 	try {
 		const workflow = join(dir, "workflows", "factory", "build");
@@ -93,7 +93,7 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 
 /** A temporary Workflow folder: its YAML, its flows files, and nothing else. */
 const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-node-prompts-")));
+	const dir = realpathSync(scratchDir("factory-node-prompts-"));
 	const workflow = join(dir, "workflows", "factory", "build");
 	const flows = join(workflow, "flows");
 	mkdirSync(flows, { recursive: true });

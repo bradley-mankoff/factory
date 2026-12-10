@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const statusCheckExtension = path.join(repoRoot, "project-manager", "status-check.ts");
@@ -75,7 +75,7 @@ type Machine = { dir: string; home: string; agentDir: string; log: string };
 
 /** One temporary machine for one test: a home folder, a pi folder and the provider's log. */
 function makeMachine(): Machine {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-status-check-"));
+	const dir = scratchDir("factory-status-check-");
 	const home = path.join(dir, "home");
 	const agentDir = path.join(dir, "pi-agent");
 	fs.mkdirSync(home, { recursive: true });

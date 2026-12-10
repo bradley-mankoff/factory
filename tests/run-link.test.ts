@@ -7,10 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const runLink = join(root, "bin", "run-link");
@@ -26,7 +26,7 @@ void test("the address reads its port from the pin beside it, the one the archon
 	// Install puts the helper in bin/ and scripts/install.sh beside it in both a checkout
 	// and an installed Factory, so the pin travels with the helper: a copy laid out the
 	// way install lays it out, with another port pinned, prints that port.
-	const dir = mkdtempSync(join(tmpdir(), "factory-run-link-"));
+	const dir = scratchDir("factory-run-link-");
 
 	try {
 		mkdirSync(join(dir, "bin"), { recursive: true });

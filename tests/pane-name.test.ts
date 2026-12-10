@@ -11,9 +11,9 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const paneName = path.join(repoRoot, "project-manager", "pane-name.ts");
@@ -64,7 +64,7 @@ type Machine = {
 };
 
 function makeMachine(label: string): Machine {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pane-name-"));
+	const root = scratchDir("factory-pane-name-");
 	const bin = path.join(root, "bin");
 	fs.mkdirSync(bin, { recursive: true });
 	const labelFile = path.join(root, "label");

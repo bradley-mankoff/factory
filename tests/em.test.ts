@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the em command, run with stand-ins for herdr, pi, bd and Archon on PATH and a
 // scratch repo with a local bare remote. The stand-in herdr writes down each call and, for
@@ -58,7 +58,7 @@ function makeHarness(
 		labels?: Array<string>;
 	} = {},
 ) {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-em-"));
+	const root = scratchDir("factory-em-");
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
 	const remote = path.join(root, "remote.git");

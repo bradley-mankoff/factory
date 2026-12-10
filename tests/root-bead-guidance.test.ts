@@ -15,10 +15,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -112,7 +112,7 @@ const showBead = (cwd: string, id: string): JsonRecord => {
 };
 
 void test("an Epic the grilling command makes under the root nests under it with a dotted id and carries none of its project-root label", () => {
-	const dir = mkdtempSync(join(tmpdir(), "fac-3s1x3-"));
+	const dir = scratchDir("fac-3s1x3-");
 
 	try {
 		const clone = join(dir, "clone");

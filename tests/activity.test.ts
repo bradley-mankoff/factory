@@ -17,9 +17,9 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const extension = path.join(root, "project-manager", "activity.ts");
@@ -39,7 +39,7 @@ type Machine = {
 /** One temporary Mac: a home whose store is the only one a session here can reach, a pi
  * folder of its own, and a folder first on PATH for the stand-in commands. */
 function makeMachine(): Machine {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-activity-")));
+	const dir = fs.realpathSync(scratchDir("factory-activity-"));
 	const home = path.join(dir, "home");
 	fs.mkdirSync(home, { recursive: true });
 	const standin = path.join(dir, "standin");

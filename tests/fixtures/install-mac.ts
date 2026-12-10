@@ -7,9 +7,10 @@
  * on it, which setup must bring up.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { scratchDir, trackScratch } from "./scratch.ts";
 
 export const repoRoot = join(import.meta.dirname, "..", "..");
 
@@ -212,7 +213,7 @@ export const makeMac = (options: {
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
 } = {}): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-install-"));
+	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 
@@ -695,11 +696,11 @@ export const releaseArchive = (
 	version = "9.9.9-test",
 	source = "https://example.com/factory/releases/tag/v9.9.9-test",
 ) => {
-	const stage = join(tmpdir(), `factory-release-stage-${process.pid}-${Date.now()}`);
+	const stage = scratchDir("factory-release-stage-");
 	const top = join(stage, `factory-${version}`);
 	mkdirSync(top, { recursive: true });
 	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, top]);
-	const archive = join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`);
+	const archive = trackScratch(join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`));
 	execFileSync("tar", ["-czf", archive, "-C", stage, `factory-${version}`]);
 	rmSync(stage, { recursive: true, force: true });
 

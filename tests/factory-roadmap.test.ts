@@ -10,10 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
@@ -39,7 +39,7 @@ const runOrFail = (repo: string, args: Array<string>): string => {
 
 /** One temporary Mac: a HOME holding the projects file, and scratch git repos with real Beads. */
 const makeHarness = (): Harness => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-roadmap-"));
+	const dir = scratchDir("factory-roadmap-");
 	const home = join(dir, "home");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	writeFileSync(join(home, ".config", "factory", "projects"), "");

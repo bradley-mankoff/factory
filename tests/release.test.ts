@@ -8,10 +8,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const release = join(root, "scripts", "release");
@@ -43,7 +43,7 @@ type Scratch = {
  * outcome file lives outside the repo so a failing check never means a dirty tree.
  */
 const makeScratch = (): Scratch => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-release-"));
+	const dir = scratchDir("factory-release-");
 	const repo = join(dir, "factory");
 	const remote = join(dir, "remote.git");
 	const bin = join(dir, "bin");

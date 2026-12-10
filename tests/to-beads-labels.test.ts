@@ -10,11 +10,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { repoRoot } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The Ask labels an Epic can carry, which none of its Beads may inherit. */
 const askLabels = ["waiting-on-human", "answered", "connector-failed"];
@@ -74,7 +74,7 @@ const labelsOf = (cwd: string, id: string): Array<string> => {
 };
 
 void test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
-	const root = mkdtempSync(join(tmpdir(), "fac-7gu-"));
+	const root = scratchDir("fac-7gu-");
 
 	try {
 		const clone = join(root, "clone");

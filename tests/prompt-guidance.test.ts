@@ -11,10 +11,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -205,7 +205,7 @@ void test("a checkout in the throwaway copy the prompts hand an agent leaves the
 	// The Run's folder is a linked worktree, whose .git is a file pointing at the repo that
 	// owns it. A cp -R of it copies that file, so a checkout in the copy moves the original's
 	// HEAD; a clone has a .git of its own (fac-iaw.1 review).
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-put-work-down-")));
+	const dir = realpathSync(scratchDir("factory-put-work-down-"));
 
 	try {
 		const repo = join(dir, "repo");

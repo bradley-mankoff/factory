@@ -10,9 +10,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const factoryCommand = path.join(repoRoot, "bin", "factory");
@@ -55,7 +55,7 @@ const lines = (file: string): Array<string> =>
 
 /** One temporary Mac for one test: a project repo and the two stand-ins on PATH. */
 function makeMachine(state: State = {}): Machine {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-quiet-"));
+	const root = scratchDir("factory-quiet-");
 	const repo = path.join(root, "project");
 	const bin = path.join(root, "bin");
 	fs.mkdirSync(path.join(repo, ".beads"), { recursive: true });

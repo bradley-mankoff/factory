@@ -9,14 +9,15 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { repoRoot } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 /** A video's bytes, ten of them, so a range's first and last can be read by eye. */
 const video = "0123456789";
@@ -77,7 +78,7 @@ const listening = (port: number): Promise<void> =>
 /** The demo server, started on a free port over a folder holding one video, with a file
  * beside that folder that no request may reach. */
 const start = async (): Promise<Running> => {
-	const root = mkdtempSync(join(tmpdir(), "factory-demos-"));
+	const root = scratchDir("factory-demos-");
 	const folder = join(root, "demos");
 	mkdirSync(folder);
 	writeFileSync(join(folder, "run.mp4"), video);

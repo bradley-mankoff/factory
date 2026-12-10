@@ -10,10 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
@@ -57,7 +57,7 @@ const fileAt = (mac: Mac, branch: string, path: string): string =>
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
 const makeMac = (options: { develop?: boolean; pullRequest?: boolean } = {}): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-land-epic-"));
+	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const repo = join(dir, "repo");
