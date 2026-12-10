@@ -133,9 +133,12 @@ exit 0
 	delete baseEnv.FACTORY_CHECK;
 	// A Run's shell may still carry the old workspace key and a branch it leads. Start unsets
 	// the key and names the branch itself, so a test reads what start did and never one
-	// inherited from the Run that runs it (fac-02k).
+	// inherited from the Run that runs it (fac-02k). The Epic it leads goes the same way:
+	// FACTORY_EM_EPIC in the inherited env would make start an Epic Manager start, which
+	// no test here is (fac-hotw).
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.FACTORY_PM_BRANCH;
+	delete baseEnv.FACTORY_EM_EPIC;
 	let count = 0;
 
 	function childEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {

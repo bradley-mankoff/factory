@@ -183,6 +183,12 @@ exit 0
 		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
 	}
 
+	// A Run started by an Epic Manager carries FACTORY_EM_EPIC and FACTORY_PM_BRANCH in
+	// its shell, and start reads both: inherited here, they would make this Project
+	// Manager start an Epic Manager start (fac-hotw).
+	delete baseEnv.FACTORY_EM_EPIC;
+	delete baseEnv.FACTORY_PM_BRANCH;
+
 	return { root, home, bin, fork, herdrLog, baseEnv };
 }
 
