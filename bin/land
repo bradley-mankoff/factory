@@ -33,9 +33,6 @@
 #                 to land with no $WORKFLOW_ID, naming the Epic or the root Bead in
 #                 $ARGUMENTS, its pull request body and commit saying so. A Run that
 #                 lacks $WORKFLOW_ID keeps the refusal it always had.
-#   (no Run)      factory land runs this command outside a Run, naming the Epic or the
-#                 root Bead in $ARGUMENTS and no $WORKFLOW_ID: the landing is then
-#                 recorded as landed by factory land, naming that Bead.
 #
 # The gh the pull-request landing runs is looked up on PATH and then in the folders a Mac
 # installs tools in, so a landing from a Run whose shell has launchd's bare PATH still finds
@@ -262,10 +259,14 @@ bead=
 if [ -n "${ARGUMENTS:-}" ]; then
 	bead=$("$here/bead" --id "$ARGUMENTS" 2>/dev/null || true)
 fi
+# factory land is the one caller allowed to land with no $WORKFLOW_ID: it says so
+# with --factory-land and names the Bead it lands in $ARGUMENTS.
+factory_land_alone=
+if [ -n "$factory_land" ] && [ -z "${WORKFLOW_ID:-}" ]; then factory_land_alone=1; fi
 if [ -n "${WORKFLOW_ID:-}" ]; then
 	message="landed by Archon Run $WORKFLOW_ID"
 	[ -z "$bead" ] || message="Bead $bead, $message"
-elif [ -n "$factory_land" ] && [ -n "$bead" ]; then
+elif [ -n "$factory_land_alone" ] && [ -n "$bead" ]; then
 	message="Bead $bead, landed by factory land"
 else
 	message="landed by an unnamed Run"
@@ -295,12 +296,12 @@ pull-request)
 	# A pull request's body names the Bead and the Run, so a landing with neither is
 	# refused — unless it is factory land's, which names factory land instead and says
 	# so with --factory-land (fac-as77.1.5).
-	if [ -z "$url" ] && { [ -z "$bead" ] || { [ -z "${WORKFLOW_ID:-}" ] && [ -z "$factory_land" ]; }; }; then
+	if [ -z "$url" ] && { [ -z "$bead" ] || { [ -z "${WORKFLOW_ID:-}" ] && [ -z "$factory_land_alone" ]; }; }; then
 		refuse "a pull request's body names the Bead and the Run, and this landing names none in \$ARGUMENTS or \$WORKFLOW_ID"
 	fi
 	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
-		if [ -n "$factory_land" ] && [ -z "${WORKFLOW_ID:-}" ]; then
+		if [ -n "$factory_land_alone" ]; then
 			pr_body="Bead $bead, landed by factory land."
 		else
 			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."

@@ -874,7 +874,13 @@ def record_answer(bead, words):
     bd_write(bead, "label", "add", bead, ANSWERED)
 
 
-def latest_ask_fields(bead, repo=None):
+def comment_text(comment):
+    """The text one bd comment holds, or '' when it holds none in the shape expected."""
+    text = comment.get("text", "") if isinstance(comment, dict) else ""
+    return text if isinstance(text, str) else ""
+
+
+def latest_ask_fields(bead):
     """The fields of the latest Ask on the Bead, or None when it carries none.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
@@ -882,16 +888,25 @@ def latest_ask_fields(bead, repo=None):
     Beads that cannot be read here answers None either way, so a caller falls back to
     the project's Project Manager rather than losing the answer (fac-as77.1.1).
     """
-    args = ("-C", repo, "comments", bead, "--json") if repo else ("comments", bead, "--json")
-    comments = bd_json(*args)
+    comments = bd_json("comments", bead, "--json")
     if not isinstance(comments, list):
         return None
     for comment in reversed(comments):
-        text = comment.get("text", "") if isinstance(comment, dict) else ""
-        fields = parse_ask(text) if isinstance(text, str) else None
+        fields = parse_ask(comment_text(comment))
         if fields:
             return fields
     return None
+
+
+def pane_named_by_pm_pane(main, *extra):
+    """What bin/pm-pane prints naming a pane in main, or '' when it prints none."""
+    try:
+        named = subprocess.run(
+            [os.path.join(BIN, "pm-pane"), main, *extra], capture_output=True, text=True
+        )
+    except OSError:
+        return ""
+    return named.stdout.strip() if named.returncode == 0 else ""
 
 
 def em_pane_name(main, epic):
@@ -901,14 +916,7 @@ def em_pane_name(main, epic):
     a short project and Epic take there, so a caller naming a tab still names the
     likeliest one rather than none.
     """
-    try:
-        named = subprocess.run(
-            [os.path.join(BIN, "pm-pane"), main, epic], capture_output=True, text=True
-        )
-    except OSError:
-        named = None
-    name = named.stdout.strip() if named is not None and named.returncode == 0 else ""
-    return name or f"em-{project_name(main)}-{epic}"
+    return pane_named_by_pm_pane(main, epic) or f"em-{project_name(main)}-{epic}"
 
 
 def tell_asking_pane(bead, words, asking_pane):
@@ -1608,16 +1616,15 @@ def landing_state(repo, bead):
         return "unreadable", None
     asked_at = None
     for index, comment in enumerate(comments):
-        text = comment.get("text", "") if isinstance(comment, dict) else ""
-        fields = parse_ask(text) if isinstance(text, str) else None
+        fields = parse_ask(comment_text(comment))
         if fields and fields.get("kind") == LANDING:
             asked_at = index
     if asked_at is None:
         return "missing", None
     answer = None
     for comment in comments[asked_at + 1 :]:
-        text = comment.get("text", "") if isinstance(comment, dict) else ""
-        if isinstance(text, str) and text.startswith("The Human's answer"):
+        text = comment_text(comment)
+        if text.startswith("The Human's answer"):
             answer = text.split(": ", 1)[-1].strip() if ": " in text else text.strip()
     if answer is None:
         return "open", None
@@ -1680,7 +1687,7 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
-def git_land(repo, *args):
+def git_at(repo, *args):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
     try:
         done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
@@ -1692,7 +1699,7 @@ def git_land(repo, *args):
 def has_branch(repo, branch):
     """True when the repo names the branch locally or on origin."""
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, _ = git_land(repo, "rev-parse", "--verify", "-q", ref)
+        status, _ = git_at(repo, "rev-parse", "--verify", "-q", ref)
         if status == 0:
             return True
     return False
@@ -1781,7 +1788,7 @@ def close_em_tab(main, epic):
     if not isinstance(panes, list):
         panes = data.get("panes") if isinstance(data, dict) else []
     tab = pane_id = None
-    for entry in panes if isinstance(panes, list) else []:
+    for entry in panes:
         if isinstance(entry, dict) and entry.get("label") == pane:
             tab = entry.get("tab_id")
             pane_id = entry.get("pane_id")
@@ -1798,10 +1805,10 @@ def close_em_tab(main, epic):
 
 def remove_worktree(main, worktree):
     """Removes a worktree from the repo listing it, leaving the branch itself standing."""
-    status, _ = git_land(main, "worktree", "remove", "--force", worktree)
+    status, _ = git_at(main, "worktree", "remove", "--force", worktree)
     if status != 0 or os.path.exists(worktree):
         shutil.rmtree(worktree, ignore_errors=True)
-        git_land(main, "worktree", "prune")
+        git_at(main, "worktree", "prune")
     return not os.path.exists(worktree)
 
 
@@ -1831,7 +1838,7 @@ def land_epic(epic):
             f"factory: {epic} names no Epic branch, so nothing was landed. "
             f"Open its Epic Manager first: em {epic}."
         )
-    git_land(main, "fetch", "-q", "origin")
+    git_at(main, "fetch", "-q", "origin")
     target = "develop" if has_branch(main, "develop") else "main"
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
@@ -1841,10 +1848,10 @@ def land_epic(epic):
             f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "
             f"{worktree}, so its branch {branch} cannot land from it and nothing was landed"
         )
-    _, standing = git_land(worktree, "branch", "--show-current")
-    if standing != branch:
+    _, worktree_branch = git_at(worktree, "branch", "--show-current")
+    if worktree_branch != branch:
         sys.exit(
-            f"factory: {epic}'s worktree at {worktree} stands on {standing or 'no branch'}, "
+            f"factory: {epic}'s worktree at {worktree} stands on {worktree_branch or 'no branch'}, "
             f"not its Epic branch {branch}, so nothing was landed"
         )
     if not run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main):
@@ -1871,14 +1878,12 @@ def epics_carried(main):
     many commits the Epic holds. A promotion takes the label off, since main then
     carries the Epic and develop no longer carries it onto main (fac-as77.1.5).
     """
-    listed = bd_json("-C", main, "list", "--all", "--json", "--limit", "0")
+    listed = bd_json("-C", main, "list", "--all", "--label", CARRIED_ON_DEVELOP, "--json", "--limit", "0")
     if not isinstance(listed, list):
         return []
     carried = []
     for bead in listed:
-        if not isinstance(bead, dict):
-            continue
-        if CARRIED_ON_DEVELOP in (bead.get("labels") or []):
+        if isinstance(bead, dict):
             carried.append((str(bead.get("id", "")), str(bead.get("title", ""))))
     return carried
 
@@ -1891,7 +1896,7 @@ def branch_worktree(main, branch):
     branch standing nowhere is first brought current with origin, then checked out in
     a temporary worktree, because bin/land lands the branch it runs on.
     """
-    status, listed = git_land(main, "worktree", "list", "--porcelain")
+    status, listed = git_at(main, "worktree", "list", "--porcelain")
     folder = ""
     if status == 0:
         for line in listed.splitlines():
@@ -1899,17 +1904,17 @@ def branch_worktree(main, branch):
                 folder = line[len("worktree ") :]
             elif line == f"branch refs/heads/{branch}" and folder:
                 return folder, False
-    git_land(main, "fetch", "-q", "origin")
-    origin_status, _ = git_land(main, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}")
+    git_at(main, "fetch", "-q", "origin")
+    origin_status, _ = git_at(main, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}")
     if origin_status == 0:
-        local_status, _ = git_land(main, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        local_status, _ = git_at(main, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")
         if local_status == 0:
-            git_land(main, "branch", "-f", branch, f"origin/{branch}")
+            git_at(main, "branch", "-f", branch, f"origin/{branch}")
         else:
-            git_land(main, "branch", branch, f"origin/{branch}")
+            git_at(main, "branch", branch, f"origin/{branch}")
     tmp = tempfile.mkdtemp(prefix="factory-promote-")
     made = os.path.join(tmp, "tree")
-    status, _ = git_land(main, "worktree", "add", "-q", made, branch)
+    status, _ = git_at(main, "worktree", "add", "-q", made, branch)
     if status != 0:
         shutil.rmtree(tmp, ignore_errors=True)
         sys.exit(f"factory: no worktree could stand on {branch} to promote it, so nothing was landed")
@@ -1935,7 +1940,7 @@ def land_promote():
     roots.sort(key=lambda root: str(root.get("created_at", "")))
     root_id = str(roots[0].get("id", ""))
     require_landing_approved(main, root_id)
-    git_land(main, "fetch", "-q", "origin")
+    git_at(main, "fetch", "-q", "origin")
     carried = epics_carried(main)
     if carried:
         print("factory: develop carries these Epics onto main:")
@@ -1945,15 +1950,8 @@ def land_promote():
         print("factory: develop carries no landed Epic onto main.")
     worktree, made_here = branch_worktree(main, "develop")
     try:
-        pm_pane = ""
         # The root Bead names the landing in its pull request or commit, as an Epic does.
-        try:
-            named = subprocess.run(
-                [os.path.join(BIN, "pm-pane"), main], capture_output=True, text=True
-            )
-            pm_pane = named.stdout.strip() if named.returncode == 0 else ""
-        except OSError:
-            pm_pane = ""
+        pm_pane = pane_named_by_pm_pane(main)
         landed = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
