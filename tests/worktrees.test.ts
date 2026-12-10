@@ -11,10 +11,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const worktreesCommand = join(root, "bin", "worktrees");
@@ -80,7 +80,7 @@ type Mac = {
 
 /** One scratch Mac: a repo with main pushed to a bare remote, and a stand-in Archon. */
 function makeMac(): Mac {
-	const dir = mkdtempSync(join(tmpdir(), "factory-worktrees-"));
+	const dir = scratchDir("factory-worktrees-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const remote = join(dir, "remote.git");

@@ -10,11 +10,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { repoRoot } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The label a Map carries, which none of its map Beads may inherit. */
 const mapLabel = "wayfinder:map";
@@ -74,7 +74,7 @@ const labelsOf = (cwd: string, id: string): Array<string> => {
 };
 
 void test("a map Bead wayfinder makes under its Map carries none of the Map's wayfinder:map label", () => {
-	const root = mkdtempSync(join(tmpdir(), "fac-7gu-wayfinder-"));
+	const root = scratchDir("fac-7gu-wayfinder-");
 
 	try {
 		const clone = join(root, "clone");

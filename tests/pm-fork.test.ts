@@ -9,10 +9,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { makeMac } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const pmPane = path.join(repoRoot, "bin", "pm-pane");
@@ -23,7 +23,7 @@ const paneName = (folder: string): string =>
 
 /** A projects tree with no collisions: one top-level repo and one lonely fork. */
 function makeProjects() {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-fork-"));
+	const root = scratchDir("factory-pm-fork-");
 	const projects = path.join(root, "Projects");
 	const top = path.join(projects, "myrepo");
 	const lonely = path.join(projects, "forks", "solo", "lonely");
@@ -134,7 +134,7 @@ void test("two colliding folders never shorten to the same name", () => {
  * Profile, a git repo at the fork's path, and stand-ins for pi and herdr on PATH. The
  * stand-ins write down what the launcher asked them to do. */
 function makeForkHarness() {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-fork-start-"));
+	const root = scratchDir("factory-pm-fork-start-");
 	const home = path.join(root, "home");
 	const bin = path.join(root, "bin");
 	const projects = path.join(root, "Projects");
@@ -182,6 +182,12 @@ exit 0
 	for (const key of Object.keys(baseEnv)) {
 		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
 	}
+
+	// A Run started by an Epic Manager carries FACTORY_EM_EPIC and FACTORY_PM_BRANCH in
+	// its shell, and start reads both: inherited here, they would make this Project
+	// Manager start an Epic Manager start (fac-hotw).
+	delete baseEnv.FACTORY_EM_EPIC;
+	delete baseEnv.FACTORY_PM_BRANCH;
 
 	return { root, home, bin, fork, herdrLog, baseEnv };
 }
