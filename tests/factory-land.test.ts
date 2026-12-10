@@ -26,9 +26,12 @@ type BeadState = {
 	issue_type: string;
 	title: string;
 	status: string;
+	close_reason?: string;
 	labels: Array<string>;
 	comments: Array<{ text: string }>;
 };
+
+type ShownBead = Pick<BeadState, "status" | "close_reason">;
 
 type Mac = {
 	dir: string;
@@ -39,6 +42,7 @@ type Mac = {
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null }) => { status: number | null; stdout: string; stderr: string };
 	herdrCalls: () => Array<string>;
+	bead: (id: string) => ShownBead;
 	ghCalls: () => string;
 	notice: (pane: string) => string;
 };
@@ -105,7 +109,7 @@ const at = args.indexOf("-C");
 if (at !== -1) args = args.slice(at + 2);
 const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, "utf8"));
 const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\\n");
-const pub = (b) => ({ id: b.id, issue_type: b.issue_type, title: b.title, status: b.status, labels: b.labels, created_at: "2026-12-01T00:00:00Z" });
+const pub = (b) => ({ id: b.id, issue_type: b.issue_type, title: b.title, status: b.status, close_reason: b.close_reason, labels: b.labels, created_at: "2026-12-01T00:00:00Z" });
 const verb = args[0];
 const beadId = (verb === "comments" && args[1] === "add") || verb === "label" ? args[2] : args[1];
 const bead = state.beads[beadId];
@@ -134,6 +138,12 @@ if (verb === "show") {
 		all = all.filter((b) => b.labels.some((l) => l.startsWith(prefix)));
 	}
 	process.stdout.write(JSON.stringify(all.map(pub)) + "\\n");
+} else if (verb === "close") {
+	if (!bead) { process.stderr.write("bd: no bead\\n"); process.exit(1); }
+	const reasonAt = args.indexOf("--reason");
+	bead.status = "closed";
+	bead.close_reason = reasonAt === -1 ? "" : args[reasonAt + 1];
+	save();
 } else if (verb === "update") {
 	const add = args.indexOf("--add-label");
 	const rem = args.indexOf("--remove-label");
@@ -261,6 +271,13 @@ if (args[1] === "create") {
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	};
 
+	const bead = (id: string): ShownBead => {
+		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
+		assert.equal(shown.status, 0, shown.stderr);
+		const rows = JSON.parse(shown.stdout) as Array<ShownBead>;
+		assert.equal(rows.length, 1, `bd show ${id} answers one Bead`);
+		return rows[0];
+	};
 	const herdrCalls = (): Array<string> =>
 		(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean);
 	const ghCalls = (): string => {
@@ -272,7 +289,7 @@ if (args[1] === "create") {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, herdrCalls, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, herdrCalls, bead, ghCalls, notice };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -314,6 +331,7 @@ void test("factory land refuses an Epic whose landing Ask is missing, and nothin
 		assert.match(result.stderr, new RegExp(epic));
 		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
 		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open when the gate refuses");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
 		assert.doesNotMatch(mac.herdrCalls().join("\n"), /tab close/, "the EM's tab is not closed");
 	} finally {
@@ -333,6 +351,7 @@ void test("factory land refuses an Epic whose landing Ask is still open, and not
 		assert.notEqual(result.status, 0, "an open landing Ask is refused");
 		assert.match(result.stderr, /still open/);
 		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open when the gate refuses");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -351,6 +370,7 @@ void test("factory land refuses an Epic whose landing Ask the Human rejected, an
 		assert.notEqual(result.status, 0, "a rejected landing is refused");
 		assert.match(result.stderr, /rejected/);
 		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open when the gate refuses");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -427,6 +447,64 @@ void test("with an approved landing Ask, factory land lands the Epic branch by p
 		assert.notEqual(ref(mac, "develop"), before, "develop moved");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
 		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing that happened closes the Epic Bead with the squash in its reason", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "approve");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const bead = mac.bead(epic);
+		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing, with no hand close left for the PM");
+		assert.match(bead.close_reason ?? "", /squashed onto develop and pushed it/, "the close reason names the squash landing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing that happened by pull request closes the Epic Bead with the pull request in its reason", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		askLanding(mac, epic, "approve");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const bead = mac.bead(epic);
+		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing, with no hand close left for the PM");
+		assert.match(
+			bead.close_reason ?? "",
+			/merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/,
+			"the close reason names the pull request and where it merged",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a refused landing leaves the Epic Bead open", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "approve");
+		// The landing itself refuses: the Profile now protects develop, so bin/land lands nothing.
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:develop"\n`);
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "the protected target refuses the landing");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open when the landing is refused");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

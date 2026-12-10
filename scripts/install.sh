@@ -520,6 +520,58 @@ export ARCHON_HOME="\${ARCHON_HOME:-$ARCHON_HOME}"
 export LIBRARY="\${LIBRARY:-$LIBRARY}"
 export DEFAULT_AI_ASSISTANT="\${DEFAULT_AI_ASSISTANT:-pi}"
 export ARCHON_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 PI_SKIP_VERSION_CHECK=1
+# An EM's shell also exports FACTORY_EM_EPIC with its Epic, and an EM starts Runs only for
+# its own Epic's Beads (fac-as77.9.1). So when the Run's message ends in a Bead id -- the
+# "<pane> · <bead id>" form every build and task Run uses, fresh or adopting -- this wrapper
+# asks bd whether that Bead is the Epic or sits under it at any depth, walking parents with
+# \`bd show --json\`, and refuses before Archon starts anything otherwise. A message whose
+# last field is not a Bead id (a factory-research question) passes as today, and outside an
+# EM's shell nothing changes. A bd that cannot answer refuses, saying so, rather than guess.
+if [ -n "\${FACTORY_EM_EPIC:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ]; then
+	em_named_bead=
+	for arg in "\$@"; do
+		case \$arg in
+		*" · "*)
+			em_message_tail=\${arg##* · }
+			case \$em_message_tail in
+			*[!a-zA-Z0-9.-]* | -* | .* | *- | *.) ;;
+			*-*) em_named_bead=\$em_message_tail ;;
+			esac
+			;;
+		esac
+	done
+	if [ -n "\$em_named_bead" ]; then
+		em_current_bead=\$em_named_bead
+		em_found_epic=
+		em_could_not_answer=
+		em_parent_steps=0
+		while [ -n "\$em_current_bead" ]; do
+			if [ "\$em_current_bead" = "\$FACTORY_EM_EPIC" ]; then em_found_epic=1; break; fi
+			em_parent_steps=\$((em_parent_steps + 1))
+			if [ "\$em_parent_steps" -gt 100 ]; then em_could_not_answer=1; break; fi
+			em_bead_json=\$(bd show "\$em_current_bead" --json 2>/dev/null) || { em_could_not_answer=1; break; }
+			em_parent_bead=\$(printf '%s' "\$em_bead_json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    parent = bead.get("parent", "") if isinstance(bead, dict) else ""
+except Exception:
+    sys.exit(1)
+print(parent or "")
+') || { em_could_not_answer=1; break; }
+			em_current_bead=\$em_parent_bead
+		done
+		if [ -n "\$em_could_not_answer" ]; then
+			echo "archon: bd could not answer whether Bead \$em_named_bead is under Epic \$FACTORY_EM_EPIC, so this Run is refused rather than guessed." >&2
+			exit 1
+		fi
+		if [ -z "\$em_found_epic" ]; then
+			echo "archon: Bead \$em_named_bead is outside Epic \$FACTORY_EM_EPIC, so this Run is refused; the Project Manager plans other work." >&2
+			exit 1
+		fi
+	fi
+fi
 # An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and every Run that shell
 # starts must start from and land on that branch, but Archon cuts a fresh Run from the
 # project's default branch unless --base says otherwise, and refuses --base on an adopting
@@ -692,8 +744,10 @@ WRAPPER
 	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
 	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
 	# rather than shipped as one person's path, so a stranger's Managers trust their own
-	# folders; project setup adds the project's repo in the same file below.
-	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
+	# folders, and the Factory's epics folder, where em puts every Epic Manager's
+	# worktree, so an EM's pi starts working instead of stopping at the trust
+	# question (fac-as77.1.9); project setup adds the project's repo in the same file below.
+	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true, \"$factory/epics\": true}"
 	# A Manager borrows the person's login, never a copy. The installer says so in one line,
 	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
 	# A reinstall after a sign-in made inside the Factory's pi keeps that sign-in instead.

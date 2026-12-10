@@ -267,6 +267,31 @@ void test("em opens a tab labelled em-<epic id> in the project's herdr space and
 	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123");
 });
 
+void test("em opens its tab without taking focus, so the person keeps typing where they were", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.ok(creates[0].includes("--no-focus"), "the tab is created without focus");
+	assert.doesNotMatch(creates[0], /(^| )--focus( |$)/, "the tab does not take focus");
+});
+
+void test("em starts pi with a first message naming the Epic, so the EM starts working instead of sitting idle", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	const firstMessage = launch.args.find((arg) => arg.includes("get to work")) ?? "";
+	assert.equal(
+		firstMessage,
+		"Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.",
+		"pi starts with one first message naming the Epic and telling the EM to get to work on it",
+	);
+});
+
 void test("an EM started through project-manager/start holds its end-of-turn sound while a Run of its project moves", () => {
 	// The EM is a Manager start starts, in its own folder (its Epic's worktree): it
 	// carries the same hold command as a Project Manager, factory quiet --project .,
