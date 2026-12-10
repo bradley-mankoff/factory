@@ -33,7 +33,7 @@ function readLaunch(capture: string): Launch {
 
 	for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
 		if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
-		else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
+		else if (line.startsWith("argb64=")) {launch.args.push(Buffer.from(line.slice("argb64=".length), "base64").toString("utf8"));}
 		else if (line.startsWith("env.")) {
 			const [key, ...rest] = line.slice("env.".length).split("=");
 			launch.env[key] = rest.join("=");
@@ -139,7 +139,7 @@ function makeHarness(
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.PM_MODEL=%s\\n' "\${PM_MODEL-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
-	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
+	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
 exit 0
 `,
@@ -331,7 +331,12 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
 	const instructions = launch.args.indexOf(path.join(repoRoot, "project-manager", "instructions.md"));
 	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
-	assert.match(launch.args[instructions + 2] ?? "", /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
+	const preamble = launch.args[instructions + 2] ?? "";
+	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
+	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
+	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
+	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
+	assert.match(preamble, /exactly two cases/, "the preamble the EM actually starts with names its two Notice cases");
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
