@@ -562,6 +562,13 @@ void test("the EM preamble limits the EM to building its own Epic's Beads", () =
 	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
 });
 
+void test("the EM preamble says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You start Runs only for Beads of your Epic/);
+	assert.match(flat, /the archon wrapper refuses a Run for a Bead outside it/);
+	assert.match(flat, /the Project Manager plans other work/);
+});
+
 void test("the EM preamble forbids the EM to grill, write Specs or split Epics", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You never plan/);
