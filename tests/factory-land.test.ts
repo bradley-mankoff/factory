@@ -52,9 +52,9 @@ const ref = (mac: Mac, branch: string): string =>
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
 
-/** One temporary Mac: a repo on main (and develop, where asked), an Epic branch with one
- * commit pushed to a bare remote, the EM's worktree on that branch, and stand-ins for bd,
- * herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
+/** One temporary Mac: a repo on main (and develop, where asked), an Epic branch with two
+ * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
+ * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
 const makeMac = (options: { develop?: boolean; pullRequest?: boolean } = {}): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-land-epic-"));
@@ -209,6 +209,9 @@ if (args[1] === "create") {
 	writeFileSync(join(repo, "epic.txt"), "the Epic's work\n");
 	git(repo, "add", "epic.txt");
 	git(repo, "commit", "-qm", "Epic work");
+	writeFileSync(join(repo, "epic-more.txt"), "the Epic's second Bead work\n");
+	git(repo, "add", "epic-more.txt");
+	git(repo, "commit", "-qm", "Epic work, second Bead");
 	git(repo, "checkout", "-q", "main");
 	execFileSync("git", ["init", "-q", "--bare", remote]);
 	// A pull-request project still pushes to the bare remote beside the repo: the
@@ -424,6 +427,59 @@ void test("with an approved landing Ask, factory land lands the Epic branch by p
 		assert.notEqual(ref(mac, "develop"), before, "develop moved");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
 		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approved Epic landing Ask is used once: landing the Epic again on the same approval is refused", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "approve");
+		assert.equal(mac.run(["land", epic]).status, 0);
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "the old approval does not land twice");
+		assert.match(result.stderr, /already used/);
+		assert.equal(ref(mac, "develop"), before, "develop does not move again");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote uses its approval once: a fresh approved landing Ask promotes the next develop work", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "approve");
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+		assert.equal(mac.run(["land", "--promote"]).status, 0);
+
+		// develop gains new work after the promotion.
+		git(mac.repo, "checkout", "-q", "develop");
+		writeFileSync(join(mac.repo, "more-dev.txt"), "the next develop work\n");
+		git(mac.repo, "add", "more-dev.txt");
+		git(mac.repo, "commit", "-qm", "more develop work");
+		git(mac.repo, "push", "-q", "origin", "develop");
+		git(mac.repo, "checkout", "-q", "main");
+		git(mac.repo, "pull", "-q", "origin", "main");
+		const before = ref(mac, "main");
+
+		const refused = mac.run(["land", "--promote"]);
+
+		assert.notEqual(refused.status, 0, "the old promotion approval does not move main again");
+		assert.match(refused.stderr, /already used/);
+		assert.equal(ref(mac, "main"), before, "main does not move on the old approval");
+
+		askLanding(mac, rootBead, "approve");
+		const promoted = mac.run(["land", "--promote"]);
+
+		assert.equal(promoted.status, 0, promoted.stderr || promoted.stdout);
+		assert.equal(fileAt(mac, "main", "more-dev.txt"), "the next develop work\n", "the new approval promotes the new work");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

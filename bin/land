@@ -29,6 +29,10 @@
 #   --keep-branch land without deleting the source branch on origin afterwards: a
 #                 promotion lands develop on main and keeps develop standing, while an
 #                 ordinary pull-request landing deletes the branch it merged.
+#   --factory-land land as `factory land` does, outside a Run: the one caller allowed
+#                 to land with no $WORKFLOW_ID, naming the Epic or the root Bead in
+#                 $ARGUMENTS, its pull request body and commit saying so. A Run that
+#                 lacks $WORKFLOW_ID keeps the refusal it always had.
 #   (no Run)      factory land runs this command outside a Run, naming the Epic or the
 #                 root Bead in $ARGUMENTS and no $WORKFLOW_ID: the landing is then
 #                 recorded as landed by factory land, naming that Bead.
@@ -58,10 +62,12 @@ protected=${PROTECTED_TARGETS:-}
 hold=
 base=
 keep_branch=
+factory_land=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
 	--keep-branch) keep_branch=1 ;;
+	--factory-land) factory_land=1 ;;
 	--base) base=${2:?land: --base needs a branch} && shift ;;
 	*) echo "land: unknown argument $1" >&2 && exit 2 ;;
 	esac
@@ -259,7 +265,7 @@ fi
 if [ -n "${WORKFLOW_ID:-}" ]; then
 	message="landed by Archon Run $WORKFLOW_ID"
 	[ -z "$bead" ] || message="Bead $bead, $message"
-elif [ -n "$bead" ]; then
+elif [ -n "$factory_land" ] && [ -n "$bead" ]; then
 	message="Bead $bead, landed by factory land"
 else
 	message="landed by an unnamed Run"
@@ -286,15 +292,18 @@ pull-request)
 	# while a branch someone else moved meanwhile refuses instead of being overwritten: no
 	# person works on archon/* branches, so a lease failure is a concurrent Run failing loudly.
 	url=$(gh_pr "$origin_name" view "$branch" --json url -q .url 2>/dev/null || true)
-	if [ -z "$url" ] && [ -z "$bead" ]; then
-		refuse "a pull request's body names the Bead, and this landing names none in \$ARGUMENTS"
+	# A pull request's body names the Bead and the Run, so a landing with neither is
+	# refused — unless it is factory land's, which names factory land instead and says
+	# so with --factory-land (fac-as77.1.5).
+	if [ -z "$url" ] && { [ -z "$bead" ] || { [ -z "${WORKFLOW_ID:-}" ] && [ -z "$factory_land" ]; }; }; then
+		refuse "a pull request's body names the Bead and the Run, and this landing names none in \$ARGUMENTS or \$WORKFLOW_ID"
 	fi
 	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
-		if [ -n "${WORKFLOW_ID:-}" ]; then
-			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
-		else
+		if [ -n "$factory_land" ] && [ -z "${WORKFLOW_ID:-}" ]; then
 			pr_body="Bead $bead, landed by factory land."
+		else
+			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
 		fi
 		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
 	fi

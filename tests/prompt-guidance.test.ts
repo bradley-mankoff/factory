@@ -626,6 +626,7 @@ void test("the Project Manager's instructions say factory land lands an approved
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Manager's tab and removes its worktree/);
 	assert.match(flat, /refuses an Epic whose landing Ask is not answered approve/);
+	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
 	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
 });
 
@@ -634,6 +635,7 @@ void test("the Project Manager's instructions say promoting develop onto main ta
 	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root`\) listing the Epics develop carries/);
 	assert.match(flat, /factory land --promote/);
 	assert.match(flat, /refuses without an approved landing Ask on the root Bead, and on a project with no develop/);
+	assert.match(flat, /One approval promotes once, the way an Epic approval lands once/);
 });
 
 void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research exception", () => {

@@ -75,12 +75,19 @@ Project Manager's status check finds, and reports the Notice it could not leave.
 `factory land <epic id>` lands a finished Epic on develop, or on main where the project
 has no develop, only after the Human approves the Epic's landing Ask: it refuses an
 Epic whose landing Ask is missing, still open or rejected, with a plain sentence saying
-so, and lands nothing. With approval it runs the Epic Manager worktree's branch through
+so, and lands nothing. An approval lands once: a landing that happened marks the Bead's
+landing Ask used (the `landing-used` label), so the same approval never lands twice, and
+putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
+worktree's branch through
 bin/land onto that target, the way the project lands, so protected targets still apply;
-afterwards it closes the Epic Manager's tab through herdr and removes its worktree.
+afterwards it closes the Epic Manager's tab through herdr and removes its worktree, and
+an Epic landed on develop carries `carried-on-develop` until a promotion moves it onto
+main — the record `--promote` lists Epics from.
 `factory land --promote` moves develop onto main the same way, after its own landing
-Ask on the project's root Bead is approved, listing the Epics develop carries onto main;
-it refuses without that approval and on a project with no develop. A rejected landing
+Ask on the project's root Bead is approved, listing the Epics develop carries onto main
+(those carrying `carried-on-develop`); it refuses without that approval and on a project
+with no develop, and one approval promotes once, the way an Epic approval lands once.
+A rejected landing
 is answered to the Epic Manager as a Notice with the Human's words (fac-as77.1.5).
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -130,6 +137,12 @@ REJECT = "reject"
 KINDS = ("decision", "grilling", "spec-review", LANDING, GATE)
 LABEL = "waiting-on-human"
 ANSWERED = "answered"
+# The label a landing that happened leaves on the Bead whose approval it used, so one
+# approval lands once: a fresh landing Ask takes it off (fac-as77.1.5).
+LANDING_USED = "landing-used"
+# The label an Epic carries from landing on develop until a promotion moves it onto
+# main, which is how `factory land --promote` lists what develop carries.
+CARRIED_ON_DEVELOP = "carried-on-develop"
 # The label naming a project's root Bead, the Epic standing for the project itself.
 ROOT_LABEL = "project-root"
 BIN = os.path.dirname(os.path.realpath(__file__))
@@ -344,6 +357,10 @@ def ask(argv):
     bd_write(bead, "comments", "add", bead, ask_comment(record))
     if kind != GATE:
         bd_write(bead, "label", "add", bead, LABEL)
+    if kind == LANDING:
+        # A fresh landing Ask starts unused: whatever an earlier approval landed is
+        # history, and this Ask's answer must be asked for again (fac-as77.1.5).
+        bd_write(bead, "label", "remove", bead, LANDING_USED)
     # The pane is the only way the Human sees this Ask, and the line says so plainly.
     delivery = "show the question in full in the pane."
     if kind == GATE:
@@ -1612,14 +1629,37 @@ def landing_state(repo, bead):
     return "other", answer
 
 
+def label_bead(repo, bead, label, verb="add"):
+    """Adds or removes one label on a Bead in a repo, or ends the command naming the failure.
+
+    A landing writes these labels in the main checkout it was run from, wherever the
+    caller stands, so the repo is named with -C rather than read from the folder.
+    """
+    done = subprocess.run(["bd", "-C", repo, "label", verb, bead, label], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+        sys.exit(f"factory: could not {verb} the label {label} on {bead}")
+
+
 def require_landing_approved(repo, bead):
-    """Ends the command unless the Bead's latest landing Ask is answered approve.
+    """Ends the command unless the Bead's latest landing Ask is answered approve, unused.
 
     Every refusal is one plain sentence naming the state the Ask is in and what lands
-    instead: nothing, because a strict gate stays strict (fac-as77.1.5).
+    instead: nothing, because a strict gate stays strict (fac-as77.1.5). An approval a
+    landing already used refuses too, however it still reads approved: main moves only
+    on the Human's word, and a word already spent is not a new one.
     """
     state, answer = landing_state(repo, bead)
     if state == "approved":
+        labels = bd_json("-C", repo, "label", "list", bead, "--json")
+        if not isinstance(labels, list):
+            sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
+        if LANDING_USED in labels:
+            sys.exit(
+                f"factory: {bead}'s landing Ask was already used to land, so nothing was landed. "
+                f"It lands only on a fresh approval: factory ask {bead} landing \"<the question>\" "
+                "and the Human's approve."
+            )
         return
     if state == "missing":
         sys.exit(
@@ -1658,14 +1698,6 @@ def has_branch(repo, branch):
     return False
 
 
-def branch_ref(repo, branch):
-    """The ref naming a branch's freshest head: origin's where the project has one."""
-    status, _ = git_land(repo, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}")
-    if status == 0:
-        return f"origin/{branch}"
-    return f"refs/heads/{branch}"
-
-
 def land_main_checkout():
     """The main checkout of the project factory land runs in, or the command ends."""
     try:
@@ -1698,7 +1730,9 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     """Lands the worktree's branch on the base through bin/land, the project's way.
 
     The landing runs as bin/land's own caller, not as a Run: no Run id rides along, and
-    the Bead the pull request or commit names is the one in the arguments. A project
+    the Bead the pull request or commit names is the one in the arguments. `--factory-land`
+    says so to bin/land explicitly, so a real Run that lacks a workflow id keeps the
+    refusal a pull-request landing owes it (fac-as77.1.5). A project
     landing the shell does not carry comes from its `.archon/.env`, the way a Run's
     shell carries it (fac-amz.5). bin/land prints its own outcome; the caller reads
     only whether it landed.
@@ -1710,7 +1744,9 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
     if landing:
         env["FACTORY_LANDING"] = landing
-    done = subprocess.run([os.path.join(BIN, "land"), "--base", base, *extra], cwd=worktree, env=env)
+    done = subprocess.run(
+        [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra], cwd=worktree, env=env
+    )
     return done.returncode == 0
 
 
@@ -1813,6 +1849,11 @@ def land_epic(epic):
         )
     if not run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main):
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
+    # The landing happened, so the approval is spent: mark it used on the Epic, and where
+    # it landed on develop, record that develop carries the Epic until a promotion.
+    label_bead(main, epic, LANDING_USED)
+    if target == "develop":
+        label_bead(main, epic, CARRIED_ON_DEVELOP)
     close_em_tab(main, epic)
     if not remove_worktree(main, worktree):
         sys.exit(
@@ -1821,41 +1862,23 @@ def land_epic(epic):
     print(f"factory: landed {epic} on {target}, and removed its worktree at {worktree}.")
 
 
-def patches_all_in(repo, upstream, branch):
-    """True when every commit on the branch is already carried by the upstream, by patch.
-
-    git cherry names a commit whose patch the upstream already carries with a `-`, so a
-    branch whose Epics landed there by squash reads as carried exactly as a merged one
-    does, without asking whether the branch's own commits were ever merged. A branch
-    whose tip the upstream already contains (a merge that moved the upstream to that
-    very tip) is carried with no commit left for cherry to name.
-    """
-    ancestor, _ = git_land(repo, "merge-base", "--is-ancestor", branch, upstream)
-    if ancestor == 0:
-        return True
-    status, listed = git_land(repo, "cherry", upstream, branch)
-    if status != 0:
-        return False
-    lines = [line for line in listed.splitlines() if line.strip()]
-    return bool(lines) and all(line.startswith("-") for line in lines)
-
-
 def epics_carried(main):
-    """The Epics develop carries that main does not, as (id, title) pairs in bd's order."""
+    """The Epics develop carries that main does not, as (id, title) pairs in bd's order.
+
+    The record is the label `factory land` left on an Epic when it landed on develop:
+    an Epic branch carries one squash commit per Bead while landing puts one combined
+    squash on develop, so no patch comparison against the branch can name it, however
+    many commits the Epic holds. A promotion takes the label off, since main then
+    carries the Epic and develop no longer carries it onto main (fac-as77.1.5).
+    """
     listed = bd_json("-C", main, "list", "--all", "--json", "--limit", "0")
     if not isinstance(listed, list):
         return []
-    develop_ref = branch_ref(main, "develop")
-    main_ref = branch_ref(main, "main")
     carried = []
     for bead in listed:
         if not isinstance(bead, dict):
             continue
-        branch = epic_branch_of(bead)
-        if not branch or not has_branch(main, branch):
-            continue
-        ref = branch_ref(main, branch)
-        if patches_all_in(main, develop_ref, ref) and not patches_all_in(main, main_ref, ref):
+        if CARRIED_ON_DEVELOP in (bead.get("labels") or []):
             carried.append((str(bead.get("id", "")), str(bead.get("title", ""))))
     return carried
 
@@ -1940,6 +1963,11 @@ def land_promote():
             shutil.rmtree(os.path.dirname(worktree), ignore_errors=True)
     if not landed:
         sys.exit(f"factory: bin/land refused to land develop on main, so main did not move")
+    # The promotion happened, so its approval is spent, and the Epics it carried are
+    # main's now: take their carried-on-develop labels off (fac-as77.1.5).
+    label_bead(main, root_id, LANDING_USED)
+    for epic_id, _title in carried:
+        label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
     print(f"factory: promoted develop onto main for {project}.")
 
 
