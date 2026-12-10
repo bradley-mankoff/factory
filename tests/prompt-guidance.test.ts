@@ -609,6 +609,35 @@ void test("the Research Workflows section names factory-research as the one exce
 	assert.match(flat, /`archon workflow run factory-research --detach/);
 });
 
+void test("the Project Manager's instructions say how to put an Epic's landing to the Human as a landing Ask", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /factory ask <epic id> landing "<the question>"/);
+	assert.match(flat, /the Epic's title, one plain line per Bead on what it changed/);
+	assert.match(flat, /every check and review passed/);
+	assert.match(flat, /the link to the change/);
+	assert.match(flat, /record one demo video of the Epic's branch with the `record-demo` skill/);
+	assert.match(flat, /something a person sees/);
+});
+
+void test("the Project Manager's instructions say factory land lands an approved Epic and sends a rejection to its Epic Manager", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /factory land <epic id>/);
+	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
+	assert.match(flat, /through `bin\/land`/);
+	assert.match(flat, /closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /refuses an Epic whose landing Ask is not answered approve/);
+	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
+	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
+});
+
+void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root`\) listing the Epics develop carries/);
+	assert.match(flat, /factory land --promote/);
+	assert.match(flat, /refuses without an approved landing Ask on the root Bead, and on a project with no develop/);
+	assert.match(flat, /One approval promotes once, the way an Epic approval lands once/);
+});
+
 void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research exception", () => {
 	// The building section is the Epic Manager's work, so a `run` there instructs the EM, not the PM.
 	// Outside it, the only Run a PM may start is factory-research; the one other `run` line is a

@@ -28,7 +28,7 @@ type Mac = {
 	// The file the stand-in gh reads a stale pull request head from, when a test writes one
 	// there: the head GitHub serves for the first few reads after a push (fac-mre8.21).
 	ghStaleHead: string;
-	land: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
+	land: (args?: Array<string>, envOverrides?: Record<string, string | null>) => { status: number | null; stdout: string; stderr: string };
 };
 
 /**
@@ -302,7 +302,14 @@ exit 0
 		env.FACTORY_LANDING = options.projectLanding;
 	}
 
-	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
+	const land = (args: Array<string> = [], envOverrides: Record<string, string | null> = {}) => {
+		const childEnv: NodeJS.ProcessEnv = { ...env };
+		for (const [key, value] of Object.entries(envOverrides)) {
+			if (value === null) {delete childEnv[key];}
+			else {childEnv[key] = value;}
+		}
+		return spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env: childEnv });
+	};
 
 	return { dir, home, run, remote, artifacts, ghLog, ghStaleHead, land };
 };
@@ -642,6 +649,37 @@ void test("under the pull-request landing a Run's work lands on main through a p
 		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n");
 		assert.equal(ref(mac, "develop"), before.develop, "develop is untouched");
 		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a Run with no WORKFLOW_ID is refused a pull-request landing, naming the Run its body needs", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { WORKFLOW_ID: null });
+
+		assert.notEqual(result.status, 0, "a Run with no workflow id opens no pull request");
+		assert.match(result.stderr, /names the Bead and the Run/);
+		assert.doesNotMatch(ghCalls(mac), /pr create/, "no pull request is opened");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land's --factory-land flag lands by pull request with no WORKFLOW_ID, naming factory land", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const result = mac.land(["--factory-land"], { WORKFLOW_ID: null });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /landed by factory land/, "the pull request body names factory land");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the work reached main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
