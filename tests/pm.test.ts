@@ -131,9 +131,9 @@ exit 0
 	// A Run of this repo carries FACTORY_CHECK in its own environment; a test that reads
 	// a .env must see the file's value, never one inherited from the Run.
 	delete baseEnv.FACTORY_CHECK;
-	// A Project Manager's shell under the worktree shape names its workspace shape and the
-	// branch it leads, and a Run's shell inherits them; start names both itself, so a test
-	// reads what start named and never one inherited from the Run that runs it (fac-02k).
+	// A Run's shell may still carry the old workspace key and a branch it leads. Start unsets
+	// the key and names the branch itself, so a test reads what start did and never one
+	// inherited from the Run that runs it (fac-02k).
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.FACTORY_PM_BRANCH;
 	let count = 0;
@@ -377,11 +377,11 @@ void test("an inherited live pane id never reaches herdr", () => {
 	}
 });
 
-void test("with the worktree shape, start leads the worktree, names its pane pm-<worktree folder>, and registers the repo with Archon from its main checkout", () => {
-	// The work Mac's Profile gives every Project Manager one worktree to lead (fac-qpv.6.5).
-	// Archon finds a worktree's project only through the repo's main checkout, so start
-	// registers that checkout before a Run starts: the stand-in Archon writes down where
-	// the registration call ran.
+void test("start in a linked worktree runs the Project Manager in the main checkout, as a project Mac does", () => {
+	// Every Mac runs one PM per project in its main checkout (fac-as77.1.6), whatever folder
+	// pm was typed in. The Profile here still names WORKSPACE=worktree, which start no
+	// longer reads: it says so in one line and otherwise behaves as for a project Mac, so
+	// no branch is named and nothing registers with Archon from the worktree.
 	const h = makeHarness({ worktree: true });
 
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
@@ -390,28 +390,21 @@ void test("with the worktree shape, start leads the worktree, names its pane pm-
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stderr, `archon-register: registered ${fs.realpathSync(h.repo)} with Archon\n`);
+	assert.equal(
+		result.stderr,
+		`note: WORKSPACE in ${path.join(h.home, ".config", "factory", "profile")} is no longer read and is ignored.\n`,
+		"one line says the old key is no longer read",
+	);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the Project Manager leads the worktree, not the main checkout");
-	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-1");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-1"]);
-	assert.deepEqual(archonCalls(h.archonLog), [
-		`${fs.realpathSync(h.repo)}|workflow run factory-register --no-worktree --base-branch main register`,
-	]);
+	assert.equal(launch.cwd, fs.realpathSync(h.repo), "the Project Manager runs in the main checkout, not the worktree it was started in");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo", "its pane is named for the project, not the worktree");
+	assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no branch is named for the wrapper to add as --base");
+	assert.equal(launch.env.WORKSPACE, "<unset>", "the old key reaches no shell");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-repo"]);
+	assert.deepEqual(archonCalls(h.archonLog), [], "starting in the main checkout registers nothing with Archon");
 });
 
-void test("with the worktree shape, start names the branch the Project Manager leads, so the wrapper starts its Runs from it", () => {
-	// The archon wrapper adds --base to a fresh Run under the worktree shape (fac-02k);
-	// the branch is the pane's own worktree branch, captured at start so a later cd in the
-	// pane cannot change it.
-	const h = makeHarness({ worktree: true });
-	const result = h.run(path.join(repoRoot, "project-manager", "start"), { cwd: h.worktree });
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_BRANCH, "build-1");
-});
-
-void test("with the project shape, start names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
+void test("start in the main checkout names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "start"));
 
@@ -419,11 +412,10 @@ void test("with the project shape, start names no Project Manager branch, so the
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_BRANCH, "<unset>");
 });
 
-void test("with the worktree shape, start links the main checkout's .archon/.env into a worktree that has none, and reads it", () => {
+void test("start in a linked worktree reads the main checkout's .archon/.env and links none into the worktree", () => {
 	// A linked worktree holds only what is committed, so the project's uncommitted
-	// .archon/.env is missing there and a Run started from the worktree would read an
-	// empty FACTORY_CHECK. start links the main checkout's file in, one file behind a
-	// symlink, so every Project Manager worktree gets the project's settings (fac-u2c).
+	// .archon/.env is missing there. The Project Manager now runs in the main checkout,
+	// where that file is, so no link is made in the worktree it was started from.
 	const h = makeHarness({ worktree: true });
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
@@ -431,35 +423,18 @@ void test("with the worktree shape, start links the main checkout's .archon/.env
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), { cwd: h.worktree });
 
 	assert.equal(result.status, 0, result.stderr);
-	const link = path.join(h.worktree, ".archon", ".env");
-	assert.ok(fs.lstatSync(link).isSymbolicLink(), "one file: the worktree's .env is a symlink, not a copy");
-	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
+	assert.ok(!fs.existsSync(path.join(h.worktree, ".archon", ".env")), "no .env is linked into the worktree");
 	assert.equal(
 		h.readLaunch(result.capture).env.FACTORY_CHECK,
 		"make-check",
-		"the linked settings reach the Project Manager's pi",
+		"the main checkout's settings reach the Project Manager's pi",
 	);
 });
 
-void test("with the worktree shape, start leaves a worktree's own .archon/.env as it is", () => {
-	const h = makeHarness({ worktree: true });
-	fs.mkdirSync(path.join(h.repo, ".archon"));
-	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "FACTORY_CHECK=the-main-checkouts-check\n");
-	fs.mkdirSync(path.join(h.worktree, ".archon"));
-	fs.writeFileSync(path.join(h.worktree, ".archon", ".env"), "FACTORY_CHECK=the-worktrees-own-check\n");
-
-	const result = h.run(path.join(repoRoot, "project-manager", "start"), { cwd: h.worktree });
-
-	assert.equal(result.status, 0, result.stderr);
-	const own = path.join(h.worktree, ".archon", ".env");
-	assert.ok(!fs.lstatSync(own).isSymbolicLink(), "the worktree's own file stays a file");
-	assert.equal(fs.readFileSync(own, "utf8"), "FACTORY_CHECK=the-worktrees-own-check\n");
-	assert.equal(h.readLaunch(result.capture).env.FACTORY_CHECK, "the-worktrees-own-check");
-});
-
 void test("the Profile's settings win when a project's .env names the same keys", () => {
-	// A .env is read for the project's values, but PM_MODEL and WORKSPACE belong to the
-	// Mac, so a project file that names them changes neither.
+	// A .env is read for the project's values, but PM_MODEL belongs to the Mac, so a
+	// project file that names it changes nothing, and a WORKSPACE it names is not read
+	// at all, because the key is gone (fac-as77.1.6).
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/from-the-profile\nLIBRARY=/from/the/profile\n" });
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "PM_MODEL=test-provider/from-the-env\nWORKSPACE=worktree\n");
@@ -468,7 +443,7 @@ void test("the Profile's settings win when a project's .env names the same keys"
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.env.WORKSPACE, "project", "the shape stays the Mac's");
+	assert.equal(launch.env.WORKSPACE, "<unset>", "WORKSPACE is not read from a project file either");
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
 });
 
@@ -772,9 +747,9 @@ void test("starting a Manager in a repo with Beads the projects list does not na
 	);
 });
 
-void test("under the worktree shape, starting a Manager in a linked worktree adds the main checkout, not the worktree", () => {
+void test("starting a Manager in a linked worktree adds the main checkout, not the worktree", () => {
 	const h = makeHarness({ worktree: true });
-	fs.mkdirSync(path.join(h.worktree, ".beads"));
+	fs.mkdirSync(path.join(h.repo, ".beads"));
 	const projects = path.join(h.home, ".config", "factory", "projects");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { cwd: h.worktree });
@@ -840,14 +815,15 @@ void test("an Ask put on the new repo's Beads reaches factory asks from the Mana
 	assert.equal(found[0].project, "repo");
 });
 
-void test("with the worktree shape, pm starts as today when only a different worktree's Manager runs", () => {
-	// Each worktree has its own pane name, so the rule holds per worktree with no extra
-	// code: a Manager in build-1 does not block a start in build-2.
+void test("starting a Manager in a second worktree jumps to the project's running Manager", () => {
+	// One PM per project (fac-as77.1.6): a start in any linked worktree is a start for the
+	// main checkout's Manager, so when that Manager is already running the second start
+	// turns into a jump to it, and no second pi launches.
 	const h = makeHarness({ worktree: true });
 	const second = path.join(path.dirname(h.worktree), "build-2");
 	execFileSync("git", ["-C", h.repo, "worktree", "add", "-q", "-b", "build-2", second]);
 	const panes = JSON.stringify([
-		{ label: "pm-build-1", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
 		cwd: second,
@@ -855,7 +831,12 @@ void test("with the worktree shape, pm starts as today when only a different wor
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-2", "the worktree's own Manager starts");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-2"]);
+	assert.ok(!fs.existsSync(result.capture), "no second Project Manager launches");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
 });
+

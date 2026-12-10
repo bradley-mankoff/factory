@@ -33,11 +33,13 @@ pi=$factory/commands/pi
 # missing. Without one, say how to make it rather than start with no model.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-# PM_MODEL, WORKSPACE and PROJECTS_DIR belong to the Mac, so nothing inherited chooses them.
+# PM_MODEL and PROJECTS_DIR belong to the Mac, so nothing inherited chooses them.
 unset PM_MODEL WORKSPACE PROJECTS_DIR
 # shellcheck source=/dev/null
 . "$profile"
-WORKSPACE=${WORKSPACE:-project}
+# The Mac-wide workspace setting is gone (fac-as77.1.6), so a Profile that still names
+# it changes nothing here either.
+unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
 
 # A GM reads state when prompted rather than being told as things happen, so the
@@ -77,7 +79,7 @@ if gm_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); 
 	exit 0
 fi
 
-export LIBRARY ARCHON_HOME WORKSPACE
+export LIBRARY ARCHON_HOME
 export PI_SKIP_VERSION_CHECK=1
 # The Factory's own pi folder, which scripts/install.sh sets up: the GM loads only
 # its own folder's packages, skills, extensions and the login linked into it, as a

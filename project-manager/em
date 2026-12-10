@@ -18,8 +18,8 @@
 # is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
 # The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
 # its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. project-manager/start, which
-# that shell runs, links the project's .archon/.env into the worktree, as the worktree
-# shape does today (fac-u2c), so the archon wrapper adds --base <branch> to each fresh
+# that shell runs, links the project's .archon/.env into the worktree (fac-u2c), so the
+# archon wrapper adds --base <branch> to each fresh
 # Run the EM starts.
 #
 # A second em for the same Epic jumps to the running EM's tab and starts no second pi,
