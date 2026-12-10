@@ -56,6 +56,15 @@ void test("the instructions say how the GM reads the board each time it is promp
   assert.match(words, /pm-/, "it reads which Managers are up from the herdr panes named pm-<folder>");
 });
 
+void test("the instructions say PMs open EMs and its board reads EM panes beside PM panes", () => {
+  const words = text();
+  assert.match(words, /opens an EM per Epic with `em <epic id>`/, "a PM opens an EM per Epic with em");
+  assert.match(words, /never starts a building Run itself/, "a PM never starts a building Run itself");
+  assert.match(words, /the one exception is a background research Run/, "the one exception is a background research Run");
+  assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
+  assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
+});
+
 void test("the instructions explain the Factory and what each factory command does", () => {
   const words = text();
   assert.match(words, /one folder.*one git repo.*one Beads database.*one Project Manager/s, "it says what a project is");
