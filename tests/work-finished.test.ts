@@ -7,10 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const workFinished = join(import.meta.dirname, "..", "bin", "work-finished");
 
@@ -21,7 +21,7 @@ type RunResult = { status: number | null; stdout: string; stderr: string };
 
 /** A temporary Run artifacts folder, and a stand-in `bd` that records what it is asked. */
 const makeWorkspace = (): Workspace => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-work-finished-"));
+	const dir = scratchDir("factory-work-finished-");
 	const artifacts = join(dir, "artifacts");
 	const bin = join(dir, "bin");
 	const log = join(dir, "bd-log");

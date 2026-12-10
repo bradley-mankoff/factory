@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm launcher given `update --extensions`, with stand-ins for pi and
 // archon on PATH and temporary folders. The stand-in for the Factory's own pi
@@ -105,7 +105,7 @@ function writePiStub(file: string, log: string): void {
 function makeHarness(): Harness {
 	// The launcher resolves its own folder with pwd, so the harness uses the physical
 	// path: /var is a link to /private/var, and a string compare would miss it.
-	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-update-")));
+	const root = fs.realpathSync(scratchDir("factory-pm-update-"));
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
 	const outside = path.join(root, "outside");

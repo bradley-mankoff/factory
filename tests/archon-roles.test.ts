@@ -8,10 +8,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const helper = join(root, "bin", "archon-roles");
@@ -32,7 +33,7 @@ type JsonRecord = Record<string, JsonValue>;
 
 /** A temporary Archon home, holding links to this Mac's Archon and its plugins. */
 const makeArchonHome = (): string => {
-	const home = mkdtempSync(join(tmpdir(), "factory-archon-roles-"));
+	const home = scratchDir("factory-archon-roles-");
 	mkdirSync(join(home, "bin"));
 	symlinkSync(join(installed, "bin", "archon"), join(home, "bin", "archon"));
 	symlinkSync(join(installed, "plugins"), join(home, "plugins"));
