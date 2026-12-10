@@ -79,7 +79,7 @@ const emptyRelease = (releases: string, version: string): void => {
  * command sees the Runs in flight the test names. The stand-in and its fixture live
  * beside the temporary HOME, so the Mac's own files stay as install left them.
  */
-const runUpdate = (mac: Mac, runsJson: string) => {
+const runUpdate = (mac: Mac, runsJson: string, args: Array<string> = ["update"], cwd?: string) => {
 	const root = dirname(mac.home);
 	const dir = join(root, "update-bin");
 	const fixture = join(root, "update-runs.json");
@@ -89,13 +89,36 @@ const runUpdate = (mac: Mac, runsJson: string) => {
 		join(dir, "archon"),
 		`if [ "$1" = workflow ] && [ "$2" = runs ]; then cat "$FACTORY_UPDATE_RUNS"; else printf '{}\\n'; fi\nexit 0`,
 	);
+	// The pi log holds every call install made; clear it so a test reads only the
+	// calls the refresh itself made.
+	writeFileSync(mac.logs.pi, "");
 
-	return spawnSync(factoryCommand(mac), ["update"], {
-		cwd: mac.home,
+	return spawnSync(factoryCommand(mac), args, {
+		cwd: cwd ?? mac.home,
 		encoding: "utf8",
 		env: { ...mac.env, PATH: `${dir}:${mac.env.PATH}`, FACTORY_UPDATE_RUNS: fixture },
 	});
 };
+
+/** The Managers' pi folder install made, the one folder every Manager starts from. */
+const managersFolder = (mac: Mac): string => join(factoryRoot(mac), "pm-agent");
+
+/** The Runs' pi folder install made. */
+const runsFolder = (mac: Mac): string => join(factoryRoot(mac), "pi-agent");
+
+/** The pi calls the installed pi stand-in recorded, as the folder each ran for and its arguments. */
+const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
+	readFileSync(mac.logs.pi, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const tab = line.indexOf("\t");
+			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
+		});
+
+/** A pattern matching the given text literally, for naming a folder or package in output. */
+const patternFor = (text: string): RegExp =>
+	new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 
 /** Removes the temporary Mac and the local release source beside it. */
 const cleanUp = (mac: Mac, releases?: string): void => {
@@ -249,5 +272,126 @@ void test("on a Mac installed from a clone, factory update says so and changes n
 		assert.equal(versionRecord(mac), before, "it changes nothing");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("factory update --extensions refreshes the Managers' folder and, with no Run in flight, the Runs' folder", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: runsFolder(mac), args: "update --extensions" },
+			],
+			"both folders are refreshed in order, each with exactly update --extensions so pinned versions do not move",
+		);
+		assert.match(result.stdout, patternFor(managersFolder(mac)), "the output names the Managers' folder");
+		assert.match(result.stdout, patternFor(runsFolder(mac)), "the output names the Runs' folder");
+		assert.match(result.stdout, /restart each Manager pane with pm/, "running Managers are told a restart picks the new code up");
+		assert.equal(versionRecord(mac), before, "an extensions refresh installs no release");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("with a Run in flight, factory update --extensions refreshes the Managers and leaves the Runs alone, saying so", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[{ folder: managersFolder(mac), args: "update --extensions" }],
+			"the Managers' folder is refreshed but the Runs' folder is never touched while a Run is in flight",
+		);
+		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
+		assert.match(result.stdout, /abc123/, "the output names the Run in flight");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions works from any folder", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const outside = join(dirname(mac.home), "outside");
+		mkdirSync(outside, { recursive: true });
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], outside);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			piCalls(mac).map((call) => call.folder),
+			[managersFolder(mac), runsFolder(mac)],
+			"outside any repo both folders are still refreshed, Managers first",
+		);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions reports a local checkout the Profile chose and leaves it as it is", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const settings = join(managersFolder(mac), "settings.json");
+		const parsed: unknown = JSON.parse(readFileSync(settings, "utf8"));
+		assert.ok(parsed !== null && typeof parsed === "object" && "packages" in parsed && Array.isArray(parsed.packages), "install left a package list");
+		const local = "file:/Users/me/work/pi-thing";
+		writeFileSync(settings, JSON.stringify({ ...parsed, packages: [...parsed.packages, local] }) + "\n");
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(
+			result.stdout,
+			new RegExp(patternFor(local).source + " is a local checkout the Profile chose"),
+			"the exception the Profile chose is named instead of silently passed over",
+		);
+		const after: unknown = JSON.parse(readFileSync(settings, "utf8"));
+		assert.ok(
+			after !== null && typeof after === "object" && "packages" in after && Array.isArray(after.packages) && after.packages.includes(local),
+			"the local checkout the Profile chose is still in the package list, left as it is",
+		);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions with extra arguments is refused before anything is refreshed", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions", "--all"]);
+		assert.notEqual(result.status, 0, "extra arguments refuse");
+		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory spelling");
+		assert.deepEqual(piCalls(mac), [], "nothing is refreshed when the command is not exactly factory update --extensions");
+	} finally {
+		cleanUp(mac, releases);
 	}
 });
