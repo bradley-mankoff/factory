@@ -480,12 +480,13 @@ install_factory() {
 	# is read before the release sync moves src into the installed tree, which keeps no
 	# git folder. The map is the maintainer's tool for keeping the Factory's own paths
 	# straight, so an install from an unpacked release never names them (fac-y6zb.9).
-	# The clone's own path is kept beside the flag (fac-mre8.22): the map step renders
-	# from it, because scripts/size counts the clone's git tree and the release copy
-	# has no git folder to count. Copying .git into the release tree was passed over:
-	# a release never ships it, and the copy would become a second checkout. Every
-	# other step after the sync still reads the release copy in $src.
-	if [ -e "$src/.git" ]; then from_clone=1; clone_src=$src; else from_clone=; clone_src=; fi
+	# The clone's own path is kept (fac-mre8.22): the map step below renders from it,
+	# because scripts/size counts the clone's git tree and the release copy has no git
+	# folder to count. Copying .git into the release tree was passed over: a release
+	# never ships it, and the copy would become a second checkout. Every other step
+	# after the sync still reads the release copy in $src, and an empty clone_src says
+	# install ran from no clone.
+	if [ -e "$src/.git" ]; then clone_src=$src; else clone_src=; fi
 	sync_release
 	ship_profile
 	read_profile
@@ -819,7 +820,7 @@ WRAPPER
 	# so paths the steps above create are not reported missing on a first install. Only
 	# a clone builds it: from an unpacked release every listed path is missing and the
 	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
-	if [ -n "$from_clone" ]; then "$clone_src/map/render"; fi
+	if [ -n "$clone_src" ]; then "$clone_src/map/render"; fi
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,
 	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
