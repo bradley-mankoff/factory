@@ -8,9 +8,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const tellPm = path.join(repoRoot, "bin", "tell-pm");
@@ -18,7 +18,7 @@ const tellPm = path.join(repoRoot, "bin", "tell-pm");
 type Result = { status: number | null; stderr: string };
 
 function makeHarness() {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-tell-pm-"));
+	const root = scratchDir("factory-tell-pm-");
 	const home = path.join(root, "home");
 	const bin = path.join(root, "bin");
 	const herdrLog = path.join(root, "herdr.log");

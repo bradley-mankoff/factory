@@ -5,14 +5,14 @@
  * shell exports the live ARCHON_HOME and LIBRARY (fac-kdzp). The seam is installation.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { makeMac, profileValue } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 void test("a Profile naming neither Archon home nor library never resolves the live Factory", () => {
-	const sentinelDir = mkdtempSync(join(tmpdir(), "factory-live-sentinel-"));
+	const sentinelDir = scratchDir("factory-live-sentinel-");
 	const sentinelArchon = join(sentinelDir, "archon");
 	const sentinelLibrary = join(sentinelDir, "workflows");
 	const previousArchon = process.env.ARCHON_HOME;
@@ -21,7 +21,7 @@ void test("a Profile naming neither Archon home nor library never resolves the l
 	process.env.LIBRARY = sentinelLibrary;
 
 	try {
-		const homeDir = mkdtempSync(join(tmpdir(), "factory-profile-home-"));
+		const homeDir = scratchDir("factory-profile-home-");
 		const profilePath = join(homeDir, "profile");
 		writeFileSync(profilePath, "WORKSPACE=project\n");
 
