@@ -19,6 +19,7 @@ reads it from there instead of from a label.
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
     factory update                                                 bring this Mac to the newest release
+    factory update --extensions                                    refresh the Managers' extensions, and the Runs' when no Run is in flight
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -79,6 +80,15 @@ file, the person's Workflow groups in the library or their projects. When it is 
 says that running Project Managers pick the change up at their next start. On a Mac
 installed from a clone it says so and changes nothing.
 
+`factory update --extensions` refreshes the Managers' extensions instead (fac-as77.1.8):
+it runs the one refresh the Project Manager's launcher holds, the same one
+`pm update --extensions` runs under its old name, so the two spellings do the same work
+and neither can drift from the other. It refreshes the one folder every Manager starts
+from, then the Runs' folder when no Run is in flight anywhere, and says plainly when it
+left the Runs alone because one is. Pinned versions move only through a Factory change.
+With no arguments `factory update` still brings the Mac to the newest release and
+nothing else.
+
 `factory roadmap` reads every project on the Mac's project list from its root Bead: the
 active ones in priority order and then by due date, with overdue ones marked OVERDUE,
 then the paused and retired ones set apart under their own headings, then any listed
@@ -138,9 +148,10 @@ USAGE = (
     "| factory quiet --project <repo> "
     "| factory roadmap [--json] "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
-    " | factory version | factory update"
+    " | factory version | factory update [--extensions]"
 )
 NEW_USAGE = "usage: factory new <name>"
+UPDATE_USAGE = "usage: factory update [--extensions]"
 PUBLISH_USAGE = "usage: factory publish [<name>]"
 # A project's name is also its GitHub repo's name and its folder's: letters, digits, dots,
 # dashes and underscores, starting with a letter or a digit.
@@ -1469,6 +1480,23 @@ def install_tree(tree, release_version, release_source):
         sys.exit(f"factory: installing {release_version} failed, so this Mac still runs its earlier release")
 
 
+def update_extensions():
+    """Refreshes the extensions through the one refresh the Manager launcher holds.
+
+    `pm update --extensions` has always run from project-manager/start, ahead of that
+    launcher's repo precondition, so it works from any folder and does none of a
+    Project Manager's other work. `factory update --extensions` runs that same refresh
+    under the factory family's update, beside the release update it sits next to, so
+    the two spellings are one refresh and cannot drift apart (fac-as77.1.8). The
+    alternative, a second copy of the refresh here, would drift the first time one
+    spelling changed and the other did not.
+    """
+    refresh = os.path.join(FACTORY_ROOT, "project-manager", "start")
+    if not os.path.isfile(refresh):
+        sys.exit(f"factory: no extensions refresh at {refresh}; run scripts/install.sh")
+    sys.exit(subprocess.run([refresh, "update", "--extensions"]).returncode)
+
+
 def update(argv):
     """Brings this Mac to the newest release, refusing while a Run is in flight (fac-y6zb.4).
 
@@ -1478,10 +1506,13 @@ def update(argv):
     paused, naming the Run it waits for, because an install under a live Run breaks
     it. It never touches what is the person's own: the Profile, the Chains file, the
     person's Workflow groups in the library or their projects. On a Mac installed
-    from a clone it says so and changes nothing.
+    from a clone it says so and changes nothing. With `--extensions` it refreshes the
+    extensions instead and installs no release (fac-as77.1.8).
     """
+    if argv == ["--extensions"]:
+        update_extensions()
     if argv:
-        sys.exit(f"factory: update takes no arguments\n{USAGE}")
+        sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
     current, source = read_version_record()
     if source == "clone" or current.startswith("clone at commit"):
         print(
