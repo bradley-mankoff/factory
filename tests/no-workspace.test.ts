@@ -15,7 +15,7 @@ const repoRoot = join(import.meta.dirname, "..");
 
 /** Every shipped file install copies or links into place, beside the root documents a
  * stranger reads. Tests, the spec, `docs/` and `reference/` are not shipped. */
-const shippedFolders = ["bin", "project-manager", "scripts", "config", "workflows", "skills", "prompts"];
+const shippedFolders = ["bin", "project-manager", "scripts", "config", "workflows", "skills", "prompts", "demo", "pi-agent"];
 const shippedDocuments = ["README.md", "SETUP.md", "GLOSSARY.md"];
 
 const shippedFiles = (): Array<string> => {
@@ -35,7 +35,7 @@ const shippedFiles = (): Array<string> => {
 /** A read of the old key: a shell expansion, a default or assignment, or another
  * program asking its environment for it. The one line that reports the key as no longer
  * read names it without reading it for behaviour, and is allowed. */
-const readsWorkspace = /(\$WORKSPACE\b|\$\{WORKSPACE(?=[}:+\-?#])|\bWORKSPACE\s*:=|\bWORKSPACE\s*=(?!=)|environ[^)]*\bWORKSPACE\b|getenv\([^)]*\bWORKSPACE\b)/;
+const readsWorkspace = /(\$WORKSPACE\b|\$\{WORKSPACE(?=[}:+\-?#])|\bWORKSPACE\s*:=|\bWORKSPACE\s*=(?!=)|environ[^)]*\bWORKSPACE\b|getenv\([^)]*\bWORKSPACE\b|process\.env(\.|\[["'])WORKSPACE\b)/;
 
 void test("no shipped file reads WORKSPACE", () => {
 	const offenders: Array<string> = [];
