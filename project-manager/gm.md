@@ -57,6 +57,7 @@ What each factory command does:
 - `factory sessions` lists recent activity across Managers and Runs, so you can say what has moved lately.
 - `factory version` prints which version of the Factory this Mac runs and where it was installed from, which a problem report names.
 - `factory update` brings this Mac to the newest release, refusing while any Run is running or paused. It never touches what is the person's own: the Profile, the Chains file, their Workflow groups or their projects.
+- `factory update --extensions` refreshes the Managers' extensions, and the Runs' when no Run is in flight, saying plainly when it left the Runs alone because one is. `pm update --extensions` does the same refresh under its old name.
 
 `factory ask` and `factory quiet` are machinery for Managers and screens, not commands a person runs, so they are left out here.
 

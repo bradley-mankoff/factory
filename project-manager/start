@@ -98,7 +98,7 @@ except Exception:
     sys.exit(0)
 for source in packages:
     if isinstance(source, str) and (source.startswith("file:") or source.startswith("/") or source.startswith("~") or source.startswith(".")):
-        print("note: " + source + " is a local checkout the Profile chose, so pm update --extensions leaves it as it is.")
+        print("note: " + source + " is a local checkout the Profile chose, so update --extensions leaves it as it is.")
 EOF
 }
 
@@ -113,7 +113,9 @@ refresh_extensions() {
 # --extensions` refreshes a person's own pi: it runs the Factory's own pi for the
 # Managers' folder, whatever PI_CODING_AGENT_DIR the calling shell holds, because in a
 # Manager's pane that variable names the Managers' folder and a bare `pi install` there
-# would change the Managers' pi by surprise (fac-rlf). It also refreshes the Runs'
+# would change the Managers' pi by surprise (fac-rlf). `factory update --extensions`
+# runs this same refresh from bin/factory, beside the release update, so the factory
+# spelling and this older one are one refresh (fac-as77.1.8). It also refreshes the Runs'
 # folder when no Run is in flight anywhere, and says plainly that it left the Runs alone
 # when one is, because a helper changing under a live Run breaks it. Pinned versions move
 # only through a Factory change to scripts/install.sh: `pi update --extensions` already
