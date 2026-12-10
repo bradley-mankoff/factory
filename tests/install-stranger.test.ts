@@ -151,6 +151,19 @@ void test("both Factory pi folders trust the Archon workspaces folder of the Mac
 	}
 });
 
+void test("after install, the Managers' pi trusts the Epic worktrees' folder", () => {
+	const mac = makeMac({});
+
+	try {
+		assert.equal(mac.install().status, 0);
+
+		const epics = join(mac.home, ".local", "share", "factory", "epics");
+		assert.equal(trustOf(mac, "pm-agent")[epics], true, "the Manager folder trusts this Mac's Epic worktrees' folder");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("on a Mac whose Profile moves Archon's home, both pi folders trust the workspaces folder there", () => {
 	const mac = makeMac({ profile: squashProfile });
 

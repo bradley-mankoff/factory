@@ -692,8 +692,10 @@ WRAPPER
 	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
 	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
 	# rather than shipped as one person's path, so a stranger's Managers trust their own
-	# folders; project setup adds the project's repo in the same file below.
-	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
+	# folders, and the Factory's epics folder, where em puts every Epic Manager's
+	# worktree, so an EM's pi starts working instead of stopping at the trust
+	# question (fac-as77.1.9); project setup adds the project's repo in the same file below.
+	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true, \"$factory/epics\": true}"
 	# A Manager borrows the person's login, never a copy. The installer says so in one line,
 	# and a Mac with no personal pi is told the one command that logs the Manager folder in.
 	# A reinstall after a sign-in made inside the Factory's pi keeps that sign-in instead.
