@@ -17,6 +17,8 @@ import type { Mac } from "./fixtures/install-mac.ts";
 /** The Chains a test writes, with models and levels that are not the shipped example's. */
 const testChains = {
 	pm: [{ model: "test-provider/pm-model", thinking: "high" }],
+	em: [{ model: "test-provider/em-model", thinking: "medium" }],
+	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
@@ -107,6 +109,14 @@ void test("the models step explains each role with its model and the file that s
 		assert.ok(
 			printed.includes("pm: plans the project and starts its Runs (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("em: builds one Epic, starting its Runs (test-provider/em-model at medium)"),
+			"the Epic Manager's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("gm: looks after the whole Mac: admin, the roadmap and questions about the Factory (test-provider/gm-model at low)"),
+			"the GM's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("spec-review: checks that a Run did what its Bead asked (test-provider/spec-model at medium)"),

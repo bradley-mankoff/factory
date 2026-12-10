@@ -30,6 +30,20 @@
 # with the setup skill.
 PM_MODEL=chain/pm
 
+# The model an Epic Manager starts on. Default: chain/em, the middle tier between the
+# Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
+# in the Chains file the same way PM_MODEL does. Changed the same way, with
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. A Mac
+# whose Chains file names no em role starts its Epic Managers on PM_MODEL instead, with
+# one line saying so when an EM starts.
+EM_MODEL=chain/em
+
+# The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
+# changes and questions about the Factory. It names the role's Chain in the Chains file
+# the same way PM_MODEL does, and is changed the same way. A Mac whose Chains file names
+# no gm role starts its GM on PM_MODEL instead, with one line saying so.
+GM_MODEL=chain/gm
+
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
 # reply names. Default: 3917. The launchd job factory.bdui starts the board here at login
 # (fac-qpv.7.3). Hand-edited; no setup step writes it.
