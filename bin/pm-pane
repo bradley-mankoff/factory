@@ -1,13 +1,10 @@
 #!/bin/sh
-# Prints the herdr name of a project's Project Manager pane. A folder keeps pm-<folder>,
-# and a fork at <projects>/forks/<owner>/<repo> whose folder name another project shares
-# (a top-level <projects>/<repo>, or another owner's forks/<other>/<repo>) carries its
-# owner, pm-<owner>-<repo>, so the two names differ; the top-level project keeps pm-<repo>.
-# Two forks of one name under different owners both carry their owner and so differ.
+# Prints the herdr name of a project's Project Manager pane: pm-<folder>, for every
+# project alike, forks beside the other projects included, because each project sits
+# in its own folder and no folder name is shared. The name is the folder's own name
+# alone, so neighbouring folders are never read.
 # herdr agent names match [a-z][a-z0-9_-]{0,31}, so each part is lowercased, any character
-# outside that set becomes a dash, and the name stops at 32 characters. A colliding name
-# that would run past 32 keeps its first 25 characters plus a dash and a 6-hex-digit hash
-# of the full name, so two colliding folders never shorten to the same name.
+# outside that set becomes a dash, and the name stops at 32 characters.
 #
 # project-manager/start names the pane with this, and scripts/install.sh and bin/report-pm
 # use the same name for the project's .archon/.env and the pane they open. One script, so
@@ -17,8 +14,9 @@
 #
 # With an Epic id it prints the Epic Manager's pane name instead: em-<project>-<epic id>,
 # the project's part taken from the name above without its pm- and the Epic id sanitized
-# the same way, stopping at the same 32 characters with the same hashed shortening, so a
-# long project and Epic still name two different panes differently (fac-as77.1.3).
+# the same way, stopping at the same 32 characters. A long project shortens its part and
+# keeps the Epic's end, which is the part that tells EMs apart; an Epic id so long that
+# no project part fits takes the hashed form hashed_name below.
 path=${1%/}
 [ -n "$path" ] || path=/
 if [ -d "$path" ]; then
@@ -34,56 +32,17 @@ hashed_name() {
 	printf '%s-%s\n' "$(printf '%s' "$1" | cut -c1-25)" "$hash"
 }
 repo=$(basename "$path")
-parent=$(dirname "$path")
-owner=$(basename "$parent")
-grandparent=$(dirname "$parent")
-forks=$(basename "$grandparent")
 repo_s=$(sanitize "$repo")
-collision=0
 full="pm-$repo_s"
-if [ "$forks" = "forks" ]; then
-	projects=$(dirname "$grandparent")
-	owner_s=$(sanitize "$owner")
-	if [ -e "$projects/$repo" ]; then
-		collision=1
-	else
-		for other in "$projects/forks/"*/"$repo"; do
-			[ -e "$other" ] || continue
-			other_owner=$(basename "$(dirname "$other")")
-			[ "$other_owner" != "$owner" ] || continue
-			collision=1
-			break
-		done
-	fi
-	if [ "$collision" -eq 1 ]; then
-		full="pm-$owner_s-$repo_s"
-		# Two owners that sanitize alike (a.c versus a-c) would still share one
-		# name, so a colliding fork whose sanitized name another colliding fork
-		# shares falls through to the hashed form below, hashed on the raw
-		# owner and repo so the raw difference survives.
-		for other in "$projects/forks/"*/"$repo"; do
-			[ -e "$other" ] || continue
-			other_owner=$(basename "$(dirname "$other")")
-			[ "$other_owner" != "$owner" ] || continue
-			[ "$(sanitize "$other_owner")" = "$owner_s" ] || continue
-			collision=2
-			break
-		done
-	fi
-fi
 # With an Epic id the name is the EM's: em-<project>-<epic id>, its project part the
-# Project Manager name's without pm-, so one rule names both panes. A name over the limit
-# from a long project shortens the project part and keeps the Epic's end, which is the part
-# that tells EMs apart; a colliding fork takes the hashed form above, as a PM name does.
+# Project Manager name's without pm-, so one rule names both panes.
 epic=${2:-}
 if [ -n "$epic" ]; then
 	project_part=${full#pm-}
 	epic_s=$(sanitize "$epic")
 	emfull="em-$project_part-$epic_s"
-	if [ "${#emfull}" -le 32 ] && [ "$collision" -ne 2 ]; then
+	if [ "${#emfull}" -le 32 ]; then
 		printf '%s\n' "$emfull"
-	elif [ "$collision" -ge 1 ]; then
-		hashed_name "$emfull" "em-$owner-$repo-$epic"
 	else
 		project_keep=$((32 - 4 - ${#epic_s}))
 		if [ "$project_keep" -ge 1 ]; then
@@ -92,10 +51,8 @@ if [ -n "$epic" ]; then
 			hashed_name "$emfull" "$emfull"
 		fi
 	fi
-elif [ "${#full}" -le 32 ] && [ "$collision" -ne 2 ]; then
+elif [ "${#full}" -le 32 ]; then
 	printf '%s\n' "$full"
-elif [ "$collision" -ge 1 ]; then
-	hashed_name "$full" "pm-$owner-$repo"
 else
 	printf '%s\n' "$full" | cut -c1-32
 fi
