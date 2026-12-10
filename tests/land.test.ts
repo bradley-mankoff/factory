@@ -25,6 +25,9 @@ type Mac = {
 	remote: string;
 	artifacts: string;
 	ghLog: string;
+	// The file the stand-in gh reads a stale pull request head from, when a test writes one
+	// there: the head GitHub serves for the first few reads after a push (fac-mre8.21).
+	ghStaleHead: string;
 	land: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
 };
 
@@ -65,6 +68,10 @@ const makeMac = (options: {
 	// lands on one: the stand-in bd answers bd list with that Epic, and the branch exists
 	// beside main, develop and the Project Manager's branch (fac-as77.1.2).
 	epicBranch?: string;
+	// How many reads serve the stale head written to ghStaleHead before the stand-in gh
+	// serves the pushed head: GitHub serving the previous head for a short while after a
+	// force-push, as an adopted Run that rebased found it (fac-mre8.21).
+	staleHeadReads?: number;
 }): Mac => {
 	const dir = mkdtempSync(join(tmpdir(), "factory-land-"));
 	const home = join(dir, "home");
@@ -78,6 +85,8 @@ const makeMac = (options: {
 	const ghLog = join(dir, "gh.log");
 	const ghOpen = join(dir, "gh-open");
 	const ghHead = join(dir, "gh-head");
+	const ghStaleHead = join(dir, "gh-stale-head");
+	const ghStaleSeen = join(dir, "gh-stale-seen");
 	const ghFolder = options.ghInOwnFolder ? join(home, ".local", "bin") : bin;
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	writeFileSync(join(home, ".config", "factory", "profile"), options.profile);
@@ -175,7 +184,19 @@ view)
 	fi
 	case $field in
 	url) cat "$GH_OPEN" ;;
-	headRefOid) pr_head ;;
+	headRefOid)
+		# A stale head, when a test wrote one and reads remain to serve it: GitHub naming
+		# the previous head for a few reads after a force-push, then the pushed one.
+		stale=
+		if [ -e "$GH_STALE_HEAD" ]; then
+			seen=0
+			if [ -e "$GH_STALE_SEEN" ]; then seen=$(cat "$GH_STALE_SEEN"); fi
+			seen=$((seen + 1))
+			printf '%s\n' "$seen" > "$GH_STALE_SEEN"
+			if [ "$seen" -le "\${GH_STALE_READS:-0}" ]; then stale=$(cat "$GH_STALE_HEAD"); fi
+		fi
+		if [ -n "$stale" ]; then printf '%s\n' "$stale"; else pr_head; fi
+		;;
 	*)
 		printf 'unknown field "%s"\\n' "$field" >&2
 		exit 1
@@ -253,6 +274,12 @@ exit 0
 		GH_LOG: ghLog,
 		GH_OPEN: ghOpen,
 		GH_HEAD: ghHead,
+		GH_STALE_HEAD: ghStaleHead,
+		GH_STALE_SEEN: ghStaleSeen,
+		GH_STALE_READS: String(options.staleHeadReads ?? 0),
+		// The poll between head reads waits on the clock, which a test stands in for: no
+		// wait between reads, so a landing that waits out a stale head stays fast.
+		FACTORY_LAND_HEAD_DELAY: "0",
 		REMOTE: remote,
 	};
 
@@ -277,7 +304,7 @@ exit 0
 
 	const land = (args: Array<string> = []) => spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env });
 
-	return { dir, home, run, remote, artifacts, ghLog, land };
+	return { dir, home, run, remote, artifacts, ghLog, ghStaleHead, land };
 };
 
 /**
@@ -810,17 +837,51 @@ void test("under the pull-request landing a pull request whose head is not the w
 		const elsewhere = join(mac.dir, "elsewhere.git");
 		execFileSync("git", ["init", "-q", "--bare", elsewhere]);
 		execFileSync("git", ["-C", mac.run, "push", "-q", elsewhere, "HEAD:refs/heads/run-1"]);
-		commitInRun(mac, "a pass the pull request never got\n");
+		const movedHead = commitInRun(mac, "a pass the pull request never got\n");
 		execFileSync("git", ["-C", mac.run, "config", "remote.origin.pushurl", elsewhere]);
 
 		const result = mac.land();
 		assert.notEqual(result.status, 0, "the merge is refused");
 		assert.match(result.stderr, /not the worktree's HEAD/, "the refusal says the pull request's head differs from the worktree's");
+		assert.ok(result.stderr.includes(gateHead), "the refusal names the pull request's head");
+		assert.ok(result.stderr.includes(movedHead), "the refusal names the worktree's HEAD");
 
 		assert.equal(ref(mac, "main"), before, "main does not move");
 		assert.equal(ref(mac, "run-1"), gateHead, "the pull request stays at the head the gate saw");
 		assert.doesNotMatch(ghCalls(mac), /^pr merge/m, "nothing merges");
 		assert.match(landingNote(mac), /^refused to land: .*not the worktree's HEAD/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull request whose head lags the push by a few reads still merges once the heads agree", () => {
+	// GitHub serves the previous head for a short while after a force-push, so an adopted
+	// Run that rebased refused at land on a stale read even though its commits were all
+	// there; the landing now polls the pull request's head until it names the worktree's
+	// HEAD, and only a timeout with the heads still apart refuses (fac-mre8.21).
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", staleHeadReads: 2 });
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		const gateHead = ref(mac, "run-1");
+		const before = ref(mac, "main");
+
+		// The adopting Run commits on the branch the held pull request has, and gh serves
+		// the gate's head for the first reads after the push, then the pushed head.
+		const adoptedHead = commitInRun(mac, "landed by the adopting Run\n");
+		assert.notEqual(adoptedHead, gateHead, "the adopting Run made its own commits");
+		writeFileSync(mac.ghStaleHead, `${gateHead}\n`);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "main"), before, "main moved: the lagging pull request still merged");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the adopting Run\n", "main gets the adopting Run's pass");
+		assert.match(ghCalls(mac), /^pr merge --squash https:\/\/github.com\/example\/calc\/pull\/7$/m, "the pull request is squash-merged once the heads agree");
+		assert.equal((ghCalls(mac).match(/--json headRefOid/g) ?? []).length, 3, "the pull request's head was read once for each stale read and once for the pushed head");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

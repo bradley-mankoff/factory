@@ -10,7 +10,9 @@
 #                 fork's upstream remote never gets the pull request and one a gate held is
 #                 found again. A found pull request gets the branch pushed to it again, so a
 #                 Run adopting a withheld one shows the gate its own commits, and a merge
-#                 refuses when the pull request's head is not the worktree's HEAD.
+#                 waits briefly for the pull request's head to name the worktree's HEAD
+#                 (GitHub serving the previous head for a short while after a force-push)
+#                 and refuses when the two are still apart once the wait passes.
 #   squash        squash the Run's commits onto the base branch, run the check again on
 #                 that tree and push the branch, as the work Mac lands: it opens no pull
 #                 request, so only the Human opens one into an engineering branch.
@@ -289,10 +291,28 @@ pull-request)
 		exit 0
 	fi
 	# The gate decides the commits the pull request shows. GitHub names that head, the head of
-	# the branch on origin; when it is not the worktree's HEAD the commits the gate saw are
-	# not the ones a merge would land, so nothing merges and the refusal names both heads.
-	pr_head=$(gh_pr "$origin_name" view "$url" --json headRefOid -q .headRefOid 2>/dev/null || true)
+	# the branch on origin, and can serve the previous head for a short while after the
+	# force-push above, so an adopted Run that rebased refused at land on a stale read while
+	# its commits were all there (fac-mre8.21). Poll the head until it names the worktree's
+	# HEAD or the reads run out, then compare as before: when the heads are still apart the
+	# commits the gate saw are not the ones a merge would land, so nothing merges and the
+	# refusal names both heads. The wait is 30 reads, a second apart; FACTORY_LAND_HEAD_DELAY
+	# (seconds between reads) tunes the spacing, and a test sets it to 0, standing in for
+	# the clock.
 	worktree_head=$(git rev-parse HEAD)
+	delay=${FACTORY_LAND_HEAD_DELAY:-1}
+	case $delay in
+	*[!0-9]*) delay=1 ;;
+	esac
+	reads_left=30
+	pr_head=
+	while :; do
+		pr_head=$(gh_pr "$origin_name" view "$url" --json headRefOid -q .headRefOid 2>/dev/null || true)
+		[ "$pr_head" = "$worktree_head" ] && break
+		[ "$reads_left" -gt 1 ] || break
+		reads_left=$((reads_left - 1))
+		sleep "$delay"
+	done
 	if [ "$pr_head" != "$worktree_head" ]; then
 		refuse "the pull request $url is at ${pr_head:-no head gh named}, not the worktree's HEAD $worktree_head, so it was not merged"
 	fi
