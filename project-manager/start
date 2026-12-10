@@ -182,7 +182,9 @@ read_profile() {
 	# is ignored, said once here however often this read runs.
 	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored." >&2; WORKSPACE_NOTED=1; }
 	unset WORKSPACE
-	# The EM's model, chain/em unless the Profile names another beside PM_MODEL.
+	# The PM's model, chain/pm unless the Profile names one, and the EM's model beside
+	# it, chain/em unless the Profile names another (fac-as77.1.7).
+	PM_MODEL=${PM_MODEL:-chain/pm}
 	EM_MODEL=${EM_MODEL:-chain/em}
 }
 read_profile
@@ -209,9 +211,31 @@ read_profile
 
 # An EM leads its worktree and its Epic's branch, which the checks below and the archon
 # wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
-# the variable start execs pi with.
+# the variable start execs pi with. A Mac whose Chains file names no em role starts its
+# EMs on PM_MODEL instead, with one line saying which role was missing (fac-as77.1.7);
+# the check runs only when EM_MODEL names a Chain, since a direct model needs no role.
+# It sits here, after the Profile's second read, so the line prints once.
 if [ -n "$em_epic" ]; then
+	pm_model=$PM_MODEL
 	PM_MODEL=$EM_MODEL
+	case "$EM_MODEL" in
+	chain/*)
+		em_role=${EM_MODEL#chain/}
+		chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
+		if ! python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(entries, list) and entries else 1)
+' "$chains_file" "$em_role" 2>/dev/null; then
+			echo "start: the Chains file names no $em_role role, so the EM starts on PM_MODEL ($pm_model)." >&2
+			PM_MODEL=$pm_model
+		fi
+		;;
+	esac
 	export FACTORY_EM_EPIC=$em_epic PM_MODEL
 fi
 

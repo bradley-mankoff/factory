@@ -39,7 +39,7 @@ void test("every role the Factory names has a Chain of models and thinking level
 	// The roles the Factory names: the Project Manager, the spec review, the work and
 	// standards agents, and the Scout.
 	const chains = readChains();
-	assert.deepEqual(Object.keys(chains).sort(), ["pm", "scout", "spec-review", "work"]);
+	assert.deepEqual(Object.keys(chains).sort(), ["em", "gm", "pm", "scout", "spec-review", "work"]);
 
 	for (const [role, entries] of Object.entries(chains)) {
 		assert.ok(Array.isArray(entries) && entries.length > 0, `${role} is an ordered list of entries`);
@@ -71,8 +71,20 @@ void test("the shipped Chains reach Claude through the bridge, with maximum as i
 		{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
 	];
 
+	const em = [
+		{ model: "claude-bridge/claude-sonnet-5-5", thinking: "medium" },
+		{ model: "opencode-go/muse-spark-1.3-contributor", thinking: "xhigh" },
+	];
+
+	const gm = [
+		{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
+		{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
+	];
+
 	assert.deepEqual(shipped, {
 		pm,
+		em,
+		gm,
 		"spec-review": pm,
 		work: workAndScout,
 		scout: workAndScout,

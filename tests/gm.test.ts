@@ -34,7 +34,7 @@ function readLaunch(capture: string): Launch {
   return launch;
 }
 
-function makeHarness() {
+function makeHarness(options: { gmModel?: string | null; chains?: Record<string, unknown> } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-gm-"));
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
@@ -53,11 +53,22 @@ function makeHarness() {
     [
       "# Settings the test chose, not the Factory's defaults.",
       "PM_MODEL=test-provider/chosen-model",
+      // The GM's own model by default in this harness; null leaves GM_MODEL out, so the
+      // launcher's own default (chain/gm) is what the test proves.
+      ...((options.gmModel === undefined ? "test-provider/gm-model" : options.gmModel)
+        ? [`GM_MODEL=${options.gmModel === undefined ? "test-provider/gm-model" : options.gmModel}`]
+        : []),
       `PROJECTS_DIR=${projects}`,
       "LIBRARY=$HOME/.local/share/factory/archon/workflows",
       "ARCHON_HOME=$HOME/.local/share/factory/archon",
     ].join("\n") + "\n",
   );
+  if (options.chains) {
+    fs.writeFileSync(
+      path.join(home, ".config", "factory", "chains.json"),
+      `${JSON.stringify(options.chains, null, 2)}\n`,
+    );
+  }
 
   const pi = path.join(bin, "pi");
   fs.writeFileSync(
@@ -106,6 +117,8 @@ exit 0
   delete baseEnv.WORKSPACE;
   delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
+  delete baseEnv.PM_MODEL;
+  delete baseEnv.GM_MODEL;
   let count = 0;
 
   function childEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -117,6 +130,7 @@ exit 0
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
+      GM_MODEL: "/inherited/gm-model",
       ...extraEnv,
     };
   }
@@ -147,12 +161,12 @@ exit 0
   return { root, home, repo, projects, bin, herdrLog, childEnv, run, readLaunch };
 }
 
-// The pi invocation every fresh start makes: the chosen model with the GM's
-// instructions and the glossary appended, in the Bead's words.
-function expectedArgs(): Array<string> {
+// The pi invocation every fresh start makes: the GM's model (GM_MODEL in this harness)
+// with the GM's instructions and the glossary appended, in the Bead's words.
+function expectedArgs(model = "test-provider/gm-model"): Array<string> {
   return [
     "--model",
-    "test-provider/chosen-model",
+    model,
     "--append-system-prompt",
     path.join(repoRoot, "project-manager", "gm.md"),
     "--append-system-prompt",
@@ -243,6 +257,47 @@ void test("the pane is named gm, with the GM's instructions and the glossary, in
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
+});
+
+void test("gm starts on GM_MODEL when the Chains file names the gm role", () => {
+  const h = makeHarness({
+    gmModel: "chain/gm",
+    chains: {
+      pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }],
+      gm: [{ model: "test-provider/gm-chain-model", thinking: "low" }],
+    },
+  });
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("chain/gm"));
+});
+
+void test("gm starts on chain/gm when the Profile names no GM_MODEL and the Chains file names gm", () => {
+  const h = makeHarness({
+    gmModel: null,
+    chains: { gm: [{ model: "test-provider/gm-chain-model", thinking: "low" }] },
+  });
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("chain/gm"));
+});
+
+void test("gm starts on PM_MODEL and prints one line naming the missing gm role when the Chains file names no gm", () => {
+  const h = makeHarness({
+    gmModel: "chain/gm",
+    chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] },
+  });
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("test-provider/chosen-model"));
+  const lines = result.stderr.trim().split("\n");
+  assert.equal(lines.length, 1, "exactly one line is printed");
+  assert.match(lines[0], /names no gm role/, "the line names the missing gm role");
+  assert.ok(lines[0].includes("test-provider/chosen-model"), "the line names the PM_MODEL it starts on");
 });
 
 void test("a second gm jumps to the running pane and starts no second pi", () => {
