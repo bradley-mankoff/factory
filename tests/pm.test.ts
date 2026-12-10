@@ -484,6 +484,11 @@ void test("the Profile's settings win when a project's .env names the same keys"
 	assert.equal(launch.args[1], "test-provider/from-the-profile", "the model stays the Mac's");
 });
 
+/** The name bin/pm-pane prints for a folder, read back exactly as the command prints it. */
+function paneName(folder: string): string {
+	return execFileSync(path.join(repoRoot, "bin", "pm-pane"), [folder], { encoding: "utf8" });
+}
+
 void test("pm-pane prints a pane name herdr accepts whatever the folder is called", () => {
 	// herdr agent names match [a-z][a-z0-9_-]{0,31}, so the folder is lowercased, any
 	// other character becomes a dash, and the name stops at 32 characters.
@@ -495,11 +500,33 @@ void test("pm-pane prints a pane name herdr accepts whatever the folder is calle
 	];
 
 	for (const [folder, pane] of cases) {
-		const printed = execFileSync(path.join(repoRoot, "bin", "pm-pane"), [folder], {
-			encoding: "utf8",
-		});
+		assert.equal(paneName(folder), `${pane}\n`, folder);
+	}
+});
 
-		assert.equal(printed, `${pane}\n`, folder);
+void test("pm-pane names every project pm-<folder>, whatever folders surround it", () => {
+	// A folder under a forks-shaped nesting is named by its own folder alone, as a
+	// top-level project is, even when another project shares its folder name: forks
+	// sit beside the other projects now, so the name reads no neighbouring folder
+	// (fac-as77.7.2).
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-pm-pane-"));
+	const projects = path.join(root, "Projects");
+	const folders = [
+		path.join(projects, "widget"),
+		path.join(projects, "forks", "acme", "widget"),
+		path.join(projects, "forks", "beta", "widget"),
+	];
+
+	try {
+		for (const folder of folders) {
+			fs.mkdirSync(folder, { recursive: true });
+		}
+
+		for (const folder of folders) {
+			assert.equal(paneName(folder), "pm-widget\n", folder);
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 
