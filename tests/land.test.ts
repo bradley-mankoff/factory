@@ -184,19 +184,19 @@ view)
 	fi
 	case $field in
 	url) cat "$GH_OPEN" ;;
-		headRefOid)
-			# A stale head, when a test wrote one and reads remain to serve it: GitHub naming
-			# the previous head for a few reads after a force-push, then the pushed one.
-			stale=
-			if [ -e "$GH_STALE_HEAD" ]; then
-				seen=0
-				if [ -e "$GH_STALE_SEEN" ]; then seen=$(cat "$GH_STALE_SEEN"); fi
-				seen=$((seen + 1))
-				printf '%s\n' "$seen" > "$GH_STALE_SEEN"
-				if [ "$seen" -le "\${GH_STALE_READS:-0}" ]; then stale=$(cat "$GH_STALE_HEAD"); fi
-			fi
-			if [ -n "$stale" ]; then printf '%s\n' "$stale"; else pr_head; fi
-			;;
+	headRefOid)
+		# A stale head, when a test wrote one and reads remain to serve it: GitHub naming
+		# the previous head for a few reads after a force-push, then the pushed one.
+		stale=
+		if [ -e "$GH_STALE_HEAD" ]; then
+			seen=0
+			if [ -e "$GH_STALE_SEEN" ]; then seen=$(cat "$GH_STALE_SEEN"); fi
+			seen=$((seen + 1))
+			printf '%s\n' "$seen" > "$GH_STALE_SEEN"
+			if [ "$seen" -le "\${GH_STALE_READS:-0}" ]; then stale=$(cat "$GH_STALE_HEAD"); fi
+		fi
+		if [ -n "$stale" ]; then printf '%s\n' "$stale"; else pr_head; fi
+		;;
 	*)
 		printf 'unknown field "%s"\\n' "$field" >&2
 		exit 1
@@ -880,7 +880,7 @@ void test("a pull request whose head lags the push by a few reads still merges o
 		assert.notEqual(ref(mac, "main"), before, "main moved: the lagging pull request still merged");
 		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the adopting Run\n", "main gets the adopting Run's pass");
 		assert.match(ghCalls(mac), /^pr merge --squash https:\/\/github.com\/example\/calc\/pull\/7$/m, "the pull request is squash-merged once the heads agree");
-		assert.ok((ghCalls(mac).match(/headRefOid/g) ?? []).length >= 3, "the pull request's head was read again after the stale reads");
+		assert.equal((ghCalls(mac).match(/--json headRefOid/g) ?? []).length, 3, "the pull request's head was read once for each stale read and once for the pushed head");
 		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
