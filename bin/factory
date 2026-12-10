@@ -81,9 +81,13 @@ landing Ask used (the `landing-used` label), so the same approval never lands tw
 putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
 worktree's branch through
 bin/land onto that target, the way the project lands, so protected targets still apply;
-afterwards it closes the Epic Manager's tab through herdr and removes its worktree, and
+afterwards a landing that happened closes the Epic Bead with the landing as its
+reason (the pull request, or the squash onto the target), so no hand close is left
+for the Project Manager, and it closes the Epic Manager's tab through herdr and
+removes its worktree, and
 an Epic landed on develop carries `carried-on-develop` until a promotion moves it onto
-main — the record `--promote` lists Epics from.
+main — the record `--promote` lists Epics from. A refused landing closes nothing and
+leaves the Epic open, as it left everything else standing.
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
@@ -1679,6 +1683,19 @@ def label_bead(repo, bead, label, verb="add"):
         sys.exit(f"factory: could not {verb} the label {label} on {bead}")
 
 
+def close_bead(repo, bead, reason):
+    """Closes one Bead in a repo with the reason given, or False when bd refused.
+
+    The repo is named with -C, the way label_bead names it, so the caller stands
+    wherever it stands. The caller ends the command on False, naming what had
+    already happened, which this helper cannot know.
+    """
+    done = run_bd("-C", repo, "close", bead, "--reason", reason)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+    return done.returncode == 0
+
+
 def require_landing_approved(repo, bead):
     """Ends the command unless the Bead's latest landing Ask is answered approve, unused.
 
@@ -1772,8 +1789,13 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     says so to bin/land explicitly, so a real Run that lacks a workflow id keeps the
     refusal a pull-request landing owes it (fac-as77.1.5). A project
     landing the shell does not carry comes from its `.archon/.env`, the way a Run's
-    shell carries it (fac-amz.5). bin/land prints its own outcome; the caller reads
-    only whether it landed.
+    shell carries it (fac-amz.5). bin/land leaves how a landing ended in one line in
+    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back; this gives
+    bin/land a folder of its own for that note and returns (True, that line) — the
+    merged pull request or the squash — or (False, '') when bin/land refused. The
+    note is the wording a Run's Bead record and an Epic's close reason share, read
+    from the place bin/land writes it for a reader, not scraped from what it prints
+    for a person.
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -1782,10 +1804,23 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
     if landing:
         env["FACTORY_LANDING"] = landing
-    done = subprocess.run(
-        [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra], cwd=worktree, env=env
-    )
-    return done.returncode == 0
+    landing_note_dir = tempfile.mkdtemp(prefix="factory-land-")
+    env["ARTIFACTS_DIR"] = landing_note_dir
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],
+            cwd=worktree,
+            env=env,
+        )
+        if done.returncode != 0:
+            return False, ""
+        try:
+            with open(os.path.join(landing_note_dir, "landing")) as note:
+                return True, note.read().strip()
+        except OSError:
+            return True, ""
+    finally:
+        shutil.rmtree(landing_note_dir, ignore_errors=True)
 
 
 def find_herdr():
@@ -1849,7 +1884,8 @@ def land_epic(epic):
     The gate is read first, before any branch moves: a missing, open or rejected
     landing Ask refuses with a plain sentence. With approval the Epic Manager's own
     worktree lands its branch through bin/land, and only a landing that happened
-    closes the Epic Manager's tab and removes its worktree (fac-as77.1.5).
+    closes the Epic Bead with the landing as its reason, closes the Epic Manager's
+    tab and removes its worktree (fac-as77.1.5, fac-as77.1.10).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -1885,19 +1921,26 @@ def land_epic(epic):
             f"factory: {epic}'s worktree at {worktree} stands on {worktree_branch or 'no branch'}, "
             f"not its Epic branch {branch}, so nothing was landed"
         )
-    if not run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main):
+    landed, landing_note = run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main)
+    if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so the approval is spent: mark it used on the Epic, and where
     # it landed on develop, record that develop carries the Epic until a promotion.
     label_bead(main, epic, LANDING_USED)
     if target == "develop":
         label_bead(main, epic, CARRIED_ON_DEVELOP)
+    # ...and the Epic itself is done: close it with the landing as its reason, the pull
+    # request or the squash bin/land named, so the Project Manager needs no hand close.
+    # A landing bin/land did not name still closes it, naming where it landed.
+    reason = landing_note or f"landed on {target} by factory land"
+    if not close_bead(main, epic, reason):
+        sys.exit(f"factory: landed {epic} on {target}, but the Epic Bead could not be closed")
     close_em_tab(main, epic)
     if not remove_worktree(main, worktree):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
         )
-    print(f"factory: landed {epic} on {target}, and removed its worktree at {worktree}.")
+    print(f"factory: landed {epic} on {target} ({reason}), closed the Epic Bead, and removed its worktree at {worktree}.")
 
 
 def epics_carried(main):
@@ -1983,7 +2026,7 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed = run_bin_land(
+        landed, _landing_note = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
     finally:

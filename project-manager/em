@@ -20,7 +20,10 @@
 # its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. project-manager/start, which
 # that shell runs, links the project's .archon/.env into the worktree (fac-u2c), so the
 # archon wrapper adds --base <branch> to each fresh
-# Run the EM starts.
+# Run the EM starts. The tab opens without taking focus, so the person's screen stays
+# where they were typing, and pi starts with a first message naming the Epic and
+# telling the EM to get to work on it, so the EM starts working instead of sitting
+# idle at pi's prompt (fac-as77.1.9).
 #
 # A second em for the same Epic jumps to the running EM's tab and starts no second pi,
 # as a second pm does; it closes nothing, because the pane em was typed in may be the
@@ -296,8 +299,9 @@ fi
 
 # The new tab in the project's space, labelled for the Epic after the PM's tab: herdr
 # creates tabs at the end, so each EM stands after the PM and the EMs before it. It
-# takes focus, so the person lands in the EM they just opened.
-created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "em-$epic" --focus) || {
+# takes no focus, as factory new's open_manager opens a Manager, so the person's
+# screen stays where they were typing (fac-as77.1.9).
+created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "em-$epic" --no-focus) || {
 	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
 	exit 1
 }
@@ -314,8 +318,11 @@ except Exception:
 }
 
 # The EM itself: project-manager/start as an EM, which the Epic and branch exports make
-# it. The exports ride on the command the new pane's shell runs.
-herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start" || {
+# it. The exports ride on the command the new pane's shell runs. $first_message is pi's
+# first message, the way a 'get to work' message starts a Project Manager, so the EM
+# starts working on its Epic instead of sitting idle at pi's prompt (fac-as77.1.9).
+first_message="Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
+herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start '$first_message'" || {
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }

@@ -562,6 +562,13 @@ void test("the EM preamble limits the EM to building its own Epic's Beads", () =
 	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
 });
 
+void test("the EM preamble says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You start Runs only for Beads of your Epic/);
+	assert.match(flat, /the archon wrapper refuses a Run for a Bead outside it/);
+	assert.match(flat, /the Project Manager plans other work/);
+});
+
 void test("the EM preamble forbids the EM to grill, write Specs or split Epics", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You never plan/);
@@ -624,7 +631,8 @@ void test("the Project Manager's instructions say factory land lands an approved
 	assert.match(flat, /factory land <epic id>/);
 	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
 	assert.match(flat, /through `bin\/land`/);
-	assert.match(flat, /closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /A refused landing leaves the Epic open/);
 	assert.match(flat, /refuses an Epic whose landing Ask is not answered approve/);
 	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
 	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
