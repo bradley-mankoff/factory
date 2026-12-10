@@ -314,6 +314,15 @@ FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
+# pi-herdr-ding holds a Manager's end-of-turn sound when the command named here exits
+# 0, and `factory quiet --project .` exits 0 exactly while a Run of the project is
+# moving and nothing waits on the person (fac-o2r.2): so every Manager start names
+# it, from its own folder (a Project Manager's main checkout, an EM's worktree),
+# unless the environment already names a command, so a person's own choice wins.
+# It costs nothing on a Mac that does not load pi-herdr-ding (fac-as77.6.1).
+PI_HERDR_DING_HOLD_COMMAND=${PI_HERDR_DING_HOLD_COMMAND:-factory quiet --project .}
+export PI_HERDR_DING_HOLD_COMMAND
+
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
 fi

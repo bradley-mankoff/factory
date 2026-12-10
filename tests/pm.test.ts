@@ -100,6 +100,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
 	printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
+	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
 } > "$CAPTURE"
 exit 0
@@ -136,6 +137,12 @@ exit 0
 	// inherited from the Run that runs it (fac-02k).
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.FACTORY_PM_BRANCH;
+	// A Run an EM started carries the Epic it leads: start would take this test's PM for
+	// that EM, so the test reads a Project Manager start and never the Run's Epic.
+	delete baseEnv.FACTORY_EM_EPIC;
+	// A Run's shell may carry a hold command of its own; a test reads what start set, and
+	// never one inherited from the Run that runs it, unless the test names one itself.
+	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
 	let count = 0;
 
 	function childEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -334,6 +341,36 @@ void test("start points the Notices extension at the pane's Notice file and pi-l
 		path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md"),
 	);
 	assert.equal(launch.env.BEADS_BOARD_PORT, "3999");
+});
+
+void test("a Project Manager started by start holds its end-of-turn sound while a Run of its project moves", () => {
+	// pi-herdr-ding holds the sound when PI_HERDR_DING_HOLD_COMMAND exits 0, and factory
+	// quiet --project . exits 0 exactly while a Run of the project is moving and nothing
+	// waits on the person (fac-o2r.2, fac-as77.6.1): start names that command for every
+	// Manager it starts, in the Manager's own folder, where . is its project.
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		h.readLaunch(result.capture).env.PI_HERDR_DING_HOLD_COMMAND,
+		"factory quiet --project .",
+	);
+});
+
+void test("a Project Manager started with a hold command of its own keeps that command", () => {
+	// The person's own choice wins over the Factory's default: a Manager started with
+	// PI_HERDR_DING_HOLD_COMMAND already in its environment keeps that value.
+	const h = makeHarness();
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { PI_HERDR_DING_HOLD_COMMAND: "hold-for-my-own-reason" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		h.readLaunch(result.capture).env.PI_HERDR_DING_HOLD_COMMAND,
+		"hold-for-my-own-reason",
+	);
 });
 
 void test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Manager with it", () => {

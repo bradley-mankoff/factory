@@ -144,6 +144,7 @@ function makeHarness(
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.PM_MODEL=%s\\n' "\${PM_MODEL-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
+	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
 exit 0
@@ -207,6 +208,7 @@ exit 0
 	delete baseEnv.FACTORY_EM_EPIC;
 	delete baseEnv.FACTORY_PM_BRANCH;
 	delete baseEnv.WORKSPACE;
+	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
 	delete baseEnv.PM_MODEL;
 	delete baseEnv.EM_MODEL;
 	let count = 0;
@@ -263,6 +265,20 @@ void test("em opens a tab labelled em-<epic id> in the project's herdr space and
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123");
+});
+
+void test("an EM started through project-manager/start holds its end-of-turn sound while a Run of its project moves", () => {
+	// The EM is a Manager start starts, in its own folder (its Epic's worktree): it
+	// carries the same hold command as a Project Manager, factory quiet --project .,
+	// which exits 0 exactly while a Run of the project is moving and nothing waits on
+	// the person (fac-as77.6.1).
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
+	assert.equal(launch.env.PI_HERDR_DING_HOLD_COMMAND, "factory quiet --project .");
 });
 
 void test("em names the EM pane em-<project>-<epic id>", () => {
