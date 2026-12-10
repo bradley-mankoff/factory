@@ -15,10 +15,10 @@
  * follow it: a rule left behind would miss a marker the package now reads.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -95,7 +95,7 @@ void test("the scan takes a real marker and leaves the lines the package ignores
 	// which the package no longer reads because its artifacts folder is not absolute. The scan
 	// flags the first and not the second, so the empty list above is a pass and not a rule
 	// that matches nothing (fac-3xv).
-	const folder = mkdtempSync(join(tmpdir(), "factory-flows-marker-"));
+	const folder = scratchDir("factory-flows-marker-");
 
 	try {
 		mkdirSync(join(folder, "docs"));

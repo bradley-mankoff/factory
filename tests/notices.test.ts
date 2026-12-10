@@ -18,9 +18,9 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
@@ -51,7 +51,7 @@ type Machine = {
 
 /** One temporary machine whose Notice file lives in the folder `bin/tell-pm` writes to. */
 function makeMachine(): Machine {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-notices-"));
+	const dir = scratchDir("factory-notices-");
 	const home = path.join(dir, "home");
 	fs.mkdirSync(home, { recursive: true });
 

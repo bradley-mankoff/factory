@@ -17,10 +17,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
@@ -245,7 +245,7 @@ const projectEnv = (repo: string, lines: Array<string>) => {
  * fixture file, and refuses the verbs a test names in `failOn`.
  */
 const makeMac = (): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-asks-"));
+	const dir = scratchDir("factory-asks-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const log = join(dir, "bd-log");

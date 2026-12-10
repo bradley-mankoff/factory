@@ -14,9 +14,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const blockedMark = path.join(repoRoot, "project-manager", "blocked-mark.ts");
@@ -103,7 +103,7 @@ function writeAsks(file: string, asks: Array<unknown>): void {
 /** One temporary Mac for one test: a home, a pi folder, a project repo and the stand-ins on
  * PATH. */
 function makeMachine(fixtures: Fixtures): Machine {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-blocked-mark-"));
+	const root = scratchDir("factory-blocked-mark-");
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
 	const bin = path.join(root, "bin");

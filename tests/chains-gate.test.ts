@@ -6,10 +6,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const gate = join(root, "bin", "chains-gate");
@@ -19,7 +19,7 @@ type GateResult = { status: number | null; output: string };
 
 /** Run the gate on a file holding the text, returning its exit code and combined output. */
 const runGate = (text: string): GateResult => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
+	const dir = scratchDir("factory-chains-gate-");
 
 	try {
 		const file = join(dir, "chains.json");
@@ -45,7 +45,7 @@ void test("the save gate refuses an invalid chains file with the error shown", (
 });
 
 void test("the save gate names a missing file in one line", () => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-chains-gate-"));
+	const dir = scratchDir("factory-chains-gate-");
 
 	try {
 		const missing = join(dir, "no-such.json");

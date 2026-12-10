@@ -9,10 +9,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -22,7 +22,7 @@ const root = join(import.meta.dirname, "..");
  * it writes the page it builds to the file named on its command line.
  */
 const render = (paths: string): string => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-map-"));
+	const dir = scratchDir("factory-map-");
 	copyFileSync(join(root, "map", "render"), join(dir, "render"));
 	chmodSync(join(dir, "render"), 0o755);
 	copyFileSync(join(root, "map", "page.html"), join(dir, "page.html"));
@@ -32,7 +32,7 @@ const render = (paths: string): string => {
 };
 
 void test("map/render checks a tagged path alone, wherever its tag sits", () => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-map-tree-"));
+	const dir = scratchDir("factory-map-tree-");
 
 	// Every folder here exists, so none of these lines may be reported missing. One line
 	// puts the tag after the note, one puts it before, and one puts two tags in one
@@ -129,7 +129,7 @@ function isCoreView(value: unknown): value is CoreView {
  * count behind it.
  */
 const coreView = (): CoreView => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-map-core-"));
+	const dir = scratchDir("factory-map-core-");
 	const page = join(dir, "map.html");
 	execFileSync("python3", [join(root, "map", "render"), page], { cwd: root });
 

@@ -15,9 +15,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 import {
 	evidencedFromBash,
 	evidencedLookups,
@@ -96,7 +96,7 @@ type Machine = {
 
 /** One temporary Mac for one test: a repo pi runs in, an agent folder and a system prompt. */
 function makeMachine(systemPrompt: string): Machine {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-scout-lookups-"));
+	const root = scratchDir("factory-scout-lookups-");
 	const repo = path.join(root, "repo");
 	fs.mkdirSync(repo, { recursive: true });
 	fs.mkdirSync(path.join(root, "pi-agent"), { recursive: true });

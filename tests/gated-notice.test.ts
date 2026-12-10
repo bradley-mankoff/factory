@@ -9,10 +9,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const workflow = join(root, "workflows", "factory", "factory-build-gated", "factory-build-gated.yaml");
@@ -73,7 +73,7 @@ type Mac = {
  * as its text.
  */
 const makeMac = (profile: string): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-gated-notice-"));
+	const dir = scratchDir("factory-gated-notice-");
 	const home = join(dir, "home");
 	const factory = join(home, ".local", "share", "factory");
 	const demos = join(factory, "demos");

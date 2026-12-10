@@ -10,12 +10,12 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
@@ -149,7 +149,7 @@ void test("an Archon upgrade cannot drop the gate stamp", () => {
 
 void test("with no Archon installed, the archon-cli step stops naming Archon", () => {
 	// install.sh sources without running any step, so a test can load one function alone.
-	const home = mkdtempSync(join(tmpdir(), "factory-no-archon-"));
+	const home = scratchDir("factory-no-archon-");
 
 	try {
 		const result = spawnSync("sh", ["-c", `. "${repoRoot}/scripts/install.sh"; unset ARCHON_HOME; install_manager_archon_skill`], {
@@ -229,7 +229,7 @@ void test("a Profile without the key starts a Manager as before", () => {
 	// project-manager/start with a temporary HOME: a git repo, a Profile naming no Mac's
 	// own skills, and a stand-in pi on PATH. Start still execs pi in the Managers' pi
 	// folder.
-	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-"));
+	const root = scratchDir("factory-pm-start-");
 	const home = join(root, "home");
 	const repo = join(root, "repo");
 	const bin = join(root, "bin");
@@ -262,7 +262,7 @@ void test("a Profile without the key starts a Manager as before", () => {
 void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 	// The same stand-in Mac, with the Profile naming an empty key. Start still execs pi
 	// in the Managers' pi folder.
-	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-empty-"));
+	const root = scratchDir("factory-pm-start-empty-");
 	const home = join(root, "home");
 	const repo = join(root, "repo");
 	const bin = join(root, "bin");
@@ -295,7 +295,7 @@ void test("an empty PM_SKILLS_DIR starts a Manager as before", () => {
 void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 	// The same stand-in Mac, with the Profile naming a folder this Mac does not have.
 	// Start still execs pi in the Managers' pi folder.
-	const root = mkdtempSync(join(tmpdir(), "factory-pm-start-missing-"));
+	const root = scratchDir("factory-pm-start-missing-");
 	const home = join(root, "home");
 	const repo = join(root, "repo");
 	const bin = join(root, "bin");

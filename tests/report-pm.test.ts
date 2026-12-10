@@ -10,9 +10,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const reportPm = path.join(repoRoot, "bin", "report-pm");
@@ -24,7 +24,7 @@ type Pane = { label: string; agent?: string; pane_id: string };
 type Options = { panes?: Array<Pane>; createExit?: number; waitExit?: number; statusLag?: number };
 
 function makeHarness(options: Options = {}) {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-report-pm-"));
+	const root = scratchDir("factory-report-pm-");
 	const home = path.join(root, "home");
 	const bin = path.join(root, "bin");
 	let project = path.join(root, "Projects", "radio-silence");

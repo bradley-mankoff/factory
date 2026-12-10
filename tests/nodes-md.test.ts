@@ -11,10 +11,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const coreGroup = join(root, "workflows", "factory");
@@ -63,7 +64,7 @@ void test("NODES.md sits beside the router and names every node kind the core Wo
 
 /** A temporary Archon home: links to this Mac's Archon, and an empty Workflow library. */
 const makeArchonHome = (): string => {
-	const home = mkdtempSync(join(tmpdir(), "factory-nodes-"));
+	const home = scratchDir("factory-nodes-");
 	mkdirSync(join(home, "bin"));
 	mkdirSync(join(home, "workflows", "nodes"), { recursive: true });
 	symlinkSync(join(macArchon, "bin", "archon"), join(home, "bin", "archon"));

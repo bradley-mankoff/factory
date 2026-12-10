@@ -13,10 +13,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const guard = join(root, "bin", "git-config-guard");
@@ -27,7 +27,7 @@ type Scratch = { dir: string; repo: string; worktree: string; artifacts: string 
 
 /** A scratch repo with one linked worktree, as a Run's worktree stands to its live repo. */
 const makeScratch = (): Scratch => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-git-config-guard-")));
+	const dir = realpathSync(scratchDir("factory-git-config-guard-"));
 	const repo = join(dir, "repo");
 	const worktree = join(dir, "worktree");
 	const artifacts = join(dir, "artifacts");

@@ -9,10 +9,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -135,7 +135,7 @@ type Run = {
  * a node ran without looking inside the node or bin/land.
  */
 const makeRun = (): Run => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-check-command-")));
+	const dir = realpathSync(scratchDir("factory-check-command-"));
 	const home = join(dir, "home");
 	const repo = join(dir, "calc");
 	const remote = join(dir, "remote.git");

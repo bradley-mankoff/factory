@@ -10,12 +10,12 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The Factory root on the stand-in Mac, where install keeps its copies. */
 const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "factory");
@@ -35,7 +35,7 @@ const versionRecord = (mac: Mac): string => readFileSync(join(factoryRoot(mac), 
  * environment and the build tooling a release never ships.
  */
 const unpackedCopy = (): string => {
-	const copy = join(tmpdir(), `factory-release-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+	const copy = scratchDir("factory-release-");
 	mkdirSync(copy, { recursive: true });
 	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
 
@@ -59,7 +59,7 @@ const installRelease = (mac: Mac, version: string, source: string): void => {
 };
 
 /** A folder of local releases, holding one unpacked tree per version, named for it. */
-const releasesRoot = (): string => mkdtempSync(join(tmpdir(), "factory-releases-"));
+const releasesRoot = (): string => scratchDir("factory-releases-");
 
 /** Adds a version to the local source as a full unpacked tree carrying one marker file. */
 const releaseTree = (releases: string, version: string, marker: string): void => {

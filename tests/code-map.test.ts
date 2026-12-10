@@ -9,10 +9,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const codeMap = join(root, "bin", "code-map");
@@ -26,7 +26,7 @@ type Mac = {
 
 /** One temporary Mac: a home with no tool installation, a stub bin, and a Run's artifacts. */
 const makeMac = (): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-code-map-"));
+	const dir = scratchDir("factory-code-map-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const artifacts = join(dir, "artifacts");

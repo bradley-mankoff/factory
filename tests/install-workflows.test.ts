@@ -6,10 +6,11 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const coreGroup = join(root, "workflows", "factory");
@@ -20,7 +21,7 @@ const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", 
 
 /** A temporary Archon home: links to this Mac's Archon, and an empty Workflow library. */
 const makeArchonHome = (): string => {
-	const home = mkdtempSync(join(tmpdir(), "factory-workflows-"));
+	const home = scratchDir("factory-workflows-");
 	mkdirSync(join(home, "bin"));
 	mkdirSync(join(home, "workflows"));
 	symlinkSync(join(macArchon, "bin", "archon"), join(home, "bin", "archon"));
