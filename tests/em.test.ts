@@ -331,8 +331,8 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
 	const instructions = launch.args.indexOf(path.join(repoRoot, "project-manager", "instructions.md"));
 	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
-	assert.match(launch.args[instructions + 2] ?? "", /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
 	const preamble = launch.args[instructions + 2] ?? "";
+	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
 	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
 	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
 	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
