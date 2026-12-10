@@ -156,15 +156,32 @@ void test("an install from an unpacked release prints no line of the maintainer'
 	});
 });
 
-void test("an install from a clone still builds the Factory map", () => {
+/** A guard that checks an embedded core view carries a positive count, before the test reads it. */
+function hasPositiveCoreTotal(value: unknown): value is { total: number } {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		!Array.isArray(value) &&
+		"total" in value &&
+		typeof value.total === "number" &&
+		value.total > 0
+	);
+}
+
+void test("an install from a clone renders the map with its core view and prints no 'no core view' line", () => {
 	onMac(makeMac({}), (mac) => {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.ok(
-			existsSync(join(factoryRoot(mac), "map.html")),
-			"the clone install builds the Factory map as today",
-		);
+		const printed = `${result.stdout}\n${result.stderr}`;
+		assert.equal(printed.includes("no core view"), false, "the clone install prints no 'no core view' line");
+
+		const page = join(factoryRoot(mac), "map.html");
+		assert.ok(existsSync(page), "the clone install builds the Factory map");
+		const match = /<script type="application\/json" id="core-data">([\s\S]*?)<\/script>/.exec(readFileSync(page, "utf8"));
+		assert.ok(match, "the map page carries a core view");
+		const core: unknown = JSON.parse(match[1]);
+		assert.ok(hasPositiveCoreTotal(core), "the core view counts the clone's core files, not null");
 	});
 });
 
