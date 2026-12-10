@@ -35,11 +35,11 @@ Each time you are prompted, read the board fresh with these commands, never from
 - `factory asks`: every open question on the Mac, each with its project, kind, Bead, question text and how to answer, plus the answered ones their Manager has not acted on yet.
 - `archon workflow runs`: the recent Runs across projects, with their status, so you know what is running, paused or just ended.
 - `bd ready` and `bd list` in each project: `bd ready` lists the ready work a Manager could start, and `bd list` shows the claimed work, including what is in progress, so you know what each Manager would do next.
-- The herdr panes named `pm-<folder>`: which Managers are up. One pane per project Manager carries that name, and no second GM ever starts beside this one.
+- The herdr panes named `pm-<folder>` and the EM panes named `em-*`: which Managers are up. One pane per Project Manager carries the `pm-<folder>` name, each Epic Manager its own `em-*` pane beside its project's PM pane, and no second GM ever starts beside this one.
 
 ## How the Factory works and what each factory command does
 
-A project is one folder, one git repo, one Beads database, one Project Manager, and anything from a product to a job search can be one. The Manager leads it from its `pm-<folder>` pane: it turns Ideas into Specs and Beads, starts Runs that build each Bead, and reports back.
+A project is one folder, one git repo, one Beads database, one Project Manager, and anything from a product to a job search can be one. The Project Manager leads it from its `pm-<folder>` pane: it turns Ideas into Specs and Beads, opens an EM per Epic with `em <epic id>`, and never starts a Run itself. The Epic Manager leads that one Epic from its own `em-*` pane beside the PM's, builds the Epic's Beads by starting and reading their Runs, and reports back only when the Epic is ready to land or the Epic itself is wrong and needs the PM's planning.
 
 What a Run is: one execution of a Workflow, the shared recipe that says how a piece of work gets done. A Run builds one Bead in its own worktree and leaves a Notice for its Manager when it ends.
 

@@ -328,13 +328,23 @@ while [ "$unread" -gt 0 ]; do
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
 
-# An EM reads the Project Manager's instructions with a one-line preamble naming the
-# Epic it leads appended after them; the preamble's full wording is a later Bead's
-# (fac-as77.1.3, fac-as77.1.4). A Project Manager's start is unchanged. The arguments
-# are built from the back, each step putting what comes earlier in front of what is
-# already there, so both exec pi through the one call below and only the preamble differs.
+# An EM reads the Project Manager's instructions with the EM preamble
+# (project-manager/em-preamble.md, fac-as77.1.4) appended after them, its `<epic id>`
+# and `<branch>` placeholders filled with the Epic and branch this EM leads. A Project
+# Manager's start is unchanged. The arguments are built from the back, each step putting
+# what comes earlier in front of what is already there, so both exec pi through the one
+# call below and only the preamble differs.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
-[ -n "$em_epic" ] && set -- --append-system-prompt "You are the Epic Manager for Epic $em_epic. You lead only that Epic, in this worktree on branch $FACTORY_PM_BRANCH; the Project Manager leads the project." "$@"
+if [ -n "$em_epic" ]; then
+	em_preamble=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
+import os, sys
+text = open(sys.argv[1], encoding="utf8").read()
+text = text.replace("<epic id>", os.environ["FACTORY_EM_EPIC"])
+text = text.replace("<branch>", os.environ["FACTORY_EM_BRANCH"])
+print(text, end="")
+' "$factory/project-manager/em-preamble.md") || exit 1
+	set -- --append-system-prompt "$em_preamble" "$@"
+fi
 set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 
 exec "$pi" "$@"

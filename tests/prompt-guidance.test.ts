@@ -545,6 +545,60 @@ const part = (start: string): string => {
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
+/** The EM preamble `project-manager/start` appends after the Project Manager's instructions when it starts as an EM (fac-as77.1.4). Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
+const emPreamble = readFileSync(join(root, "project-manager", "em-preamble.md"), "utf8");
+
+void test("the EM preamble names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You are the Epic Manager for Epic <epic id>/);
+	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <branch>/);
+	assert.match(flat, /The Project Manager leads the project/);
+});
+
+void test("the EM preamble limits the EM to building its own Epic's Beads", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You only build/);
+	assert.match(flat, /For the Beads of your Epic you choose Workflows, start and read Runs, record each Run on its Bead, follow up when a Run ends, and clean up each Run's worktree/);
+	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
+});
+
+void test("the EM preamble forbids the EM to grill, write Specs or split Epics", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You never plan/);
+	assert.match(flat, /never grill the Human, write Specs, or split Epics into Beads/);
+});
+
+void test("the EM preamble puts the EM's questions to the Human on its Epic's Beads, shown in full in its own tab", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Ask the Human yourself about your Epic's Beads/);
+	assert.match(flat, /put each question on the Bead it concerns with `factory ask`/);
+	assert.match(flat, /show the question in full in your own tab/);
+});
+
+void test("the EM preamble sends its Project Manager a Notice in exactly two cases, by who owns what an answer would change", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You send your Project Manager a Notice in exactly two cases, and in no others/);
+	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land/);
+	assert.match(flat, /your Epic itself is wrong and needs your Project Manager's planning/);
+	assert.match(flat, /a decision that would change the Spec, your Epic's scope, or another Epic/);
+	assert.match(flat, /Whoever owns what an answer would change gets the question/);
+});
+
+void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a Run itself", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
+	assert.match(flat, /never start a Run yourself/);
+	assert.match(flat, /A lone fix is an Epic of one Bead/);
+});
+
+void test("the Project Manager's instructions leave the building steps to the Epic Manager", () => {
+	const building = part("## Building the Beads");
+	const flat = building.replaceAll(/\s+/g, " ");
+	assert.match(flat, /the Epic Manager's building work/);
+	assert.match(flat, /A Project Manager does not follow these steps/);
+	assert.match(flat, /An Epic Manager reading these instructions follows them for its own Epic's Beads/);
+});
+
 void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
 	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
 	assert.ok(lines.length > 0, "the instructions hold the started comment");
