@@ -62,7 +62,7 @@ void test("install replaces a symlinked ~/.local/bin/archon rather than writing 
 	}
 });
 
-void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no workspace shape named", () => {
+void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old workspace key named", () => {
 	// An EM's shell exports FACTORY_PM_BRANCH with its Epic's branch, and Archon would cut
 	// the Run from the project's default branch instead, landing it there; the Epic branch
 	// is the right base (fac-02k, fac-as77.1.6).

@@ -131,9 +131,9 @@ exit 0
 	// A Run of this repo carries FACTORY_CHECK in its own environment; a test that reads
 	// a .env must see the file's value, never one inherited from the Run.
 	delete baseEnv.FACTORY_CHECK;
-	// A Project Manager's shell under the worktree shape names its workspace shape and the
-	// branch it leads, and a Run's shell inherits them; start names both itself, so a test
-	// reads what start named and never one inherited from the Run that runs it (fac-02k).
+	// A Run's shell may still carry the old workspace key and a branch it leads. Start unsets
+	// the key and names the branch itself, so a test reads what start did and never one
+	// inherited from the Run that runs it (fac-02k).
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.FACTORY_PM_BRANCH;
 	let count = 0;
@@ -404,7 +404,7 @@ void test("start in a linked worktree runs the Project Manager in the main check
 	assert.deepEqual(archonCalls(h.archonLog), [], "starting in the main checkout registers nothing with Archon");
 });
 
-void test("with the project shape, start names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
+void test("start in the main checkout names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "start"));
 

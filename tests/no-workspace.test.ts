@@ -32,17 +32,20 @@ const shippedFiles = (): Array<string> => {
 	return files;
 };
 
-/** A read of the old key: a shell expansion, a default or assignment, or another
- * program asking its environment for it. The one line that reports the key as no longer
- * read names it without reading it for behaviour, and is allowed. */
-const readsWorkspace = /(\$WORKSPACE\b|\$\{WORKSPACE(?=[}:+\-?#])|\bWORKSPACE\s*:=|\bWORKSPACE\s*=(?!=)|environ[^)]*\bWORKSPACE\b|getenv\([^)]*\bWORKSPACE\b|process\.env(\.|\[["'])WORKSPACE\b)/;
+/** A read of the old key: a shell expansion, a default or assignment, an export of it, or
+ * another program asking its environment for it. The lines in `project-manager/start` and
+ * `scripts/install.sh` that report the key as no longer read name it in that notice, and
+ * are allowed; no other line is excused for mentioning the notice. */
+const readsWorkspace = /(\$WORKSPACE\b|\$\{WORKSPACE(?=[}:+\-?#])|\bWORKSPACE\s*:=|\bWORKSPACE\s*=(?!=)|\bexport\s+WORKSPACE\b|environ[^)]*\bWORKSPACE\b|getenv\([^)]*\bWORKSPACE\b|process\.env(\.|\[["'])WORKSPACE\b)/;
+const isNoticeLine = (line: string): boolean =>
+	line.includes("note: WORKSPACE in") && line.includes("is no longer read and is ignored.");
 
 void test("no shipped file reads WORKSPACE", () => {
 	const offenders: Array<string> = [];
 	for (const file of shippedFiles()) {
 		const lines = readFileSync(file, "utf8").split("\n");
 		for (const [index, line] of lines.entries()) {
-			if (readsWorkspace.test(line) && !line.includes("no longer read")) {
+			if (readsWorkspace.test(line) && !isNoticeLine(line)) {
 				offenders.push(`${relative(repoRoot, file)}:${index + 1}: ${line.trim()}`);
 			}
 		}
@@ -56,10 +59,9 @@ void test("the shipped Profile and SETUP.md do not name WORKSPACE", () => {
 	}
 });
 
-void test("install on a Mac whose Profile still names WORKSPACE=worktree says once that it is no longer read, and installs as a project Mac", () => {
+void test("install on a Mac whose Profile still names WORKSPACE=worktree says once that it is no longer read, and leaves that Profile as it is", () => {
 	// The stand-in Mac's Profile is the squash one with the old key still in it. Install
-	// prints one line saying so and otherwise leaves the same files a project Mac gets:
-	// the wrapper is written and the Profile itself is never rewritten.
+	// prints one line saying so, and the Profile itself is never rewritten.
 	const mac = makeMac({ profile: `${squashProfile}WORKSPACE=worktree\n` });
 	const warning = "note: WORKSPACE in";
 

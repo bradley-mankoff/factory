@@ -324,7 +324,7 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.equal(launch.env.FACTORY_EM_EPIC, "fac-123");
 	assert.equal(launch.env.PM_MODEL, "chain/em", "with no EM_MODEL in the Profile, the EM starts on chain/em");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
-	assert.equal(launch.env.WORKSPACE, "<unset>", "no workspace shape is named: the archon wrapper adds --base from FACTORY_PM_BRANCH alone");
+	assert.equal(launch.env.WORKSPACE, "<unset>", "the old workspace key is not named: the archon wrapper adds --base from FACTORY_PM_BRANCH alone");
 	const link = path.join(h.worktree, ".archon", ".env");
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
