@@ -126,6 +126,12 @@ export PI_CHAINS_FILE
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export BEADS_BOARD_PORT
 
+# Like every Manager start, the GM names pi-herdr-ding's hold command from its own
+# folder, unless the environment already names one, so a person's own choice wins
+# (fac-as77.6.1); it costs nothing where pi-herdr-ding is not loaded.
+PI_HERDR_DING_HOLD_COMMAND=${PI_HERDR_DING_HOLD_COMMAND:-factory quiet --project .}
+export PI_HERDR_DING_HOLD_COMMAND
+
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
 fi

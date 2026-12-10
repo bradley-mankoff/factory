@@ -82,6 +82,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
+  printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
   for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
 } > "$CAPTURE"
 exit 0
@@ -118,6 +119,7 @@ exit 0
   delete baseEnv.FACTORY_NOTICES_FILE;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;
+  delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
   let count = 0;
 
   function childEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -256,6 +258,36 @@ void test("the pane is named gm, with the GM's instructions and the glossary, in
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
+});
+
+void test("the GM holds its end-of-turn sound with the same command a Manager carries", () => {
+  // Like a Project Manager and an EM, the GM is a Manager: its launcher names
+  // factory quiet --project . as the hold command pi-herdr-ding runs at the end of
+  // a turn, from its own folder (fac-as77.6.1).
+  const h = makeHarness();
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    h.readLaunch(result.capture).env.PI_HERDR_DING_HOLD_COMMAND,
+    "factory quiet --project .",
+  );
+});
+
+void test("a GM started with a hold command of its own keeps that command", () => {
+  // A person's own choice wins over the Factory's default, for the GM as for every
+  // other Manager (fac-as77.6.1).
+  const h = makeHarness();
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
+    cwd: h.repo,
+    env: { PI_HERDR_DING_HOLD_COMMAND: "hold-for-my-own-reason" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    h.readLaunch(result.capture).env.PI_HERDR_DING_HOLD_COMMAND,
+    "hold-for-my-own-reason",
+  );
 });
 
 void test("gm starts on GM_MODEL when the Chains file names the gm role", () => {
