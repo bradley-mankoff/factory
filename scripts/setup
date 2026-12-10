@@ -299,6 +299,8 @@ import json, sys
 
 roles = [
     ("pm", "plans the project and starts its Runs"),
+    ("em", "builds one Epic, starting its Runs"),
+    ("gm", "looks after the whole Mac: admin, the roadmap and questions about the Factory"),
     ("spec-review", "checks that a Run did what its Bead asked"),
     ("work", "builds each Bead"),
     ("scout", "looks up one question and hands back a short answer"),

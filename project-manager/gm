@@ -13,8 +13,8 @@
 # In the projects folder it reads only the person's rules for all projects.
 #
 # It starts the Factory's own pi the way a Project Manager is started
-# (project-manager/start is the model): in the Managers' pi folder and on the Managers'
-# Chain, with the GM's instructions file and the glossary appended in place of a
+# (project-manager/start is the model): in the Managers' pi folder and on GM_MODEL,
+# with the GM's instructions file and the glossary appended in place of a
 # Manager's instructions. A second start finds that pane and jumps to it, as a second pm
 # does. It loads no Notice reader: it reads state each time it is prompted rather than
 # being told as things happen.
@@ -33,14 +33,18 @@ pi=$factory/commands/pi
 # missing. Without one, say how to make it rather than start with no model.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-# PM_MODEL and PROJECTS_DIR belong to the Mac, so nothing inherited chooses them.
-unset PM_MODEL WORKSPACE PROJECTS_DIR
+# PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
+# chooses any of them.
+unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
 # shellcheck source=/dev/null
 . "$profile"
 # The Mac-wide workspace setting is gone (fac-as77.1.6), so a Profile that still names
 # it changes nothing here either.
 unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
+# The GM's model, chain/gm unless the Profile names another beside PM_MODEL (fac-as77.1.7).
+PM_MODEL=${PM_MODEL:-chain/pm}
+GM_MODEL=${GM_MODEL:-chain/gm}
 
 # A GM reads state when prompted rather than being told as things happen, so the
 # project's settings and the parent shell's Run state never reach it: the projects
@@ -81,6 +85,28 @@ fi
 
 export LIBRARY ARCHON_HOME
 export PI_SKIP_VERSION_CHECK=1
+# A Mac whose Chains file names no gm role starts its GM on PM_MODEL, with one line
+# saying which role was missing (fac-as77.1.7). The check runs only when GM_MODEL names
+# a Chain (chain/<role>): a direct model needs no role in the Chains file. It sits here,
+# after the jump to a running GM above, so only a fresh start prints the line.
+case "$GM_MODEL" in
+chain/*)
+	gm_role=${GM_MODEL#chain/}
+	chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
+	if ! python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(entries, list) and entries else 1)
+' "$chains_file" "$gm_role" 2>/dev/null; then
+		echo "gm: the Chains file names no $gm_role role, so the GM starts on PM_MODEL ($PM_MODEL)." >&2
+		GM_MODEL=$PM_MODEL
+	fi
+	;;
+esac
 # The Factory's own pi folder, which scripts/install.sh sets up: the GM loads only
 # its own folder's packages, skills, extensions and the login linked into it, as a
 # Manager does.
@@ -105,7 +131,7 @@ if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 fi
 
 exec "$pi" \
-	--model "$PM_MODEL" \
+	--model "$GM_MODEL" \
 	--append-system-prompt "$factory/project-manager/gm.md" \
 	--append-system-prompt "$factory/GLOSSARY.md" \
 	"$@"

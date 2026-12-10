@@ -105,6 +105,8 @@ const profileKeys = [
 	"GIT_NAME",
 	"GIT_EMAIL",
 	"PM_MODEL",
+	"EM_MODEL",
+	"GM_MODEL",
 	"BOARD_PORT",
 	"PROJECTS_DIR",
 	"FACTORY_ADDONS",

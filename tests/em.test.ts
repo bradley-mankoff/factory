@@ -51,6 +51,7 @@ function makeHarness(
 	options: {
 		develop?: boolean;
 		emModel?: string;
+		chains?: Record<string, unknown>;
 		existingBranch?: string;
 		remote?: boolean;
 		issueType?: string;
@@ -121,6 +122,10 @@ function makeHarness(
 			"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 			"ARCHON_HOME=$HOME/.local/share/factory/archon",
 		].join("\n") + "\n",
+	);
+	fs.writeFileSync(
+		path.join(home, ".config", "factory", "chains.json"),
+		`${JSON.stringify(options.chains ?? { em: [{ model: "test-provider/em-chain-model", thinking: "medium" }] }, null, 2)}\n`,
 	);
 	const archon = path.join(home, ".local", "share", "factory", "archon", "bin", "archon");
 	fs.mkdirSync(path.dirname(archon), { recursive: true });
@@ -347,6 +352,19 @@ void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.env.PM_MODEL, "test-provider/em-model");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/em-model"]);
+});
+
+void test("the EM starts on PM_MODEL and prints one line naming the missing em role when the Chains file names no em", () => {
+	const h = makeHarness({ chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.env.PM_MODEL, "test-provider/pm-model", "the EM starts on PM_MODEL");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/pm-model"]);
+	const lines = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.includes("em role"));
+	assert.equal(lines.length, 1, "exactly one line names the missing em role");
+	assert.match(lines[0], /names no em role/);
 });
 
 void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {

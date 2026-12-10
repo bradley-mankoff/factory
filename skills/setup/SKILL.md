@@ -15,8 +15,10 @@ touches only the key the person asked about.
 ## Models
 
 Models live in the Chains file, `~/.config/factory/chains.json`: each role's ordered models
-and thinking levels, the one place a model is changed. The four roles are the Project
-Manager (`pm`, which plans the project and starts its Runs), the spec review, the work
+and thinking levels, the one place a model is changed. The six roles are the Project
+Manager (`pm`, which plans the project and starts its Runs), the Epic Manager (`em`,
+which builds one Epic, starting its Runs), the GM (`gm`, which looks after the whole
+Mac: admin, the roadmap and questions about the Factory), the spec review, the work
 agent and the Scout.
 
 To show the person what each role runs on, run:
