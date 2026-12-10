@@ -584,11 +584,57 @@ void test("the EM preamble sends its Project Manager a Notice in exactly two cas
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
-void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a Run itself", () => {
+void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
-	assert.match(flat, /never start a Run yourself/);
+	assert.match(flat, /never start a building Run yourself, on any Mac/);
+	assert.match(flat, /the one exception is a background research Run \(`factory-research`\)/);
+	assert.doesNotMatch(flat, /never start a Run yourself, on any Mac\. A lone fix/);
 	assert.match(flat, /A lone fix is an Epic of one Bead/);
+});
+
+void test("the Opening an Epic Manager section agrees that a PM never starts a building Run, the research Run aside", () => {
+	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
+	assert.match(flat, /You never start a building Run yourself, on any Mac, the Factory included/);
+	assert.match(flat, /The one exception is a background research Run \(`factory-research`\)/);
+	assert.match(flat, /only reads and writes a findings note and never changes code/);
+	assert.match(flat, /building an Epic is the Epic Manager's work from the first Bead to the last/);
+});
+
+void test("the Research Workflows section names factory-research as the one exception, because it only reads and lands nothing", () => {
+	const flat = part("## Research Workflows").replaceAll(/\s+/g, " ");
+	assert.match(flat, /the one exception to the rule that you never start a building Run yourself/);
+	assert.match(flat, /`factory-research` only reads and writes a findings note, never changes code and lands nothing/);
+	assert.match(flat, /research feeds your planning/);
+	assert.match(flat, /`archon workflow run factory-research --detach/);
+});
+
+void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research exception", () => {
+	// The building section is the Epic Manager's work, so a `run` there instructs the EM, not the PM.
+	// Outside it, the only Run a PM may start is factory-research; the one other `run` line is a
+	// `--dry-run` fixture command, which starts no Run (fac-as77.1.4 review).
+	const lines = instructions.split("\n");
+	const buildingStart = lines.findIndex((line) => line.startsWith("## Building the Beads"));
+	assert.ok(buildingStart >= 0, "the instructions hold the building section");
+	const buildingEnd = lines.findIndex((line, index) => index > buildingStart && line.startsWith("## "));
+	const outside = lines.filter((line, index) => index < buildingStart || (buildingEnd >= 0 && index >= buildingEnd));
+	const starts = outside.filter((line) => line.includes("archon workflow run "));
+	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
+	for (const line of starts) {
+		assert.ok(line.includes("factory-research") || line.includes("--dry-run"), `no Run start outside the building section apart from factory-research: ${line}`);
+	}
+});
+
+void test("the status check's step 7 has a PM propose Epics it would open an EM for, rather than finishing Runs", () => {
+	const check = part("## When a session starts").replaceAll(/\s+/g, " ");
+	assert.match(check, /a Project Manager proposes the Epics whose Beads are ready and for which it would open an Epic Manager/);
+	assert.doesNotMatch(check, /how you will finish them/);
+});
+
+void test("the status check's step 7 has an EM propose its own Epic's ready Beads it would start", () => {
+	const check = part("## When a session starts").replaceAll(/\s+/g, " ");
+	assert.match(check, /an Epic Manager proposes its own Epic's Beads that are ready and that it would start/);
+	assert.match(check, /any claimed Bead of its Epic whose Run ended and how it will finish it/);
 });
 
 void test("the Project Manager's instructions leave the building steps to the Epic Manager", () => {
