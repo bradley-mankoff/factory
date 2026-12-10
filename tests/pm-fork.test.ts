@@ -182,6 +182,10 @@ exit 0
 	for (const key of Object.keys(baseEnv)) {
 		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
 	}
+	// A Run an EM started carries the Epic it leads, and start would take this test's
+	// Project Manager for that EM: the test reads a Project Manager start, so the
+	// inherited Epic goes, as tests/pm.test.ts clears it.
+	delete baseEnv.FACTORY_EM_EPIC;
 
 	return { root, home, bin, fork, herdrLog, baseEnv };
 }
