@@ -164,6 +164,9 @@ ship_profile() {
 # settings.
 read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
+	# Clear the old key before reading, so only the Profile itself can trigger the notice
+	# below, never a shell that still carries it from an earlier Manager (fac-as77.1.6).
+	unset WORKSPACE
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project

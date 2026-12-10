@@ -22,6 +22,9 @@ const shippedFiles = (): Array<string> => {
 	const files: Array<string> = [];
 	const walk = (folder: string): void => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
+			// install never copies node_modules into place (its demo sync excludes it), so a
+			// locally generated copy is not a shipped file to check.
+			if (entry.isDirectory() && entry.name === "node_modules") {continue;}
 			const path = join(folder, entry.name);
 			if (entry.isDirectory()) {walk(path);}
 			else {files.push(path);}
@@ -71,6 +74,22 @@ void test("install on a Mac whose Profile still names WORKSPACE=worktree says on
 		const said = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.startsWith(warning));
 		assert.deepEqual(said, [`note: WORKSPACE in ${mac.profile} is no longer read and is ignored.`]);
 		assert.ok(readFileSync(mac.profile, "utf8").includes("WORKSPACE=worktree"), "install leaves the Mac's Profile as it is");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install says nothing about WORKSPACE when only the shell carries it and the Profile does not", () => {
+	// A shell opened under an earlier Manager may still export the old key. That is not the
+	// Profile naming it, so install must not claim the Profile names it.
+	const mac = makeMac({ profile: squashProfile });
+	mac.env.WORKSPACE = "worktree";
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const said = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.startsWith("note: WORKSPACE in"));
+		assert.deepEqual(said, [], "no notice names the Profile for a key only the shell carries");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
