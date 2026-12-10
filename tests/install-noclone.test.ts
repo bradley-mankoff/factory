@@ -156,15 +156,21 @@ void test("an install from an unpacked release prints no line of the maintainer'
 	});
 });
 
-void test("an install from a clone still builds the Factory map", () => {
+void test("an install from a clone renders the map with its core view and prints no 'no core view' line", () => {
 	onMac(makeMac({}), (mac) => {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.ok(
-			existsSync(join(factoryRoot(mac), "map.html")),
-			"the clone install builds the Factory map as today",
-		);
+		const printed = `${result.stdout}\n${result.stderr}`;
+		assert.equal(printed.includes("no core view"), false, "the clone install prints no 'no core view' line");
+
+		const page = join(factoryRoot(mac), "map.html");
+		assert.ok(existsSync(page), "the clone install builds the Factory map");
+		const match = /<script type="application\/json" id="core-data">([\s\S]*?)<\/script>/.exec(readFileSync(page, "utf8"));
+		assert.ok(match, "the map page carries a core view");
+		const core: unknown = JSON.parse(match[1]);
+		assert.ok(core !== null && typeof core === "object" && "total" in core, "the core view is a count, not null");
+		assert.ok((core as { total: unknown }).total !== 0, "the core view counts the clone's core files");
 	});
 });
 
