@@ -10,11 +10,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -73,7 +73,7 @@ const makeMac = (options: {
 	// force-push, as an adopted Run that rebased found it (fac-mre8.21).
 	staleHeadReads?: number;
 }): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-land-"));
+	const dir = scratchDir("factory-land-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const remote = join(dir, "remote.git");
@@ -1008,7 +1008,7 @@ void test("the push is still refused when the remote branch moved under the Run,
 	try {
 		const held = mac.land(["--hold"]);
 		assert.equal(held.status, 0, held.stderr || held.stdout);
-		const other = mkdtempSync(join(tmpdir(), "factory-land-other-"));
+		const other = scratchDir("factory-land-other-");
 		try {
 			execFileSync("git", ["clone", "-q", mac.remote, other]);
 			execFileSync("git", ["-C", other, "checkout", "-q", "run-1"]);

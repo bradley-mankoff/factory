@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is scripts/size, run against a throwaway git repo and against fixtures that sit
 // in the areas install ships. The repo is never committed: untracked files git does not
@@ -12,7 +12,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const size = path.join(repoRoot, "scripts", "size");
 
 const fixtureRepo = (files: Record<string, string>): string => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-size-"));
+	const root = scratchDir("factory-size-");
 	execFileSync("git", ["init", "-q", "-b", "main", root]);
 
 	for (const [name, text] of Object.entries(files)) {

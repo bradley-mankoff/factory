@@ -10,10 +10,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -29,7 +29,7 @@ type Harness = {
 
 /** A temporary Mac: a home whose notices folder bin/tell-pm writes, and a Run's artifacts. */
 function makeHarness(): Harness {
-	const dir = mkdtempSync(join(tmpdir(), "factory-finish-"));
+	const dir = scratchDir("factory-finish-");
 	const home = join(dir, "home");
 	const artifacts = join(dir, "artifacts");
 	mkdirSync(home, { recursive: true });

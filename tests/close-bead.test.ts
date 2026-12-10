@@ -11,10 +11,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const closeBead = join(root, "bin", "close-bead");
@@ -38,7 +38,7 @@ type Mac = {
  * test gave it, in the shape the Beads CLI prints.
  */
 const makeMac = (): Mac => {
-	const dir = mkdtempSync(join(tmpdir(), "factory-close-bead-"));
+	const dir = scratchDir("factory-close-bead-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
 	const artifacts = join(dir, "artifacts");

@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 // The seam is the gm command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
 // inside the launcher. Prior art: tests/pm.test.ts.
@@ -35,7 +35,7 @@ function readLaunch(capture: string): Launch {
 }
 
 function makeHarness(options: { gmModel?: string | null; chains?: Record<string, unknown> } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-gm-"));
+  const root = scratchDir("factory-gm-");
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
   const projects = path.join(root, "projects");
