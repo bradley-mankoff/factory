@@ -18,6 +18,13 @@ const toyCases = join(root, "project-manager", "gm-toy-cases.md");
 const text = (): string => readFileSync(instructions, "utf8");
 const cases = (): string => readFileSync(toyCases, "utf8");
 
+/** The 'What you may do' list as one line, so a check reads the list the GM reads rather than copying the slice that extracts it. */
+const mayDoText = (): string => {
+  const section = text().split("What you may do:")[1]?.split("What you never do:")[0];
+  assert.ok(section, "project-manager/gm.md has a What you may do list before its What you never do list");
+  return section.replaceAll(/\s+/g, " ");
+};
+
 void test("the GM's instructions file exists with the toy cases beside it", () => {
   assert.equal(existsSync(instructions), true, "project-manager/gm.md exists");
   assert.equal(existsSync(toyCases), true, "the toy cases sit beside the instructions");
@@ -114,4 +121,28 @@ void test("the toy cases carry the answer and asking rules in cases 1 and 2", ()
   assert.match(words, /not pass the same answer again with .*report-pm/i, "case 2 does not pass the same answer again with report-pm");
   assert.match(words, /never tells? the person to run a command/i, "case 1 never tells the person to run a command to answer");
   assert.match(words, /title with the id after it in brackets, never by the id alone/, "case 1 names each question by title with the id in brackets");
+});
+
+void test("the GM's opening summary names routing an idea, question or problem to the right project as part of its job", () => {
+  const opening = text().split("You run in")[0].replaceAll(/\s+/g, " ");
+  assert.match(opening, /You are the GM/, "the opening names the GM");
+  assert.match(opening, /route an idea, question or problem that names no project to the right project's Manager/i, "the opening summary names routing as part of the GM's job");
+});
+
+void test("the GM routes an idea, question or problem that names no project to the right project's Manager, saying which project and why", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /idea, a question or a problem without naming a project/i, "it covers an idea, question or problem that names no project");
+  assert.match(mayDo, /which project it belongs to from the project list \(`~\/.config\/factory\/projects`\), each project's root Bead and its open Epics/, "it works out the project from the project list, each root Bead and the open Epics");
+  assert.match(mayDo, /say which project you chose and why in one line/i, "it says which project it chose and why in one line");
+  assert.match(mayDo, /hand the person's words to that project's Manager with `report-pm <project folder> \"<their words>\"`, unchanged/i, "it hands the person's words to that Manager with report-pm, unchanged");
+  assert.match(mayDo, /still decide nothing for a Manager/i, "it still decides nothing for a Manager");
+  assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
+});
+
+void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
+  assert.match(mayDo, /ask the person in one question with your recommendation/i, "it asks the person in one question with its recommendation");
+  assert.match(mayDo, /framed so one word answers it/i, "the question is framed so one word answers it");
+  assert.match(mayDo, /offer `factory new <name>` when it fits no project at all/i, "it offers factory new when it fits no project at all");
 });
