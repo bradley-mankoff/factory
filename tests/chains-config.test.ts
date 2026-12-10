@@ -36,8 +36,8 @@ const readChains = (): Chains => {
 };
 
 void test("every role the Factory names has a Chain of models and thinking levels", () => {
-	// The roles the Factory names: the Project Manager, the spec review, the work and
-	// standards agents, and the Scout.
+	// The roles the Factory names: the Project Manager, the Epic Manager, the GM, the
+	// spec review, the work and standards agents, and the Scout.
 	const chains = readChains();
 	assert.deepEqual(Object.keys(chains).sort(), ["em", "gm", "pm", "scout", "spec-review", "work"]);
 

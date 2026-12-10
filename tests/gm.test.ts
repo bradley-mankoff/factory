@@ -48,16 +48,15 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   fs.mkdirSync(projects, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
 
+  // The GM's own model by default in this harness; null leaves GM_MODEL out, so the
+  // launcher's own default (chain/gm) is what the test proves.
+  const gmModel = options.gmModel === undefined ? "test-provider/gm-model" : options.gmModel;
   fs.writeFileSync(
     path.join(home, ".config", "factory", "profile"),
     [
       "# Settings the test chose, not the Factory's defaults.",
       "PM_MODEL=test-provider/chosen-model",
-      // The GM's own model by default in this harness; null leaves GM_MODEL out, so the
-      // launcher's own default (chain/gm) is what the test proves.
-      ...((options.gmModel === undefined ? "test-provider/gm-model" : options.gmModel)
-        ? [`GM_MODEL=${options.gmModel === undefined ? "test-provider/gm-model" : options.gmModel}`]
-        : []),
+      ...(gmModel ? [`GM_MODEL=${gmModel}`] : []),
       `PROJECTS_DIR=${projects}`,
       "LIBRARY=$HOME/.local/share/factory/archon/workflows",
       "ARCHON_HOME=$HOME/.local/share/factory/archon",

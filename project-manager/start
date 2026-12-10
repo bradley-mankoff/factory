@@ -173,8 +173,8 @@ fi
 profile=$HOME/.config/factory/profile
 read_profile() {
 	[ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-	# PM_MODEL belongs to the Mac, so a project's file cannot choose it.
-	unset PM_MODEL WORKSPACE EM_MODEL
+	# PM_MODEL, EM_MODEL and CHAINS belong to the Mac, so a project's file cannot choose any of them.
+	unset PM_MODEL WORKSPACE EM_MODEL CHAINS
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
@@ -208,36 +208,6 @@ fi
 # The Profile is this Mac's settings, so it is read again over the project's, which leaves
 # the Mac's value or the default standing on every key the two files share.
 read_profile
-
-# An EM leads its worktree and its Epic's branch, which the checks below and the archon
-# wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
-# the variable start execs pi with. A Mac whose Chains file names no em role starts its
-# EMs on PM_MODEL instead, with one line saying which role was missing (fac-as77.1.7);
-# the check runs only when EM_MODEL names a Chain, since a direct model needs no role.
-# It sits here, after the Profile's second read, so the line prints once.
-if [ -n "$em_epic" ]; then
-	pm_model=$PM_MODEL
-	PM_MODEL=$EM_MODEL
-	case "$EM_MODEL" in
-	chain/*)
-		em_role=${EM_MODEL#chain/}
-		chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
-		if ! python3 -c '
-import json, sys
-try:
-    data = json.load(open(sys.argv[1]))
-    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
-except Exception:
-    sys.exit(1)
-sys.exit(0 if isinstance(entries, list) and entries else 1)
-' "$chains_file" "$em_role" 2>/dev/null; then
-			echo "start: the Chains file names no $em_role role, so the EM starts on PM_MODEL ($pm_model)." >&2
-			PM_MODEL=$pm_model
-		fi
-		;;
-	esac
-	export FACTORY_EM_EPIC=$em_epic PM_MODEL
-fi
 
 # The pane's herdr name, from the one rule in bin/pm-pane; install.sh writes the same
 # name into the project's .archon/.env. An EM's pane is em-<project>-<epic id> from the
@@ -273,6 +243,37 @@ if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/nu
 	herdr tab focus "$manager_tab" >/dev/null 2>&1 || true
 	herdr pane close "$own_pane" >/dev/null 2>&1 || true
 	exit 0
+fi
+
+# An EM leads its worktree and its Epic's branch, which the checks below and the archon
+# wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
+# the variable start execs pi with. A Mac whose Chains file names no em role starts its
+# EMs on PM_MODEL instead, with one line saying which role was missing (fac-as77.1.7);
+# the check runs only when EM_MODEL names a Chain, since a direct model needs no role.
+# It sits here, after the jump to a running Manager above, so only a fresh start prints
+# the line, as the GM launcher does for its own missing role.
+if [ -n "$em_epic" ]; then
+	pm_model=$PM_MODEL
+	PM_MODEL=$EM_MODEL
+	case "$EM_MODEL" in
+	chain/*)
+		em_role=${EM_MODEL#chain/}
+		chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
+		if ! python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(entries, list) and entries else 1)
+' "$chains_file" "$em_role" 2>/dev/null; then
+			echo "start: the Chains file names no $em_role role, so the EM starts on PM_MODEL ($pm_model)." >&2
+			PM_MODEL=$pm_model
+		fi
+		;;
+	esac
+	export FACTORY_EM_EPIC=$em_epic PM_MODEL
 fi
 
 # The branch an EM leads, which the archon wrapper adds to each Run as --base (fac-02k).

@@ -33,8 +33,9 @@ pi=$factory/commands/pi
 # missing. Without one, say how to make it rather than start with no model.
 profile=$HOME/.config/factory/profile
 [ -f "$profile" ] || { echo "gm: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-# PM_MODEL, GM_MODEL and PROJECTS_DIR belong to the Mac, so nothing inherited chooses them.
-unset PM_MODEL GM_MODEL WORKSPACE PROJECTS_DIR
+# PM_MODEL, GM_MODEL, CHAINS and PROJECTS_DIR belong to the Mac, so nothing inherited
+# chooses any of them.
+unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
 # shellcheck source=/dev/null
 . "$profile"
 # The Mac-wide workspace setting is gone (fac-as77.1.6), so a Profile that still names
