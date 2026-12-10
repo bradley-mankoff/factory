@@ -3,7 +3,7 @@
 (fac-3mz.1 to fac-3mz.4).
 
 An Ask is one thing waiting on the Human (GLOSSARY.md): a Decision, a grilling round, a
-Spec to review or a Human gate. Every kind but a gate is held in state the Factory already
+Spec to review, an Epic's landing or a Human gate. Every kind but a gate is held in state the Factory already
 has: a comment on the Bead or Epic it concerns, carrying the kind, the question in plain
 words and how to answer, plus the `waiting-on-human` label on that Bead. The label is what
 `factory asks` finds those Asks by; the comment is where their fields come from. A Human
@@ -14,6 +14,8 @@ reads it from there instead of from a label.
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 is a Run moving, nobody waiting?
+    factory land <epic id>                                         land an approved Epic
+    factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
@@ -71,6 +73,24 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
+`factory land <epic id>` lands a finished Epic on develop, or on main where the project
+has no develop, only after the Human approves the Epic's landing Ask: it refuses an
+Epic whose landing Ask is missing, still open or rejected, with a plain sentence saying
+so, and lands nothing. An approval lands once: a landing that happened marks the Bead's
+landing Ask used (the `landing-used` label), so the same approval never lands twice, and
+putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
+worktree's branch through
+bin/land onto that target, the way the project lands, so protected targets still apply;
+afterwards it closes the Epic Manager's tab through herdr and removes its worktree, and
+an Epic landed on develop carries `carried-on-develop` until a promotion moves it onto
+main — the record `--promote` lists Epics from.
+`factory land --promote` moves develop onto main the same way, after its own landing
+Ask on the project's root Bead is approved, listing the Epics develop carries onto main
+(those carrying `carried-on-develop`); it refuses without that approval and on a project
+with no develop, and one approval promotes once, the way an Epic approval lands once.
+A rejected landing
+is answered to the Epic Manager as a Notice with the Human's words (fac-as77.1.5).
+
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
 and the source install left, fetches the newest release from that source and installs it in
 place of the current one, replacing the Factory's own release folder whole. It refuses
@@ -121,11 +141,18 @@ from datetime import datetime, timezone
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
 # alone, or reject and the Human's words after it, which the rework reads as its reason.
 GATE = "gate"
+LANDING = "landing"
 APPROVE = "approve"
 REJECT = "reject"
-KINDS = ("decision", "grilling", "spec-review", GATE)
+KINDS = ("decision", "grilling", "spec-review", LANDING, GATE)
 LABEL = "waiting-on-human"
 ANSWERED = "answered"
+# The label a landing that happened leaves on the Bead whose approval it used, so one
+# approval lands once: a fresh landing Ask takes it off (fac-as77.1.5).
+LANDING_USED = "landing-used"
+# The label an Epic carries from landing on develop until a promotion moves it onto
+# main, which is how `factory land --promote` lists what develop carries.
+CARRIED_ON_DEVELOP = "carried-on-develop"
 # The label naming a project's root Bead, the Epic standing for the project itself.
 ROOT_LABEL = "project-root"
 BIN = os.path.dirname(os.path.realpath(__file__))
@@ -147,6 +174,7 @@ USAGE = (
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory roadmap [--json] "
+    "| factory land <epic id> | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
     " | factory version | factory update [--extensions]"
 )
@@ -340,6 +368,10 @@ def ask(argv):
     bd_write(bead, "comments", "add", bead, ask_comment(record))
     if kind != GATE:
         bd_write(bead, "label", "add", bead, LABEL)
+    if kind == LANDING:
+        # A fresh landing Ask starts unused: whatever an earlier approval landed is
+        # history, and this Ask's answer must be asked for again (fac-as77.1.5).
+        bd_write(bead, "label", "remove", bead, LANDING_USED)
     # The pane is the only way the Human sees this Ask, and the line says so plainly.
     delivery = "show the question in full in the pane."
     if kind == GATE:
@@ -853,23 +885,49 @@ def record_answer(bead, words):
     bd_write(bead, "label", "add", bead, ANSWERED)
 
 
-def recorded_asking_pane(bead):
-    """The pane an Ask on the Bead records asking it, or None when it records none.
+def comment_text(comment):
+    """The text one bd comment holds, or '' when it holds none in the shape expected."""
+    text = comment.get("text", "") if isinstance(comment, dict) else ""
+    return text if isinstance(text, str) else ""
 
-    The latest Ask's comment holds the asker, as it holds the Ask's other fields. An Ask made
-    before asking panes were recorded has no such line, and a Beads that cannot be read here
-    answers None either way: the caller falls back to the project's Project Manager, so an
-    unreadable comment loses a redirection, never the answer (fac-as77.1.1).
+
+def latest_ask_fields(bead):
+    """The fields of the latest Ask on the Bead, or None when it carries none.
+
+    The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
+    comment is not one, so the scan runs backwards to the last Ask-shaped comment. A
+    Beads that cannot be read here answers None either way, so a caller falls back to
+    the project's Project Manager rather than losing the answer (fac-as77.1.1).
     """
     comments = bd_json("comments", bead, "--json")
     if not isinstance(comments, list):
         return None
     for comment in reversed(comments):
-        text = comment.get("text", "") if isinstance(comment, dict) else ""
-        fields = parse_ask(text) if isinstance(text, str) else None
+        fields = parse_ask(comment_text(comment))
         if fields:
-            return fields.get("asking_pane") or None
+            return fields
     return None
+
+
+def pane_named_by_pm_pane(main, *extra):
+    """What bin/pm-pane prints naming a pane in main, or '' when it prints none."""
+    try:
+        named = subprocess.run(
+            [os.path.join(BIN, "pm-pane"), main, *extra], capture_output=True, text=True
+        )
+    except OSError:
+        return ""
+    return named.stdout.strip() if named.returncode == 0 else ""
+
+
+def em_pane_name(main, epic):
+    """The Epic Manager's pane name for an Epic, through bin/pm-pane's one rule.
+
+    A pane name bin/pm-pane cannot print falls back to em-<project>-<epic id>, the name
+    a short project and Epic take there, so a caller naming a tab still names the
+    likeliest one rather than none.
+    """
+    return pane_named_by_pm_pane(main, epic) or f"em-{project_name(main)}-{epic}"
 
 
 def tell_asking_pane(bead, words, asking_pane):
@@ -978,7 +1036,20 @@ def answer(argv):
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
     # The asking pane is read before the answer is written, from the Ask as it was put in.
-    asking_pane = recorded_asking_pane(ask_id)
+    fields = latest_ask_fields(ask_id)
+    asking_pane = fields.get("asking_pane") or None if fields else None
+    # A rejected landing goes back to the Epic Manager, not to the Project Manager who put
+    # the landing Ask: the Epic Manager reworks what the Human's words name (fac-as77.1.5).
+    # A landing Ask on the project's root Bead is a promotion, which has no Epic Manager,
+    # so its rejection stays with the pane that asked it. An approval stays with that pane
+    # either way, since it is the one that runs factory land.
+    if (
+        words[0] == REJECT
+        and fields
+        and fields.get("kind") == LANDING
+        and ROOT_LABEL not in labels
+    ):
+        asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
     record_answer(ask_id, joined)
     tell_asking_pane(ask_id, joined, asking_pane)
 
@@ -1561,6 +1632,397 @@ def update(argv):
     )
 
 
+def landing_state(repo, bead):
+    """Where a Bead's latest landing Ask stands: its state and the Human's answer.
+
+    The latest landing Ask's comment holds the question, and the dated answer written
+    after it holds the words, so the state is read from the comments in order: missing
+    when no landing Ask was ever put, open while no answer follows it, approved or
+    rejected by its first word, and other for any other answer. A Beads that cannot be
+    read answers unreadable, so a landing that cannot see its approval refuses rather
+    than guess (fac-as77.1.5).
+    """
+    comments = bd_json("-C", repo, "comments", bead, "--json")
+    if not isinstance(comments, list):
+        return "unreadable", None
+    asked_at = None
+    for index, comment in enumerate(comments):
+        fields = parse_ask(comment_text(comment))
+        if fields and fields.get("kind") == LANDING:
+            asked_at = index
+    if asked_at is None:
+        return "missing", None
+    answer = None
+    for comment in comments[asked_at + 1 :]:
+        text = comment_text(comment)
+        if text.startswith("The Human's answer"):
+            answer = text.split(": ", 1)[-1].strip() if ": " in text else text.strip()
+    if answer is None:
+        return "open", None
+    words = answer.split()
+    if words and words[0] == APPROVE:
+        return "approved", answer
+    if words and words[0] == REJECT:
+        return "rejected", answer
+    return "other", answer
+
+
+def label_bead(repo, bead, label, verb="add"):
+    """Adds or removes one label on a Bead in a repo, or ends the command naming the failure.
+
+    A landing writes these labels in the main checkout it was run from, wherever the
+    caller stands, so the repo is named with -C rather than read from the folder.
+    """
+    done = subprocess.run(["bd", "-C", repo, "label", verb, bead, label], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+        sys.exit(f"factory: could not {verb} the label {label} on {bead}")
+
+
+def require_landing_approved(repo, bead):
+    """Ends the command unless the Bead's latest landing Ask is answered approve, unused.
+
+    Every refusal is one plain sentence naming the state the Ask is in and what lands
+    instead: nothing, because a strict gate stays strict (fac-as77.1.5). An approval a
+    landing already used refuses too, however it still reads approved: main moves only
+    on the Human's word, and a word already spent is not a new one.
+    """
+    state, answer = landing_state(repo, bead)
+    if state == "approved":
+        labels = bd_json("-C", repo, "label", "list", bead, "--json")
+        if not isinstance(labels, list):
+            sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
+        if LANDING_USED in labels:
+            sys.exit(
+                f"factory: {bead}'s landing Ask was already used to land, so nothing was landed. "
+                f"It lands only on a fresh approval: factory ask {bead} landing \"<the question>\" "
+                "and the Human's approve."
+            )
+        return
+    if state == "missing":
+        sys.exit(
+            f'factory: {bead} has no landing Ask, so nothing was landed. Put the landing to '
+            f'the Human first: factory ask {bead} landing "<the question>".'
+        )
+    if state == "open":
+        sys.exit(
+            f"factory: {bead}'s landing Ask is still open, so nothing was landed. "
+            "It lands only once the Human answers it with one word: approve."
+        )
+    if state == "rejected":
+        sys.exit(f"factory: the Human rejected {bead}'s landing ({answer}), so nothing was landed.")
+    if state == "other":
+        sys.exit(
+            f"factory: {bead}'s landing Ask was answered '{answer}', not approve, so nothing was landed."
+        )
+    sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
+
+
+def git_at(repo, *args):
+    """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
+    try:
+        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    except OSError:
+        return None, ""
+    return done.returncode, done.stdout.strip()
+
+
+def has_branch(repo, branch):
+    """True when the repo names the branch locally or on origin."""
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        status, _ = git_at(repo, "rev-parse", "--verify", "-q", ref)
+        if status == 0:
+            return True
+    return False
+
+
+def land_main_checkout():
+    """The main checkout of the project factory land runs in, or the command ends."""
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
+        )
+    except OSError:
+        top = None
+    if top is None or top.returncode != 0 or not top.stdout.strip():
+        sys.exit("factory: land runs in a project, and this folder is not in a git repo, so nothing was landed")
+    return main_checkout(top.stdout.strip())
+
+
+def bead_record(repo, bead):
+    """One Bead as bd shows it, or None when bd names no such Bead."""
+    shown = bd_json("-C", repo, "show", bead, "--json")
+    row = shown[0] if isinstance(shown, list) and shown else shown
+    return row if isinstance(row, dict) else None
+
+
+def epic_branch_of(bead):
+    """The branch an Epic's epic-branch label names, or None when it names none."""
+    for label in bead.get("labels") or []:
+        if isinstance(label, str) and label.startswith("epic-branch:"):
+            return label[len("epic-branch:") :]
+    return None
+
+
+def run_bin_land(worktree, base, arguments, main, extra=()):
+    """Lands the worktree's branch on the base through bin/land, the project's way.
+
+    The landing runs as bin/land's own caller, not as a Run: no Run id rides along, and
+    the Bead the pull request or commit names is the one in the arguments. `--factory-land`
+    says so to bin/land explicitly, so a real Run that lacks a workflow id keeps the
+    refusal a pull-request landing owes it (fac-as77.1.5). A project
+    landing the shell does not carry comes from its `.archon/.env`, the way a Run's
+    shell carries it (fac-amz.5). bin/land prints its own outcome; the caller reads
+    only whether it landed.
+    """
+    env = dict(os.environ)
+    env.pop("WORKFLOW_ID", None)
+    env.pop("ADOPTED_RUN_DIR", None)
+    env["ARGUMENTS"] = arguments
+    landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
+    if landing:
+        env["FACTORY_LANDING"] = landing
+    done = subprocess.run(
+        [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra], cwd=worktree, env=env
+    )
+    return done.returncode == 0
+
+
+def find_herdr():
+    """The herdr command, on PATH or in the person's own bin folder, or None."""
+    found = shutil.which("herdr")
+    if found:
+        return found
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin", "herdr")
+    return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
+
+
+def close_em_tab(main, epic):
+    """Closes the Epic Manager's tab through herdr, or says plainly why it did not.
+
+    The tab is the one whose pane carries the Epic Manager's name, found in the one
+    `herdr pane list` its launcher reads panes from. A tab already gone is no failure:
+    the Epic has landed either way, and the line says so.
+    """
+    pane = em_pane_name(main, epic)
+    herdr = find_herdr()
+    if not herdr:
+        print(f"factory: no herdr was found, so the Epic Manager's tab ({pane}) was not closed.")
+        return
+    try:
+        listed = subprocess.run([herdr, "pane", "list"], capture_output=True, text=True)
+        data = json.loads(listed.stdout) if listed.returncode == 0 else None
+    except (OSError, ValueError):
+        data = None
+    result = data.get("result") if isinstance(data, dict) else None
+    panes = result.get("panes") if isinstance(result, dict) else None
+    if not isinstance(panes, list):
+        panes = data.get("panes") if isinstance(data, dict) else []
+    tab = pane_id = None
+    for entry in panes:
+        if isinstance(entry, dict) and entry.get("label") == pane:
+            tab = entry.get("tab_id")
+            pane_id = entry.get("pane_id")
+            break
+    if tab:
+        subprocess.run([herdr, "tab", "close", str(tab)], capture_output=True, text=True)
+        print(f"factory: closed the Epic Manager's tab {tab} ({pane}).")
+    elif pane_id:
+        subprocess.run([herdr, "pane", "close", str(pane_id)], capture_output=True, text=True)
+        print(f"factory: closed the Epic Manager's pane {pane_id} ({pane}).")
+    else:
+        print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
+
+
+def remove_worktree(main, worktree):
+    """Removes a worktree from the repo listing it, leaving the branch itself standing."""
+    status, _ = git_at(main, "worktree", "remove", "--force", worktree)
+    if status != 0 or os.path.exists(worktree):
+        shutil.rmtree(worktree, ignore_errors=True)
+        git_at(main, "worktree", "prune")
+    return not os.path.exists(worktree)
+
+
+def land_epic(epic):
+    """Lands one Epic's branch on develop, or main where there is none, after approval.
+
+    The gate is read first, before any branch moves: a missing, open or rejected
+    landing Ask refuses with a plain sentence. With approval the Epic Manager's own
+    worktree lands its branch through bin/land, and only a landing that happened
+    closes the Epic Manager's tab and removes its worktree (fac-as77.1.5).
+    """
+    main = land_main_checkout()
+    project = project_name(main)
+    bead = bead_record(main, epic)
+    if bead is None:
+        sys.exit(f"factory: {epic} is not a Bead bd can show in {project}, so nothing was landed")
+    labels = [label for label in (bead.get("labels") or []) if isinstance(label, str)]
+    if ROOT_LABEL in labels:
+        sys.exit(
+            f"factory: {epic} is the root Bead of {project}, not an Epic to land. "
+            "Move develop onto main with factory land --promote once its landing Ask is approved."
+        )
+    require_landing_approved(main, epic)
+    branch = epic_branch_of(bead)
+    if not branch:
+        sys.exit(
+            f"factory: {epic} names no Epic branch, so nothing was landed. "
+            f"Open its Epic Manager first: em {epic}."
+        )
+    git_at(main, "fetch", "-q", "origin")
+    target = "develop" if has_branch(main, "develop") else "main"
+    worktree = os.path.join(
+        os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
+    )
+    if not os.path.exists(os.path.join(worktree, ".git")):
+        sys.exit(
+            f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "
+            f"{worktree}, so its branch {branch} cannot land from it and nothing was landed"
+        )
+    _, worktree_branch = git_at(worktree, "branch", "--show-current")
+    if worktree_branch != branch:
+        sys.exit(
+            f"factory: {epic}'s worktree at {worktree} stands on {worktree_branch or 'no branch'}, "
+            f"not its Epic branch {branch}, so nothing was landed"
+        )
+    if not run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main):
+        sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
+    # The landing happened, so the approval is spent: mark it used on the Epic, and where
+    # it landed on develop, record that develop carries the Epic until a promotion.
+    label_bead(main, epic, LANDING_USED)
+    if target == "develop":
+        label_bead(main, epic, CARRIED_ON_DEVELOP)
+    close_em_tab(main, epic)
+    if not remove_worktree(main, worktree):
+        sys.exit(
+            f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
+        )
+    print(f"factory: landed {epic} on {target}, and removed its worktree at {worktree}.")
+
+
+def epics_carried(main):
+    """The Epics develop carries that main does not, as (id, title) pairs in bd's order.
+
+    The record is the label `factory land` left on an Epic when it landed on develop:
+    an Epic branch carries one squash commit per Bead while landing puts one combined
+    squash on develop, so no patch comparison against the branch can name it, however
+    many commits the Epic holds. A promotion takes the label off, since main then
+    carries the Epic and develop no longer carries it onto main (fac-as77.1.5).
+    """
+    listed = bd_json("-C", main, "list", "--all", "--label", CARRIED_ON_DEVELOP, "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        return []
+    carried = []
+    for bead in listed:
+        if isinstance(bead, dict):
+            carried.append((str(bead.get("id", "")), str(bead.get("title", ""))))
+    return carried
+
+
+def branch_worktree(main, branch):
+    """A worktree standing on the branch, made fresh where none stands.
+
+    Returns (folder, made_here): a folder a test or the caller already had standing on
+    the branch is used as it stands, and one made here is the caller's to remove. A
+    branch standing nowhere is first brought current with origin, then checked out in
+    a temporary worktree, because bin/land lands the branch it runs on.
+    """
+    status, listed = git_at(main, "worktree", "list", "--porcelain")
+    folder = ""
+    if status == 0:
+        for line in listed.splitlines():
+            if line.startswith("worktree "):
+                folder = line[len("worktree ") :]
+            elif line == f"branch refs/heads/{branch}" and folder:
+                return folder, False
+    git_at(main, "fetch", "-q", "origin")
+    origin_status, _ = git_at(main, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}")
+    if origin_status == 0:
+        local_status, _ = git_at(main, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        if local_status == 0:
+            git_at(main, "branch", "-f", branch, f"origin/{branch}")
+        else:
+            git_at(main, "branch", branch, f"origin/{branch}")
+    tmp = tempfile.mkdtemp(prefix="factory-promote-")
+    made = os.path.join(tmp, "tree")
+    status, _ = git_at(main, "worktree", "add", "-q", made, branch)
+    if status != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        sys.exit(f"factory: no worktree could stand on {branch} to promote it, so nothing was landed")
+    return made, True
+
+
+def land_promote():
+    """Moves develop onto main after the root Bead's landing Ask is approved.
+
+    The Epics develop carries are named first, so the Human's approval and this
+    command's record say what main gains. The promotion lands through bin/land from a
+    worktree on develop and keeps the develop branch itself standing
+    (fac-as77.1.5).
+    """
+    main = land_main_checkout()
+    project = project_name(main)
+    if not has_branch(main, "develop"):
+        sys.exit(f"factory: {project} has no develop branch, so there is nothing to promote onto main")
+    roots = bd_json("-C", main, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    if not isinstance(roots, list) or not roots:
+        sys.exit(f"factory: {project} has no root Bead, so no promotion landing Ask can be approved and nothing was landed")
+    roots = [root for root in roots if isinstance(root, dict)]
+    roots.sort(key=lambda root: str(root.get("created_at", "")))
+    root_id = str(roots[0].get("id", ""))
+    require_landing_approved(main, root_id)
+    git_at(main, "fetch", "-q", "origin")
+    carried = epics_carried(main)
+    if carried:
+        print("factory: develop carries these Epics onto main:")
+        for epic_id, title in carried:
+            print(f"- {epic_id} {title}" if title else f"- {epic_id}")
+    else:
+        print("factory: develop carries no landed Epic onto main.")
+    worktree, made_here = branch_worktree(main, "develop")
+    try:
+        # The root Bead names the landing in its pull request or commit, as an Epic does.
+        pm_pane = pane_named_by_pm_pane(main)
+        landed = run_bin_land(
+            worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
+        )
+    finally:
+        if made_here:
+            remove_worktree(main, worktree)
+            shutil.rmtree(os.path.dirname(worktree), ignore_errors=True)
+    if not landed:
+        sys.exit(f"factory: bin/land refused to land develop on main, so main did not move")
+    # The promotion happened, so its approval is spent, and the Epics it carried are
+    # main's now: take their carried-on-develop labels off (fac-as77.1.5).
+    label_bead(main, root_id, LANDING_USED)
+    for epic_id, _title in carried:
+        label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
+    print(f"factory: promoted develop onto main for {project}.")
+
+
+def land(argv):
+    """Lands an approved Epic, or promotes develop onto main with --promote."""
+    promote = False
+    epic = None
+    for arg in argv:
+        if arg == "--promote":
+            promote = True
+        elif arg.startswith("-"):
+            sys.exit(f"factory: land does not take '{arg}'\n{USAGE}")
+        elif epic is None:
+            epic = arg
+        else:
+            sys.exit(f"factory: land names one Epic at most\n{USAGE}")
+    if promote and epic is not None:
+        sys.exit(f"factory: land --promote takes no Epic id\n{USAGE}")
+    if promote:
+        land_promote()
+    elif epic is not None:
+        land_epic(epic)
+    else:
+        sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
+
+
 def main(argv):
     if not argv:
         sys.exit(USAGE)
@@ -1573,6 +2035,8 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "land":
+        land(rest)
     elif verb == "roadmap":
         roadmap(rest)
     elif verb == "new":
