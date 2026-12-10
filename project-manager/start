@@ -174,7 +174,9 @@ profile=$HOME/.config/factory/profile
 read_profile() {
 	[ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
 	# PM_MODEL, EM_MODEL and CHAINS belong to the Mac, so a project's file cannot choose any of them.
-	unset PM_MODEL WORKSPACE EM_MODEL CHAINS
+	# SPEC_REVIEW is unset here too, so the second read below puts the Mac's value back;
+	# the project's own SPEC_REVIEW, saved between the two reads, wins over it (fac-as77.4).
+	unset PM_MODEL WORKSPACE EM_MODEL CHAINS SPEC_REVIEW
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
@@ -188,6 +190,9 @@ read_profile() {
 	EM_MODEL=${EM_MODEL:-chain/em}
 }
 read_profile
+# The Mac's Spec review setting, saved before the project's file is read, so the
+# project's own SPEC_REVIEW can win over it below (fac-as77.4).
+mac_spec_review=${SPEC_REVIEW:-}
 
 # A linked worktree holds only what is committed, and the project's .archon/.env is never
 # committed, so an EM's worktree has none of the project's settings (fac-u2c). Link the
@@ -204,10 +209,26 @@ fi
 # The project's .archon/.env holds values the Project Manager uses, such as
 # FACTORY_DEMOS. Its PI_CODING_AGENT_DIR is for Runs and is replaced below by the Manager's
 # own folder.
+# Only the project's file may set the project's value, so the Mac's is cleared first.
+unset SPEC_REVIEW
 [ ! -f .archon/.env ] || { set -a; . .archon/.env; set +a; }
+project_spec_review=${SPEC_REVIEW:-}
 # The Profile is this Mac's settings, so it is read again over the project's, which leaves
 # the Mac's value or the default standing on every key the two files share.
 read_profile
+
+# The resolved Spec review setting, exported for the Manager's shell as
+# FACTORY_SPEC_REVIEW: the project's value wins over the Mac's, and ask (the shipped
+# default) stands when neither file names it or the value is neither ask nor auto. This
+# is the one key the second read above does not put back in the Mac's hands, because a
+# project chooses its own Spec review (fac-as77.4).
+FACTORY_SPEC_REVIEW=${project_spec_review:-${mac_spec_review:-ask}}
+case "$FACTORY_SPEC_REVIEW" in
+auto | ask) ;;
+*) FACTORY_SPEC_REVIEW=ask ;;
+esac
+export FACTORY_SPEC_REVIEW
+unset SPEC_REVIEW mac_spec_review project_spec_review
 
 # The pane's herdr name, from the one rule in bin/pm-pane; install.sh writes the same
 # name into the project's .archon/.env. An EM's pane is em-<project>-<epic id> from the
