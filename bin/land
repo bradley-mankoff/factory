@@ -26,6 +26,12 @@
 #                 in between: open the pull request, or build and check the squash.
 #   --base        the branch to land on; by default the branch an adopting Run's chain chose,
 #                 from bin/base, and otherwise $BASE_BRANCH, which Archon sets.
+#   --keep-branch land without deleting the source branch on origin afterwards: a
+#                 promotion lands develop on main and keeps develop standing, while an
+#                 ordinary pull-request landing deletes the branch it merged.
+#   (no Run)      factory land runs this command outside a Run, naming the Epic or the
+#                 root Bead in $ARGUMENTS and no $WORKFLOW_ID: the landing is then
+#                 recorded as landed by factory land, naming that Bead.
 #
 # The gh the pull-request landing runs is looked up on PATH and then in the folders a Mac
 # installs tools in, so a landing from a Run whose shell has launchd's bare PATH still finds
@@ -51,9 +57,11 @@ protected=${PROTECTED_TARGETS:-}
 
 hold=
 base=
+keep_branch=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
+	--keep-branch) keep_branch=1 ;;
 	--base) base=${2:?land: --base needs a branch} && shift ;;
 	*) echo "land: unknown argument $1" >&2 && exit 2 ;;
 	esac
@@ -244,15 +252,17 @@ fi
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" != HEAD ] || refuse "the Run's worktree is on no branch, so there is nothing to land"
 
-if [ -n "${WORKFLOW_ID:-}" ]; then
-	message="landed by Archon Run $WORKFLOW_ID"
-else
-	message="landed by an unnamed Run"
-fi
 bead=
 if [ -n "${ARGUMENTS:-}" ]; then
 	bead=$("$here/bead" --id "$ARGUMENTS" 2>/dev/null || true)
+fi
+if [ -n "${WORKFLOW_ID:-}" ]; then
+	message="landed by Archon Run $WORKFLOW_ID"
 	[ -z "$bead" ] || message="Bead $bead, $message"
+elif [ -n "$bead" ]; then
+	message="Bead $bead, landed by factory land"
+else
+	message="landed by an unnamed Run"
 fi
 
 case $landing in
@@ -276,12 +286,17 @@ pull-request)
 	# while a branch someone else moved meanwhile refuses instead of being overwritten: no
 	# person works on archon/* branches, so a lease failure is a concurrent Run failing loudly.
 	url=$(gh_pr "$origin_name" view "$branch" --json url -q .url 2>/dev/null || true)
-	if [ -z "$url" ] && { [ -z "$bead" ] || [ -z "${WORKFLOW_ID:-}" ]; }; then
-		refuse "a pull request's body names the Bead and the Run, and this Run has no \$ARGUMENTS or \$WORKFLOW_ID"
+	if [ -z "$url" ] && [ -z "$bead" ]; then
+		refuse "a pull request's body names the Bead, and this landing names none in \$ARGUMENTS"
 	fi
 	git push -q -u --force-with-lease origin HEAD
 	if [ -z "$url" ]; then
-		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "Bead $bead, built by Archon Run $WORKFLOW_ID.")
+		if [ -n "${WORKFLOW_ID:-}" ]; then
+			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
+		else
+			pr_body="Bead $bead, landed by factory land."
+		fi
+		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
 	fi
 	if [ -n "$hold" ]; then
 		held="the pull request $url into $base"
@@ -317,7 +332,7 @@ pull-request)
 		refuse "the pull request $url is at ${pr_head:-no head gh named}, not the worktree's HEAD $worktree_head, so it was not merged"
 	fi
 	gh_pr "$origin_name" merge --squash "$url"
-	git push -q origin --delete "$branch"
+	if [ -z "$keep_branch" ]; then git push -q origin --delete "$branch"; fi
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
 	;;

@@ -504,7 +504,7 @@ void test("factory ask by a caller naming no pane records no asking pane", () =>
 	}
 });
 
-void test("each of the three kinds held on Beads is accepted and named in its Ask", () => {
+void test("each of the kinds held on Beads is accepted and named in its Ask", () => {
 	const mac = makeMac();
 
 	try {
@@ -513,13 +513,14 @@ void test("each of the three kinds held on Beads is accepted and named in its As
 		assert.equal(mac.run(["ask", "fac-1", "decision", "Which total?"], repo).status, 0);
 		assert.equal(mac.run(["ask", "fac-2", "grilling", "Which feeds?"], repo).status, 0);
 		assert.equal(mac.run(["ask", "fac-3", "spec-review", "Is the Spec right?"], repo).status, 0);
+		assert.equal(mac.run(["ask", "fac-4", "landing", "Land the Epic on develop?"], repo).status, 0);
 
 		const kinds = mac
 			.calls()
 			.filter((call) => call[0] === "comments")
 			.map((call) => call[3].split("\n")[0]);
 
-		assert.deepEqual(kinds, ["Ask: decision", "Ask: grilling", "Ask: spec-review"]);
+		assert.deepEqual(kinds, ["Ask: decision", "Ask: grilling", "Ask: spec-review", "Ask: landing"]);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -537,6 +538,7 @@ void test("an unknown kind is refused, naming the kinds, and the Bead is left al
 		assert.match(result.stderr, /decision/, "the refusal names decision");
 		assert.match(result.stderr, /grilling/, "the refusal names grilling");
 		assert.match(result.stderr, /spec-review/, "the refusal names spec-review");
+		assert.match(result.stderr, /landing/, "the refusal names landing");
 		assert.match(result.stderr, /gate/, "the refusal names gate");
 		assert.deepEqual(mac.calls(), [], "nothing is written to the Bead");
 	} finally {
