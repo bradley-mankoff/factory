@@ -1095,21 +1095,14 @@ def answer(argv):
     # A labelled child Epic that inherited the root's label has a parent, so it is not
     # the root Bead and its rejection still goes to its Epic Manager (fac-mre8.31). When
     # bd cannot show the Bead, the label alone decides, as it did before.
-    is_root = False
-    if (
-        ROOT_LABEL in labels
-        and landing_answer_truthiness(joined) == "no"
-        and fields
-        and fields.get("kind") == LANDING
-    ):
-        labelled_record = bead_record(os.getcwd(), ask_id)
-        is_root = labelled_record is None or is_root_bead(labelled_record)
-    if (
-        landing_answer_truthiness(joined) == "no"
-        and fields
-        and fields.get("kind") == LANDING
-        and not is_root
-    ):
+    landing_rejection = (
+        landing_answer_truthiness(joined) == "no" and fields and fields.get("kind") == LANDING
+    )
+    is_the_root_bead = False
+    if landing_rejection and ROOT_LABEL in labels:
+        shown_bead = bead_record(os.getcwd(), ask_id)
+        is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
+    if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
     record_answer(ask_id, joined)
     tell_asking_pane(ask_id, joined, asking_pane)

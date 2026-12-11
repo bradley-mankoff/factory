@@ -1342,9 +1342,9 @@ if labelled is None or top is None:
     sys.exit(0)
 # The root Bead is the labelled Epic with no parent: a child that inherited the label
 # carries a parent, so it never counts here (fac-mre8.31).
-roots = [bead for bead in labelled if not bead.get("parent") and bead.get("issue_type") in (None, "epic")]
+roots = [bead for bead in labelled if isinstance(bead, dict) and not bead.get("parent") and bead.get("issue_type") in (None, "epic")]
 if roots:
-    roots.sort(key=lambda bead: bead.get("created_at", ""))
+    roots.sort(key=lambda bead: str(bead.get("created_at", "")))
     root = roots[0]["id"]
 else:
     made = run_bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
