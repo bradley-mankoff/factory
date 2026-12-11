@@ -1158,7 +1158,11 @@ def open_manager(folder, name):
     created, error = run_command(["herdr", "workspace", "create", "--cwd", folder, "--label", name, "--no-focus"], folder)
     if error is None:
         pane = json.loads(created)["result"]["root_pane"]["pane_id"]
-        for args in (["pane", "run", pane, start], ["pane", "wait-output", pane, "--match", "(chain) pm", "--timeout", "60000"]):
+        # Wait for the footer's pm role: pi writes the "(chain) " provider prefix only when more than one
+        # provider is available, and a routed Chain entry adds " → <model> • <level>" after the role, so
+        # the pattern's prefix and suffix are both optional. Anchoring keeps any other line that merely
+        # mentions pm from reading as the footer.
+        for args in (["pane", "run", pane, start], ["pane", "wait-output", pane, "--regex", r"(^|\s)(\(chain\) )?pm( → .*|\s*$)", "--timeout", "60000"]):
             _, error = run_command(["herdr", *args], folder)
             if error is not None:
                 break
