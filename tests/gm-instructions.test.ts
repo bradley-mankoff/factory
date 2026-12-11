@@ -139,6 +139,16 @@ void test("the GM routes an idea, question or problem that names no project to t
   assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
 });
 
+void test("the GM shows each Ask to the person word for word as factory asks gives it, with its demo video link and framing line", () => {
+	const howYouSpeak = text().split("## How you speak")[1]?.replaceAll(/\s+/g, " ");
+	assert.ok(howYouSpeak, "project-manager/gm.md has a How you speak section");
+	assert.match(howYouSpeak, /whenever you show the person an Ask, show its question word for word as `factory asks` gives it, quoted/i, "it shows the question word for word as factory asks gives it, quoted");
+	assert.match(howYouSpeak, /demo video link when the Ask names one/i, "it includes the demo video link when the Ask names one");
+	assert.match(howYouSpeak, /framing line saying what to look for/i, "it includes the framing line saying what to look for");
+	assert.match(howYouSpeak, /never a paraphrase or a summary in its place/i, "it never puts a paraphrase or a summary in the question's place");
+	assert.match(howYouSpeak, /your own plain explanation may come before or after the quote/i, "its own plain explanation may come before or after the quote");
+});
+
 void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
