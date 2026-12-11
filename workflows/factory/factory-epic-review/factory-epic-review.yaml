@@ -1,0 +1,207 @@
+name: factory-epic-review
+description: >-
+  Review a whole Epic as one change before it lands: the Epic branch against its landing
+  target (develop where the project has one, else main), with a spec review against the
+  Epic's Spec and every Bead under it in its own node and a standards review in another,
+  as in factory-build. A withheld review ends the Run with its findings on the Epic. On
+  both approvals the Run records the approval of the Epic branch head it reviewed and
+  lands the Epic through `factory land <epic id>`. The Project Manager starts it when the
+  Epic Manager says its Epic is ready to land, from the Epic branch with its landing
+  target as base:
+  `archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach "<pane> · <epic id>"`.
+  No landing Ask is put to the Human for an Epic: each piece's demo approval approved
+  that piece, and this review is the whole Epic's validation.
+provider: pi
+nodes:
+  # The shared git config, recorded before any agent node runs (fac-as77.3), as in the
+  # build Workflows: a reviewer that changed a guarded key would be caught by the
+  # git-config node after the reviews.
+  - id: bead
+    bash: |
+      "$HOME/.local/share/factory/bin/git-config-guard" record || exit 1
+      "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
+
+  - id: prompts
+    bash: '"$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
+
+  # The Epic branch its `epic-branch:` label names, the branch it lands on (develop where
+  # the project has one, else main: the same choice `factory land` makes) and that
+  # branch's head, written to the Run's artifacts for the approval node and printed for
+  # the reviews. A branch the repo cannot name fails this node, so no review runs on an
+  # Epic with nothing to land.
+  - id: epic-target
+    depends_on: [bead]
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      branch=$(bd label list "$epic_id" | sed -n 's/^ *- *epic-branch://p' | head -1)
+      [ -n "$branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
+      target=main
+      if git rev-parse --verify -q refs/heads/develop >/dev/null || git rev-parse --verify -q refs/remotes/origin/develop >/dev/null; then target=develop; fi
+      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      printf '%s\n' "$branch" >"$ARTIFACTS_DIR/epic-branch"
+      printf '%s\n' "$target" >"$ARTIFACTS_DIR/epic-target"
+      printf 'Epic: %s\nEpic branch: %s\nLanding target: %s\nEpic branch head: %s\n' "$epic_id" "$branch" "$target" "$head"
+
+  # The project's check on the tree this Run stands on, which `--from` cut from the Epic
+  # branch, printed for the spec review as a build's checks are.
+  - id: checks
+    depends_on: [epic-target]
+    bash: |
+      if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
+
+  # The code map report the standards review reads, as in factory-build: it never fails,
+  # so the Run always reaches the reviews.
+  - id: code-map
+    depends_on: [checks]
+    bash: '"$HOME/.local/share/factory/bin/code-map"'
+
+  # The spec review reads first, alone: a change that misses what the Epic's Spec or one
+  # of its Beads asked needs the Epic Manager's rework, so a withheld spec review ends
+  # the Run before the standards review is spent on it.
+  - id: spec
+    depends_on: [checks, epic-target]
+    context: fresh
+    model: "@spec-review"
+    idle_timeout: 300000
+    allowed_tools: [read, bash]
+    prompt: |
+      $prompts.output.review_spec
+
+      This Run reviews a whole Epic as one change, not one Bead. The Bead below is the
+      Epic: its description is the Spec, and every Bead under it is part of the change.
+      Read each one (`bd list --parent <the Epic's id>`, then `bd show <child id>`) and
+      judge the diff criterion by criterion against the Spec and every child's
+      acceptance criteria together: no less than the Spec asks, no more than it asks,
+      and nothing left half-done in one Bead that another was to finish.
+
+      The Epic branch, its landing target and its head are:
+
+      $epic-target.output
+
+      The diff is `git diff` from the landing target to the Epic branch named above; the
+      commits are `git log --oneline` over the same span. This Run stands on a branch cut
+      from the Epic branch, so the tree in this folder is the Epic branch's tree.
+
+      $bead.output
+
+      $checks.output
+    output_format:
+      type: object
+      properties:
+        approved: {type: boolean}
+        feedback: {type: string}
+      required: [approved, feedback]
+
+  # The standards review in its own fresh node, as in factory-build, but read-only here:
+  # this Run's branch is not the Epic branch `factory land` lands, so a fix committed
+  # here would never reach it. It reports each finding for the Epic Manager to rework.
+  - id: standards
+    depends_on: [spec, code-map]
+    when: "$spec.output.approved == true"
+    context: fresh
+    model: "@standards-review"
+    idle_timeout: 300000
+    allowed_tools: [read, bash]
+    prompt: |
+      $prompts.output.review_standards
+
+      One change to that convention for this Run: fix nothing and commit nothing. This
+      Run reviews the Epic branch from a branch of its own, and a fix committed here
+      would not reach the Epic branch that lands, so report every finding in your
+      feedback for the Epic Manager to rework, and withhold approval for a defect that
+      must be reworked before the Epic lands.
+
+      This Run reviews a whole Epic as one change. The Epic branch, its landing target
+      and its head are:
+
+      $epic-target.output
+
+      The diff is `git diff` from the landing target to the Epic branch named above; the
+      commits are `git log --oneline` over the same span.
+
+      The code map report for the diff is below: what the change touches, read against
+      the landing target. When the Run could build no report, the line below says so
+      instead; judge from the diff alone then.
+
+      $code-map.output
+
+      $bead.output
+    output_format:
+      type: object
+      properties:
+        approved: {type: boolean}
+        feedback: {type: string}
+      required: [approved, feedback]
+
+  # The node after the agent nodes (fac-as77.3): bin/git-config-guard restores any
+  # guarded shared git config key a reviewer changed.
+  - id: git-config
+    depends_on: [standards]
+    bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
+
+  # The check again after the reviews, as in factory-build. It fails the node, and so
+  # stops the landing, when the check fails.
+  - id: recheck
+    depends_on: [git-config]
+    when: "$standards.output.approved == true"
+    bash: |
+      out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
+      printf '%s\n' "$out" | tail -40
+      exit $status
+
+  # Both approvals stand, so this node records the approval `factory land` reads: a label
+  # on the Epic naming the Epic branch head as it stands now, and a comment saying so.
+  # A head that moves after this node carries no such label, and `factory land` refuses
+  # it until a fresh review approves it (fac-mre8.28).
+  - id: approve-epic
+    depends_on: [recheck]
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      branch=$(cat "$ARTIFACTS_DIR/epic-branch")
+      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      bd label add "$epic_id" "epic-review-approved:$head" || exit $?
+      bd comments add "$epic_id" "Epic review approved head $head in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
+      printf 'epic-review-approved:%s\n' "$head"
+
+  # The landing itself, through `factory land`, which lands the Epic Manager's worktree's
+  # branch on the target, closes the Epic Bead with the landing as its reason, closes the
+  # Epic Manager's tab and removes its worktree. Its last line is left in the `landing`
+  # note bin/finish reads, since `factory land`'s own bin/land calls keep their notes in a
+  # folder of their own.
+  - id: land-epic
+    depends_on: [approve-epic]
+    bash: |
+      out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
+      printf '%s\n' "$out" | tail -1 >"$ARTIFACTS_DIR/landing"
+      printf '%s\n' "$out"
+
+  # A withheld review's findings go on the Epic, so the Project Manager can send them back
+  # to the Epic Manager as a Notice for rework, and the note `withheld` names the review
+  # for bin/finish, as in factory-build. The note is written only after the comment lands.
+  - id: spec-withheld
+    depends_on: [spec]
+    when: "$spec.output.approved == false"
+    bash: |
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$(cat <<'FEEDBACK'
+      Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
+      $spec.output.feedback
+      FEEDBACK
+      )" || exit $?
+      printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
+
+  - id: standards-withheld
+    depends_on: [standards]
+    when: "$standards.output.approved == false"
+    bash: |
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$(cat <<'FEEDBACK'
+      Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
+      $standards.output.feedback
+      FEEDBACK
+      )" || exit $?
+      printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
+
+  - id: tell-project-manager
+    depends_on: [land-epic, spec-withheld, standards-withheld]
+    trigger_rule: all_done
+    bash: '"$HOME/.local/share/factory/bin/finish" factory-epic-review'

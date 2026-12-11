@@ -3,7 +3,7 @@
 (fac-3mz.1 to fac-3mz.4).
 
 An Ask is one thing waiting on the Human (GLOSSARY.md): a Decision, a grilling round, a
-Spec to review, an Epic's landing or a Human gate. Every kind but a gate is held in state the Factory already
+Spec to review, a promotion's landing or a Human gate. Every kind but a gate is held in state the Factory already
 has: a comment on the Bead or Epic it concerns, carrying the kind, the question in plain
 words and how to answer, plus the `waiting-on-human` label on that Bead. The label is what
 `factory asks` finds those Asks by; the comment is where their fields come from. A Human
@@ -74,14 +74,15 @@ records no asker, still records the answer, because the answer in state is what 
 Project Manager's status check finds, and reports the Notice it could not leave.
 
 `factory land <epic id>` lands a finished Epic on develop, or on main where the project
-has no develop, only after the Human answers the Epic's landing Ask with a plain yes
-in their own words: it refuses an Epic whose landing Ask is missing, still open,
-rejected or answered with neither a yes nor a no, with a plain sentence saying
-so, and lands nothing. An approval lands once: a landing that happened marks the Bead's
-landing Ask used (the `landing-used` label), so the same approval never lands twice, and
-putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
-worktree's branch through
-bin/land onto that target, the way the project lands, so protected targets still apply;
+has no develop, only after the epic review approves the Epic branch's current head: the
+factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
+label on the Epic once both of its reviews approve, and lands nothing without it, saying
+the review has not approved this head. No landing Ask is put to the Human for an Epic:
+each piece's demo approval already approved that piece. An approval lands once: a
+landing that happened marks it used (the `landing-used` label), so the same approval
+never lands twice, and a fresh epic review of a new head is the next approval. With
+approval it runs the Epic Manager worktree's branch through bin/land onto that target,
+the way the project lands, so protected targets still apply;
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
@@ -93,8 +94,8 @@ leaves the Epic open, as it left everything else standing.
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
 with no develop, and one approval promotes once, the way an Epic approval lands once.
-A rejected landing
-is answered to the Epic Manager as a Notice with the Human's words (fac-as77.1.5).
+A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
 and the source install left, fetches the newest release from that source and installs it in
@@ -155,6 +156,11 @@ ANSWERED = "answered"
 # The label a landing that happened leaves on the Bead whose approval it used, so one
 # approval lands once: a fresh landing Ask takes it off (fac-as77.1.5).
 LANDING_USED = "landing-used"
+# The label prefix the epic review's approval carries, naming the Epic branch head both
+# of its reviews approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
+# lands only the head this label names, so a head that moved after the review landed
+# nothing until a fresh review approves it.
+EPIC_REVIEW_APPROVED = "epic-review-approved:"
 # The label an Epic carries from landing on develop until a promotion moves it onto
 # main, which is how `factory land --promote` lists what develop carries.
 CARRIED_ON_DEVELOP = "carried-on-develop"
@@ -1054,18 +1060,6 @@ def answer(argv):
     # The asking pane is read before the answer is written, from the Ask as it was put in.
     fields = latest_ask_fields(ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
-    # A landing answered with a plain no goes back to the Epic Manager, not to the Project
-    # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
-    # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
-    # Epic Manager, so its rejection stays with the pane that asked it. An approval stays
-    # with that pane either way, since it is the one that runs factory land.
-    if (
-        landing_answer_truthiness(joined) == "no"
-        and fields
-        and fields.get("kind") == LANDING
-        and ROOT_LABEL not in labels
-    ):
-        asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
     record_answer(ask_id, joined)
     tell_asking_pane(ask_id, joined, asking_pane)
 
@@ -1743,6 +1737,10 @@ def close_bead(repo, bead, reason):
 def require_landing_approved(repo, bead):
     """Ends the command unless the Bead's latest landing Ask is answered with a plain yes, unused.
 
+    This is the promotion gate: `factory land --promote` lands only on the Human's plain
+    yes to a landing Ask on the root Bead, as it always has. An Epic's own landing takes
+    the epic review's approval instead (require_epic_review_approved, fac-mre8.28).
+
     Every refusal is one plain sentence naming the state the Ask is in and what lands
     instead: nothing, because a strict gate stays strict (fac-as77.1.5). An approval a
     landing already used refuses too, however it still reads approved: main moves only
@@ -1778,6 +1776,31 @@ def require_landing_approved(repo, bead):
             "The Manager should ask again with a fresh landing Ask."
         )
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
+
+
+def require_epic_review_approved(repo, epic, head):
+    """Ends the command unless the epic review approved this exact Epic branch head.
+
+    The factory-epic-review Workflow's approval node labels the Epic
+    `epic-review-approved:<head sha>` once its spec and standards reviews both approve,
+    so the approval this gate reads names a head, not a moment: a branch head that moved
+    after the review carries no such label and refuses, saying the review has not
+    approved this head, and lands nothing. An approval a landing already used refuses
+    too, however it still names the head: one approval lands once (fac-mre8.28).
+    """
+    labels = bd_json("-C", repo, "label", "list", epic, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: {epic}'s epic review approval could not be read, so nothing was landed.")
+    if LANDING_USED in labels:
+        sys.exit(
+            f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
+            "It lands only on a fresh epic review approving the new head."
+        )
+    if f"{EPIC_REVIEW_APPROVED}{head}" not in labels:
+        sys.exit(
+            f"factory: the epic review has not approved this head ({head}) of {epic}, so nothing was landed. "
+            "Start factory-epic-review on the Epic and let both of its reviews approve this head first."
+        )
 
 
 def git_at(repo, *args):
@@ -1926,11 +1949,13 @@ def remove_worktree(main, worktree):
 def land_epic(epic):
     """Lands one Epic's branch on develop, or main where there is none, after approval.
 
-    The gate is read first, before any branch moves: a missing, open or rejected
-    landing Ask refuses with a plain sentence. With approval the Epic Manager's own
-    worktree lands its branch through bin/land, and only a landing that happened
-    closes the Epic Bead with the landing as its reason, closes the Epic Manager's
-    tab and removes its worktree (fac-as77.1.5, fac-as77.1.10).
+    The gate is read before any branch moves: the epic review must have approved the
+    Epic branch's current head, or the landing refuses with a plain sentence saying
+    the review has not approved this head. No landing Ask is put to the Human for an
+    Epic (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
+    through bin/land, and only a landing that happened closes the Epic Bead with the
+    landing as its reason, closes the Epic Manager's tab and removes its worktree
+    (fac-as77.1.5, fac-as77.1.10).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -1943,7 +1968,6 @@ def land_epic(epic):
             f"factory: {epic} is the root Bead of {project}, not an Epic to land. "
             "Move develop onto main with factory land --promote once its landing Ask is approved."
         )
-    require_landing_approved(main, epic)
     branch = epic_branch_of(bead)
     if not branch:
         sys.exit(
@@ -1952,6 +1976,16 @@ def land_epic(epic):
         )
     git_at(main, "fetch", "-q", "origin")
     target = "develop" if has_branch(main, "develop") else "main"
+    # The approval gate reads the branch's head where the repo names it, before the
+    # Epic Manager's worktree is consulted: a landing that already happened removed
+    # that worktree, and the refusal for landing again on the spent approval must
+    # still name the approval, not the missing worktree.
+    head_status, head = git_at(main, "rev-parse", f"refs/heads/{branch}")
+    if head_status != 0 or not head:
+        head_status, head = git_at(main, "rev-parse", f"refs/remotes/origin/{branch}")
+    if head_status != 0 or not head:
+        sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed")
+    require_epic_review_approved(main, epic, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
     )
