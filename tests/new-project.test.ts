@@ -37,7 +37,11 @@ const connectedMac = (): Mac => {
 	return mac;
 };
 
-/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
+/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane.
+ * When HERDR_PANE_OUTPUT is non-empty, a wait-output call answers the way herdr answers: it succeeds only when
+ * the wait's match (a literal substring) or regex (searched line by line, the way herdr reports a matched
+ * line) finds something in that pane output, and fails as a timeout when it does not. Without it, waits
+ * succeed at once, as they always have here. */
 type HerdrStub = { dir: string; log: string };
 
 const herdrStub = (mac: Mac, exitCode = 0): HerdrStub => {
@@ -50,6 +54,29 @@ case "$1 $2" in
 	"workspace create")
 		[ "${exitCode}" = 0 ] || exit ${exitCode}
 		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
+		;;
+	"pane wait-output")
+		[ -n "$HERDR_PANE_OUTPUT" ] || exit 0
+		waitMode=""; waitPattern=""
+		while [ $# -gt 0 ]; do
+			case "$1" in
+				--match) waitMode=match; waitPattern=$2; shift 2 ;;
+				--regex) waitMode=regex; waitPattern=$2; shift 2 ;;
+				*) shift ;;
+			esac
+		done
+		if [ "$waitMode" = "match" ]; then
+			case "$HERDR_PANE_OUTPUT" in *"$waitPattern"*) exit 0 ;; *) echo "timed out waiting for output match" >&2; exit 1 ;; esac
+		fi
+		if [ "$waitMode" = "regex" ]; then
+			HERDR_PATTERN=$waitPattern HERDR_PANE_OUTPUT=$HERDR_PANE_OUTPUT python3 -c '
+import os, re, sys
+shown = any(re.search(os.environ["HERDR_PATTERN"], line) for line in os.environ["HERDR_PANE_OUTPUT"].splitlines())
+sys.exit(0 if shown else 1)
+'
+			exit $?
+		fi
+		exit 0
 		;;
 esac
 exit 0`,
@@ -73,6 +100,14 @@ const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac), envEx
 		encoding: "utf8",
 		env,
 	});
+};
+
+/** Assert that `factory new` reports its Project Manager open against a pane showing `footer`.
+ * The folder line under the footer is the pane's own directory line, as pi's pane shows it. */
+const assertManagerOpensWithFooter = (mac: Mac, footer: string): void => {
+	const result = newProject(mac, [name], herdrStub(mac), { HERDR_PANE_OUTPUT: footer + "\n" + folderOf(mac, name) });
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout, /Its Project Manager is in herdr/, "the command reports the Manager open");
 };
 
 /** Run `factory publish` the same way, so a test reads what moving to GitHub left behind. */
@@ -161,14 +196,44 @@ void test("the project's settings point its Runs at the Factory's own pi folder"
 void test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
 	onMac(connectedMac(), (mac) => {
 		const herdr = herdrStub(mac);
-		assert.equal(newProject(mac, [name], herdr).status, 0);
+		const footer = "0.0%/0 (auto)  (chain) pm\n" + folderOf(mac, name);
+		assert.equal(newProject(mac, [name], herdr, { HERDR_PANE_OUTPUT: footer }).status, 0);
 		const calls = logOf(herdr.log).split("\n");
 		const create = calls.indexOf(`workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
 		const start = calls.indexOf(`pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
-		const wait = calls.findIndex((call) => call === "pane wait-output w1-1 --match (chain) pm --timeout 60000");
+		const wait = calls.findIndex((call) => call.startsWith("pane wait-output w1-1 --regex ") && call.endsWith(" --timeout 60000"));
 		assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
 		assert.ok(start > create, "the Manager starts in that workspace's pane");
-		assert.ok(wait > start, "the command waits for the Manager's pi to show (chain) pm, the footer text a new and a resumed Manager both show");
+		assert.ok(wait > start, "the command waits for the Manager's pi to show pm in its footer, the text a new and a resumed Manager both show, with or without the provider prefix");
+		assert.equal(calls.filter((call) => call.startsWith("pane wait-output ")).length, 1, "the command makes one wait for the Manager, not one per footer form");
+	});
+});
+
+void test("factory new sees its Project Manager open when the footer shows pm with no provider prefix", () => {
+	onMac(connectedMac(), (mac) => {
+		assertManagerOpensWithFooter(mac, "0.0%/0 (auto)  pm");
+	});
+});
+
+void test("factory new sees its Project Manager open when the footer shows the model the chain routed to, with the provider prefix", () => {
+	onMac(connectedMac(), (mac) => {
+		assertManagerOpensWithFooter(mac, "12%/1.2k (auto)  (chain) pm → claude-opus-4-8 • medium");
+	});
+});
+
+void test("factory new sees its Project Manager open when the footer shows the model the chain routed to, with no provider prefix", () => {
+	onMac(connectedMac(), (mac) => {
+		assertManagerOpensWithFooter(mac, "12%/1.2k (auto)  pm → claude-opus-4-8 • medium");
+	});
+});
+
+void test("a pane that never shows the footer's pm fails factory new with the start command named", () => {
+	onMac(connectedMac(), (mac) => {
+		const result = newProject(mac, [name], herdrStub(mac), { HERDR_PANE_OUTPUT: "the Manager is starting\n" });
+		assert.notEqual(result.status, 0, "the command reports that the Manager did not open");
+		assert.match(result.stderr, /factory: the project is made, but its Project Manager did not open:/, "the failure is today's sentence");
+		assert.ok(result.stderr.includes(`Start it by hand: cd ${folderOf(mac, name)} && ${join(factoryRoot(mac), "project-manager", "start")}`), "the person is told how to start the Manager by hand");
+		assert.ok(existsSync(join(folderOf(mac, name), ".beads")), "the project itself is made");
 	});
 });
 
