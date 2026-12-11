@@ -8,7 +8,8 @@
  * integration, the one thing that turns pi's `herdr:blocked` event into a pane report. The
  * stand-in writes down every event the extension emits, so a test reads what herdr would be
  * told without starting herdr. A stub `factory` first on PATH serves the project's Asks, and
- * a stub `herdr` first on PATH catches any pane report the extension might still run.
+ * a stub `herdr` first on PATH answers the tab reads and rename the extension makes while
+ * an Ask is open (fac-as77.20.1), keeping the tab's label in a file the test reads.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -57,6 +58,12 @@ type Fixtures = {
 	outsideHerdr?: boolean;
 	/** The pane this session is, as FACTORY_PM_AGENT names it: the pane that asked an Ask is read against it. Unset, the session names no pane. */
 	paneName?: string;
+	/** The herdr tab this session is in, as HERDR_TAB_ID names it. Unset, the session names no tab to rename. */
+	tabId?: string;
+	/** The tab's own label, as the stand-in herdr holds it. Unset, the tab is named pm-calc. */
+	tabLabel?: string;
+	/** Make the stand-in herdr fail every call, the way a Manager that cannot reach herdr would meet it. */
+	herdrFails?: boolean;
 };
 
 type Machine = {
@@ -77,6 +84,8 @@ type Machine = {
 	factoryHold: string;
 	/** The file whose removal lets a held model reply. */
 	replyHold: string;
+	/** The file holding the tab's label, as the stand-in herdr reads and renames it. */
+	tabLabelFile: string;
 	/** What this Mac was built with, so the pi session started on it holds the same case. */
 	fixtures: Fixtures;
 };
@@ -153,8 +162,32 @@ printf '%s\\n' "$out"
 		fs.chmodSync(factory, 0o755);
 	}
 
+	const tabLabelFile = path.join(root, "tab.label");
+	fs.writeFileSync(tabLabelFile, fixtures.tabLabel ?? "pm-calc");
+
 	const herdr = path.join(bin, "herdr");
-	fs.writeFileSync(herdr, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`);
+	// The stand-in herdr holds the tab's label in a file: `tab get` prints it as herdr's JSON
+	// does, `tab rename` writes the joined label back, and every call is logged. A failing
+	// herdr exits before it touches the label, as an unreachable one would.
+	fs.writeFileSync(
+		herdr,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+[ -n "$HERDR_STUB_FAIL" ] && exit 1
+if [ "$1" = tab ] && [ "$2" = get ]; then
+  label=$(cat "$HERDR_TAB_LABEL")
+  printf '{"result":{"tab":{"label":"%s","tab_id":"%s"}}}\n' "$label" "$3"
+  exit 0
+fi
+if [ "$1" = tab ] && [ "$2" = rename ]; then
+  shift 2
+  shift
+  printf '%s' "$*" > "$HERDR_TAB_LABEL"
+  exit 0
+fi
+exit 0
+`,
+	);
 	fs.chmodSync(herdr, 0o755);
 
 	return {
@@ -171,6 +204,7 @@ printf '%s\\n' "$out"
 		asksFile,
 		factoryHold,
 		replyHold,
+		tabLabelFile,
 		fixtures,
 	};
 }
@@ -232,6 +266,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		FACTORY_STATUS: path.join(machine.root, "factory.status"),
 		FACTORY_HOLD: machine.factoryHold,
 		HERDR_LOG: machine.herdrLog,
+		HERDR_TAB_LABEL: machine.tabLabelFile,
 		HERDR_BLOCKED_LOG: machine.blockedLog,
 		REPLY_TEST_LOG: machine.providerLog,
 		REPLY_TEST_HOLD: machine.replyHold,
@@ -244,6 +279,12 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 	// the test did not choose, so the runner's own FACTORY_PM_AGENT never reaches the session.
 	if (machine.fixtures.paneName) {child.FACTORY_PM_AGENT = machine.fixtures.paneName;}
 	else {delete child.FACTORY_PM_AGENT;}
+
+	// The tab the session is in, when the fixture names one: the inherited HERDR_TAB_ID was
+	// cleared above, so a session names no tab unless the test chose one.
+	if (machine.fixtures.tabId) {child.HERDR_TAB_ID = machine.fixtures.tabId;}
+
+	if (machine.fixtures.herdrFails) {child.HERDR_STUB_FAIL = "1";}
 
 	return child;
 }
@@ -395,23 +436,43 @@ const eventOf = (line: string): BlockedEvent => {
 /** The `herdr:blocked` events the stand-in integration wrote down, in the order they came. */
 const events = (file: string): Array<BlockedEvent> => lines(file).map(eventOf);
 
-/** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
-async function waitForLines(file: string, count: number, timeoutMs = 15_000): Promise<Array<string>> {
+/** Poll `read` until `isWanted` holds, so a test reads a write that is on its way, and
+ * fail with `failure` when `timeoutMs` passes first. */
+async function waitUntil<T>(
+	read: () => T,
+	isWanted: (value: T) => boolean,
+	failure: () => string,
+	timeoutMs = 15_000,
+): Promise<T> {
 	const start = Date.now();
 
 	for (;;) {
-		const written = lines(file);
+		const value = read();
 
-		if (written.length >= count) {return written;}
+		if (isWanted(value)) {return value;}
 
 		if (Date.now() - start > timeoutMs) {
-			throw new Error(`${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`);
+			throw new Error(failure());
 		}
 
 		await new Promise((resolve) => {
 			setTimeout(resolve, 20);
 		});
 	}
+}
+
+/** Wait until the file holds `count` lines, so a test reads a call that is on its way. */
+async function waitForLines(file: string, count: number, timeoutMs = 15_000): Promise<Array<string>> {
+	return waitUntil(
+		() => lines(file),
+		(written) => written.length >= count,
+		() => {
+			const written = lines(file);
+
+			return `${path.basename(file)} holds ${written.length} lines, not ${count}: ${written.join(" | ")}`;
+		},
+		timeoutMs,
+	);
 }
 
 /** Wait until the stand-in integration has written `count` events, so a test reads one that
@@ -433,6 +494,20 @@ async function quietEvents(machine: Machine): Promise<Array<BlockedEvent>> {
 	});
 
 	return events(machine.blockedLog);
+}
+
+/** The tab's label as the stand-in herdr holds it, or empty when it was never written. */
+const tabLabelOf = (machine: Machine): string =>
+	fs.existsSync(machine.tabLabelFile) ? fs.readFileSync(machine.tabLabelFile, "utf8") : "";
+
+/** Wait until the tab's label is `label`, so a test reads a rename that is on its way. */
+async function waitForTabLabel(machine: Machine, label: string, timeoutMs = 15_000): Promise<string> {
+	return waitUntil(
+		() => tabLabelOf(machine),
+		(held) => held === label,
+		() => `the tab label holds ${JSON.stringify(tabLabelOf(machine))}, not ${JSON.stringify(label)}`,
+		timeoutMs,
+	);
 }
 
 /** Runs the first turn to its end and waits until the open Ask's mark has been raised and
@@ -792,14 +867,71 @@ void test("without the factory command no event is raised", async () => {
 	}
 });
 
-void test("the extension runs no herdr command, because herdr's integration reports the mark", async () => {
+void test("with no herdr tab named, no herdr command is run and herdr's integration is told", async () => {
+	// A session outside a tab names no tab to rename, so the pane mark is left to herdr's own
+	// pi integration alone, as it was before the tab mark (fac-as77.20.1).
 	const machine = makeMachine({ asks: OPEN_ASK });
 	const pi = startPi(machine);
 
 	try {
 		await firstTurnMarked(machine, pi);
 
-		assert.deepEqual(lines(machine.herdrLog), [], "the pane is left to herdr's own pi integration");
+		assert.deepEqual(lines(machine.herdrLog), [], "no tab is named, so herdr is not called");
+		assert.deepEqual(events(machine.blockedLog), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		]);
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an open Ask puts the waiting mark at the start of the Manager's tab label, keeping its own name", async () => {
+	// herdr 0.9.5 draws no state on tabs, so while this Manager's pane is blocked on its own
+	// Ask its tab label starts with the waiting mark and reads beside it (fac-as77.20.1).
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc" });
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		await waitForEvents(machine.blockedLog, 1);
+		await waitForTabLabel(machine, "✋ pm-calc");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("when the Ask is answered the waiting mark comes off the tab label, leaving its own name", async () => {
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc" });
+	const pi = startPi(machine);
+
+	try {
+		await firstTurnMarked(machine, pi);
+		await waitForTabLabel(machine, "✋ pm-calc");
+
+		setAsks(machine, ANSWERED_ASK);
+		await pi.turn("take up the answer");
+		await waitForEvents(machine.blockedLog, 2);
+		await waitForTabLabel(machine, "pm-calc");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager that cannot reach herdr still runs and marks its pane blocked", async () => {
+	// Every herdr call fails here, the way a Manager on a Mac herdr cannot be reached would
+	// meet it: the turn still settles, the pane mark still rises, and the tab is left alone.
+	const machine = makeMachine({ asks: OPEN_ASK, tabId: "w1:t1", tabLabel: "pm-calc", herdrFails: true });
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		const recorded = await waitForEvents(machine.blockedLog, 1);
+
+		assert.deepEqual(recorded[0], {
+			active: true,
+			label: "fac-1 decision: Ship the smaller screen first?",
+		});
+		assert.equal(tabLabelOf(machine), "pm-calc", "a herdr that cannot be reached renames nothing");
 	} finally {
 		await pi.stop();
 	}
