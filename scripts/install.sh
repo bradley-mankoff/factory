@@ -1175,6 +1175,35 @@ install_photon_wasm() {
 	return 0
 }
 
+# `archon provider add pi` downloads the pi provider plugin from Archon's GitHub release
+# and offers no timeout of its own, so a hung download once held install for half an hour
+# before failing with a bare ECONNRESET (fac-mre8.24). python3, which install already
+# relies on, bounds the wait instead: each attempt gets the timeout its caller passes
+# in $1 (1200 seconds from install_versions; a test passes 1), and an attempt that runs
+# out exits 124. 1200 seconds is long on purpose: the plugin is 97 MB, so a slow but working
+# connection (phone tethering, congested Wi-Fi, rural DSL) needs more than a few
+# minutes, and a limit that kills every attempt would make install never finish on
+# such a link, while 1200 seconds still beats the 34-minute hang seen. The download's
+# own output stays on stderr, as before. On a timeout python3 sends SIGTERM first and
+# SIGKILL only after a short grace, so Archon can remove its own partial staging file
+# instead of leaving up to 97 MB behind in $ARCHON_HOME/plugins.
+add_pi_provider() {
+	python3 -c '
+import subprocess, sys
+proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdout=subprocess.DEVNULL)
+try:
+    sys.exit(proc.wait(timeout=int(sys.argv[2])))
+except subprocess.TimeoutExpired:
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    sys.exit(124)
+' "$ARCHON_HOME/bin/archon" "$1"
+}
+
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
 # Factory's own pi from npm, each only when the installed version differs. The pi goes into
 # the Factory's root and is linked as commands/pi; the person's pi is never installed over or
@@ -1190,8 +1219,40 @@ install_versions() {
 		[ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want" ] || { rm -f "$ARCHON_HOME/bin/archon.new"; echo "error: Archon $archon_version download does not match its checksum" >&2; exit 1; }
 		chmod +x "$ARCHON_HOME/bin/archon.new" && mv "$ARCHON_HOME/bin/archon.new" "$ARCHON_HOME/bin/archon"
 	fi
-	grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json" ||
-		"$ARCHON_HOME/bin/archon" provider add pi >/dev/null
+	# The plugin download is one network fetch and the usual failure is a dropped
+	# connection, so one retry after a short pause saves most failed installs. When the
+	# retry fails too, say which step failed and that running install again resumes it,
+	# instead of leaving Archon's bare error as the last line (fac-mre8.24). A retry
+	# that ran out of time (exit 124) gets its own sentence: a slow connection that
+	# needs longer than the limit is not a dropped network, and naming
+	# FACTORY_PROVIDER_ADD_TIMEOUT is the way out, since running install again alone
+	# would hit the same limit. provider_add_timeout and provider_add_pause resolve
+	# those settings once (1200 and 5 seconds by default; a test sets the pause to 0
+	# and the timeout to 1), so the bound an attempt runs under and the bound the
+	# timeout sentence names cannot drift apart.
+	if ! grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json"; then
+		provider_add_timeout=${FACTORY_PROVIDER_ADD_TIMEOUT:-1200}
+		provider_add_pause=${FACTORY_PROVIDER_ADD_PAUSE:-5}
+		provider_status=0
+		for attempt in 1 2; do
+			provider_status=0
+			add_pi_provider "$provider_add_timeout" || provider_status=$?
+			if [ "$provider_status" -eq 0 ]; then
+				break
+			fi
+			if [ "$attempt" -eq 1 ]; then
+				echo "note: the Archon pi plugin download from GitHub failed, so install tries once more" >&2
+				sleep "$provider_add_pause"
+			fi
+		done
+		if [ "$provider_status" -eq 124 ]; then
+			echo "error: the Archon pi plugin download from GitHub failed because it ran out of time after $provider_add_timeout seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts/install.sh again to resume the install." >&2
+			exit 1
+		elif [ "$provider_status" -ne 0 ]; then
+			echo "error: the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts/install.sh again to resume the install." >&2
+			exit 1
+		fi
+	fi
 	write_archon_retention
 	mkdir -p "$pi_root" "$factory/commands"
 	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||

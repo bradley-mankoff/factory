@@ -58,6 +58,9 @@ const receiptTag = (home: string): string => {
 	return parsed.tag;
 };
 
+/** How many times a test's Archon stand-in was asked to add the pi provider. */
+const providerAddAttempts = (log: string): number => logOf(log).trim().split("\n").length;
+
 void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });
 	const pinned = `v${pinnedValue("archon_version")}`;
@@ -236,6 +239,55 @@ void test("install nests days under retention when block-style retention has oth
 			section(config, "tiers").small,
 			{ provider: "pi" },
 				"a key after retention keeps its own value, so days did not land under it",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install retries the Archon pi plugin download once when it fails, and succeeds on the retry", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: 1 });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the retry installs the pi provider");
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is asked for twice");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install names the Archon pi plugin download and says to run the installer again when it always fails", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: "always" });
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download never succeeds");
+		assert.match(
+			result.stderr,
+			/the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts\/install\.sh again to resume the install\./,
+			"install names the step, says why it usually failed and that running it again resumes",
+		);
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried once and retried once");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install bounds a hung Archon pi plugin download instead of waiting for it", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddHangs: true });
+	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
+
+	try {
+		const started = Date.now();
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download hangs");
+		assert.ok(Date.now() - started < 20_000, "install gives up on the hung download promptly");
+		assert.match(
+			result.stderr,
+			/the Archon pi plugin download from GitHub failed because it ran out of time after 1 seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts\/install\.sh again to resume the install\./,
+			"install names the step, says it ran out of time rather than blaming a dropped network, and names the setting that raises the limit",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
