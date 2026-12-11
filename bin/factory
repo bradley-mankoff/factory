@@ -132,8 +132,9 @@ Manager's Epic is closed. The gm pane, any pane that is not a Factory Manager, a
 space a check cannot read are KEEP. `--close` closes exactly the CLOSE spaces with
 `herdr workspace close` and prints, for each Manager in a space it closed, the command
 that brings that Manager back (`pm --session <id>` in its project where herdr named
-its session, `pm` in its project otherwise, and `em <epic id>` in its project for an
-Epic Manager).
+its session, `pm` in its project otherwise). An Epic Manager with a session comes
+back the same way: a space closes an EM only once its Epic is closed, so `em <epic id>`
+would start fresh work on a finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a surface asks
 without asking the Human: is a Run of this project still moving while nothing waits on him?
@@ -2366,13 +2367,13 @@ def space_verdict(workspace, panes, cache):
 def resume_command(manager):
     """The command that brings a closed space's Manager back.
 
-    An Epic Manager comes back through `em <epic id>` in its project, which stands
-    it in its worktree again; a Project Manager resumes its own conversation with
-    `pm --session <id>` where herdr named its session, and starts fresh with `pm`
-    in its project where it did not.
+    A Manager resumes its own conversation with `pm --session <id>` where herdr
+    named its session, and starts fresh with `pm` in its project where it did not.
+    An Epic Manager comes back the same way, never through `em <epic id>`: a space
+    closes an EM only once its Epic is closed, so `em <epic id>` would start a new
+    EM doing fresh work on a finished Epic (re-cutting its branch when `land` had
+    removed the worktree) and would never resume the EM's own conversation.
     """
-    if manager["kind"] == "em" and manager["epic"]:
-        return f"cd {manager['project']} && em {manager['epic']}"
     if manager["session"]:
         return f"cd {manager['project']} && pm --session {manager['session']}"
     return f"cd {manager['project']} && pm"

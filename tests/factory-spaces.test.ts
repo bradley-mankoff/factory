@@ -23,7 +23,7 @@ const root = join(import.meta.dirname, "..");
 const factoryCommand = join(root, "bin", "factory");
 
 /** One herdr space as `herdr workspace list` prints it. */
-type Workspace = { workspace_id: string; label: string; focused: boolean };
+type Workspace = { workspace_id: string; label: string; focused?: boolean };
 
 /** One herdr pane as `herdr pane list` prints it: a Manager pane carries its pi agent,
  * its status and its session file; the sidebar plugin pane carries none. */
@@ -428,10 +428,12 @@ void test("factory spaces --close closes exactly the CLOSE spaces and prints how
 		workspaces: [
 			{ workspace_id: "w1", label: "repo", focused: false },
 			{ workspace_id: "w2", label: "repo", focused: true },
+			{ workspace_id: "w3", label: "repo", focused: false },
 		],
 		panes: [
 			pmPane(machine),
 			pmPane(machine, { pane_id: "w2:p1", workspace_id: "w2", tab_id: "w2:t1" }),
+			pmPane(machine, { pane_id: "w3:p1", workspace_id: "w3", tab_id: "w3:t1", agent_status: "working" }),
 		],
 	});
 
@@ -449,7 +451,8 @@ void test("factory spaces --close closes exactly the CLOSE spaces and prints how
 		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
 		"the line names the command that brings its Manager back, in the project with its session",
 	);
-	assert.match(result.stdout, /KEEP {2}repo \(w2\)/, "the kept space is still printed as KEEP");
+	assert.match(result.stdout, /KEEP {2}repo \(w2\)/, "the focused kept space is still printed as KEEP");
+	assert.match(result.stdout, /KEEP {2}repo \(w3\).*working/i, "a second kind of KEEP space -- its Manager still working -- is kept, not closed");
 });
 
 void test("a space whose Beads cannot be read is KEEP", () => {
@@ -482,7 +485,7 @@ void test("factory spaces --close prints plain pm in the project for a Manager h
 	assert.doesNotMatch(result.stdout, /pm --session/, "no session is named where herdr named none");
 });
 
-void test("factory spaces --close prints em <epic> in the project for a closed Epic Manager space", () => {
+void test("factory spaces --close prints pm --session <id> in the project for a closed Epic Manager space", () => {
 	const machine = makeMachine();
 	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
 	machine.archon({});
@@ -507,5 +510,58 @@ void test("factory spaces --close prints em <epic> in the project for a closed E
 		["workspace close w1"],
 		"the space with only the closed Epic's EM is closed",
 	);
-	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && em fac-123`), "the line names how its EM comes back");
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm --session em`), "the line names how its EM comes back: its own session resumed in the project, not a fresh em on the closed Epic");
+	assert.doesNotMatch(result.stdout, /&& em\b/, "no fresh em is started on the closed Epic");
+});
+
+void test("factory spaces --close prints plain pm in the project for a closed Epic Manager herdr named no session", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine, {
+				pane_id: "w1:p3",
+				tab_id: "w1:t3",
+				label: "em-repo-fac-123",
+				agent_status: "done",
+				cwd: machine.epicWorktree("fac-123"),
+				agent_session: undefined,
+			}),
+		]),
+	);
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm$`, "m"), "the line names plain pm in the project");
+	assert.doesNotMatch(result.stdout, /pm --session/, "no session is named where herdr named none");
+	assert.doesNotMatch(result.stdout, /&& em\b/, "no fresh em is started on the closed Epic");
+});
+
+void test("a space herdr does not say whether it is focused is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: [{ workspace_id: "w1", label: "repo" }],
+		panes: [pmPane(machine)],
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*could not read.*focused/i, "the reason says whether the space is focused could not be read");
+});
+
+void test("a space holding only a sidebar pane is KEEP, with no Manager to close or keep for", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(oneSpace([sidebarPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*no Factory Manager pane/i, "the reason says no Factory Manager pane is in this space");
 });
