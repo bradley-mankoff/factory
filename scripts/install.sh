@@ -1140,6 +1140,35 @@ if not os.path.exists(path) or text != new:
 EOF
 }
 
+# Archon's own upgrade notice is switched off by seeding its update cache. The pinned
+# Archon (0.18.0) has no switch for the check: before a workflow run it refetches the
+# latest release from GitHub when its cache in $ARCHON_HOME/update-check.json is over an
+# hour old, and announces anything newer, with `brew upgrade archon` advice that breaks a
+# Factory (0.19.0 is breaking for it, fac-as77.15; seen on the test Mac, fac-mre8.25).
+# The Factory updates Archon itself when the pin moves, so install writes the cache naming
+# the pinned release as the latest. checkedAt sits 36,500 days ahead because a just-now
+# check would only delay the notice: the hourly refetch would learn the newer release
+# and the daily announcement would follow. 36,500 days outlives any pin, and the next
+# Factory update rewrites the cache when the pin moves. Filtering the notice out of the
+# archon wrapper's output was passed over: it would stream a run's output through a
+# filter and miss the direct binary calls bin/archon-register makes.
+seed_archon_update_check() {
+	python3 - "$ARCHON_HOME/update-check.json" "$archon_version" <<'EOF'
+import json, os, sys, time
+path, version = sys.argv[1], sys.argv[2]
+ms_in_36_500_days = 36_500 * 24 * 60 * 60 * 1000
+cache = {
+    "latestVersion": version,
+    "releaseUrl": f"https://github.com/coleam00/Archon/releases/tag/v{version}",
+    "checkedAt": int(time.time() * 1000) + ms_in_36_500_days,
+}
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as handle:
+    json.dump(cache, handle)
+    handle.write("\n")
+EOF
+}
+
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it
 # reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.18.0
 # runs pi nodes inside the compiled program $ARCHON_HOME/plugins/archon-provider-pi, which
@@ -1254,6 +1283,7 @@ install_versions() {
 		fi
 	fi
 	write_archon_retention
+	seed_archon_update_check
 	mkdir -p "$pi_root" "$factory/commands"
 	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null
