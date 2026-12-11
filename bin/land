@@ -15,7 +15,11 @@
 #                 and refuses when the two are still apart once the wait passes.
 #   squash        squash the Run's commits onto the base branch, run the check again on
 #                 that tree and push the branch, as the work Mac lands: it opens no pull
-#                 request, so only the Human opens one into an engineering branch.
+#                 request, so only the Human opens one into an engineering branch. The
+#                 squash is built on origin's tip for the base branch, fetched fresh, so a
+#                 main checkout nobody pulled since the last landing cannot strand it on a
+#                 stale local branch and have the push refused; a repo with no origin has
+#                 no such tip, so its local base branch is the one.
 #   epic branch   when the base branch is the branch some open Epic names in its
 #                 epic-branch label, the Run lands by squash onto that branch and pushes
 #                 it, whatever the project's own landing is, and never through a pull
@@ -347,8 +351,16 @@ pull-request)
 	printf 'merged pull request %s into %s\n' "$url" "$base"
 	;;
 squash)
+	# The squash is built on origin's tip, fetched here, never on the main checkout's local
+	# base branch: that branch moves only when somebody pulls, so a landing since the last
+	# pull leaves it behind, and a squash built on it is refused at the push as a
+	# non-fast-forward (fac-as77.18.1). A repo with no origin has no tip to fetch, so it
+	# keeps building on its local base, the only base it has.
 	base_commit=refs/heads/$base
-	git rev-parse --verify -q "$base_commit" >/dev/null || base_commit=refs/remotes/origin/$base
+	if git remote get-url origin >/dev/null 2>&1; then
+		git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || refuse "could not fetch $base from origin, so there is no origin tip to build the squash on"
+		base_commit=refs/remotes/origin/$base
+	fi
 	git rev-parse --verify -q "$base_commit" >/dev/null || refuse "there is no $base branch to land on"
 	[ -n "$(git rev-list "$base_commit..HEAD")" ] || refuse "the Run made no commits to land"
 

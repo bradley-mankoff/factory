@@ -415,6 +415,73 @@ void test("under the squash landing a Run's commits are squashed onto the Projec
 	}
 });
 
+void test("a squash landing builds on origin's tip when the main checkout's local base was left behind by a landing nobody pulled, so the push lands", () => {
+	// The shape the rehearsal landed with: a local project landing by squash onto main, its
+	// Profile naming the repo with no protected branch, as `factory new` with GitHub skipped
+	// leaves it. Its check passes on any tree, so a landing that builds on the stale local
+	// main fails here the way the rehearsal's did, at the push origin refuses.
+	const mac = makeMac({
+		profile: shippedProfile() + 'PROTECTED_TARGETS="myrepo"\n',
+		repo: "myrepo",
+		base: "main",
+		projectLanding: "squash",
+		check: "true",
+	});
+
+	try {
+		const mainCheckout = join(mac.dir, "myrepo");
+		const startingTip = ref(mac, "main");
+
+		// A previous landing reached origin's main and nobody pulled in the main checkout since,
+		// so its local main, and the remote-tracking ref beside it, still name the starting commit.
+		execFileSync("git", ["-C", mainCheckout, "checkout", "-q", "main"]);
+		writeFileSync(join(mainCheckout, "previous.txt"), "landed by the previous Run\n");
+		execFileSync("git", ["-C", mainCheckout, "add", "previous.txt"]);
+		execFileSync("git", ["-C", mainCheckout, "commit", "-qm", "Previous landing"]);
+		execFileSync("git", ["-C", mainCheckout, "push", "-q", "origin", "main"]);
+		const previousTip = ref(mac, "main");
+		execFileSync("git", ["-C", mainCheckout, "reset", "-q", "--hard", startingTip]);
+		execFileSync("git", ["-C", mainCheckout, "update-ref", "refs/remotes/origin/main", startingTip]);
+
+		// The Run was cut from origin's main, as Archon cuts a Run's worktree, and carries its two
+		// commits on top of the previous landing.
+		execFileSync("git", ["-C", mac.run, "fetch", "-q", "origin"]);
+		execFileSync("git", ["-C", mac.run, "rebase", "-q", "origin/main"]);
+		execFileSync("git", ["-C", mac.run, "update-ref", "refs/remotes/origin/main", startingTip]);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "main"), previousTip, "origin's main moved: the landing pushed");
+		assert.equal(fileAt(mac, "main", "previous.txt"), "landed by the previous Run\n", "the squash was built on origin's tip, which carries the previous landing");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached main");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "rev-list", "--count", "main"], { encoding: "utf8" }).trim(),
+			"3",
+			"the Run's commits are one commit over origin's tip",
+		);
+		assert.equal(subject(mac, "main"), "Bead fac-1, landed by Archon Run run-123");
+		assert.equal(landingNote(mac), "squashed onto main and pushed it\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a squash landing in a repo with no origin builds the squash on its local base", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		execFileSync("git", ["-C", mac.run, "remote", "remove", "origin"]);
+
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		assert.equal(held.stdout.trim(), "the squash onto pm/branch, held for the gate", "the gate names what it holds");
+		assert.equal(landingNote(mac), "squashed onto pm/branch and checked it, and holds it for the gate\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a project's own squash landing wins over a Profile that says pull-request, onto its local remote", () => {
 	// The shape `factory new` leaves when GitHub is skipped: a bare remote folder on the
 	// Mac as origin, the project's `.archon/.env` naming squash for the Run's shell, and
