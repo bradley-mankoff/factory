@@ -149,7 +149,9 @@ def main(argv):
             f"report-pm: {pane} is not running and did not start ({failure}), so the report was not left.\n"
             f"Start it by hand: cd {folder} && {START}, then send the report again."
         )
-    told = subprocess.run([os.path.join(BIN, "tell-pm"), pane, argv[1]], capture_output=True, text=True)
+    # --known: pane came from bin/pm-pane and this Manager was found running and waited
+    # for above, so tell-pm leaves the report without re-checking it by hand.
+    told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, argv[1]], capture_output=True, text=True)
     if told.returncode != 0:
         sys.exit(f"report-pm: {pane} is ready, but bin/tell-pm did not leave the report: {(told.stderr or told.stdout).strip()}")
 

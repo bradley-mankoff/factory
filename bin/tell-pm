@@ -1,26 +1,234 @@
 #!/bin/sh
-# Leaves a Run's ending, its Notice, where its Project Manager will read it: one dated
-# line appended to ~/.local/share/factory/notices/<pane>.md. It types nothing into any
-# pane, so a half-typed draft in the Project Manager's text box is never touched
-# (fac-qpv.2.1). project-manager/notices.ts delivers each Notice not yet acted on into the
-# Project Manager's conversation as a message of its own, reading this file instead of
+# Leaves a Notice where its Manager will read it: one dated line appended to
+# ~/.local/share/factory/notices/<pane>.md. It types nothing into any pane, so a
+# half-typed draft in the Manager's text box is never touched (fac-qpv.2.1).
+# project-manager/notices.ts delivers each Notice not yet acted on into the
+# Manager's conversation as a message of its own, reading this file instead of
 # watching it, because a watch can go silent with nothing to show for it (fac-8xl), and it
 # keeps each Notice's status beside this file (fac-618).
 #
 #   tell-pm "<pane>" "<line>"
+#   tell-pm "<epic id>" "<line>"        (or a Bead id under that Epic)
+#   tell-pm --known "<pane>" "<line>"   (the Factory's own helpers; see below)
 #
-# A Run's message is "<pane> · <bead id>": the pane name first is the whole address of a
-# Notice, so bin/finish takes the message's first field, in full "${ARGUMENTS%% · *}", and
-# passes it here; tell-pm looks nowhere else for a pane.
+# A Manager sending a Notice names an Epic Manager by its Epic id, never by a
+# pane name typed by hand: tell-pm works out the pane name through bin/pm-pane's
+# one rule (dots become dashes, long names shorten), and a Bead id is walked up
+# to the Epic that holds it, so a dot-for-dash slip cannot name a file no session
+# watches (fac-mre8.26). The pane name `em` printed when it opened the Epic
+# Manager is the other name a Manager may give, and Manager instructions say so.
 #
-# The line is dated so a Notice says when the Run ended, and it stays one line because
+# A pane name given by hand is refused when no Manager has used it — no
+# <pane>.status file in the notices folder and no running pane by that name —
+# because a guessed name would otherwise leave a file nobody reads and exit 0.
+# The refusal writes no file, exits nonzero, and names the Manager panes of
+# this project that do exist, so the sender can use one of those names or the
+# Epic id. An Epic id whose Epic Manager is neither running nor ever used its
+# pane is refused the same way, naming the panes that do exist.
+#
+# --known is for the Factory's own helpers, which pass a pane name they derived
+# from recorded state rather than one typed at send time: bin/finish and the
+# gated Workflow's gate Notice pass the pane a Run started from
+# (FACTORY_PM_AGENT, named by bin/pm-pane when the Manager started), bin/factory
+# passes the pane recorded on an Ask or named in the project's .archon/.env,
+# and bin/report-pm passes the pane it found and waited for through bin/pm-pane.
+# A Run-sent Notice must still land for a pane whose Manager has not started
+# yet, so those callers pass --known and tell-pm leaves the line without the
+# check above. A Manager never passes --known; it names the Epic by its id.
+#
+# The line is dated so a Notice says when it was sent, and it stays one line because
 # the package delivers one line as one Notice: a line break in the message becomes a
 # space.
 set -u
-pane=${1:?usage: tell-pm "<pane>" "<line>"}
-msg=${2:?usage: tell-pm "<pane>" "<line>"}
+here=$(cd "$(dirname "$0")" && pwd)
+
+known=
+if [ "${1:-}" = "--known" ]; then
+	known=1
+	shift
+fi
+[ "$#" -eq 2 ] || {
+	echo "usage: tell-pm [--known] \"<pane or epic id>\" \"<line>\"" >&2
+	exit 2
+}
+address=$1
+msg=$2
 
 notices=$HOME/.local/share/factory/notices
+
+# The project's main checkout: the folder bin/pm-pane names panes from and bd
+# reads Beads in, whatever checkout (the main one or an Epic Manager's
+# worktree, whose folder is named for the Epic) tell-pm runs in.
+main_checkout() {
+	checkout=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+	main_dir=$(git -C "$checkout" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	[ -n "$main_dir" ] || main_dir=$checkout
+	(cd "$main_dir" && pwd -P)
+}
+
+# The Epic holding a Bead id, or the id itself when bd calls it an Epic: walked
+# up the parent chain bd records, so no part of the id is guessed at.
+resolve_epic() {
+	command -v bd >/dev/null 2>&1 || return 1
+	main_dir=$(main_checkout) || main_dir=$PWD
+	current=$1
+	hops=0
+	while [ "$hops" -lt 10 ]; do
+		json=$(cd "$main_dir" && bd show "$current" --json 2>/dev/null) || return 1
+		parsed=$(printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    if not isinstance(bead, dict):
+        raise ValueError
+    print(str(bead.get("issue_type", "")))
+    print(str(bead.get("parent") or ""))
+except Exception:
+    sys.exit(1)
+') || return 1
+		[ "$(printf '%s\n' "$parsed" | sed -n '1p')" = epic ] && {
+			printf '%s\n' "$current"
+			return 0
+		}
+		parent=$(printf '%s\n' "$parsed" | sed -n '2p')
+		[ -n "$parent" ] || return 1
+		current=$parent
+		hops=$((hops + 1))
+	done
+	return 1
+}
+
+# Whether a Manager has used this pane: its Notices session left a .status file
+# beside the Notice file, or a pane by this name runs with an agent in it,
+# through bin/pm-find-manager, the one running-Manager test the launchers make.
+manager_used() {
+	[ -f "$notices/$1.status" ] && return 0
+	"$here/pm-find-manager" "$1" >/dev/null 2>&1
+}
+
+# The labels of the Manager panes herdr lists as running, one a line, kept to
+# this project where the project can be named. A pane whose folder herdr names
+# is this project's when that folder sits in one of the project's worktrees —
+# the main checkout or an Epic Manager's worktree — whatever bin/pm-pane
+# shortened its label to; a pane with no folder herdr names falls back to the
+# label its Project Manager's name gives (its pm-<project> pane and its
+# em-<project>-* Epic Manager panes). WORKTREES, PM_PANE and PROJECT_PART come
+# in through the environment, empty where no project can be named, and then
+# every Manager pane herdr lists is this project's to name.
+running_manager_panes() {
+	command -v herdr >/dev/null 2>&1 || return 0
+	listed=$(herdr pane list 2>/dev/null) || return 0
+	printf '%s' "$listed" | python3 -c '
+import json, os, sys
+try:
+    data = json.loads(sys.stdin.read())
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    panes = result.get("panes", data.get("panes", []) if isinstance(data, dict) else [])
+    if not isinstance(panes, list):
+        panes = []
+except Exception:
+    sys.exit(0)
+worktrees = [os.path.realpath(p) for p in os.environ.get("WORKTREES", "").splitlines() if p]
+pm_pane = os.environ.get("PM_PANE", "")
+project_part = os.environ.get("PROJECT_PART", "")
+for entry in panes:
+    if not isinstance(entry, dict):
+        continue
+    label = str(entry.get("label", ""))
+    if not (label == "gm" or label.startswith(("pm-", "em-", "gm-"))):
+        continue
+    if not worktrees:
+        print(label)
+        continue
+    cwd = str(entry.get("cwd") or entry.get("foreground_cwd") or "")
+    if cwd:
+        pane_folder = os.path.realpath(cwd)
+        if any(pane_folder == w or pane_folder.startswith(w + os.sep) for w in worktrees):
+            print(label)
+    elif label == pm_pane or (project_part and label.startswith("em-" + project_part + "-")):
+        print(label)
+'
+}
+
+# The Manager panes that exist for this project: every pane a Manager has used
+# (.status files) and every Manager pane herdr lists as running, kept to this
+# project's own panes when the project can be named from where tell-pm runs.
+# A running pane is kept by the folder it sits in (running_manager_panes); a
+# pane a Manager used is kept by its label — its Project Manager's pane, its
+# em-<project>-* Epic Manager panes, or the name bin/pm-pane gives the Epic
+# whose worktree folder em made under ~/.local/share/factory/epics/<project>/,
+# which catches a name shortened past em-<project>-* in a long-named project.
+existing_manager_panes() {
+	pm_pane=
+	project_part=
+	main_dir=
+	worktrees=
+	if main_dir=$(main_checkout); then
+		pm_pane=$("$here/pm-pane" "$main_dir")
+		project_part=${pm_pane#pm-}
+		worktrees=$(git -C "$main_dir" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+	fi
+	expected_em_panes=
+	if [ -n "$main_dir" ]; then
+		for epic_worktree in "$HOME/.local/share/factory/epics/$(basename "$main_dir")"/*; do
+			[ -d "$epic_worktree" ] || continue
+			epic_pane=$("$here/pm-pane" "$main_dir" "$(basename "$epic_worktree")")
+			expected_em_panes="$expected_em_panes$epic_pane
+"
+		done
+	fi
+	{
+		for status in "$notices"/*.status; do
+			[ -e "$status" ] || continue
+			base=$(basename "$status" .status)
+			case $base in
+			pm-* | em-* | gm | gm-*) printf '%s\n' "$base" ;;
+			esac
+		done | while IFS= read -r candidate; do
+			if [ -z "$project_part" ]; then
+				printf '%s\n' "$candidate"
+				continue
+			fi
+			case $candidate in
+			"$pm_pane" | "em-$project_part"-*) printf '%s\n' "$candidate" ;;
+			*)
+				printf '%s\n' "$expected_em_panes" | grep -Fxq "$candidate" && printf '%s\n' "$candidate"
+				;;
+			esac
+		done
+		WORKTREES="$worktrees" PM_PANE="$pm_pane" PROJECT_PART="$project_part" running_manager_panes
+	} | awk '!seen[$0]++'
+}
+
+# Refuses an address no Manager has used, naming this project's Manager panes
+# that do exist where any do.
+refuse() {
+	existing=$(existing_manager_panes | tr '\n' ' ' | sed 's/ *$//')
+	if [ -n "$existing" ]; then
+		echo "tell-pm: no Manager has used pane \"$1\" (no $1.status file in $notices and no running pane by that name), so no Notice was left. Manager panes that exist for this project: $existing. Send a Notice to an Epic Manager by its Epic id, or by the pane name its launcher printed, never a pane name typed by hand." >&2
+	else
+		echo "tell-pm: no Manager has used pane \"$1\" (no $1.status file in $notices and no running pane by that name), so no Notice was left, and no Manager panes exist for this project. Send a Notice to an Epic Manager by its Epic id, or by the pane name its launcher printed, never a pane name typed by hand." >&2
+	fi
+	exit 1
+}
+
+case $address in
+pm-* | em-* | gm | gm-*)
+	pane=$address
+	;;
+*)
+	epic=$(resolve_epic "$address") || {
+		echo "tell-pm: \"$address\" is not an Epic, or a Bead under an Epic, that bd can show in this project, so no Notice was left." >&2
+		exit 1
+	}
+	main=$(main_checkout) || main=$PWD
+	pane=$("$here/pm-pane" "$main" "$epic")
+	;;
+esac
+
+[ -n "$known" ] || manager_used "$pane" || refuse "$pane"
+
 mkdir -p "$notices"
 line=$(printf '%s' "$msg" | tr '\n' ' ' | sed 's/ *$//')
 printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$notices/$pane.md"

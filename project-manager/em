@@ -17,7 +17,9 @@
 # gets an Epic Manager, and a project with no origin remote is refused before anything
 # is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
 # The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
-# its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. project-manager/start, which
+# its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. On success em prints that
+# pane name, so a Manager addressing the Epic Manager by name uses the name em
+# printed rather than a name built by hand from the Epic id (fac-mre8.26). project-manager/start, which
 # that shell runs, links the project's .archon/.env into the worktree (fac-u2c), so the
 # archon wrapper adds --base <branch> to each fresh
 # Run the EM starts. The tab opens without taking focus, so the person's screen stays
@@ -149,6 +151,7 @@ if em_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); 
 	em_tab=${em_target#* }
 	herdr workspace focus "$em_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$em_tab" >/dev/null 2>&1 || true
+	printf '%s\n' "$pane"
 	exit 0
 fi
 
@@ -326,3 +329,4 @@ herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $fac
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }
+printf '%s\n' "$pane"
