@@ -1305,7 +1305,9 @@ EOF
 }
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
-# the project itself, labelled project-root and titled with the project's folder name. The
+# the project itself, labelled project-root with no parent and titled with the project's
+# folder name. A child made under the root by hand inherits the label, so a labelled
+# Epic with a parent is never taken for the root (fac-mre8.31). The
 # GM reads these to order projects. Made when the project has none, with every open
 # top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
 # and its children); a root the person or the GM already set is never changed, so a
@@ -1333,11 +1335,14 @@ def read_bead_list(args):
         return None
     return parsed if isinstance(parsed, list) else None
 
-roots = read_bead_list(["list", "--all", "--label", label, "--json", "-n", "0"])
+labelled = read_bead_list(["list", "--all", "--label", label, "--json", "-n", "0"])
 top = read_bead_list(["list", "--no-parent", "-t", "epic", "--json", "-n", "0"])
-if roots is None or top is None:
+if labelled is None or top is None:
     sys.stderr.write(f"note: {repo} has no readable Beads database, so it keeps no root Bead\n")
     sys.exit(0)
+# The root Bead is the labelled Epic with no parent: a child that inherited the label
+# carries a parent, so it never counts here (fac-mre8.31).
+roots = [bead for bead in labelled if not bead.get("parent") and bead.get("issue_type") in (None, "epic")]
 if roots:
     roots.sort(key=lambda bead: bead.get("created_at", ""))
     root = roots[0]["id"]
@@ -1351,7 +1356,7 @@ else:
         sys.exit(0)
     root = made.stdout.strip()
 for bead in top:
-    if bead.get("id") == root or label in (bead.get("labels") or []):
+    if bead.get("id") == root:
         continue
     moved = run_bd("update", bead["id"], "--parent", root)
     if moved.returncode != 0:

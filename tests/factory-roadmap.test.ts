@@ -234,6 +234,45 @@ void test("roadmap sets the paused and retired projects apart from the active on
 	});
 });
 
+void test("roadmap lists a project once from its root Bead when a child Epic inherited the root Bead's label", () => {
+	onMac((harness) => {
+		const alpha = harness.scratch("alpha");
+		const root = harness.rootBead(alpha, { priority: 2 });
+		// Made under the root by hand, without --no-inherit-labels, so bd copies the
+		// root's project-root label onto this child Epic (fac-mre8.31). Its priority
+		// differs from the root's, so taking it for the root would show P0.
+		const child = runOrFail(alpha, [
+			"create",
+			"--silent",
+			"--type=epic",
+			`--parent=${root}`,
+			"--title=Child Epic",
+			"-p=0",
+		]);
+		assert.match(child, new RegExp(`^${root}\\.[0-9]+$`), "the child Epic nests under the root");
+		harness.setProjects([alpha]);
+
+		const result = harness.run(["roadmap"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			projectRows(result.stdout).map((row) => row.split("  ")[0]),
+			["alpha"],
+			"the project is listed once",
+		);
+		assert.match(result.stdout, /^alpha  P2/m, "the row carries the root Bead's priority, not the child's");
+
+		const data = harness.run(["roadmap", "--json"]);
+		assert.equal(data.status, 0, data.stderr || data.stdout);
+		const parsed: unknown = JSON.parse(data.stdout);
+		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
+		assert.deepEqual(
+			parsed.map((entry) => entry["bead"]),
+			[root],
+			"the data names the root Bead, once",
+		);
+	});
+});
+
 void test("roadmap lists active projects by priority then due date and marks the overdue one", () => {
 	onMac((harness) => {
 		const alpha = harness.scratch("alpha");

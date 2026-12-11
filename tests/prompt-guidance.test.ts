@@ -641,7 +641,7 @@ void test("the Project Manager's instructions say factory land lands an approved
 
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root`\) listing the Epics develop carries/);
+	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root` with no parent\) listing the Epics develop carries/);
 	assert.match(flat, /factory land --promote/);
 	assert.match(flat, /refuses without an approved landing Ask on the root Bead, and on a project with no develop/);
 	assert.match(flat, /One approval promotes once, the way an Epic approval lands once/);
