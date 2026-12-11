@@ -1356,7 +1356,7 @@ else:
         sys.exit(0)
     root = made.stdout.strip()
 for bead in top:
-    if bead.get("id") == root:
+    if bead.get("id") == root or label in (bead.get("labels") or []):
         continue
     moved = run_bd("update", bead["id"], "--parent", root)
     if moved.returncode != 0:

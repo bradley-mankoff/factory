@@ -282,6 +282,28 @@ void test("setting up a project whose only project-root-labelled Epic is a child
 	});
 });
 
+void test("setting up leaves a second project-root-labelled top-level Epic top-level", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		const first = makeEpic(repo, "First Root Epic");
+		runBd(repo, ["update", first, `--add-label=${rootLabel}`]);
+		const second = makeEpic(repo, "Second Root Epic");
+		runBd(repo, ["update", second, `--add-label=${rootLabel}`]);
+		const plain = makeEpic(repo, "Plain Epic");
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		// A root the person or the GM already set is never changed (fac-mre8.31): setup
+		// nests plain top-level Epics under the root it keeps, and moves no labelled
+		// top-level Epic, so a second labelled Epic stays where it was.
+		const byId = new Map(allBeads(repo).map((bead) => [bead["id"], bead]));
+		assert.equal(rootBeads(repo).length, 2, "setup makes no third root Bead");
+		assert.equal(byId.get(second)?.["parent"] ?? null, null, "the second labelled Epic stays top-level");
+		assert.equal(byId.get(plain)?.["parent"], first, "a plain top-level Epic still nests under the kept root");
+	});
+});
+
 void test("setting up leaves a closed top-level Epic top-level", () => {
 	onMac(installedMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");

@@ -237,19 +237,21 @@ void test("roadmap sets the paused and retired projects apart from the active on
 void test("roadmap lists a project once from its root Bead when a child Epic inherited the root Bead's label", () => {
 	onMac((harness) => {
 		const alpha = harness.scratch("alpha");
-		const root = harness.rootBead(alpha, { priority: 2 });
-		// Made under the root by hand, without --no-inherit-labels, so bd copies the
-		// root's project-root label onto this child Epic (fac-mre8.31). Its priority
-		// differs from the root's, so taking it for the root would show P0.
-		const child = runOrFail(alpha, [
+		// The stray is made first and nested under the root afterwards, so it is the
+		// earliest labelled Epic in the project. A child made under the root by hand
+		// would always be newer and could never be mistaken for the root by a reader
+		// that takes the earliest labelled Epic; this order can (fac-mre8.31). Its
+		// priority differs from the root's, so taking it for the root would show P0.
+		const stray = runOrFail(alpha, [
 			"create",
 			"--silent",
 			"--type=epic",
-			`--parent=${root}`,
 			"--title=Child Epic",
+			"--labels=project-root",
 			"-p=0",
 		]);
-		assert.match(child, new RegExp(`^${root}\\.[0-9]+$`), "the child Epic nests under the root");
+		const root = harness.rootBead(alpha, { priority: 2 });
+		runOrFail(alpha, ["update", stray, "--parent", root]);
 		harness.setProjects([alpha]);
 
 		const result = harness.run(["roadmap"]);
