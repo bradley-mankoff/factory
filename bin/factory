@@ -74,8 +74,9 @@ records no asker, still records the answer, because the answer in state is what 
 Project Manager's status check finds, and reports the Notice it could not leave.
 
 `factory land <epic id>` lands a finished Epic on develop, or on main where the project
-has no develop, only after the Human approves the Epic's landing Ask: it refuses an
-Epic whose landing Ask is missing, still open or rejected, with a plain sentence saying
+has no develop, only after the Human answers the Epic's landing Ask with a plain yes
+in their own words: it refuses an Epic whose landing Ask is missing, still open,
+rejected or answered with neither a yes nor a no, with a plain sentence saying
 so, and lands nothing. An approval lands once: a landing that happened marks the Bead's
 landing Ask used (the `landing-used` label), so the same approval never lands twice, and
 putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
@@ -159,6 +160,17 @@ LANDING_USED = "landing-used"
 CARRIED_ON_DEVELOP = "carried-on-develop"
 # The label naming a project's root Bead, the Epic standing for the project itself.
 ROOT_LABEL = "project-root"
+# The words a landing Ask's answer opens with to read as a plain yes or a plain no, in the
+# Human's own words rather than one strict word (fac-as77.14). "not" alone reads as no, so
+# "not yet" needs no phrase of its own; the yes phrases are needed because their first word
+# ("ship", "land", "do", "sounds", "looks") is no yes word on its own.
+LANDING_YES_WORDS = {
+    "yes", "y", "yeah", "yep", "yup", "approve", "approved", "ok", "okay", "sure", "lgtm", "go",
+}
+LANDING_YES_PHRASES = {("ship", "it"), ("land", "it"), ("do", "it"), ("sounds", "good"), ("looks", "good")}
+LANDING_NO_WORDS = {
+    "no", "n", "nope", "reject", "rejected", "not", "don't", "dont", "wait", "hold", "stop",
+}
 BIN = os.path.dirname(os.path.realpath(__file__))
 # The one Profile install writes and every command reads for this Mac's settings.
 PROFILE = os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
@@ -1042,13 +1054,13 @@ def answer(argv):
     # The asking pane is read before the answer is written, from the Ask as it was put in.
     fields = latest_ask_fields(ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
-    # A rejected landing goes back to the Epic Manager, not to the Project Manager who put
-    # the landing Ask: the Epic Manager reworks what the Human's words name (fac-as77.1.5).
-    # A landing Ask on the project's root Bead is a promotion, which has no Epic Manager,
-    # so its rejection stays with the pane that asked it. An approval stays with that pane
-    # either way, since it is the one that runs factory land.
+    # A landing answered with a plain no goes back to the Epic Manager, not to the Project
+    # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
+    # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
+    # Epic Manager, so its rejection stays with the pane that asked it. An approval stays
+    # with that pane either way, since it is the one that runs factory land.
     if (
-        words[0] == REJECT
+        landing_answer_truthiness(joined) == "no"
         and fields
         and fields.get("kind") == LANDING
         and ROOT_LABEL not in labels
@@ -1636,13 +1648,41 @@ def update(argv):
     )
 
 
+def landing_answer_truthiness(answer):
+    """Whether a landing Ask's answer opens with a plain yes, a plain no, or neither.
+
+    Case and punctuation do not matter, so 'Yes.', 'YES!' and 'yes,' all read as yes,
+    and what follows the opening words does not change the reading: 'yes, but ...'
+    still reads yes, because the landing question asks only whether to land. An answer
+    that opens with neither, a question back or an empty answer included, reads as
+    other. This is the Human's truthiness, not one strict word (fac-as77.14).
+    """
+    if not answer:
+        return "other"
+    text = answer.strip().lower().replace("\u2019", "'")
+    if text.startswith(("👍", "✅")):
+        return "yes"
+    if text.startswith(("👎", "❌")):
+        return "no"
+    words = re.findall(r"[a-z]+(?:'[a-z]+)?", text)
+    if not words:
+        return "other"
+    opening = tuple(words[:2])
+    if words[0] in LANDING_NO_WORDS:
+        return "no"
+    if opening in LANDING_YES_PHRASES or words[0] in LANDING_YES_WORDS:
+        return "yes"
+    return "other"
+
+
 def landing_state(repo, bead):
     """Where a Bead's latest landing Ask stands: its state and the Human's answer.
 
     The latest landing Ask's comment holds the question, and the dated answer written
     after it holds the words, so the state is read from the comments in order: missing
-    when no landing Ask was ever put, open while no answer follows it, approved or
-    rejected by its first word, and other for any other answer. A Beads that cannot be
+    when no landing Ask was ever put, open while no answer follows it, approved when
+    its answer opens with a plain yes and rejected when it opens with a plain no, and
+    other for any other answer. A Beads that cannot be
     read answers unreadable, so a landing that cannot see its approval refuses rather
     than guess (fac-as77.1.5).
     """
@@ -1663,10 +1703,10 @@ def landing_state(repo, bead):
             answer = text.split(": ", 1)[-1].strip() if ": " in text else text.strip()
     if answer is None:
         return "open", None
-    words = answer.split()
-    if words and words[0] == APPROVE:
+    truthiness = landing_answer_truthiness(answer)
+    if truthiness == "yes":
         return "approved", answer
-    if words and words[0] == REJECT:
+    if truthiness == "no":
         return "rejected", answer
     return "other", answer
 
@@ -1697,7 +1737,7 @@ def close_bead(repo, bead, reason):
 
 
 def require_landing_approved(repo, bead):
-    """Ends the command unless the Bead's latest landing Ask is answered approve, unused.
+    """Ends the command unless the Bead's latest landing Ask is answered with a plain yes, unused.
 
     Every refusal is one plain sentence naming the state the Ask is in and what lands
     instead: nothing, because a strict gate stays strict (fac-as77.1.5). An approval a
@@ -1712,8 +1752,8 @@ def require_landing_approved(repo, bead):
         if LANDING_USED in labels:
             sys.exit(
                 f"factory: {bead}'s landing Ask was already used to land, so nothing was landed. "
-                f"It lands only on a fresh approval: factory ask {bead} landing \"<the question>\" "
-                "and the Human's approve."
+                f"It lands only on a fresh plain yes: factory ask {bead} landing \"<the question>\" "
+                "and the Human answers yes again."
             )
         return
     if state == "missing":
@@ -1724,13 +1764,14 @@ def require_landing_approved(repo, bead):
     if state == "open":
         sys.exit(
             f"factory: {bead}'s landing Ask is still open, so nothing was landed. "
-            "It lands only once the Human answers it with one word: approve."
+            "It lands only once the Human answers it yes or no in their own words."
         )
     if state == "rejected":
         sys.exit(f"factory: the Human rejected {bead}'s landing ({answer}), so nothing was landed.")
     if state == "other":
         sys.exit(
-            f"factory: {bead}'s landing Ask was answered '{answer}', not approve, so nothing was landed."
+            f"factory: {bead}'s landing Ask was answered '{answer}', neither a yes nor a no, so nothing was landed. "
+            "The Manager should ask again with a fresh landing Ask."
         )
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 

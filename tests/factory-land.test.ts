@@ -391,6 +391,99 @@ void test("a rejected landing reaches the EM as a Notice carrying the Human's wo
 	}
 });
 
+void test("a landing answered with a plain no reaches the EM as a Notice carrying the Human's words", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "no, the heading is wrong");
+
+		const notice = mac.notice(`em-repo-${epic}`);
+		assert.match(notice, /no, the heading is wrong/, "the EM's Notice file carries the Human's words");
+		assert.doesNotMatch(mac.notice("pm-repo"), /no, the heading is wrong/, "the rejection is not left for the PM instead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "yes, ship it", "sounds good"]) {
+	void test(`factory land lands an Epic whose landing Ask was answered '${answer}'`, () => {
+		const mac = makeMac();
+
+		try {
+			askLanding(mac, epic, answer);
+			const before = ref(mac, "develop");
+
+			const result = mac.run(["land", epic]);
+
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			assert.notEqual(ref(mac, "develop"), before, "develop moved");
+			assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+for (const answer of ["no", "nope", "not yet", "reject", "wait"]) {
+	void test(`factory land refuses and lands nothing for a plain no: '${answer}'`, () => {
+		const mac = makeMac();
+
+		try {
+			askLanding(mac, epic, answer);
+			const before = ref(mac, "develop");
+
+			const result = mac.run(["land", epic]);
+
+			assert.notEqual(result.status, 0, `a landing answered '${answer}' is refused`);
+			assert.match(result.stderr, /rejected/, `an answer of '${answer}' reads as a rejection`);
+			assert.equal(ref(mac, "develop"), before, `develop does not move on '${answer}'`);
+			assert.equal(mac.bead(epic).status, "open", `the Epic Bead stays open on '${answer}'`);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+for (const answer of ["what does this change?", "hmm"]) {
+	void test(`factory land refuses as neither yes nor no an answer that opens with neither: '${answer}'`, () => {
+		const mac = makeMac();
+
+		try {
+			askLanding(mac, epic, answer);
+			const before = ref(mac, "develop");
+
+			const result = mac.run(["land", epic]);
+
+			assert.notEqual(result.status, 0, `a landing answered '${answer}' is refused`);
+			assert.match(result.stderr, /neither a yes nor a no/, `an answer of '${answer}' is neither yes nor no`);
+			assert.match(result.stderr, /ask again/i, "the refusal tells the Manager to ask again");
+			assert.doesNotMatch(result.stderr, /one word: approve/, "the refusal does not demand the one word approve");
+			assert.equal(ref(mac, "develop"), before, `develop does not move on '${answer}'`);
+			assert.equal(mac.bead(epic).status, "open", `the Epic Bead stays open on '${answer}'`);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
+
+void test("a plain yes at a landing Ask is used once: landing again on the same yes is refused", () => {
+	const mac = makeMac();
+
+	try {
+		askLanding(mac, epic, "yes");
+		assert.equal(mac.run(["land", epic]).status, 0);
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "the same yes does not land twice");
+		assert.match(result.stderr, /already used/);
+		assert.equal(ref(mac, "develop"), before, "develop does not move again");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("with an approved landing Ask, factory land lands the Epic branch on develop, closes the EM tab and removes its worktree", () => {
 	const mac = makeMac();
 

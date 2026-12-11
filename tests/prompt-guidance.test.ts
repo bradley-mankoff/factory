@@ -622,6 +622,7 @@ void test("the Project Manager's instructions say how to put an Epic's landing t
 	assert.match(flat, /the Epic's title, one plain line per Bead on what it changed/);
 	assert.match(flat, /every check and review passed/);
 	assert.match(flat, /the link to the change/);
+	assert.match(flat, /the Human answers a landing Ask yes or no in his own words, not only `approve` or `reject`/);
 	assert.match(flat, /record one demo video of the Epic's branch with the `record-demo` skill/);
 	assert.match(flat, /something a person sees/);
 });
@@ -633,7 +634,7 @@ void test("the Project Manager's instructions say factory land lands an approved
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
 	assert.match(flat, /A refused landing leaves the Epic open/);
-	assert.match(flat, /refuses an Epic whose landing Ask is not answered approve/);
+	assert.match(flat, /refuses an Epic whose landing Ask is not answered with a plain yes/);
 	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
 	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
 });
