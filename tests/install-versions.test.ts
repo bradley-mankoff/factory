@@ -58,6 +58,9 @@ const receiptTag = (home: string): string => {
 	return parsed.tag;
 };
 
+/** How many times a test's Archon stand-in was asked to add the pi provider. */
+const providerAddAttempts = (log: string): number => logOf(log).trim().split("\n").length;
+
 void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });
 	const pinned = `v${pinnedValue("archon_version")}`;
@@ -236,6 +239,142 @@ void test("install nests days under retention when block-style retention has oth
 			section(config, "tiers").small,
 			{ provider: "pi" },
 				"a key after retention keeps its own value, so days did not land under it",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+/** The Archon update cache install leaves in the Archon home, which the pinned Archon reads before a workflow run. */
+const updateCheckPath = (home: string): string =>
+	join(home, ".local", "share", "factory", "archon", "update-check.json");
+
+/** The fields of Archon's update cache the pinned release reads (packages/paths/src/update-check.ts at v0.18.0). */
+type UpdateCheckCache = { latestVersion: string; releaseUrl: string; checkedAt: number };
+
+/** A guard that checks an update cache before the test reads its fields. */
+function isUpdateCheckCache(value: unknown): value is UpdateCheckCache {
+	if (!isRecord(value)) {
+		return false;
+	}
+
+	return (
+		typeof value.latestVersion === "string" &&
+		typeof value.releaseUrl === "string" &&
+		typeof value.checkedAt === "number"
+	);
+}
+
+/** Archon's update cache as install left it, failing if it is not the shape the pinned Archon reads. */
+const updateCheck = (home: string): UpdateCheckCache => {
+	const parsed: unknown = JSON.parse(readFileSync(updateCheckPath(home), "utf8"));
+
+	if (!isUpdateCheckCache(parsed)) {
+		throw new Error(`install left an update cache the pinned Archon cannot read: ${String(parsed)}`);
+	}
+
+	return parsed;
+};
+
+/**
+ * Whether the pinned Archon stays quiet with this cache at one moment, by its own rules at
+ * v0.18.0 (update-check.ts): a cache older than an hour is refetched from GitHub, and a
+ * fresh cache naming the running release has nothing newer to announce. The offsets the
+ * tests pass are the moments that matter: just after install, after the hourly refetch,
+ * and long after, when a seed that only delayed the notice would be refetched.
+ */
+const pinnedArchonStaysQuiet = (cache: UpdateCheckCache, currentVersion: string, now: number): boolean =>
+	now - cache.checkedAt <= 60 * 60 * 1000 && cache.latestVersion === currentVersion;
+
+void test("install seeds Archon's update cache at the pinned version, so a workflow run fetches nothing and announces no upgrade", () => {
+	// The Factory pins Archon and 0.19.0 breaks it (fac-as77.15), so Archon's own upgrade
+	// notice must never reach a Factory user: the cache install leaves names the pinned
+	// release itself as the latest, checked so far ahead that the pinned Archon treats it
+	// as fresh forever, so it finds nothing newer to fetch or announce at install, an
+	// hour later, or years later.
+	const mac = makeMac();
+	const pinned = pinnedValue("archon_version");
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const cache = updateCheck(mac.home);
+		assert.equal(cache.latestVersion, pinned, "the cache names the pinned release as the latest");
+		assert.equal(cache.releaseUrl, `https://github.com/coleam00/Archon/releases/tag/v${pinned}`, "the cache's release address is the pinned release's");
+		const installedAt = Date.now();
+		for (const offsetMs of [0, 2 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, 366 * 24 * 60 * 60 * 1000, 5 * 366 * 24 * 60 * 60 * 1000]) {
+			assert.equal(pinnedArchonStaysQuiet(cache, pinned, installedAt + offsetMs), true, `at ${offsetMs} ms after install the pinned Archon neither fetches a newer release nor announces one`);
+		}
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install resets an update cache that already names a newer Archon to the pinned version", () => {
+	// A Mac that already ran the pinned Archon holds a cache naming v0.19.0, the breaking
+	// release the rehearsal saw announced (fac-mre8.25), so install puts the pinned
+	// release back as the latest rather than leaving the newer one for the next run.
+	const mac = makeMac();
+	const pinned = pinnedValue("archon_version");
+
+	try {
+		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.19.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.19.0", checkedAt: Date.now() }));
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const cache = updateCheck(mac.home);
+		assert.equal(cache.latestVersion, pinned, "the newer release the cache named is gone");
+		assert.equal(cache.releaseUrl, `https://github.com/coleam00/Archon/releases/tag/v${pinned}`, "the cache's release address is the pinned release's again");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install retries the Archon pi plugin download once when it fails, and succeeds on the retry", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: 1 });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the retry installs the pi provider");
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is asked for twice");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install names the Archon pi plugin download and says to run the installer again when it always fails", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: "always" });
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download never succeeds");
+		assert.match(
+			result.stderr,
+			/the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts\/install\.sh again to resume the install\./,
+			"install names the step, says why it usually failed and that running it again resumes",
+		);
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried once and retried once");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install bounds a hung Archon pi plugin download instead of waiting for it", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddHangs: true });
+	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
+
+	try {
+		const started = Date.now();
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download hangs");
+		assert.ok(Date.now() - started < 20_000, "install gives up on the hung download promptly");
+		assert.match(
+			result.stderr,
+			/the Archon pi plugin download from GitHub failed because it ran out of time after 1 seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts\/install\.sh again to resume the install\./,
+			"install names the step, says it ran out of time rather than blaming a dropped network, and names the setting that raises the limit",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

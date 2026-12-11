@@ -85,6 +85,8 @@ export type Mac = {
 		gh: string;
 		// Each `uv tool install` install asks for, so a test sees whether it ensured code-review-graph.
 		uv: string;
+		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
+		providerAdd: string;
 		swift: string;
 		codesign: string;
 	};
@@ -203,6 +205,11 @@ export const makeMac = (options: {
 	// Makes herdr's pi integration fail, as a broken integration does, so a test sees whether
 	// an install keeps going without it.
 	herdrIntegrationFails?: boolean;
+	// Makes Archon's `provider add pi` fail: a number fails that many first attempts (a
+	// network drop that a retry survives), and "always" fails every attempt. A hang makes
+	// it never answer, as the download that held install for half an hour did (fac-mre8.24).
+	providerAddFailures?: number | "always";
+	providerAddHangs?: boolean;
 	bare?: boolean;
 	// A Mac before the one-command installer runs (fac-y6zb.2): Homebrew is present, but
 	// Beads, the GitHub tool, herdr and the JavaScript runtime with npm are all missing.
@@ -238,6 +245,7 @@ export const makeMac = (options: {
 		// the demo folder to the tailnet.
 		tailscale: join(dir, "tailscale.log"),
 		uv: join(dir, "uv.log"),
+		providerAdd: join(dir, "provider-add.log"),
 	};
 
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
@@ -286,6 +294,17 @@ printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" 
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
+		[ -n "\${PROVIDER_ADD_LOG-}" ] && printf 'provider add pi\n' >> "$PROVIDER_ADD_LOG"
+		[ "\${PROVIDER_ADD_HANG-}" = 1 ] && exec sleep 60
+		count=0
+		if [ -n "\${PROVIDER_ADD_COUNT-}" ] && [ -f "$PROVIDER_ADD_COUNT" ]; then count=$(cat "$PROVIDER_ADD_COUNT"); fi
+		count=$((count + 1))
+		[ -n "\${PROVIDER_ADD_COUNT-}" ] && printf '%s' "$count" > "$PROVIDER_ADD_COUNT"
+		limit=\${PROVIDER_ADD_FAILURE_LIMIT:-0}
+		if [ "$limit" = always ] || [ "$count" -le "$limit" ]; then
+			printf 'Error: ECONNRESET: The socket connection was closed unexpectedly\n' >&2
+			exit 1
+		fi
 		mkdir -p "$(dirname "${receipt}")"
 		printf '{"tag": "${version}", "descriptor": {"protocol": 3}}\\n' > "${receipt}"
 		;;
@@ -674,9 +693,15 @@ exit 0`;
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,
 		UV_LOG: logs.uv,
+		PROVIDER_ADD_LOG: logs.providerAdd,
+		PROVIDER_ADD_COUNT: join(dir, "provider-add.count"),
+		// No test waits out install's pause between pi plugin download attempts.
+		FACTORY_PROVIDER_ADD_PAUSE: "0",
 	};
 
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
+	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
+	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
