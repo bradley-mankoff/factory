@@ -369,7 +369,8 @@ commits on a branch of its own. `epic-target` resolves the Epic branch from its 
 the landing target (develop where the project has one, else main) and that branch's head, writes the
 branch and target to the Run's artifacts for the approval node, and prints all of it for the reviews'
 prompts. `approve-epic` runs only after both reviews approve: it labels the Epic
-`epic-review-approved:<head>` with the Epic branch head as it stands, and comments the approval on
+`epic-review-approved:<head>` with the Epic branch head as it stands, takes the `landing-used`
+mark of an earlier landing off as a fresh landing Ask does, and comments the approval on
 the Epic, so `factory land <epic id>` can prove the head it lands is the head that was reviewed and
 refuses any other. `land-epic` then lands the Epic through `factory land`, which closes the Epic
 Bead, the Epic Manager's tab and its worktree; its last line is left in the `landing` note
@@ -398,6 +399,7 @@ their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       branch=$(cat "$ARTIFACTS_DIR/epic-branch")
       head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$head" || exit $?
       bd comments add "$epic_id" "Epic review approved head $head in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
       printf 'epic-review-approved:%s\n' "$head"

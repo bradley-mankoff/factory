@@ -277,9 +277,12 @@ if (args[1] === "create") {
 	};
 
 	// The epic review's approval, as its Workflow's approval node writes it: a label
-	// naming the Epic branch head both reviews approved.
+	// naming the Epic branch head both reviews approved, and the landing-used mark
+	// of an earlier landing taken off, as a fresh landing Ask takes it off.
 	const approveEpicReview = (head?: string): void => {
 		const approved = head ?? execFileSync("git", ["-C", epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		const unspent = spawnSync(join(bin, "bd"), ["label", "remove", epic, "landing-used"], { encoding: "utf8", env });
+		assert.equal(unspent.status, 0, unspent.stderr);
 		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approved}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
 	};
@@ -476,6 +479,33 @@ void test("an epic-review approval is used once: landing again on the same appro
 		assert.notEqual(result.status, 0, "the same approval does not land twice");
 		assert.match(result.stderr, /already used/);
 		assert.equal(ref(mac, "develop"), before, "develop does not move again");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a fresh epic review approving a new head lands an Epic again after its first landing", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+
+		// The Epic branch gains a new commit after the landing: its worktree stands on
+		// the branch again, reset onto the develop the landing moved to, with one more
+		// commit on top, and a fresh epic review approves that new head.
+		git(mac.repo, "worktree", "add", "-q", mac.epicWorktree, epicBranch);
+		git(mac.epicWorktree, "fetch", "-q", "origin");
+		git(mac.epicWorktree, "reset", "--hard", "-q", "origin/develop");
+		writeFileSync(join(mac.epicWorktree, "epic-again.txt"), "more Epic work\n");
+		git(mac.epicWorktree, "add", "epic-again.txt");
+		git(mac.epicWorktree, "commit", "-qm", "more Epic work");
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(fileAt(mac, "develop", "epic-again.txt"), "more Epic work\n", "the new head's work reached develop");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

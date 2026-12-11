@@ -153,13 +153,16 @@ nodes:
   # Both approvals stand, so this node records the approval `factory land` reads: a label
   # on the Epic naming the Epic branch head as it stands now, and a comment saying so.
   # A head that moves after this node carries no such label, and `factory land` refuses
-  # it until a fresh review approves it (fac-mre8.28).
+  # it until a fresh review approves it (fac-mre8.28). A fresh approval also takes the
+  # `landing-used` mark off, as a fresh landing Ask does, so an Epic another landing
+  # already spent can land again on this head.
   - id: approve-epic
     depends_on: [recheck]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       branch=$(cat "$ARTIFACTS_DIR/epic-branch")
       head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$head" || exit $?
       bd comments add "$epic_id" "Epic review approved head $head in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
       printf 'epic-review-approved:%s\n' "$head"
