@@ -1,0 +1,481 @@
+/**
+ * `factory spaces` (fac-mre8.32): each herdr space is CLOSE when nothing in it still
+ * needs its Manager, and KEEP with a plain reason otherwise, so the GM can tidy the
+ * person's spaces without ending a Manager that still has work waiting on it. The
+ * seam is the subcommand, run against a temporary HOME naming one scratch project,
+ * with stand-ins at the system's edges only: a stand-in herdr first on PATH answering
+ * `workspace list` and `pane list` from a fixture and writing down every call (never
+ * the real herdr, which finds its socket outside HOME), a stand-in `bd` answering
+ * from scratch Beads state, and a stand-in `archon` answering from scratch Archon
+ * state. The project is a real git repo with a real linked Epic worktree, because
+ * only git can say which checkout an EM pane's folder belongs to. A test reads only
+ * what the command printed and what it asked herdr to do.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const root = join(import.meta.dirname, "..");
+const factoryCommand = join(root, "bin", "factory");
+
+/** One herdr space as `herdr workspace list` prints it. */
+type Workspace = { workspace_id: string; label: string; focused: boolean };
+
+/** One herdr pane as `herdr pane list` prints it: a Manager pane carries its pi agent,
+ * its status and its session file; the sidebar plugin pane carries none. */
+type Pane = {
+	pane_id: string;
+	workspace_id: string;
+	tab_id: string;
+	label: string;
+	agent?: string;
+	agent_status?: string;
+	cwd?: string;
+	agent_session?: { value: string };
+};
+
+/** Scratch Beads state for the one project: its labelled Asks and its Beads by id. */
+type BeadsState = {
+	openAsks?: Array<{ id: string }>;
+	answeredAsks?: Array<{ id: string }>;
+	beads?: Record<string, { id: string; status: string }>;
+	/** The Beads read fails, as bd refuses a folder with no database it can read. */
+	fail?: boolean;
+};
+
+/** Scratch Archon state for the one project: the Runs it lists in each state. */
+type ArchonState = {
+	running?: Array<{ id: string }>;
+	paused?: Array<{ id: string }>;
+	/** Every Archon read fails, so no Run state can be read at all. */
+	fail?: boolean;
+};
+
+type Machine = {
+	repo: string;
+	/** A linked worktree of the project at the folder an EM for this Epic stands in. */
+	epicWorktree: (epic: string) => string;
+	beads: (state: BeadsState) => void;
+	archon: (state: ArchonState) => void;
+	herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => void;
+	run: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
+	herdrCalls: () => Array<string>;
+};
+
+/** The stand-in `bd`: answers `list` by the label it is asked for, `show` by id, and
+ * `--all` with every Bead, from the scratch Beads state files; fails when that state
+ * says so. Shell, not node: a shell stand-in starts in milliseconds. */
+const bdStub = `#!/bin/sh
+[ -e "$SPACES_BEADS_DIR/fail" ] && { echo "bd: could not read Beads" >&2; exit 1; }
+prev=""
+for arg in "$@"; do
+	if [ "$prev" = "--label" ]; then
+		case "$arg" in
+			waiting-on-human) cat "$SPACES_BEADS_DIR/open.json"; exit 0 ;;
+			answered) cat "$SPACES_BEADS_DIR/answered.json"; exit 0 ;;
+		esac
+	fi
+	if [ "$prev" = "show" ] && [ -f "$SPACES_BEADS_DIR/shows/$arg.json" ]; then
+		cat "$SPACES_BEADS_DIR/shows/$arg.json"; exit 0
+	fi
+	prev="$arg"
+done
+case "$*" in
+	*" show "*) echo "bd: no such Bead" >&2; exit 1 ;;
+	*"--all"*) cat "$SPACES_BEADS_DIR/all.json" ;;
+	*) printf '[]\\n' ;;
+esac
+`;
+
+/** The stand-in `archon`: answers `workflow runs` by the `--status` it is asked for,
+ * from the scratch Archon state files; fails when that state says so. */
+const archonStub = `#!/bin/sh
+[ -e "$SPACES_ARCHON_DIR/fail" ] && { echo "archon: could not read Runs" >&2; exit 1; }
+case "$*" in
+	*"--status paused"*) cat "$SPACES_ARCHON_DIR/paused.json" ;;
+	*) cat "$SPACES_ARCHON_DIR/running.json" ;;
+esac
+`;
+
+/** The stand-in herdr: answers the two lists from its fixture files and writes down
+ * every call, `workspace close` included, so a test reads what the command asked it to do. */
+const herdrStub = `#!/bin/sh
+printf '%s\\n' "$*" >> "$SPACES_HERDR_LOG"
+case "$1 $2" in
+	"workspace list") cat "$SPACES_HERDR_DIR/workspaces.json" ;;
+	"pane list") cat "$SPACES_HERDR_DIR/panes.json" ;;
+	"workspace close") printf '{\\"result\\":{}}\\n' ;;
+	*) echo "herdr: unexpected call" >&2; exit 1 ;;
+esac
+`;
+
+const makeMachine = (): Machine => {
+	const dir = scratchDir("factory-spaces-");
+	const home = join(dir, "home");
+	const bin = join(dir, "bin");
+	const repo = join(dir, "repo");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	mkdirSync(bin, { recursive: true });
+	mkdirSync(repo, { recursive: true });
+	writeFileSync(join(home, ".config", "factory", "projects"), `${repo}\n`);
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	execFileSync("git", ["-C", repo, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", repo, "config", "user.email", "factory-test@example.com"]);
+	writeFileSync(join(repo, "README.md"), "the repo\n");
+	execFileSync("git", ["-C", repo, "add", "README.md"]);
+	execFileSync("git", ["-C", repo, "commit", "-q", "-m", "first"]);
+
+	const beadsDir = join(dir, "beads");
+	const archonDir = join(dir, "archon-state");
+	const herdrDir = join(dir, "herdr-state");
+	const herdrLog = join(dir, "herdr.log");
+	for (const stateDir of [beadsDir, archonDir, herdrDir]) {
+		mkdirSync(join(stateDir, "shows"), { recursive: true });
+	}
+	writeFileSync(join(beadsDir, "open.json"), "[]\n");
+	writeFileSync(join(beadsDir, "answered.json"), "[]\n");
+	writeFileSync(join(beadsDir, "all.json"), "[]\n");
+	writeFileSync(join(archonDir, "running.json"), `${JSON.stringify({ runs: [] })}\n`);
+	writeFileSync(join(archonDir, "paused.json"), `${JSON.stringify({ runs: [] })}\n`);
+	writeFileSync(join(herdrDir, "workspaces.json"), `${JSON.stringify({ result: { workspaces: [] } })}\n`);
+	writeFileSync(join(herdrDir, "panes.json"), `${JSON.stringify({ result: { panes: [] } })}\n`);
+	writeFileSync(join(bin, "bd"), bdStub, { mode: 0o755 });
+	writeFileSync(join(bin, "archon"), archonStub, { mode: 0o755 });
+	writeFileSync(join(bin, "herdr"), herdrStub, { mode: 0o755 });
+
+	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Manager's
+	// pane id, and the stand-in herdr above must be the only herdr answered.
+	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` };
+	for (const key of Object.keys(env)) {
+		if (key.startsWith("HERDR_")) {delete env[key];}
+	}
+	delete env.BEADS_DIR;
+	delete env.FACTORY_PM_AGENT;
+	env.SPACES_BEADS_DIR = beadsDir;
+	env.SPACES_ARCHON_DIR = archonDir;
+	env.SPACES_HERDR_DIR = herdrDir;
+	env.SPACES_HERDR_LOG = herdrLog;
+
+	return {
+		repo,
+		epicWorktree: (epic: string): string => {
+			const worktree = join(dir, "epics", "repo", epic);
+			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+			return worktree;
+		},
+		beads: (state: BeadsState) => {
+			writeFileSync(join(beadsDir, "open.json"), `${JSON.stringify(state.openAsks ?? [])}\n`);
+			writeFileSync(join(beadsDir, "answered.json"), `${JSON.stringify(state.answeredAsks ?? [])}\n`);
+			writeFileSync(join(beadsDir, "all.json"), `${JSON.stringify(Object.values(state.beads ?? {}))}\n`);
+			for (const bead of Object.values(state.beads ?? {})) {
+				writeFileSync(join(beadsDir, "shows", `${bead.id}.json`), `${JSON.stringify([bead])}\n`);
+			}
+			if (state.fail) {writeFileSync(join(beadsDir, "fail"), "fail\n");}
+			else {rmSync(join(beadsDir, "fail"), { force: true });}
+		},
+		archon: (state: ArchonState) => {
+			writeFileSync(join(archonDir, "running.json"), `${JSON.stringify({ runs: state.running ?? [] })}\n`);
+			writeFileSync(join(archonDir, "paused.json"), `${JSON.stringify({ runs: state.paused ?? [] })}\n`);
+			if (state.fail) {writeFileSync(join(archonDir, "fail"), "fail\n");}
+			else {rmSync(join(archonDir, "fail"), { force: true });}
+		},
+		herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => {
+			writeFileSync(join(herdrDir, "workspaces.json"), `${JSON.stringify({ result: { workspaces: state.workspaces } })}\n`);
+			writeFileSync(join(herdrDir, "panes.json"), `${JSON.stringify({ result: { panes: state.panes } })}\n`);
+		},
+		run: (args: Array<string> = ["spaces"]) =>
+			spawnSync(factoryCommand, args, { cwd: home, encoding: "utf8", env }),
+		herdrCalls: () =>
+			(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean),
+	};
+};
+
+/** A Project Manager pane for the scratch project, idle at its prompt. */
+const pmPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane => ({
+	pane_id: "w1:p1",
+	workspace_id: "w1",
+	tab_id: "w1:t1",
+	label: "pm-repo",
+	agent: "pi",
+	agent_status: "idle",
+	cwd: machine.repo,
+	agent_session: { value: "/sessions/--repo--/2026-12-11T00-00-00-000Z_sess-1.jsonl" },
+	...overrides,
+});
+
+/** Herdr's sidebar plugin pane: no agent, no label a Manager would carry. */
+const sidebarPane = (machine: Machine): Pane => ({
+	pane_id: "w1:p9",
+	workspace_id: "w1",
+	tab_id: "w1:t1",
+	label: "Sidebar",
+	agent_status: "unknown",
+	cwd: machine.repo,
+});
+
+/** The one unfocused space of the scratch project, holding the panes it is given. */
+const oneSpace = (panes: Array<Pane>): { workspaces: Array<Workspace>; panes: Array<Pane> } => ({
+	workspaces: [{ workspace_id: "w1", label: "repo", focused: false }],
+	panes,
+});
+
+void test("an idle Project Manager space with only a sidebar pane beside it is CLOSE, and listing closes nothing", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine), sidebarPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is named CLOSE");
+	assert.doesNotMatch(result.stdout, /KEEP/, "no KEEP line is printed for it");
+	assert.equal(
+		machine.herdrCalls().some((call) => call.startsWith("workspace close")),
+		false,
+		"listing spaces closes nothing",
+	);
+});
+
+void test("the focused space is KEEP even when its Manager is idle", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: [{ workspace_id: "w1", label: "repo", focused: true }],
+		panes: [pmPane(machine)],
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*focused/i, "the reason is that the space is focused");
+});
+
+void test("a space holding the gm pane is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine, {
+				pane_id: "w1:p7",
+				label: "gm",
+				agent_session: { value: "/sessions/gm.jsonl" },
+			}),
+		]),
+	);
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*\bgm\b/i, "the reason names the gm pane");
+});
+
+void test("a space with a pane that is not a Factory Manager is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine),
+			{
+				pane_id: "w1:p5",
+				workspace_id: "w1",
+				tab_id: "w1:t1",
+				label: "shell",
+				cwd: machine.repo,
+			},
+		]),
+	);
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*not a Factory Manager/i, "the reason names the non-Manager pane");
+});
+
+void test("a Manager still working is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine, { agent_status: "working" })]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*working/i, "the reason says the Manager is working");
+});
+
+void test("a project with an open Ask is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({ openAsks: [{ id: "fac-1" }] });
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*open Ask/i, "the reason names the open Ask");
+});
+
+void test("a project with an answered Ask not yet acted on is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({ answeredAsks: [{ id: "fac-1" }] });
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*answered Ask/i, "the reason names the answered Ask");
+});
+
+void test("a project with a running Run is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({ running: [{ id: "run-1" }] });
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*running/i, "the reason names the running Run");
+});
+
+void test("a project with a paused Run is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({ paused: [{ id: "run-1" }] });
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*paused/i, "the reason names the paused Run");
+});
+
+void test("an Epic Manager whose Epic is still open is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "open" } } });
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine),
+			pmPane(machine, {
+				pane_id: "w1:p3",
+				tab_id: "w1:t3",
+				label: "em-repo-fac-123",
+				agent_status: "done",
+				cwd: machine.epicWorktree("fac-123"),
+				agent_session: { value: "/sessions/em.jsonl" },
+			}),
+		]),
+	);
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*fac-123.*still open|still open.*fac-123/i, "the reason names the open Epic");
+});
+
+void test("an Epic Manager whose Epic is closed does not keep the space", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine),
+			pmPane(machine, {
+				pane_id: "w1:p3",
+				tab_id: "w1:t3",
+				label: "em-repo-fac-123",
+				agent_status: "done",
+				cwd: machine.epicWorktree("fac-123"),
+				agent_session: { value: "/sessions/em.jsonl" },
+			}),
+			sidebarPane(machine),
+		]),
+	);
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic is closed");
+});
+
+void test("a space whose checks cannot be read is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({ fail: true });
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*could not read/i, "the reason says a check could not be read");
+});
+
+void test("factory spaces --close closes exactly the CLOSE spaces and prints how to bring each Manager back", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: [
+			{ workspace_id: "w1", label: "repo", focused: false },
+			{ workspace_id: "w2", label: "repo", focused: true },
+		],
+		panes: [
+			pmPane(machine),
+			pmPane(machine, { pane_id: "w2:p1", workspace_id: "w2", tab_id: "w2:t1" }),
+		],
+	});
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
+		["workspace close w1"],
+		"only the CLOSE space is closed, with herdr workspace close",
+	);
+	assert.match(result.stdout, /CLOSED {2}repo \(w1\)/, "the closed space is printed");
+	assert.match(
+		result.stdout,
+		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
+		"the line names the command that brings its Manager back, in the project with its session",
+	);
+	assert.match(result.stdout, /KEEP {2}repo \(w2\)/, "the kept space is still printed as KEEP");
+});
+
+void test("factory spaces --close prints em <epic> in the project for a closed Epic Manager space", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(
+		oneSpace([
+			pmPane(machine, {
+				pane_id: "w1:p3",
+				tab_id: "w1:t3",
+				label: "em-repo-fac-123",
+				agent_status: "done",
+				cwd: machine.epicWorktree("fac-123"),
+				agent_session: { value: "/sessions/em.jsonl" },
+			}),
+		]),
+	);
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
+		["workspace close w1"],
+		"the space with only the closed Epic's EM is closed",
+	);
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && em fac-123`), "the line names how its EM comes back");
+});

@@ -17,6 +17,7 @@ reads it from there instead of from a label.
     factory land <epic id>                                         land an approved Epic
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
+    factory spaces [--close]                                       list herdr spaces as CLOSE or KEEP, closing the CLOSE ones with --close
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
@@ -122,6 +123,18 @@ data, in the same order, for the GM to read. A listed folder that is missing, a
 project whose Beads cannot be read, or one with no root Bead is named with its reason
 and does not fail the command, so one broken project never hides the rest.
 
+`factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
+the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
+focused, every pane in it that is not one of herdr's plugin panes is a Factory Manager
+pane (`pm-`, `em-`) whose agent is idle or done, its project has no open Ask and no
+answered Ask not yet acted on, no Run of its project is running or paused, and an Epic
+Manager's Epic is closed. The gm pane, any pane that is not a Factory Manager, and any
+space a check cannot read are KEEP. `--close` closes exactly the CLOSE spaces with
+`herdr workspace close` and prints, for each Manager in a space it closed, the command
+that brings that Manager back (`pm --session <id>` in its project where herdr named
+its session, `pm` in its project otherwise, and `em <epic id>` in its project for an
+Epic Manager).
+
 `factory quiet --project <repo>` answers by exit status the one question a surface asks
 without asking the Human: is a Run of this project still moving while nothing waits on him?
 It exits 0 only when three quick script reads, never a model call, all answer completely:
@@ -190,6 +203,7 @@ USAGE = (
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory roadmap [--json] "
+    "| factory spaces [--close] "
     "| factory land <epic id> | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
     " | factory version | factory update [--extensions]"
@@ -2111,6 +2125,315 @@ def land(argv):
         sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
 
 
+def herdr_list(herdr, key, *args):
+    """The list one herdr read answered with, or None when it could not answer.
+
+    Herdr puts its lists under `result` (`workspaces`, `panes`); a read that failed, or
+    answered another shape, is None: a caller may treat it as no answer, never as an
+    empty list, because a space nobody checked must stay standing.
+    """
+    try:
+        listed = subprocess.run([herdr, *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    if listed.returncode != 0:
+        if listed.stderr:
+            sys.stderr.write(listed.stderr)
+        return None
+    try:
+        answer = json.loads(listed.stdout)
+    except ValueError:
+        return None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    found = result.get(key) if isinstance(result, dict) else None
+    if found is None and isinstance(answer, dict):
+        found = answer.get(key)
+    return found if isinstance(found, list) else None
+
+
+def space_sanitize(text):
+    """A folder or Bead name as bin/pm-pane writes it into a pane label.
+
+    The same rule, kept beside the reads that reverse it: lowercased, any character
+    outside [a-z0-9_-] becomes a dash.
+    """
+    return re.sub(r"[^a-z0-9_-]", "-", str(text).lower())
+
+
+def is_plugin_pane(pane):
+    """True when a pane is one of herdr's own plugin panes, such as the sidebar.
+
+    A plugin pane neither keeps nor closes a space: it belongs to herdr, not to the
+    person or the Factory, so the verdict reads straight past it. The sidebar carries
+    its name as its label and its plugin tokens with it.
+    """
+    if str(pane.get("label") or "").lower() == "sidebar":
+        return True
+    tokens = pane.get("tokens")
+    return isinstance(tokens, dict) and any("sidebar" in str(token).lower() for token in tokens)
+
+
+def manager_kind(label):
+    """What a pane label names: `gm`, a Project Manager, an Epic Manager, or None.
+
+    A Factory Manager pane is the one its launcher named `pm-<folder>` or
+    `em-<project>-<epic id>`; the gm pane is named plain `gm`. Any other pane -- a
+    shell, the person's own pi -- is none of these and keeps its space.
+    """
+    if label == "gm":
+        return "gm"
+    if label.startswith("pm-"):
+        return "pm"
+    if label.startswith("em-"):
+        return "em"
+    return None
+
+
+def pane_session_id(pane):
+    """The pi session a pane's agent is running, from the session file herdr names.
+
+    Herdr records the session file path; its stem is the id `pm --session <id>`
+    resumes, so a closed Manager can be brought back into the same conversation.
+    """
+    session = pane.get("agent_session")
+    value = session.get("value") if isinstance(session, dict) else None
+    if not value:
+        return None
+    name = os.path.basename(str(value))
+    return name[: -len(".jsonl")] if name.endswith(".jsonl") else name
+
+
+def pane_project(pane, kind):
+    """The project a Manager pane belongs to: its folder's main checkout, or None.
+
+    A Project Manager stands in its project's main checkout and an Epic Manager in
+    its Epic's linked worktree, so the folder herdr names resolves the same way
+    `--project` does. A pane naming no folder anyone can read falls back to the
+    project on the list whose folder the pane label was made from.
+    """
+    cwd = pane.get("cwd") or pane.get("foreground_cwd")
+    if cwd and os.path.isdir(os.path.expanduser(str(cwd))):
+        return main_checkout(str(cwd))
+    label = str(pane.get("label") or "")
+    best = None
+    for repo in listed_repos():
+        folder_part = space_sanitize(project_name(repo))
+        if kind == "pm" and label == f"pm-{folder_part}":
+            return repo
+        if kind == "em" and label.startswith(f"em-{folder_part}-"):
+            if best is None or len(folder_part) > len(space_sanitize(project_name(best))):
+                best = repo
+    return best
+
+
+def space_project_reason(repo, cache):
+    """Why a Manager's project keeps its space, or None when nothing there waits.
+
+    Nothing waits when the project's Beads carry neither an open Ask nor an answered
+    Ask not yet acted on, and Archon lists no Run of it running or paused. A read
+    that cannot answer is a reason too, in words: a check that cannot see the state
+    keeps the space rather than guess that nothing waits. Read once per project
+    per command, so a space holding a Project Manager and its Epic Managers asks
+    about their one project a single time.
+    """
+    if repo in cache:
+        return cache[repo]
+    project = project_name(repo)
+    reason = None
+    if not os.path.isdir(repo):
+        reason = f"could not read {project}'s project folder"
+    else:
+        open_asks = bd_json("-C", repo, "list", "--label", LABEL, "--json", "--limit", "0")
+        if not isinstance(open_asks, list):
+            reason = f"could not read {project}'s Asks"
+        elif open_asks:
+            reason = f"{project} has an open Ask"
+        else:
+            answered = bd_json("-C", repo, "list", "--label", ANSWERED, "--json", "--limit", "0")
+            if not isinstance(answered, list):
+                reason = f"could not read {project}'s answered Asks"
+            elif answered:
+                reason = f"{project} has an answered Ask not yet acted on"
+    if reason is None:
+        running = archon_list(repo, "runs", "workflow", "runs", "--status", "running", "--json")
+        if running is None:
+            reason = f"could not read {project}'s running Runs"
+        elif running:
+            reason = f"{project} has a Run running"
+        else:
+            paused = archon_list(repo, "runs", "workflow", "runs", "--status", "paused", "--json")
+            if paused is None:
+                reason = f"could not read {project}'s paused Runs"
+            elif paused:
+                reason = f"{project} has a Run paused"
+    cache[repo] = reason
+    return reason
+
+
+def epic_bead(repo, pane):
+    """The Epic an Epic Manager pane leads, read from its Beads, or None.
+
+    An EM stands in its Epic's worktree, whose folder is the Epic id, so that folder
+    names the Epic first. Where the label was made from a folder no git can read,
+    the Epic id the label carries (its dots sanitized away) is matched against the
+    project's Beads instead.
+    """
+    cwd = pane.get("cwd") or pane.get("foreground_cwd")
+    if cwd:
+        candidate = os.path.basename(os.path.realpath(os.path.expanduser(str(cwd))))
+        shown = bd_json("-C", repo, "show", candidate, "--json")
+        bead = shown[0] if isinstance(shown, list) and shown else shown
+        if isinstance(bead, dict) and bead.get("id"):
+            return bead
+    label = str(pane.get("label") or "")
+    prefix = f"em-{space_sanitize(project_name(repo))}-"
+    if label.startswith(prefix):
+        wanted = label[len(prefix) :]
+        listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
+        if isinstance(listed, list):
+            for bead in listed:
+                if isinstance(bead, dict) and space_sanitize(bead.get("id", "")) == wanted:
+                    return bead
+    return None
+
+
+def space_verdict(workspace, panes, cache):
+    """One space's verdict: (KEEP or CLOSE, its plain reason, its Managers).
+
+    CLOSE needs every condition at once, so the checks run in the order a person
+    would ask them -- is this the space on screen, is anyone here not a Manager,
+    is a Manager mid-work, does anything wait in its project, does its Epic still
+    stand open -- and the first reason that keeps the space is the one printed.
+    """
+    label = str(workspace.get("label") or workspace.get("workspace_id") or "unnamed space")
+    if "focused" not in workspace:
+        return "KEEP", f"could not read whether {label} is focused", []
+    if workspace.get("focused"):
+        return "KEEP", "this is the focused space", []
+    managers = []
+    for pane in panes:
+        if is_plugin_pane(pane):
+            continue
+        pane_label = str(pane.get("label") or "")
+        kind = manager_kind(pane_label)
+        if kind == "gm":
+            return "KEEP", "the gm pane is in this space", []
+        if kind is None:
+            shown = pane_label or str(pane.get("pane_id") or "a pane")
+            return "KEEP", f"pane {shown} is not a Factory Manager pane", []
+        managers.append((pane, kind, pane_label))
+    if not managers:
+        return "KEEP", "no Factory Manager pane is in this space", []
+    for pane, _kind, pane_label in managers:
+        status = pane.get("agent_status")
+        if status not in ("idle", "done"):
+            if status:
+                return "KEEP", f"{pane_label}'s agent is {status}", []
+            return "KEEP", f"could not read {pane_label}'s agent status", []
+    found = []
+    has_epic = False
+    for pane, kind, pane_label in managers:
+        repo = pane_project(pane, kind)
+        if not repo:
+            return "KEEP", f"could not read {pane_label}'s project", []
+        reason = space_project_reason(repo, cache)
+        if reason:
+            return "KEEP", reason, []
+        epic = None
+        if kind == "em":
+            bead = epic_bead(repo, pane)
+            if not bead:
+                return "KEEP", f"could not read {pane_label}'s Epic", []
+            epic = str(bead.get("id"))
+            if bead.get("status") != "closed":
+                return "KEEP", f"Epic {epic} is still open", []
+            has_epic = True
+        found.append(
+            {
+                "label": pane_label,
+                "kind": kind,
+                "project": repo,
+                "epic": epic,
+                "session": pane_session_id(pane),
+            }
+        )
+    reason = "its Managers are idle or done, nothing waits on the person, and no Run is running or paused"
+    if has_epic:
+        reason += ", and its Epic is closed"
+    return "CLOSE", reason, found
+
+
+def resume_command(manager):
+    """The command that brings a closed space's Manager back.
+
+    An Epic Manager comes back through `em <epic id>` in its project, which stands
+    it in its worktree again; a Project Manager resumes its own conversation with
+    `pm --session <id>` where herdr named its session, and starts fresh with `pm`
+    in its project where it did not.
+    """
+    if manager["kind"] == "em" and manager["epic"]:
+        return f"cd {manager['project']} && em {manager['epic']}"
+    if manager["session"]:
+        return f"cd {manager['project']} && pm --session {manager['session']}"
+    return f"cd {manager['project']} && pm"
+
+
+def spaces(argv):
+    """Lists each herdr space as CLOSE or KEEP; with --close, closes the CLOSE ones.
+
+    Closing a space ends its Managers' pi sessions, which stay on disk and resume
+    the way the CLOSED lines name, so only a space every check clears is closed and
+    a space one check cannot read stays standing, named with its reason.
+    """
+    close = False
+    for arg in argv:
+        if arg == "--close" and not close:
+            close = True
+        else:
+            sys.exit(f"factory: spaces does not take '{arg}'\n{USAGE}")
+    herdr = find_herdr()
+    if not herdr:
+        sys.exit("factory: no herdr was found, so herdr spaces could not be listed or closed")
+    workspaces = herdr_list(herdr, "workspaces", "workspace", "list")
+    panes = herdr_list(herdr, "panes", "pane", "list")
+    if workspaces is None or panes is None:
+        sys.exit("factory: could not read herdr spaces, so nothing was listed or closed")
+    cache = {}
+    failed = False
+    for workspace in workspaces:
+        if not isinstance(workspace, dict):
+            print("KEEP  unnamed space — could not read this space")
+            continue
+        wid = str(workspace.get("workspace_id") or "")
+        label = str(workspace.get("label") or wid or "unnamed space")
+        mine = [
+            pane
+            for pane in panes
+            if isinstance(pane, dict) and str(pane.get("workspace_id") or "") == wid
+        ]
+        verdict, reason, managers = space_verdict(workspace, mine, cache)
+        heading = f"{label} ({wid})" if wid else label
+        if verdict == "CLOSE" and close:
+            try:
+                closed = subprocess.run(
+                    [herdr, "workspace", "close", wid], capture_output=True, text=True
+                )
+                error = (closed.stderr or closed.stdout).strip() if closed.returncode else ""
+            except OSError as failure:
+                closed, error = None, str(failure)
+            if closed is not None and closed.returncode == 0:
+                for manager in managers:
+                    bring_back = resume_command(manager)
+                    print(f"CLOSED  {heading} — bring {manager['label']} back with: {bring_back}")
+            else:
+                failed = True
+                print(f"KEEP  {heading} — could not close this space: {error or 'herdr refused'}")
+        else:
+            print(f"{verdict}  {heading} — {reason}")
+    if failed:
+        sys.exit(1)
+
+
 def main(argv):
     if not argv:
         sys.exit(USAGE)
@@ -2127,6 +2450,8 @@ def main(argv):
         land(rest)
     elif verb == "roadmap":
         roadmap(rest)
+    elif verb == "spaces":
+        spaces(rest)
     elif verb == "new":
         new(rest)
     elif verb == "publish":
