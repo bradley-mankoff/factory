@@ -22,7 +22,7 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
    SPEC
    ```
 
-   When this skill makes a new Epic instead, as it does for each Spec in a Map's Destination, open it under the project's root Bead: find the one Epic labelled `project-root`, which `bd list --all --label project-root --json` holds exactly one of, then `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Spec in a few words>" --stdin`, the Spec in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change.
+   When this skill makes a new Epic instead, as it does for each Spec in a Map's Destination, open it under the project's root Bead: find the Epic labelled `project-root` with no parent (from `bd list --all --label project-root --json`, the labelled Epic that has no `parent`; a Bead made under the root by hand can inherit the root's label, and it is not the root), then `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Spec in a few words>" --stdin`, the Spec in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change.
 
    One Spec makes exactly one Epic, and the Epic's description holds the whole Spec. Never write the Spec as a file in the project repo, so specs do not pile up as documents.
 

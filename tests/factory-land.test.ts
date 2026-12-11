@@ -27,6 +27,7 @@ type BeadState = {
 	title: string;
 	status: string;
 	close_reason?: string;
+	parent?: string;
 	labels: Array<string>;
 	comments: Array<{ text: string }>;
 };
@@ -60,7 +61,7 @@ const fileAt = (mac: Mac, branch: string, path: string): string =>
  * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
-const makeMac = (options: { develop?: boolean; pullRequest?: boolean } = {}): Mac => {
+const makeMac = (options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean } = {}): Mac => {
 	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
@@ -92,7 +93,10 @@ const makeMac = (options: { develop?: boolean; pullRequest?: boolean } = {}): Ma
 			issue_type: "epic",
 			title: "Build the Epic work",
 			status: "open",
-			labels: [`epic-branch:${epicBranch}`],
+			// A hand-made child of the root inherits its project-root label (fac-mre8.31):
+			// the label alone does not make it the root Bead.
+			...(options.strayRootLabel ? { parent: rootBead } : {}),
+			labels: options.strayRootLabel ? ["project-root", `epic-branch:${epicBranch}`] : [`epic-branch:${epicBranch}`],
 			comments: [],
 		},
 	};
@@ -109,7 +113,7 @@ const at = args.indexOf("-C");
 if (at !== -1) args = args.slice(at + 2);
 const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, "utf8"));
 const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\\n");
-const pub = (b) => ({ id: b.id, issue_type: b.issue_type, title: b.title, status: b.status, close_reason: b.close_reason, labels: b.labels, created_at: "2026-12-01T00:00:00Z" });
+const pub = (b) => ({ id: b.id, issue_type: b.issue_type, title: b.title, status: b.status, close_reason: b.close_reason, parent: b.parent, labels: b.labels, created_at: "2026-12-01T00:00:00Z" });
 const verb = args[0];
 const beadId = (verb === "comments" && args[1] === "add") || verb === "label" ? args[2] : args[1];
 const bead = state.beads[beadId];
@@ -706,6 +710,56 @@ void test("factory land --promote refuses on a project with no develop, even wit
 		assert.notEqual(result.status, 0, "a project with no develop cannot promote");
 		assert.match(result.stderr, /no develop/);
 		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land lands an Epic that inherited the root Bead's project-root label", () => {
+	const mac = makeMac({ strayRootLabel: true });
+
+	try {
+		askLanding(mac, epic, "approve");
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a rejected landing on an Epic that inherited the root Bead's label reaches its Epic Manager", () => {
+	const mac = makeMac({ strayRootLabel: true });
+
+	try {
+		askLanding(mac, epic, "reject the heading is wrong");
+
+		const notice = mac.notice(`em-repo-${epic}`);
+		assert.match(notice, /reject the heading is wrong/, "the EM's Notice file carries the Human's words");
+		assert.doesNotMatch(mac.notice("pm-repo"), /reject the heading is wrong/, "the rejection is not left for the PM instead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote takes its approval from the root Bead when a child Epic inherited the root Bead's label", () => {
+	const mac = makeMac({ strayRootLabel: true });
+
+	try {
+		askLanding(mac, epic, "approve");
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

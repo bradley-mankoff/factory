@@ -756,25 +756,58 @@ def due_moment(stamp):
     return moment
 
 
+def is_root_bead(bead):
+    """True when a Bead is a project's root Bead: the Epic labelled `project-root` with no parent.
+
+    The label alone does not name the root. A Bead made under the root by hand, without
+    `--no-inherit-labels`, inherits the root's labels, this one included (fac-mre8.31),
+    so a labelled child Epic is never taken for the root: its `parent` field, which bd
+    sets on a Bead with a parent and leaves unset on the root, is what tells them apart.
+    A Bead with no type named reads as an Epic, as bd's older answers may not name one.
+    """
+    if not isinstance(bead, dict):
+        return False
+    if ROOT_LABEL not in (bead.get("labels") or []):
+        return False
+    if bead.get("issue_type") not in (None, "epic"):
+        return False
+    return not bead.get("parent")
+
+
+def root_beads(repo):
+    """A project's root Beads, earliest first: the labelled Epics bd lists that have no parent.
+
+    None when bd could not answer, so a caller can tell an unreadable project from one
+    holding no root Bead. One project holds one root; where a project somehow holds
+    more, the earliest is the one setup made, and callers take it as they always did.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        return None
+    roots = [bead for bead in listed if is_root_bead(bead)]
+    roots.sort(key=lambda root: str(root.get("created_at", "")))
+    return roots
+
+
 def project_roadmap(repo):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    The root Bead is the Epic labelled as the project's root and titled
-    with the project's name; the earliest one wins when a project holds more than one,
-    the way the first one kept is the one setup made. Its priority orders the project, its due date breaks
+    The root Bead is the Epic labelled as the project's root that has no parent (a child
+    that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
+    when a project holds more than one, the way the first one kept is the one setup made.
+    Its priority orders the project, its due date breaks
     ties, its other labels are the person's tags, and its status says whether the
     project is active, paused (deferred) or retired (closed). A Beads bd cannot read is
     reported on stderr and named as having no entry, so one broken project never hides
     the rest. It only reads: setting priorities and dates stays with Beads and the GM.
     """
     project = project_name(repo)
-    roots = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
-    if not isinstance(roots, list):
+    roots = root_beads(repo)
+    if roots is None:
         print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
         return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
     if not roots:
         return {"project": project, "state": "no-root", "note": "has no root Bead"}
-    roots.sort(key=lambda root: root.get("created_at", ""))
     bead = roots[0]
     priority = bead.get("priority")
     if isinstance(priority, bool) or not isinstance(priority, int):
@@ -1062,12 +1095,17 @@ def answer(argv):
     # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
     # Epic Manager, so its rejection stays with the pane that asked it. An approval stays
     # with that pane either way, since it is the one that runs factory land.
-    if (
-        landing_answer_truthiness(joined) == "no"
-        and fields
-        and fields.get("kind") == LANDING
-        and ROOT_LABEL not in labels
-    ):
+    # A labelled child Epic that inherited the root's label has a parent, so it is not
+    # the root Bead and its rejection still goes to its Epic Manager (fac-mre8.31). When
+    # bd cannot show the Bead, the label alone decides, as it did before.
+    landing_rejection = (
+        landing_answer_truthiness(joined) == "no" and fields and fields.get("kind") == LANDING
+    )
+    is_the_root_bead = False
+    if landing_rejection and ROOT_LABEL in labels:
+        shown_bead = bead_record(os.getcwd(), ask_id)
+        is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
+    if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
     record_answer(ask_id, joined)
     tell_asking_pane(ask_id, joined, asking_pane)
@@ -1940,8 +1978,7 @@ def land_epic(epic):
     bead = bead_record(main, epic)
     if bead is None:
         sys.exit(f"factory: {epic} is not a Bead bd can show in {project}, so nothing was landed")
-    labels = [label for label in (bead.get("labels") or []) if isinstance(label, str)]
-    if ROOT_LABEL in labels:
+    if is_root_bead(bead):
         sys.exit(
             f"factory: {epic} is the root Bead of {project}, not an Epic to land. "
             "Move develop onto main with factory land --promote once its landing Ask is approved."
@@ -2055,11 +2092,9 @@ def land_promote():
     project = project_name(main)
     if not has_branch(main, "develop"):
         sys.exit(f"factory: {project} has no develop branch, so there is nothing to promote onto main")
-    roots = bd_json("-C", main, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
-    if not isinstance(roots, list) or not roots:
+    roots = root_beads(main)
+    if not roots:
         sys.exit(f"factory: {project} has no root Bead, so no promotion landing Ask can be approved and nothing was landed")
-    roots = [root for root in roots if isinstance(root, dict)]
-    roots.sort(key=lambda root: str(root.get("created_at", "")))
     root_id = str(roots[0].get("id", ""))
     require_landing_approved(main, root_id)
     git_at(main, "fetch", "-q", "origin")
