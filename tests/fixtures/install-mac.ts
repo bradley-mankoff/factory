@@ -90,7 +90,7 @@ export type Mac = {
 		swift: string;
 		codesign: string;
 	};
-	install: () => { status: number | null; stdout: string; stderr: string };
+	install: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
 };
 
 /** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
@@ -125,6 +125,7 @@ const profileKeys = [
 	"DEMOS_URL",
 	"DEMOS_SERVE",
 	"LIBRARY_REPO",
+	"CLAUDE",
 ];
 
 /** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
@@ -705,7 +706,7 @@ exit 0`;
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
-	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
+	const install = (args: Array<string> = []) => spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
 
 	return { home, profile, env, logs, install };
 };

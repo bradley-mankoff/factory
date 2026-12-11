@@ -49,8 +49,8 @@ AREAS = (
     ),
     (
         "The Profile's defaults",
-        "config/profile is shipped when a Mac has none, and config/chains.json when the "
-        "Profile's Chains file is missing",
+        "config/profile is shipped when a Mac has none, and config/chains.json or "
+        "config/chains-without-claude.json when the Profile's Chains file is missing",
         ("config/",),
     ),
     (

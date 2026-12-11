@@ -38,9 +38,10 @@ It opens that file; the change applies at the next install. In a Manager pane, `
 edits the pane's own file instead, so the edit reaches only that pane, and `/chains
 --holistic` edits the Mac-wide file, so one edit reaches every Project Manager.
 
-Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
-`claude auth login` once in a terminal. Without that sign-in Claude is simply not used,
-and each role runs on the next model in its Chain, with no other harm. With no sign-in at
+Claude is used only on a Mac installed with --claude, through the Claude bridge, which
+uses the Claude Code sign-in: run `claude auth login` once in a terminal. Without that
+sign-in Claude is simply not used, and each role runs on the next model in its Chain,
+with no other harm. With no sign-in at
 all, the models step sends the person to pi's own `/login` first.
 
 ## The other choices

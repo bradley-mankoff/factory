@@ -3,6 +3,8 @@
 #
 #   scripts/install.sh                          install the Factory, then set up again
 #                                               every project in ~/.config/factory/projects
+#   scripts/install.sh --claude                 install the Factory with the Claude bridge,
+#                                               and record that choice in the Profile
 #   scripts/install.sh <repo> ["<check cmd>"]   set up one project and add it to that
 #                                               list; the check command is needed the
 #                                               first time only
@@ -29,7 +31,10 @@
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the Archon home and the Workflow library, and the Chains file. install reads it
 # and follows it, ships config/profile when no Profile exists, and never overwrites one
-# (fac-qpv.6.3).
+# (fac-qpv.6.3). Its CLAUDE key, written by an install given --claude, says whether this Mac
+# uses Claude through the bridge: a plain install ships no bridge and starting Chains with no
+# Claude model, while a Mac that already holds the bridge in a Factory pi folder counts as
+# having chosen Claude and gains CLAUDE=yes on its next install (fac-as77.19.1).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
 #
@@ -166,7 +171,9 @@ read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
 	# Clear the old key before reading, so only the Profile itself can trigger the notice
 	# below, never a shell that still carries it from an earlier Manager (fac-as77.1.6).
-	unset WORKSPACE
+	# CLAUDE is cleared the same way, so only the Profile, never the calling shell, says
+	# whether this Mac chose Claude.
+	unset WORKSPACE CLAUDE
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
@@ -197,6 +204,55 @@ pi_packages() {
 	for package in "$@"; do
 		pi_install "$agent_dir" "git:github.com/bradley-mankoff/$package"
 	done
+}
+
+# Whether one Factory pi folder already holds the Claude bridge, as a git copy, as the old
+# npm copy, or named in its settings. A Mac holding the bridge in a Factory pi folder counts
+# as having chosen Claude, so install records CLAUDE=yes the first time it sees one there and
+# keeps the bridge on later installs that name no --claude (fac-as77.19.1).
+bridge_in_folder() {
+	[ -d "$1/git/github.com/bradley-mankoff/pi-claude-bridge" ] && return 0
+	[ -d "$1/npm/node_modules/pi-claude-bridge" ] && return 0
+	[ -f "$1/settings.json" ] && grep -qsF "pi-claude-bridge" "$1/settings.json"
+}
+
+# Records this Mac's Claude choice, CLAUDE=yes, in its Profile: the key's line is replaced
+# where the shipped example put it, or appended to a Profile written before the key existed.
+# No other line changes, so a Mac's own Profile stays its own.
+record_claude_choice() {
+	python3 - "$1" <<'EOF'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines()
+hit = [i for i, line in enumerate(lines) if line.startswith("CLAUDE=")]
+if hit:
+    lines[hit[0]] = "CLAUDE=yes"
+else:
+    lines.append("CLAUDE=yes")
+open(path, "w").write("\n".join(lines) + "\n")
+EOF
+}
+
+# Takes the Claude bridge out of one pi folder's settings file: its package entry and the
+# thinking levels the shipped settings name for claude-bridge models. A plain install merges
+# the shipped settings, which name the bridge for a Mac that chose Claude, so a Mac that did
+# not keeps no bridge in the list a session there loads. Nothing else in the file changes.
+remove_bridge_from_settings() {
+	[ -f "$1" ] || return 0
+	python3 - "$1" <<'EOF'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+packages = [source for source in data.get("packages", []) if "pi-claude-bridge" not in source]
+levels = {model: level for model, level in data.get("modelThinkingLevels", {}).items() if not model.startswith("claude-bridge/")}
+if packages != data.get("packages", []) or levels != data.get("modelThinkingLevels", {}):
+    if "packages" in data:
+        data["packages"] = packages
+    if "modelThinkingLevels" in data:
+        data["modelThinkingLevels"] = levels
+    json.dump(data, open(path, "w"), indent=2)
+    open(path, "a").write("\n")
+EOF
 }
 
 # The Factory's fork of pi-claude-bridge into a pi folder's own git folder, unless that fork
@@ -498,10 +554,39 @@ install_factory() {
 	sync_release
 	ship_profile
 	read_profile
+	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
+	# chose Claude when this install was asked with --claude, when its Profile already says
+	# CLAUDE=yes, or when a Factory pi folder already holds the bridge, which is how a Mac
+	# installed before the choice existed keeps Claude (fac-as77.19.1). The choice is recorded
+	# in the Profile the first time install sees it, so later installs keep the bridge without
+	# the flag. claude_new says this install is the one adding Claude by flag to a Mac that had
+	# not chosen it, which is the case that leaves existing model lists alone with a sentence.
+	claude_chosen=
+	claude_new=
+	if [ "${CLAUDE-}" = yes ] || bridge_in_folder "$pm_dir" || bridge_in_folder "$pi_dir"; then claude_chosen=1; fi
+	if [ "${want_claude-}" = 1 ]; then
+		[ -z "$claude_chosen" ] && claude_new=1
+		claude_chosen=1
+	fi
+	if [ -n "$claude_chosen" ] && [ "${CLAUDE-}" != yes ]; then
+		record_claude_choice "$profile"
+		CLAUDE=yes
+	fi
 	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
 	# package reads <agent dir>/chains.json, which install links to it in both pi folders
-	# (fac-qpv.1.1, fac-qpv.8.1).
-	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
+	# (fac-qpv.1.1, fac-qpv.8.1). A Mac with none gets the lists for its choice: the Claude-first
+	# lists config/chains.json ships for a Mac that chose Claude, and config/chains-without-
+	# claude.json, naming no Claude model, for one that did not. Existing lists are never
+	# overwritten; adding --claude to such a Mac says how to put Claude in them instead.
+	if [ -f "$CHAINS" ]; then
+		if [ -n "$claude_new" ]; then
+			echo "Your model lists already exist, so install left them unchanged; add a claude-bridge model entry to a Chain in $CHAINS to put Claude in them."
+		fi
+	elif [ -n "$claude_chosen" ]; then
+		mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"
+	else
+		mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains-without-claude.json" "$CHAINS"
+	fi
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
@@ -639,8 +724,9 @@ WRAPPER
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
-	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder.
-	install_bridge "$pm_dir"
+	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
+	# that chose Claude; a plain install ships no bridge there (fac-as77.19.1).
+	if [ -n "$claude_chosen" ]; then install_bridge "$pm_dir"; fi
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
 	# keeps a hung command from holding the session, the Beads context that adds the
 	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
@@ -728,6 +814,8 @@ WRAPPER
 	# stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
+	# A Mac that did not choose Claude loads no bridge, so the shipped lists' bridge entry goes.
+	if [ -z "$claude_chosen" ]; then remove_bridge_from_settings "$pm_dir/settings.json"; fi
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
 	# They go in after the merge, which would otherwise replace pi's record of them.
@@ -739,8 +827,8 @@ WRAPPER
 	# package carries (fac-0r6.1).
 	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
-	# models start without a notice.
-	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	# models start without a notice, on a Mac that chose Claude.
+	if [ -n "$claude_chosen" ]; then merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"; fi
 	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
 	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
 	# rather than shipped as one person's path, so a stranger's Managers trust their own
@@ -819,8 +907,9 @@ WRAPPER
 	# The web search a research or task node searches with (fac-691), pinned as above.
 	pi_install "$pi_dir" "npm:$web_search"
 	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, before
-	# the settings merge below replaces the package list with the shipped one.
-	install_bridge "$pi_dir"
+	# the settings merge below replaces the package list with the shipped one, on a Mac that
+	# chose Claude; a plain install ships no bridge there (fac-as77.19.1).
+	if [ -n "$claude_chosen" ]; then install_bridge "$pi_dir"; fi
 	# The session activity recorder, the Factory's one extension loaded in both a Project
 	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
 	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's
@@ -829,10 +918,12 @@ WRAPPER
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
+	# A Mac that did not choose Claude loads no bridge, so the shipped list's bridge entry goes.
+	if [ -z "$claude_chosen" ]; then remove_bridge_from_settings "$pi_dir/settings.json"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
-	merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	if [ -n "$claude_chosen" ]; then merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"; fi
 	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
 	# RUN_PACKAGES lists sources as pi install takes them, such as
 	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
@@ -1461,6 +1552,20 @@ EOF
 # through an interpreter (sh scripts/install.sh) $0 names the interpreter, so a $0 check
 # would mistake the run for a source and exit without installing.
 if return 0 2>/dev/null; then return 0; fi
+
+# --claude, wherever a person puts it on the full install command, asks for Claude on this
+# Mac (fac-as77.19.1): the flag is taken out here, preserving every other argument exactly,
+# and install_factory records the choice in the Profile so later installs keep Claude without
+# it. The per-project form takes no bridge either way, so the flag changes nothing there.
+want_claude=
+args_total=$#
+args_seen=0
+while [ "$args_seen" -lt "$args_total" ]; do
+	arg=$1
+	shift
+	if [ "$arg" = --claude ]; then want_claude=1; else set -- "$@" "$arg"; fi
+	args_seen=$((args_seen + 1))
+done
 
 # A terminal whose PATH lacks Homebrew's bin folder still installs: take in its shell
 # lines, or stop with where to get it, before any step calls a Homebrew tool by name.

@@ -75,7 +75,14 @@ void test("install copies the one example Profile when none exists and never ove
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
-		assert.equal(readFileSync(mac.profile, "utf8"), shippedProfile(), "install ships the example Profile");
+		// This stand-in Mac starts with the bridge in its Run pi folder, as a Mac an earlier
+		// install reached does, so it counts as having chosen Claude: install ships the example
+		// Profile and records CLAUDE=yes in it, changing no other line (fac-as77.19.1).
+		assert.equal(
+			readFileSync(mac.profile, "utf8"),
+			shippedProfile().replace(/^CLAUDE=$/m, "CLAUDE=yes"),
+			"install ships the example Profile, recording the Claude choice this Mac already held",
+		);
 
 		// A Profile the person has edited is the Mac's own: install must leave it alone.
 		const mine = readFileSync(mac.profile, "utf8").replace("PM_MODEL=chain/pm", "PM_MODEL=test/mine");

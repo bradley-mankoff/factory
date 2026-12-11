@@ -56,6 +56,15 @@ BOARD_PORT=3917
 # setup skill.
 CHAINS=$HOME/.config/factory/chains.json
 
+# Whether Claude is used on this Mac, through the Claude bridge. Default: none, so a plain
+# install ships no Claude bridge in either Factory pi folder and the starting Chains name no
+# Claude model. Set it by installing with scripts/install.sh --claude (or the one-command
+# installer with --claude), which writes CLAUDE=yes here; later installs and updates keep the
+# bridge without the flag. A Mac whose Factory pi folders already hold the bridge gains
+# CLAUDE=yes on its next install. Remove CLAUDE=yes by hand only for a Mac whose bridge you
+# also take out of those folders; install on its own never does that.
+CLAUDE=
+
 # The folder new projects go in. Default: ~/Projects. Set it with
 # scripts/setup projects --yes [--path <folder> | --choose], which asks once and suggests
 # ~/Projects, or opens the Mac's own folder chooser with --choose; the new-project command makes a project's folder under it (fac-amz.3,

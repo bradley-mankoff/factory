@@ -148,6 +148,6 @@ void test("the pi folder's README names the build set and the Manager set", () =
 	assert.match(readme, /the Manager set, the Factory's own pi 1\.8\.0/);
 });
 
-void test("the pi folder's README names the one bridge both Factory pi folders install", () => {
-	assert.match(read("pi-agent/README.md"), /One Claude bridge is installed in both folders: the Factory's fork, github\.com\/bradley-mankoff\/pi-claude-bridge at v0\.13\.2-factory\.1, which is upstream 0\.13\.2 plus one commit/);
+void test("the pi folder's README names the one bridge both Factory pi folders install on a Mac that chose Claude", () => {
+	assert.match(read("pi-agent/README.md"), /One Claude bridge is installed in both folders on a Mac that chose Claude: the Factory's fork, github\.com\/bradley-mankoff\/pi-claude-bridge at v0\.13\.2-factory\.1, which is upstream 0\.13\.2 plus one commit/);
 });

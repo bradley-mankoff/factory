@@ -82,9 +82,10 @@ Say: "The Factory's roles run on the models you chose in step 1." The step there
 printed one line for each role, naming the model that role uses and the file that sets all
 of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
 review, the work agent and the Scout. The step changes no model and installs no sign-in.
-Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
-`claude auth login` once in a terminal. Without that sign-in Claude is simply not used, and
-each role runs on the next model in its Chain, with no other harm.
+Claude is used only on a Mac installed with --claude, through the Claude bridge, which
+uses the Claude Code sign-in: run `claude auth login` once in a terminal. Without that
+sign-in Claude is simply not used, and each role runs on the next model in its Chain, with
+no other harm.
 
 Ask: "Do you want to change any role now?"
 

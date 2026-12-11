@@ -315,7 +315,7 @@ for role, purpose in roles:
     print(f"  {role}: {purpose} ({model}{level})")
 PY
 	echo "To change a role, edit $chains, or run $src/scripts/setup models --yes --edit to open it."
-	echo "This step changes no model. Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
+	echo "This step changes no model. Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
 	fi
