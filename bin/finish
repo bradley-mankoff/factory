@@ -168,4 +168,8 @@ fi
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"
-"$here/tell-pm" "$pane" "$notice"
+# --known: the pane is the one this Run started from, named by bin/pm-pane when
+# its Manager started, never typed by hand at send time; tell-pm's hand-check
+# would refuse a Manager who has not started yet, and a Run-sent Notice must
+# still land for that pane (fac-mre8.26).
+"$here/tell-pm" --known "$pane" "$notice"

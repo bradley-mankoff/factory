@@ -1,12 +1,12 @@
 /**
  * tell-pm is how a Run's last node leaves its Notice for its Project Manager
  * (GLOSSARY.md, `Notice`; fac-qpv.2.1). The seam is the command itself: run it with the
- * pane and the line it is given, a temporary home and a stand-in herdr on PATH that writes
- * down every call, then read the Notice file it wrote and the log of what it typed. A
+ * address and the line it is given, a temporary home and stand-in herdr and bd on PATH,
+ * then read the Notice file it wrote and the log of herdr calls. A
  * Notice file belongs to one Project Manager, at ~/.local/share/factory/notices/<pane>.md.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,16 +17,54 @@ const tellPm = path.join(repoRoot, "bin", "tell-pm");
 
 type Result = { status: number | null; stderr: string };
 
+type Pane = { label: string; agent?: string; pane_id: string; workspace_id?: string; tab_id?: string; cwd?: string };
+
 function makeHarness() {
 	const root = scratchDir("factory-tell-pm-");
 	const home = path.join(root, "home");
 	const bin = path.join(root, "bin");
 	const herdrLog = path.join(root, "herdr.log");
+	const bdFixture = path.join(root, "bd.json");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
 	const herdr = path.join(bin, "herdr");
-	fs.writeFileSync(herdr, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`);
+	fs.writeFileSync(
+		herdr,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+if [ "$1 $2" = "pane list" ]; then printf '{"result":{"panes":%s}}\\n' "$HERDR_PANES"; fi
+exit 0
+`,
+	);
 	fs.chmodSync(herdr, 0o755);
+	const bd = path.join(bin, "bd");
+	fs.writeFileSync(
+		bd,
+		`#!/bin/sh
+[ "$1" = "show" ] || exit 1
+python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sys.argv[2]) or sys.exit(1); print(json.dumps([bead]))' "$BD_FIXTURE" "$2"
+`,
+	);
+	fs.chmodSync(bd, 0o755);
+	let panes: Array<Pane> = [];
+	const setPanes = (next: Array<Pane>): void => {
+		panes = next;
+	};
+	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>): void => {
+		fs.writeFileSync(bdFixture, JSON.stringify(fixture));
+	};
+	/** Records that a Manager has taken this pane, the way its Notices session leaves a .status file. */
+	const managerUsed = (pane: string): void => {
+		fs.mkdirSync(path.join(home, ".local", "share", "factory", "notices"), { recursive: true });
+		fs.writeFileSync(path.join(home, ".local", "share", "factory", "notices", `${pane}.status`), "");
+	};
+	/** A git project folder with this name, so bin/pm-pane names its panes for it. */
+	const project = (name: string): string => {
+		const folder = path.join(root, name);
+		fs.mkdirSync(folder, { recursive: true });
+		execFileSync("git", ["init", "-q", folder]);
+		return fs.realpathSync(folder);
+	};
 
 	function env(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
 		return {
@@ -34,12 +72,14 @@ function makeHarness() {
 			HOME: home,
 			PATH: `${bin}:${process.env.PATH}`,
 			HERDR_LOG: herdrLog,
+			HERDR_PANES: JSON.stringify(panes),
+			BD_FIXTURE: bdFixture,
 			...extraEnv,
 		};
 	}
 
-	function runTellPm(pane: string, message: string, extraEnv: Record<string, string> = {}, cwd = home): Result {
-		const result = spawnSync(tellPm, [pane, message], { cwd, encoding: "utf8", env: env(extraEnv) });
+	function runTellPm(address: string, message: string, extraEnv: Record<string, string> = {}, cwd = home): Result {
+		const result = spawnSync(tellPm, [address, message], { cwd, encoding: "utf8", env: env(extraEnv) });
 
 		return { status: result.status, stderr: result.stderr };
 	}
@@ -62,11 +102,12 @@ function makeHarness() {
 
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");
 
-	return { root, home, runTellPm, runWorkflowNotice, noticeFile, noticeLines, herdrCalls };
+	return { root, home, runTellPm, runWorkflowNotice, noticeFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
 }
 
 void test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
 	const harness = makeHarness();
+	harness.managerUsed("pm-factory");
 
 	const first = harness.runTellPm("pm-factory", "Run 50ae54e5 (factory-build) for Bead fac-qpv.2.1 ended failed.");
 	const second = harness.runTellPm("pm-factory", "Run 61bf65f6 (factory-build) for Bead fac-qpv.2.2 ended merged.");
@@ -84,6 +125,7 @@ void test("tell-pm names the Notice file after the pane it is given, not the fol
 	// The pane is the whole address of a Notice: the Run's message starts with it, and the
 	// last node passes it on. Nothing else names the file (fac-qpv.9).
 	const harness = makeHarness();
+	harness.managerUsed("pm-build-1");
 	const project = path.join(harness.root, "My.Project_Name");
 	fs.mkdirSync(project, { recursive: true });
 
@@ -99,6 +141,7 @@ void test("a Workflow's last node gives tell-pm the pane from the first field of
 	// Every Workflow starts a Run with "<pane> · <bead id>" as its message and its last node
 	// passes "${ARGUMENTS%% · *}" to tell-pm (fac-qpv.9).
 	const harness = makeHarness();
+	harness.managerUsed("pm-factory");
 
 	const result = harness.runWorkflowNotice("pm-factory · fac-qpv.9", "Run 50ae54e5 (factory-build) for Bead fac-qpv.9 ended merged.");
 
@@ -108,6 +151,7 @@ void test("a Workflow's last node gives tell-pm the pane from the first field of
 
 void test("a message that carries a line break still makes one Notice line", () => {
 	const harness = makeHarness();
+	harness.managerUsed("pm-factory");
 
 	const result = harness.runTellPm("pm-factory", "Run 50ae54e5 ended failed.\nThe merge node failed.");
 
@@ -115,4 +159,93 @@ void test("a message that carries a line break still makes one Notice line", () 
 	const lines = harness.noticeLines("pm-factory");
 	assert.equal(lines.length, 1, "the extension delivers one line as one Notice");
 	assert.match(lines[0], /Run 50ae54e5 ended failed\. The merge node failed\.$/);
+});
+
+void test("tell-pm given an Epic id leaves the Notice for the running Epic Manager's pane, named by bin/pm-pane's rule", () => {
+	// The Manager names the Epic by its id, as it writes a Bead id for pi-links to turn
+	// into a link, and tell-pm works out the pane: bin/pm-pane turns the id's dots to
+	// dashes, so no hand-built name can slip (fac-mre8.26).
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", {}, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
+	assert.equal(fs.existsSync(harness.noticeFile("pi-links-age.1")), false, "no file is named for the Epic id itself");
+});
+
+void test("tell-pm given a Bead under an Epic leaves the Notice for that Epic's running Epic Manager", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({
+		"pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" },
+		"pi-links-age.1.1": { id: "pi-links-age.1.1", issue_type: "task", parent: "pi-links-age.1" },
+	});
+	harness.setPanes([
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1.1", "Please record the demo.", {}, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
+	assert.equal(fs.existsSync(harness.noticeFile("em-pi-links-pi-links-age-1-1")), false, "the Bead's own id does not name the pane");
+});
+
+void test("tell-pm refuses a pane name no Manager has used, writes no file, and names this project's Manager panes that exist", () => {
+	// The guessed name from the pi-links night (2026-12-10): the Epic id with its dot
+	// kept, where the real pane took a dash. No .status and no running pane carry it,
+	// so tell-pm fails loudly instead of leaving a file no session watches.
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.managerUsed("pm-pi-links");
+	harness.managerUsed("pm-other");
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("em-pi-links-pi-links-age.1", "Please record the demo.", {}, project);
+
+	assert.notEqual(result.status, 0, "a guessed pane name exits nonzero");
+	assert.match(result.stderr, /em-pi-links-pi-links-age\.1/);
+	assert.match(result.stderr, /pm-pi-links/, "the refusal names this project's Project Manager pane");
+	assert.match(result.stderr, /em-pi-links-pi-links-age-1/, "the refusal names this project's running Epic Manager pane");
+	assert.doesNotMatch(result.stderr, /pm-other/, "the refusal does not name another project's pane");
+	assert.equal(fs.existsSync(harness.noticeFile("em-pi-links-pi-links-age.1")), false, "no Notice file is written");
+});
+
+void test("tell-pm refused in a long-named project names the running Epic Manager pane bin/pm-pane shortened", () => {
+	// bin/pm-pane stops a pane name at 32 characters and shortens the project
+	// part of an Epic Manager's name to keep the Epic's end, so in a project
+	// whose name is long the running EM pane does not start with
+	// em-<project>-: pi-cached-compaction's EM for pi-cached-compaction-o9r.4
+	// is em-pi-pi-cached-compaction-o9r-4. A refusal that reconstructed the
+	// Project Manager's project part and matched on it left that pane out, and
+	// with it the one name the sender most likely needed (fac-mre8.26).
+	const harness = makeHarness();
+	const project = harness.project("pi-cached-compaction");
+	execFileSync("git", ["-C", project, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start"]);
+	const emWorktree = path.join(harness.home, ".local", "share", "factory", "epics", "pi-cached-compaction", "pi-cached-compaction-o9r.4");
+	fs.mkdirSync(path.dirname(emWorktree), { recursive: true });
+	execFileSync("git", ["-C", project, "worktree", "add", "-q", "-b", "pi-cached-compaction-o9r.4-test", emWorktree]);
+	harness.setPanes([
+		{ label: "pm-pi-cached-compaction", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", cwd: project },
+		{ label: "em-pi-pi-cached-compaction-o9r-4", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2", cwd: emWorktree },
+		{ label: "pm-other-long-project", agent: "pi", pane_id: "w1:p3", workspace_id: "w1", tab_id: "w1:t3", cwd: path.join(harness.root, "elsewhere") },
+	]);
+
+	const result = harness.runTellPm("em-pi-cached-compaction-pi-cached-compaction-o9r.4", "Please record the demo.", {}, project);
+
+	assert.notEqual(result.status, 0, "a guessed pane name exits nonzero");
+	assert.match(result.stderr, /pm-pi-cached-compaction/, "the refusal names this project's Project Manager pane");
+	assert.match(result.stderr, /em-pi-pi-cached-compaction-o9r-4/, "the refusal names the running Epic Manager pane whose name bin/pm-pane shortened");
+	assert.doesNotMatch(result.stderr, /pm-other-long-project/, "the refusal does not name another project's pane");
+	assert.equal(fs.existsSync(harness.noticeFile("em-pi-cached-compaction-pi-cached-compaction-o9r.4")), false, "no Notice file is written");
 });

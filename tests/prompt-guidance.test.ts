@@ -790,6 +790,13 @@ void test("the Project Manager restores an archive by reading its note.md and fo
 	assert.match(restores, /follow its restore steps/);
 });
 
+void test("the Manager instructions say to send an Epic Manager a Notice by its Epic id or the name em printed, never a pane name typed by hand", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /send an Epic Manager a Notice.*~\/.local\/share\/factory\/bin\/tell-pm.*<epic id>/, "a Notice to an Epic Manager names the Epic by its id, by the installed path a Manager in another project can run");
+	assert.match(flat, /pane name `em` printed/, "or by the pane name em printed");
+	assert.match(flat, /never a pane name typed by hand/, "never a pane name typed by hand");
+});
+
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
 	const report = lineMatching(instructions, "When something is wrong with another project");
 	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);

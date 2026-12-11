@@ -474,3 +474,19 @@ void test("a research Run's Notice also names the branch whose worktree is remov
 			"When you no longer need it, remove its worktree: archon complete factory-research-1795000000022.",
 	);
 });
+
+void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {
+	// bin/finish passes the pane the Run started from, taken from FACTORY_PM_AGENT at
+	// Run start, so tell-pm must not refuse it for having no .status file and no
+	// running pane yet: the Manager's next session delivers what landed (fac-mre8.26).
+	const h = makeHarness();
+	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main.",
+	);
+});

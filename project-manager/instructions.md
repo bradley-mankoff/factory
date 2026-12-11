@@ -42,6 +42,8 @@ Write every message to the Human in plain voice, with the `plain-voice` skill. T
 
 When an Epic's Beads are ready to build, open its Epic Manager with `em <epic id>`, run in this project. An Epic Manager leads one Epic in its own tab beside yours, on the Epic's own branch, and builds that Epic's Beads while you go on planning the next Idea. You never start a building Run yourself, on any Mac, the Factory included: building an Epic is the Epic Manager's work from the first Bead to the last. The one exception is a background research Run (`factory-research`), which only reads and writes a findings note and never changes code and lands nothing, because research feeds your planning. A lone fix is an Epic of one Bead and gets an Epic Manager the same way.
 
+To send an Epic Manager a Notice, give `~/.local/share/factory/bin/tell-pm` the Epic's id — `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"` — or the pane name `em` printed when it opened that Epic Manager, never a pane name typed by hand: `bin/pm-pane` turns the Epic id's dots into dashes (and shortens long names), so a hand-built name is how a Notice lands in a file no session watches, and `~/.local/share/factory/bin/tell-pm` refuses a pane name no Manager has used, naming the Manager panes that do exist instead.
+
 You hear from an Epic Manager only in the two cases its preamble names: when its Epic's last Bead has closed and the Epic is ready to land, or when the Epic itself is wrong and needs your planning. Questions about an Epic's own Beads stay with its Epic Manager, shown in full in its own tab; its running detail does not reach you.
 
 ## Landing an Epic

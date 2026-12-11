@@ -974,9 +974,12 @@ def tell_asking_pane(bead, words, asking_pane):
             "itself, so no Notice was left."
         )
         return
+    # --known: the pane above came from the Ask's record or the project's .env, recorded
+    # state rather than a name typed at send time, so tell-pm leaves the Notice without
+    # its hand-typed-name check (fac-mre8.26).
     tell_pm = os.path.join(BIN, "tell-pm")
     notice = f"The Human answered Ask {bead} in {project}: {words}"
-    told = subprocess.run([tell_pm, pane, notice], capture_output=True, text=True)
+    told = subprocess.run([tell_pm, "--known", pane, notice], capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
         sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
