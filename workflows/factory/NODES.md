@@ -367,15 +367,17 @@ what it holds, which the gate quotes.
 `factory-epic-review` takes an Epic id, because the Run reviews a whole Epic branch, not one Bead's
 commits on a branch of its own. `epic-target` resolves the Epic branch from its `epic-branch:` label,
 the landing target (develop where the project has one, else main) and that branch's head, writes the
-branch and target to the Run's artifacts for the approval node, and prints all of it for the reviews'
-prompts. `approve-epic` runs only after both reviews approve: it labels the Epic
-`epic-review-approved:<head>` with the Epic branch head as it stands, takes the `landing-used`
-mark of an earlier landing off as a fresh landing Ask does, and comments the approval on
-the Epic, so `factory land <epic id>` can prove the head it lands is the head that was reviewed and
-refuses any other. `land-epic` then lands the Epic through `factory land`, which closes the Epic
-Bead, the Epic Manager's tab and its worktree; its last line is left in the `landing` note
-`bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a folder of
-their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
+branch, target and head to the Run's artifacts for the approval node, and prints all of it for the
+reviews' prompts; a branch the repo cannot name fails the node. `approve-epic` runs only after both
+reviews approve: it labels the Epic `epic-review-approved:<head>` with the head `epic-target` saved
+for the reviews, and fails when the Epic branch head has moved since, so a commit made during the
+reviews is never landed by their approval; it takes the `landing-used` mark of an earlier landing
+off as a fresh landing Ask does, and comments the approval on the Epic, so `factory land <epic id>`
+can prove the head it lands is the head that was reviewed and refuses any other. `land-epic` then
+lands the Epic through `factory land`, which closes the Epic Bead, the Epic Manager's tab and its
+worktree; its last line, without its `factory:` prefix, is left in the `landing` note `bin/finish`
+reads, since `factory land`'s own `bin/land` calls keep their notes in a folder of their own. No
+landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
   - id: epic-target
@@ -386,9 +388,11 @@ their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
       [ -n "$branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
       target=main
       if git rev-parse --verify -q refs/heads/develop >/dev/null || git rev-parse --verify -q refs/remotes/origin/develop >/dev/null; then target=develop; fi
-      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      head=$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$branch" 2>/dev/null)
+      [ -n "$head" ] || { echo "factory-epic-review: $epic_id names Epic branch $branch, which this repo cannot name, so there is nothing to review" >&2; exit 1; }
       printf '%s\n' "$branch" >"$ARTIFACTS_DIR/epic-branch"
       printf '%s\n' "$target" >"$ARTIFACTS_DIR/epic-target"
+      printf '%s\n' "$head" >"$ARTIFACTS_DIR/epic-head"
       printf 'Epic: %s\nEpic branch: %s\nLanding target: %s\nEpic branch head: %s\n' "$epic_id" "$branch" "$target" "$head"
 ```
 
@@ -398,11 +402,14 @@ their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      reviewed=$(cat "$ARTIFACTS_DIR/epic-head")
+      [ -n "$reviewed" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
+      head=$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$branch" 2>/dev/null)
+      [ "$head" = "$reviewed" ] || { echo "factory-epic-review: Epic branch $branch moved since the reviews approved head $reviewed, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
       bd label remove "$epic_id" landing-used || true
-      bd label add "$epic_id" "epic-review-approved:$head" || exit $?
-      bd comments add "$epic_id" "Epic review approved head $head in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
-      printf 'epic-review-approved:%s\n' "$head"
+      bd label add "$epic_id" "epic-review-approved:$reviewed" || exit $?
+      bd comments add "$epic_id" "Epic review approved head $reviewed in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
+      printf 'epic-review-approved:%s\n' "$reviewed"
 ```
 
 ```yaml
@@ -410,7 +417,7 @@ their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
     depends_on: [approve-epic]
     bash: |
       out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
-      printf '%s\n' "$out" | tail -1 >"$ARTIFACTS_DIR/landing"
+      printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 ```
 

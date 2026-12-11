@@ -27,8 +27,9 @@ nodes:
   # The Epic branch its `epic-branch:` label names, the branch it lands on (develop where
   # the project has one, else main: the same choice `factory land` makes) and that
   # branch's head, written to the Run's artifacts for the approval node and printed for
-  # the reviews. A branch the repo cannot name fails this node, so no review runs on an
-  # Epic with nothing to land.
+  # the reviews. The head written here is the head the reviews judge: approve-epic
+  # labels that saved head and refuses a branch that has moved since. A branch the repo
+  # cannot name fails this node, so no review runs on an Epic with nothing to land.
   - id: epic-target
     depends_on: [bead]
     bash: |
@@ -37,9 +38,11 @@ nodes:
       [ -n "$branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
       target=main
       if git rev-parse --verify -q refs/heads/develop >/dev/null || git rev-parse --verify -q refs/remotes/origin/develop >/dev/null; then target=develop; fi
-      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      head=$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$branch" 2>/dev/null)
+      [ -n "$head" ] || { echo "factory-epic-review: $epic_id names Epic branch $branch, which this repo cannot name, so there is nothing to review" >&2; exit 1; }
       printf '%s\n' "$branch" >"$ARTIFACTS_DIR/epic-branch"
       printf '%s\n' "$target" >"$ARTIFACTS_DIR/epic-target"
+      printf '%s\n' "$head" >"$ARTIFACTS_DIR/epic-head"
       printf 'Epic: %s\nEpic branch: %s\nLanding target: %s\nEpic branch head: %s\n' "$epic_id" "$branch" "$target" "$head"
 
   # The project's check on the tree this Run stands on, which `--from` cut from the Epic
@@ -151,32 +154,37 @@ nodes:
       exit $status
 
   # Both approvals stand, so this node records the approval `factory land` reads: a label
-  # on the Epic naming the Epic branch head as it stands now, and a comment saying so.
-  # A head that moves after this node carries no such label, and `factory land` refuses
-  # it until a fresh review approves it (fac-mre8.28). A fresh approval also takes the
-  # `landing-used` mark off, as a fresh landing Ask does, so an Epic another landing
-  # already spent can land again on this head.
+  # on the Epic naming the head epic-target saved for the reviews, and a comment saying
+  # so. It labels that saved head only, and fails when the Epic branch head has moved
+  # since the reviews judged it, so a commit made during the reviews is never landed by
+  # their approval. A head that moves after this node carries no such label, and
+  # `factory land` refuses it until a fresh review approves it (fac-mre8.28). A fresh
+  # approval also takes the `landing-used` mark off, as a fresh landing Ask does, so an
+  # Epic another landing already spent can land again on this head.
   - id: approve-epic
     depends_on: [recheck]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      head=$(git rev-parse "refs/heads/$branch" 2>/dev/null || git rev-parse "refs/remotes/origin/$branch")
+      reviewed=$(cat "$ARTIFACTS_DIR/epic-head")
+      [ -n "$reviewed" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
+      head=$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$branch" 2>/dev/null)
+      [ "$head" = "$reviewed" ] || { echo "factory-epic-review: Epic branch $branch moved since the reviews approved head $reviewed, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
       bd label remove "$epic_id" landing-used || true
-      bd label add "$epic_id" "epic-review-approved:$head" || exit $?
-      bd comments add "$epic_id" "Epic review approved head $head in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
-      printf 'epic-review-approved:%s\n' "$head"
+      bd label add "$epic_id" "epic-review-approved:$reviewed" || exit $?
+      bd comments add "$epic_id" "Epic review approved head $reviewed in Run $WORKFLOW_ID (factory-epic-review); its spec and standards reviews both approved it." || exit $?
+      printf 'epic-review-approved:%s\n' "$reviewed"
 
   # The landing itself, through `factory land`, which lands the Epic Manager's worktree's
   # branch on the target, closes the Epic Bead with the landing as its reason, closes the
-  # Epic Manager's tab and removes its worktree. Its last line is left in the `landing`
-  # note bin/finish reads, since `factory land`'s own bin/land calls keep their notes in a
-  # folder of their own.
+  # Epic Manager's tab and removes its worktree. Its last line, without its `factory:`
+  # prefix, is left in the `landing` note bin/finish reads, since `factory land`'s own
+  # bin/land calls keep their notes in a folder of their own.
   - id: land-epic
     depends_on: [approve-epic]
     bash: |
       out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
-      printf '%s\n' "$out" | tail -1 >"$ARTIFACTS_DIR/landing"
+      printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 
   # A withheld review's findings go on the Epic, so the Project Manager can send them back

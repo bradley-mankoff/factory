@@ -447,13 +447,14 @@ void test("a squashed landing's Notice names the direct removal and cites the la
 void test("an epic review's landed Notice names the direct removal and cites the landing as proof", () => {
 	// factory-epic-review's land-epic node lands through `factory land`, whose own
 	// bin/land notes sit in a folder of their own, so the node leaves factory land's
-	// last line in the landing note instead. That line reports a landing that
-	// happened, so it earns the same direct --force removal as bin/land's own lines.
+	// last line in the landing note, without its `factory:` prefix. That line reports
+	// a landing that happened, so it earns the same direct --force removal as bin/land's
+	// own lines, and the Notice reads as one sentence.
 	const h = makeHarness();
 	h.branch("factory-epic-review-1795000000040");
 	h.note(
 		"landing",
-		"factory: landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1.\n",
+		"landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1.\n",
 	);
 
 	const result = h.run("factory-epic-review");
@@ -462,7 +463,7 @@ void test("an epic review's landed Notice names the direct removal and cites the
 	const line = noticeText(h);
 	assert.equal(
 		line,
-		"Run run-123 (factory-epic-review) for Bead fac-1 factory: landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1. " +
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree at /somewhere/epics/repo/fac-1. " +
 			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000040. " +
 			"The landing above proves its content is in its destination.",
 	);
