@@ -211,6 +211,17 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	}
 });
 
+/** The record-demo skill's rule for real product only (fac-mre8.27): a demo staged a made-up
+ * 'watcher ready' status from an imaginary add-on in the footer, and the Human read it as
+ * something newly installed. */
+void test("the record-demo skill shows only the real product and never stages made-up content", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /Show only the real product/, "a demo shows only the real product");
+	assert.match(flat, /Never stage made-up content/, "a demo never stages made-up content");
+	assert.match(flat, /no invented status, message, conversation or note/, "no invented statuses, messages, conversations or notes");
+	assert.match(flat, /use a real add-on that produces that state, or leave that state out of the demo/, "a state that needs another add-on is shown with a real one or left out");
+});
+
 void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
