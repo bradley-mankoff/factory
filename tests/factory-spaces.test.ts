@@ -452,6 +452,36 @@ void test("factory spaces --close closes exactly the CLOSE spaces and prints how
 	assert.match(result.stdout, /KEEP {2}repo \(w2\)/, "the kept space is still printed as KEEP");
 });
 
+void test("a space whose Beads cannot be read is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({ fail: true });
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*could not read/i, "the reason says a check could not be read");
+});
+
+void test("factory spaces --close prints plain pm in the project for a Manager herdr named no session", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine, { agent_session: undefined })]));
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
+		["workspace close w1"],
+		"the space is closed",
+	);
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm$`, "m"), "the line names plain pm in the project");
+	assert.doesNotMatch(result.stdout, /pm --session/, "no session is named where herdr named none");
+});
+
 void test("factory spaces --close prints em <epic> in the project for a closed Epic Manager space", () => {
 	const machine = makeMachine();
 	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
