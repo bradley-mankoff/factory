@@ -130,6 +130,16 @@ PM_PACKAGES=
 #                 run the check again, and push that branch
 LANDING=pull-request
 
+# The priority floor: the lowest project priority this Mac wakes and sets to work.
+# Default: none, the empty value below, so every project is woken, as on a new install.
+# Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that
+# priority or above it (P2 when a root Bead names none), and `factory roadmap` draws
+# a line at the floor; a project with no root Bead counts as at or above it. Changed
+# with `factory floor P2`, or removed with `factory floor none`, which print the old
+# and new value and change only this line. Change it only through that command, on
+# the person's word to the GM; no setup step writes it.
+PRIORITY_FLOOR=
+
 # Whether a Spec waits for the person's review before the Project Manager splits it into
 # Beads. Default: ask, the shipped value below, so a stranger's Specs wait as they always
 # have. Hand-edited; no setup step writes it.

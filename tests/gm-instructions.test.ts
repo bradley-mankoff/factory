@@ -164,6 +164,22 @@ void test("the GM offers to tidy herdr spaces whenever factory spaces shows a sp
 	assert.match(mayDo, /offer to tidy up in that same report/i, "it offers to tidy up in that report");
 });
 
+void test("the GM proposes and dispatches only projects at or above the priority floor, in roadmap order, including after keep them going", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /propose which Managers to set going/i, "it still proposes which Managers to set going");
+  assert.match(mayDo, /only projects at or above the priority floor/i, "it proposes and dispatches only projects at or above the floor");
+  assert.match(mayDo, /in roadmap order/i, "dispatch follows roadmap order");
+  assert.match(mayDo, /keep them going[^.]*at or above the (priority )?floor|at or above the (priority )?floor[^.]*keep them going/i, "the floor still bounds dispatch after keep them going");
+});
+
+void test("the GM changes the priority floor only with factory floor on the person's word, showing the old and new value", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /change the Mac's priority floor only on the person's word/i, "it changes the floor only on the person's word");
+  assert.match(mayDo, /`factory floor P2`/, "it sets the floor with factory floor naming the priority");
+  assert.match(mayDo, /`factory floor none`/, "it removes the floor with factory floor none");
+  assert.match(mayDo, /show .*old and new value/i, "it shows the old and new value");
+});
+
 void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
