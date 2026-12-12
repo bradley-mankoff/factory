@@ -247,6 +247,12 @@ if (args[1] === "create") {
 	mkdirSync(join(epicWorktree, ".."), { recursive: true });
 	git(repo, "worktree", "add", "-q", epicWorktree, epicBranch);
 
+	// The login shell a gate answer asks for its PATH (fac-mre8.40), stood in at the edge:
+	// it runs the -c question factory asks with the caller's PATH unchanged, so adopting
+	// the person's PATH is a no-op. Without this every answer test would depend on the real
+	// login shell of the Mac the tests run on, whose startup files rewrite PATH.
+	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 	for (const key of Object.keys(inherited)) {
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
@@ -259,6 +265,7 @@ if (args[1] === "create") {
 		...inherited,
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		SHELL: join(bin, "login-shell"),
 		BD_STATE: stateFile,
 		HERDR_LOG: herdrLog,
 		FACTORY_PM_AGENT: "pm-repo",
