@@ -56,6 +56,11 @@ function makeHarness(
 		remote?: boolean;
 		issueType?: string;
 		labels?: Array<string>;
+		// How the stand-in pi's session starts: "started" records its first message at
+		// once (the default), "delayed" records it about two seconds later, and
+		// "header-only" writes the session header and never a first message, which is
+		// the stalled start fac-mre8.34 exists to name.
+		sessionMode?: string;
 	} = {},
 ) {
 	const root = scratchDir("factory-em-");
@@ -132,6 +137,39 @@ function makeHarness(
 	fs.writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "$ARCHON_LOG"\nexit 0\n`);
 	fs.chmodSync(archon, 0o755);
 
+	// em reads the new EM's session back from the Managers' pi folder it inherits
+	// (PI_CODING_AGENT_DIR, else <factory>/pm-agent), while project-manager/start
+	// names PI_CODING_AGENT_DIR=<checkout>/pm-agent whatever the harness sets. So
+	// the harness sets PI_CODING_AGENT_DIR to a scratch Managers' folder for em and
+	// STUB_PI_CODING_AGENT_DIR to the same folder for the stand-in pi, which records
+	// its session there exactly as a real pi records one under the folder start
+	// names: sessions/--<cwd>--/*.jsonl, a header first and the first message after
+	// it. Nothing is written into the checkout, which install tests rsync whole.
+	const sessionStub = path.join(root, "session-stub.py");
+	fs.writeFileSync(
+		sessionStub,
+		[
+			"import json, os, re, subprocess, sys, uuid",
+			"agent_dir, cwd, mode = sys.argv[1], sys.argv[2], sys.argv[3]",
+			"real = os.path.realpath(cwd)",
+			"safe = '--' + re.sub(r'[/\\\\:]', '-', re.sub(r'^[/\\\\]', '', real)) + '--'",
+			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
+			"os.makedirs(session_dir, exist_ok=True)",
+			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
+			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
+			"user = {'type': 'message', 'id': 'stub-first-message', 'parentId': None, 'timestamp': '2026-01-01T00:00:01.000Z', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': '*Epic fac-123: get to work.'}], 'timestamp': 1767225601000}}",
+			"with open(path, 'w', encoding='utf8') as f:",
+			"    f.write(json.dumps(header) + '\\n')",
+			"    if mode == 'started':",
+			"        f.write(json.dumps(user) + '\\n')",
+			"if mode == 'delayed':",
+			"    subprocess.Popen(['sh', '-c', f\"sleep 2; printf '%s\\\\n' '{json.dumps(user)}' >> '{path}'\"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
+			"print(path)",
+			"",
+		].join("\n"),
+	);
+	const pmAgent = path.join(root, "pm-agent");
+
 	const pi = path.join(bin, "pi");
 	fs.writeFileSync(
 		pi,
@@ -147,6 +185,7 @@ function makeHarness(
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
+python3 "$STUB_SESSION_PY" "\${STUB_PI_CODING_AGENT_DIR:-$PI_CODING_AGENT_DIR}" "$PWD" "\${STUB_SESSION_MODE:-started}" >/dev/null 2>&1 || true
 exit 0
 `,
 	);
@@ -172,6 +211,9 @@ case "$1 $2" in
 			prev=$arg
 		done
 		printf '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}\\n'
+		;;
+	"pane read")
+		printf '%s\n' "\${HERDR_PANE_READ:-nothing showing}"
 		;;
 	"pane run")
 		pane=$3
@@ -235,6 +277,11 @@ exit 0
 				BD_LOG: bdLog,
 				BD_SHOW: bdShow,
 				ARCHON_LOG: archonLog,
+				PI_CODING_AGENT_DIR: pmAgent,
+				STUB_PI_CODING_AGENT_DIR: pmAgent,
+				STUB_SESSION_PY: sessionStub,
+				STUB_SESSION_MODE: options.sessionMode ?? "started",
+				HERDR_PANE_READ: "starting pi\nTrust the files in this folder? [y/N]",
 				HERDR_ENV: "1",
 				HERDR_PANE_ID: "w1:p1",
 				HERDR_PANES: JSON.stringify([pmPane]),
@@ -542,6 +589,32 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 	).trim();
 	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
 	assert.match(long, /^em-a+-fac-123$/);
+});
+
+void test("em waits until the new Epic Manager's session records its first message, then prints its pane", () => {
+	const h = makeHarness({ sessionMode: "delayed" });
+	const startedAt = Date.now();
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "10" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(Date.now() - startedAt >= 2000, "em waited for the first message after typing the start command instead of returning at once");
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), "em prints the pane once the first message is recorded");
+});
+
+void test("em fails naming the pane and what it last shows when the new Epic Manager's session never records its first message", () => {
+	const h = makeHarness({ sessionMode: "header-only" });
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "1" } });
+
+	assert.notEqual(result.status, 0, "a stalled start is a failure, not the success em printed before");
+	// The stand-in pane run lets the started shell's own lines reach em's stderr, as a
+	// real pane's do not, so the one plain sentence is em's own line.
+	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
+	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
+	assert.match(lines[0], /first message/, "the sentence says the first message never arrived");
+	assert.match(lines[0], /Trust the files in this folder\? \[y\/N\]/, "the sentence names what the pane last shows");
+	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
+	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
 });
 
 void test("em prints the Epic Manager's pane name, so a Manager never builds it by hand", () => {
