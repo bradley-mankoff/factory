@@ -225,8 +225,8 @@ void test("a worktree whose branch was squash-landed into its recorded base read
 	assert.equal(row.verdict, "DEAD");
 	assert.deepEqual(row.destinations, ["lane"], "the destination is the Run's recorded base");
 	assert.equal(row.content, "landed");
-	assert.equal(row.command, "archon complete factory-build-1795000000001");
-	assert.equal(row.unpushed, 0, "the branch is pushed, so the plain removal command is enough");
+	assert.equal(row.command, "archon complete --force factory-build-1795000000001");
+	assert.equal(row.unpushed, 0, "the branch is pushed, and the removal still carries --force");
 });
 
 void test("a clean branch whose content is in no destination reads REVIEW and offers no removal", () => {
@@ -373,6 +373,19 @@ void test("a paused Run keeps its worktree KEEP and the row says to wait for the
 	);
 });
 
+void test("a pending Run keeps its worktree KEEP and the row says to wait for it to start", () => {
+	// A pending Run is about to start on this worktree, so the report never
+	// offers its worktree for removal, as it never does a running Run's.
+	const mac = makeMac();
+	const wt = mac.worktree("factory-build-1795000000011");
+	mac.runs([{ id: "run-11", status: "pending", path: wt, base: "main" }]);
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "KEEP", "a pending Run vetoes removal, beside running and paused");
+	assert.equal(row.command, "wait: Run run-11 is pending, about to start");
+	assert.equal(row.run?.status, "pending");
+});
+
 void test("a failed Run's dead worktree names the abandon before the complete", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000010");
@@ -387,7 +400,7 @@ void test("a failed Run's dead worktree names the abandon before the complete", 
 
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD", "the work landed, so the environment is dead once the Run is released");
-	assert.equal(row.command, "archon workflow abandon run-10 && archon complete factory-build-1795000000010");
+	assert.equal(row.command, "archon workflow abandon run-10 && archon complete --force factory-build-1795000000010");
 });
 
 void test("a failed Run whose work is in no destination names the abandon and offers no removal", () => {
@@ -482,7 +495,7 @@ void test("a dead worktree's text row reads DEAD and ends with the command that 
 	assert.ok(dead, `the report has a row for the worktree: ${lines.join("\n")}`);
 	assert.match(dead, /^DEAD /, "the row starts with its verdict");
 	assert.ok(
-		dead.endsWith("archon complete factory-build-1795000000015"),
+		dead.endsWith("archon complete --force factory-build-1795000000015"),
 		`the row ends with the exact command: ${dead}`,
 	);
 });
@@ -567,7 +580,7 @@ void test("the same branch with a merged pull request and its work squashed into
 	assert.equal(row.content, "landed");
 	assert.equal(row.verdict, "DEAD");
 	assert.match(row.reason, /pull request #21/, "the reason names the proof");
-	assert.equal(row.command, "archon complete factory-build-1795000000021");
+	assert.equal(row.command, "archon complete --force factory-build-1795000000021");
 });
 
 void test("a pull request whose base is develop is judged against develop", () => {
@@ -747,7 +760,7 @@ void test("an adopted Run's dead worktree removes the path with git before archo
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD");
 	assert.equal(row.content, "landed");
-	assert.equal(row.command, `git worktree remove --force ${row.path} && archon complete factory-build-1795000000029`);
+	assert.equal(row.command, `git worktree remove --force ${row.path} && archon complete --force factory-build-1795000000029`);
 	assert.match(row.reason, /adopted/, "the reason names why git removes the path first");
 
 	// The git half of the offered command is the proof: it removes the worktree.
@@ -776,7 +789,7 @@ void test("a DEAD archon/ worktree carries --force so the status check removes i
 	);
 });
 
-void test("a DEAD worktree not cut by Archon keeps the plain command and waits for the Human", () => {
+void test("a DEAD worktree not cut by Archon carries --force and waits for the Human", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("hand-made-branch");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -790,7 +803,7 @@ void test("a DEAD worktree not cut by Archon keeps the plain command and waits f
 	assert.equal(row.verdict, "DEAD");
 	assert.match(row.reason, /waits for the Human/, "the DEAD non-Archon row says it waits for the Human");
 	assert.doesNotMatch(row.reason, /without asking/, "it does not go without asking");
-	assert.equal(row.command, "archon complete hand-made-branch", "the non-Archon row keeps its plain command");
+	assert.equal(row.command, "archon complete --force hand-made-branch", "the non-Archon row carries --force like every DEAD row");
 });
 
 void test("an adopted archon/ worktree keeps the git removal before its forced complete", () => {

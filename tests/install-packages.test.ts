@@ -73,7 +73,7 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
  * bash timeout, the Beads context, the Bead links and the web search the agents research
  * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
 const neededManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -105,7 +105,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -169,7 +169,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
-				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"),
 				`${folder} installs the fork in its own git folder`,
 			);
 			assert.equal(
@@ -178,7 +178,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 				`${folder} keeps no npm copy of the bridge`,
 			);
 			assert.ok(
-				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"),
 				`${folder} loads the fork`,
 			);
 		}

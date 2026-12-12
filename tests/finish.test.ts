@@ -22,6 +22,8 @@ type Harness = {
 	artifacts: string;
 	/** Makes the folder bin/finish runs in a git worktree on this branch, as a Run's is. */
 	branch: (name: string) => void;
+	/** Writes a file in the folder bin/finish runs in, uncommitted, as an agent's edit is. */
+	writeUncommitted: (name: string, text: string) => void;
 	note: (name: string, text?: string) => void;
 	run: (workflow: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
 	notice: (pane: string) => string;
@@ -41,9 +43,15 @@ function makeHarness(): Harness {
 		execFileSync("git", ["-C", dir, "config", "user.email", "test@example.com"]);
 		execFileSync("git", ["-C", dir, "config", "user.name", "Test"]);
 		writeFileSync(join(dir, "file.txt"), "one\n");
-		execFileSync("git", ["-C", dir, "add", "file.txt"]);
+		// The harness keeps its home and artifacts inside this folder, where a real
+		// Run's artifacts sit outside its worktree: ignore that scaffolding so a
+		// clean worktree reads clean under git status --porcelain.
+		writeFileSync(join(dir, ".gitignore"), "home/\nartifacts/\n");
+		execFileSync("git", ["-C", dir, "add", "file.txt", ".gitignore"]);
 		execFileSync("git", ["-C", dir, "commit", "-qm", "first"]);
 	};
+
+	const writeUncommitted = (name: string, text: string) => writeFileSync(join(dir, name), text);
 
 	const note = (name: string, text = "") => writeFileSync(join(artifacts, name), text);
 
@@ -63,7 +71,16 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, note, run, notice };
+	return { artifacts, branch, writeUncommitted, note, run, notice };
+}
+
+/** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
+const REFUSAL = "A refusal means the work still has an open pull request, unpushed commits, commits found only on its branch, or uncommitted changes, or the pull request check itself failed.";
+
+/** Asserts the one thing these Notices share: the bare command, the refusal sentence, and no --force. */
+function assertBareRemoval(line: string, branch: string): void {
+	assert.ok(line.includes(`archon complete ${branch}. ${REFUSAL}`), `the Notice gives the bare command for ${branch} with the refusal sentence: ${line}`);
+	assert.doesNotMatch(line, /--force/, "the Notice hands over no forced removal");
 }
 
 /** The one Notice line a Run left, without the date bin/tell-pm adds. */
@@ -376,8 +393,10 @@ void test("a landed build's Notice names the direct removal and cites the landin
 
 void test("a refused landing's Notice names no force removal and claims no proof", () => {
 	// bin/land writes the landing note even when it refused to land (fac-dpn review):
-	// refuse() leaves "refused to land: ...". That Run never landed, so its Notice
-	// must not hand over the destructive command or claim the landing proves anything.
+	// refuse() leaves "refused to land: ...". That Run never landed and its branch was
+	// never pushed, so the branch is the only copy of the work: the Notice must not hand
+	// over the destructive command or claim a landing proves anything. It gives the bare
+	// command and says what a refusal means, as a withheld Run's Notice does.
 	const h = makeHarness();
 	h.branch("factory-build-1795000000030");
 	h.note("landing", "refused to land: the check failed on the squashed tree, so main is not pushed\n");
@@ -386,14 +405,15 @@ void test("a refused landing's Notice names no force removal and claims no proof
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
-	assert.doesNotMatch(line, /--force/);
+	assertBareRemoval(line, "factory-build-1795000000030");
 	assert.doesNotMatch(line, /proves/);
 });
 
 void test("a held pull request's Notice names no force removal and claims no proof", () => {
 	// bin/land --hold leaves both notes: landing "opened ..., which the gate decides"
 	// and held naming the pull request. The gate has not decided, so nothing landed
-	// and the Notice must not hand over the destructive command or claim proof.
+	// and the pull request is still open: --force would delete the remote branch and
+	// close it, so the Notice gives the bare command and the refusal sentence.
 	const h = makeHarness();
 	h.branch("factory-build-1795000000031");
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
@@ -403,7 +423,7 @@ void test("a held pull request's Notice names no force removal and claims no pro
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
-	assert.doesNotMatch(line, /--force/);
+	assertBareRemoval(line, "factory-build-1795000000031");
 	assert.doesNotMatch(line, /proves/);
 });
 
@@ -420,7 +440,7 @@ void test("a held squash's Notice names no force removal and claims no proof", (
 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
-	assert.doesNotMatch(line, /--force/);
+	assertBareRemoval(line, "factory-build-1795000000032");
 	assert.doesNotMatch(line, /proves/);
 });
 
@@ -481,7 +501,8 @@ void test("a withheld Run's Notice says to adopt or drop its work before removin
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
 			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, " +
-			"then remove its worktree: archon complete factory-build-1795000000021.",
+			"then remove its worktree: archon complete factory-build-1795000000021. " +
+			REFUSAL,
 	);
 });
 
@@ -496,8 +517,110 @@ void test("a research Run's Notice also names the branch whose worktree is remov
 	assert.equal(
 		noticeText(h),
 		`Research Run run-123 answered; the answer opens ${join(h.artifacts, "findings.md")}. ` +
-			"When you no longer need it, remove its worktree: archon complete factory-research-1795000000022.",
+			"When you no longer need it, remove its worktree: archon complete --force factory-research-1795000000022.",
 	);
+});
+
+void test("a task that changed nothing names the force removal, because its branch carries nothing to lose", () => {
+	// The no-commits note means the Run made no commits, so nothing unlanded sits on
+	// its branch: the bare command used to succeed there, and --force preserves that
+	// removal under Archon 0.19.0, which refuses a bare complete when it cannot tell
+	// whether a pull request is still open.
+	const h = makeHarness();
+	h.branch("factory-task-1795000000023");
+	h.note("no-commits", "");
+
+	const result = h.run("factory-task");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-task) for Bead fac-1 finished without changing files; its answer is the task node's output in archon workflow get run-123. " +
+			"When you no longer need it, remove its worktree: archon complete --force factory-task-1795000000023.",
+	);
+});
+
+void test("a task that changed nothing but left uncommitted work names the bare removal, because --force would destroy those edits", () => {
+	// The no-commits marker comes from an empty git log, which does not check that the
+	// worktree is clean: an agent that edited files and never committed still leaves it.
+	// A bare complete refuses uncommitted changes, so the Notice keeps the bare command
+	// with the refusal sentence, and --force is earned only by an empty porcelain.
+	const h = makeHarness();
+	h.branch("factory-task-1795000000034");
+	h.note("no-commits", "");
+	h.writeUncommitted("file.txt", "edited and never committed\n");
+
+	const result = h.run("factory-task");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-task-1795000000034");
+});
+
+void test("a research Run that left an untracked file names the bare removal, because --force would destroy it", () => {
+	// A research Run commits nothing, but its look nodes run bash and can leave an
+	// uncommitted file behind. The same clean check as a no-commits task's applies:
+	// untracked files count, so the Notice falls back to the bare command.
+	const h = makeHarness();
+	h.branch("factory-research-1795000000035");
+	h.note("findings.md", "# The answer\n\nYes.\n");
+	h.writeUncommitted("notes.txt", "never committed\n");
+
+	const result = h.run("factory-research");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-research-1795000000035");
+});
+
+void test("a rejected Run's Notice names the bare removal, because its held pull request is still open", () => {
+	// A reject skips the landing, so the branch still carries the held pull request
+	// bin/land --hold opened before the gate. Following the Notice word for word with
+	// --force would delete the remote branch and close that pull request, so the
+	// Notice gives the bare command and says what a refusal means.
+	const h = makeHarness();
+	h.branch("factory-build-gated-1795000000024");
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+	h.note("rejected", "The output format feels wrong.\n");
+
+	const result = h.run("factory-build-gated");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-build-gated-1795000000024");
+});
+
+void test("a demo-failed Run's Notice names the bare removal, because its held work never landed", () => {
+	// The demo failed before the gate opened, so the landing bin/land --hold prepared
+	// never happened and its commits are still only on the branch. The Notice gives
+	// the bare command and the refusal sentence, never the forced one.
+	const h = makeHarness();
+	h.branch("factory-build-gated-1795000000025");
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+	h.note("demo-failed", "the demo node failed to record a video\n");
+
+	const result = h.run("factory-build-gated");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-build-gated-1795000000025");
+});
+
+void test("a failed Run that ended without a landing names the bare removal, because its commits may be only on its branch", () => {
+	// With no landed, no-commits and no research note, bin/finish cannot know the
+	// branch carries nothing unlanded, and a failed Run's commits are often only
+	// there. The safe default is the bare command with the refusal sentence: a
+	// refusal leaves the worktree in place, while --force would destroy the work.
+	const h = makeHarness();
+	h.branch("factory-build-1795000000026");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-build-1795000000026");
 });
 
 void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {

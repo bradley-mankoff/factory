@@ -35,10 +35,23 @@
 # into the destination seconds earlier, so removal is safe by construction and the landed
 # line names the direct command with that landing as its proof, carrying --force because
 # Archon 0.14.0's git-cherry check refuses a bare archon complete for a squash of two or
-# more commits even after it landed (fac-dpn). A withheld Run's
-# work is on that branch, so its line says to adopt or drop the work first; bin/land does
-# not land a withheld Run, and archon complete refuses to remove a branch whose work is
-# still only there.
+# more commits even after it landed (fac-dpn). A Run whose branch carries nothing
+# unlanded also names --force, but only when the worktree is clean: a research Run,
+# which writes its answer to artifacts and commits nothing, and a task that changed no
+# files. Their bare commands removed the worktree until Archon 0.19.0, which refuses a
+# bare archon complete when it cannot tell whether a pull request is still open, and
+# nothing on those branches can be lost. The no-commits marker only proves an empty git
+# log, and a research Run's nodes run bash, so either can leave uncommitted work behind:
+# when git status --porcelain --untracked-files=all is not empty, the Notice falls back
+# to the bare command instead of handing over --force word for word to destroy the edits.
+# Every other Run that did not land keeps the bare command and says what a refusal means:
+# its branch may hold the only copy of the work, and following a --force command word for
+# word would destroy it. A bare complete refuses for an open pull request, for unpushed
+# commits, for commits found only on the branch, and for uncommitted changes in every
+# Archon version, and under Archon 0.19.0 also when the pull request check itself fails.
+# A withheld Run's line is the same bare shape with one more instruction: adopt or drop
+# the work on its branch first, because bin/land does not land a withheld Run and the
+# adopting Run starts from that branch.
 #
 # A research Run is the one ending without a Bead: it names the findings file its answer
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
@@ -79,6 +92,7 @@ demo_failed=$(note demo-failed)
 bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
 landed=
+nothing_unlanded=
 # Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
 # its gate's answer, so its sentence names that too.
 if [ "$workflow" = factory-build-gated ]; then
@@ -88,6 +102,9 @@ else
 fi
 
 if [ "$workflow" = factory-research ]; then
+	# A research Run commits nothing to its branch: its answer is the findings file in
+	# its artifacts, so its branch carries nothing unlanded.
+	nothing_unlanded=1
 	if [ -s "$artifacts/findings.md" ]; then
 		how="answered; the answer opens $artifacts/findings.md"
 	else
@@ -97,6 +114,9 @@ if [ "$workflow" = factory-research ]; then
 else
 	bead=$("$here/bead" --id "$message")
 	if [ -e "$artifacts/no-commits" ]; then
+		# The task node's checks leave this marker instead of running the check when
+		# the Run made no commits, so its branch carries nothing unlanded either.
+		nothing_unlanded=1
 		how="finished without changing files; its answer is the task node's output in archon workflow get $run"
 	elif [ -e "$artifacts/rejected" ]; then
 		# The gate's answer is the Run's ending, not the hold it decided on: a reject skips
@@ -127,7 +147,8 @@ else
 		# node leaves `factory land`'s own last line instead, without its `factory:`
 		# prefix ("landed ..."), which factory land prints only after bin/land landed
 		# the Epic, so it earns the same claim. Anything else leaves landed empty, so
-		# the Notice falls back to the plain removal with no --force.
+		# the Notice makes no proof claim, and its removal keeps the bare command:
+		# its branch may hold unpushed or branch-only commits, or a held pull request.
 		case "$landing" in
 		"merged pull request "*|"squashed onto "*" and pushed it"|"landed "*)
 			landed=1
@@ -157,12 +178,27 @@ branch=$(git branch --show-current 2>/dev/null) || branch=
 if [ -n "$branch" ]; then
 	# The removal line is a sentence of its own.
 	notice=$(closed "$notice")
+	# The refusal sentence names every reason a bare complete refuses: an open pull
+	# request, unpushed commits, commits found only on the branch, or uncommitted
+	# changes in every Archon version, and under Archon 0.19.0 also when the pull
+	# request check itself fails. Naming only the pull request would mislead on a
+	# branch whose work was never pushed, which is the usual case for a withheld
+	# or refused Run.
+	refusal="A refusal means the work still has an open pull request, unpushed commits, commits found only on its branch, or uncommitted changes, or the pull request check itself failed."
+	# --force is earned only by a clean worktree (see the header): porcelain emptiness is
+	# the same check a bare complete runs first, untracked files included, so a dirty
+	# no-commits or research worktree falls through to the bare command below.
+	if [ -n "$nothing_unlanded" ] && [ -n "$(git status --porcelain --untracked-files=all 2>/dev/null)" ]; then
+		nothing_unlanded=
+	fi
 	if [ -n "$withheld" ]; then
-		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch."
+		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch. $refusal"
 	elif [ -n "$landed" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
+	elif [ -n "$nothing_unlanded" ]; then
+		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch."
 	else
-		notice="$notice When you no longer need it, remove its worktree: archon complete $branch."
+		notice="$notice When you no longer need it, remove its worktree: archon complete $branch. $refusal"
 	fi
 fi
 

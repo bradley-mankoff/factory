@@ -6,9 +6,15 @@ syntax. An agent's prompt text lives in the Factory's `prompts/` folder,
 `~/.local/share/factory/prompts/`, which the `prompts` node prints; this page names it only.
 
 Paste a snippet into the `nodes:` list of a Workflow folder, beside its `fixtures/`, then run
-`archon workflow test <name>`. An AI node names a role, never a model: its `model:` is a role such
-as `@work`, whose Chain sets the model and thinking level (the Human, 2026-11-06), so write no
-`effort:` and no seat. Its prompt starts with `$prompts.output.<prompt>` for its kind; a checked
+`archon workflow test <name>`. An AI node names a role, never a model: its `model:` is a
+preference list that keeps the role first and ends in a tier, such as `model: ["@work", medium]`,
+`["@spec-review", large]` or `["@standards-review", large]` — the form `archon validate workflows`
+accepts for a global Workflow, where a bare `@alias` is not portable. On a Factory Mac the role
+alias resolves first, so the role's Chain still sets the model and thinking level (the Human,
+2026-11-06); the tier only applies where the alias is missing, and install binds every tier to
+the work Chain (`bin/archon-roles`), so `@work`'s `medium` and the reviews' `large` fall back to
+that Chain. Write no `effort:` and no seat. Its prompt starts with `$prompts.output.<prompt>` for
+its kind; a checked
 node's also starts with `$prompts.output.marker_<node>`, which finds its file in the Workflow's
 `flows/`, while a review node has none, since Archon holds it to its `output_format`.
 
@@ -26,7 +32,7 @@ reads the withholding review in the Bead's comments first and does not redo work
 ```yaml
   - id: work
     depends_on: [bead, prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_work
@@ -45,7 +51,7 @@ pi's; Flows `flows/task`: `closing-account`.
 ```yaml
   - id: task
     depends_on: [bead, prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_task
@@ -67,7 +73,7 @@ previous AI node's session, and a review inside the work agent's session is not 
   - id: spec
     depends_on: [work-finished]
     context: fresh
-    model: "@spec-review"
+    model: ["@spec-review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -93,7 +99,7 @@ there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standar
     depends_on: [spec]
     when: "$spec.output.approved == true"
     context: fresh
-    model: "@standards-review"
+    model: ["@standards-review", large]
     idle_timeout: 300000
     prompt: |
       $prompts.output.review_standards
@@ -114,7 +120,7 @@ node; no Flows file, because the gate reads the video's file.
   - id: demo
     context: fresh
     depends_on: [land-hold]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |
@@ -136,7 +142,7 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 ```yaml
   - id: look-a
     depends_on: [prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -156,7 +162,7 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 
   - id: look-b
     depends_on: [prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -184,7 +190,7 @@ prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`,
 ```yaml
   - id: combine
     depends_on: [look-a, look-b]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
