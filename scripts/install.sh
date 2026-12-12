@@ -69,26 +69,26 @@ profile=$config/profile
 # Two version sets. The build set is Archon and the pi it bundles: Run nodes use the pi inside
 # Archon's pi provider, so builds move only when Archon does. build_pi_version is the
 # @earendil-works/pi-coding-agent entry of Archon's bun.lock at the release tag
-# (github.com/coleam00/Archon), 1.7.0 at v0.18.0. It is recorded here and read by the version
+# (github.com/coleam00/Archon), 1.9.0 at v0.19.0. It is recorded here and read by the version
 # set test, not installed separately. Archon, its pi and the bridge still move together, in
 # one commit after a test Run, even when that leaves the Factory behind new pi features (the
 # Human, 2026-10-21; fac-88m.1). The Manager set is the Factory's own pi, which Project
 # Managers run through commands/pi and which moves ahead of the builds' pi, so Managers get
 # pi's fixes without waiting for an Archon release (fac-zz7). install.sh makes this machine
 # match both sets.
-archon_version=0.18.0
-build_pi_version=1.7.0
-manager_pi_version=1.8.0
+archon_version=0.19.0
+build_pi_version=1.9.0
+manager_pi_version=1.10.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.2-factory.1,
-# which is upstream 0.13.2 plus one commit making bundledClaudeExecutable() find the Claude
-# Agent SDK by walking up from its own folder. The fork exists because Archon 0.18.0 runs Run
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.1,
+# which is upstream 0.13.3 plus one commit making bundledClaudeExecutable() find the Claude
+# Agent SDK by walking up from its own folder. The fork exists because Archon 0.19.0 runs Run
 # nodes inside its compiled program, where the stock lookup by bare name fails and every
 # Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.2 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.7.0 and the
-# Managers' 1.8.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.3 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
+# Managers' 1.10.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -100,7 +100,7 @@ web_search=pi-web-access@0.48.0
 bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
-# pi 1.7.0 and the Manager set's pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# pi 1.9.0 and the Manager set's pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4
@@ -1140,11 +1140,121 @@ if not os.path.exists(path) or text != new:
 EOF
 }
 
+# The providers Archon 0.19.0 dropped. Archon removed its bundled Copilot and OpenCode
+# providers in 0.19.0, and a settings file naming either fails to load there with the
+# removal message, so install removes both entries from the assistants in
+# $ARCHON_HOME/config.yaml as a plain file edit and leaves every other entry and key
+# alone. This runs before install runs any Archon command at all, the version probe
+# included: a Mac whose binary is already the pinned one would otherwise have that
+# probe read the very settings 0.19.0 refuses, and a Mac moving to it would meet them
+# at its first command under the new binary. The edit is harmless under an older Archon, so it
+# lands before the version move. Asking Archon itself to unset them was passed over:
+# that command is an Archon command, so it would read the settings it must remove
+# first. A settings file naming neither is left byte for byte unchanged, so running
+# install twice gives the same file. Archon writes the settings as one flow-style
+# mapping, so the common shape is entries inside assistants: {...}; a block-style
+# assistants: section loses the same two entries with their nested lines. Standard
+# library only, like the retention edit beside it.
+remove_dropped_archon_providers() {
+	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
+import os, re, sys
+path = sys.argv[1]
+if not os.path.isfile(path):
+    sys.exit(0)
+with open(path) as handle:
+    text = handle.read()
+dropped = {"copilot", "opencode"}
+
+def structural_chars(scanned):
+    """(index, character, bracket depth before it) outside quotes, in order."""
+    characters, depth, quote, i = [], 0, None, 0
+    while i < len(scanned):
+        character = scanned[i]
+        if quote:
+            if character == "\\":
+                i += 1
+            elif character == quote:
+                quote = None
+        elif character in "\"'":
+            quote = character
+        else:
+            characters.append((i, character, depth))
+            if character in "{[":
+                depth += 1
+            elif character in "}]":
+                depth -= 1
+        i += 1
+    return characters
+
+def matching_close(scanned, start):
+    return next(
+        (start + index for index, character, depth in structural_chars(scanned[start:]) if character == "}" and depth == 1),
+        -1,
+    )
+
+def top_level_entries(scanned):
+    entries, last = [], 0
+    for index, character, depth in structural_chars(scanned):
+        if character == "," and depth == 0:
+            entries.append(scanned[last:index])
+            last = index + 1
+    entries.append(scanned[last:])
+    return entries
+
+def entry_key(entry):
+    return next(
+        (entry[:index].strip().strip("\"'") for index, character, depth in structural_chars(entry) if character == ":" and depth == 0),
+        "",
+    )
+
+updated = text
+flow_match = re.search(r"(?<![A-Za-z0-9_-])[\"']?assistants[\"']?\s*:\s*\{", text)
+if flow_match:
+    start = flow_match.end() - 1
+    end = matching_close(text, start)
+    if end != -1:
+        entries = [entry.strip() for entry in top_level_entries(text[start + 1:end]) if entry.strip()]
+        kept = [entry for entry in entries if entry_key(entry) not in dropped]
+        if len(kept) != len(entries):
+            inner = "{ " + ", ".join(kept) + " }" if kept else "{}"
+            updated = text[:start] + inner + text[end + 1:]
+else:
+    lines = text.splitlines()
+    section_at = next((i for i, line in enumerate(lines) if line[:1] not in ("", " ", "\t") and re.match(r"[\"']?assistants[\"']?\s*:\s*$", line.strip())), -1)
+    if section_at != -1:
+        kept_lines, i, removed = lines[:section_at + 1], section_at + 1, False
+        while i < len(lines):
+            line = lines[i]
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip())
+            if stripped and indent == 0:
+                kept_lines.extend(lines[i:])
+                break
+            if stripped and entry_key(stripped) in dropped:
+                removed = True
+                i += 1
+                while i < len(lines):
+                    child = lines[i]
+                    if child.strip() and len(child) - len(child.lstrip()) > indent:
+                        i += 1
+                    else:
+                        break
+                continue
+            kept_lines.append(line)
+            i += 1
+        if removed:
+            updated = "\n".join(kept_lines) + ("\n" if text.endswith("\n") else "")
+if updated != text:
+    with open(path, "w") as handle:
+        handle.write(updated)
+EOF
+}
+
 # Archon's own upgrade notice is switched off by seeding its update cache. The pinned
-# Archon (0.18.0) has no switch for the check: before a workflow run it refetches the
+# Archon (0.19.0) has no switch for the check: before a workflow run it refetches the
 # latest release from GitHub when its cache in $ARCHON_HOME/update-check.json is over an
 # hour old, and announces anything newer, with `brew upgrade archon` advice that breaks a
-# Factory (0.19.0 is breaking for it, fac-as77.15; seen on the test Mac, fac-mre8.25).
+# Factory when the newer Archon is breaking for it (fac-as77.15; seen on the test Mac, fac-mre8.25).
 # The Factory updates Archon itself when the pin moves, so install writes the cache naming
 # the pinned release as the latest. checkedAt sits 36,500 days ahead because a just-now
 # check would only delay the notice: the hourly refetch would learn the newer release
@@ -1170,7 +1280,7 @@ EOF
 }
 
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it
-# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.18.0
+# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.19.0
 # runs pi nodes inside the compiled program $ARCHON_HOME/plugins/archon-provider-pi, which
 # carries Photon's code with the build machine's folder baked in, so that file is never
 # found and every resize returns nothing. pi then looks for photon_rs_bg.wasm in three
@@ -1238,6 +1348,8 @@ except subprocess.TimeoutExpired:
 # the Factory's root and is linked as commands/pi; the person's pi is never installed over or
 # upgraded (fac-amz.1).
 install_versions() {
+	# Before any Archon command runs, version probe included (see the function).
+	remove_dropped_archon_providers
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
 	if ! "$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"; then

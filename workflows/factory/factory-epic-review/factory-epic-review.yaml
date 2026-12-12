@@ -66,7 +66,7 @@ nodes:
   - id: spec
     depends_on: [checks, epic-target]
     context: fresh
-    model: "@spec-review"
+    model: ["@spec-review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -104,7 +104,7 @@ nodes:
     depends_on: [spec, code-map]
     when: "$spec.output.approved == true"
     context: fresh
-    model: "@standards-review"
+    model: ["@standards-review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |

@@ -33,7 +33,7 @@ nodes:
   # before it changes anything and does not redo work that stands (fac-dl0).
   - id: work
     depends_on: [bead, prompts]
-    model: "@work"
+    model: ["@work", medium]
     # The check runs silently before the turn settles; a loaded full check has taken 9 minutes.
     idle_timeout: 1200000
     prompt: |
@@ -82,7 +82,7 @@ nodes:
     # Archon continues the previous AI node's session unless a node says fresh, and a
     # review that inherits the work agent's session is no independent review.
     context: fresh
-    model: "@spec-review"
+    model: ["@spec-review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -107,7 +107,7 @@ nodes:
     depends_on: [spec, code-map]
     when: "$spec.output.approved == true"
     context: fresh
-    model: "@standards-review"
+    model: ["@standards-review", large]
     idle_timeout: 300000
     prompt: |
       $prompts.output.review_standards
@@ -178,7 +178,7 @@ nodes:
   - id: demo
     depends_on: [land-hold]
     context: fresh
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |

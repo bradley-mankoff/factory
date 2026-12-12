@@ -237,6 +237,26 @@ void test("with a Run paused, factory update refuses, names the Run, and changes
 	}
 });
 
+void test("with a Run pending, factory update refuses, names the Run, and changes nothing", () => {
+	// A pending Run is about to start on a busy checkout, so an update under
+	// it breaks it exactly as an update under a running Run does.
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
+		assert.notEqual(result.status, 0, "a pending Run refuses");
+		assert.match(`${result.stdout}${result.stderr}`, /ghi789 \(pending\)/, "the refusal names the pending Run it waits for");
+		assert.equal(versionRecord(mac), before, "the version record is unchanged");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
 void test("with the newest release already installed, factory update says so and changes nothing", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();

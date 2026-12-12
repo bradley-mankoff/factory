@@ -29,33 +29,39 @@ function isReceipt(value: unknown): value is { tag: string } {
 	return typeof value.tag === "string";
 }
 
+/** The path of the pi provider's receipt in a test Mac's Archon home. */
+const receiptPath = (home: string): string =>
+	join(home, ".local", "share", "factory", "archon", "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
+
+/** What a test Mac's pi provider receipt says, as untyped JSON for the guards below to check. */
+const readReceipt = (home: string): unknown => JSON.parse(readFileSync(receiptPath(home), "utf8"));
+
 /** The version the pi provider's receipt names; Archon writes it when `provider add pi` runs. */
 const receiptTag = (home: string): string => {
-	const parsed: unknown = JSON.parse(
-		readFileSync(
-			join(
-				home,
-				".local",
-				"share",
-				"factory",
-				"archon",
-				"plugins",
-				"installed",
-				"coleam00",
-				"Archon",
-				"plugins",
-				"provider-pi",
-				"receipt.json",
-			),
-			"utf8",
-		),
-	);
+	const parsed: unknown = readReceipt(home);
 
 	if (!isReceipt(parsed)) {
 		throw new Error("the provider receipt names no tag");
 	}
 
 	return parsed.tag;
+};
+
+/** The provider protocol the pi provider's receipt names. */
+const receiptProtocol = (home: string): number => {
+	const parsed: unknown = readReceipt(home);
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!("descriptor" in parsed) ||
+		typeof parsed.descriptor !== "object" ||
+		parsed.descriptor === null ||
+		!("protocol" in parsed.descriptor) ||
+		typeof parsed.descriptor.protocol !== "number"
+	) {
+		throw new Error("the provider receipt names no protocol");
+	}
+	return parsed.descriptor.protocol;
 };
 
 /** How many times a test's Archon stand-in was asked to add the pi provider. */
@@ -72,6 +78,21 @@ void test("install moves a Mac on the previous Archon release to the pinned one 
 		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
 		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home reports the pinned release");
 		assert.equal(receiptTag(mac.home), pinned, "the provider installed with that binary is the same release's");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a Mac moving from Archon 0.18.0 to the pinned release reinstalls Archon's pi provider at protocol 6", () => {
+	const mac = makeMac({ archonVersion: "v0.18.0" });
+
+	try {
+		assert.equal(receiptProtocol(mac.home), 4, "the Mac starts on 0.18.0's protocol 4 provider");
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 1, "the moved Archon pin reinstalls Archon's pi provider once");
+		assert.equal(receiptTag(mac.home), "v0.19.0", "the reinstalled provider is the pinned release's");
+		assert.equal(receiptProtocol(mac.home), 6, "Archon 0.19.0 requires provider protocol 6");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -245,11 +266,101 @@ void test("install nests days under retention when block-style retention has oth
 	}
 });
 
+/** Today's Archon settings shape naming the two providers 0.19.0 dropped (fac-as77.21.1). */
+const droppedProvidersSettings =
+	"{botName: Archon Pi, defaultAssistant: pi, assistants: {claude: {}, codex: {}, opencode: {}, copilot: {}, pi: {model: chain/work, enableExtensions: true, interactive: false}}, tiers: {small: {provider: pi, model: chain/work}, medium: {provider: pi, model: chain/work}, large: {provider: pi, model: chain/work}}, aliases: {\"@work\": {provider: pi, model: chain/work}}, retention: {days: false}}\n";
+
+/** A settings file naming neither dropped provider, with irregular spacing a rewrite would normalise. */
+const keptProvidersSettings =
+	"{botName: Archon Pi,  defaultAssistant: pi, assistants: {claude: {}, codex: {}, pi: {model: chain/work}}, retention: {days: false}}\n";
+
+/** The same dropped entries in the block style a hand-written settings file may use. */
+const droppedProvidersBlockSettings =
+	"botName: Archon Pi\nassistants:\n  claude: {}\n  copilot:\n    account: work\n  opencode: {}\n  pi:\n    model: chain/work\nretention:\n  days: false\n";
+
+void test("install removes the copilot and opencode providers Archon 0.19.0 dropped before the first Archon command reads the settings", () => {
+	// Archon 0.19.0 fails to load a settings file naming either dropped provider, so
+	// install removes both as a plain file edit before it runs any Archon command:
+	// the stand-in copies the settings at its first call, and that copy names neither,
+	// while the other assistants and keys stay. The edit is harmless under the older
+	// Archon this Mac starts on, so it lands before the version move (fac-as77.21.1).
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+	const firstSettingsSeen = join(dirname(mac.home), "first-settings-seen.yaml");
+	mac.env.ARCHON_SETTINGS_SNAPSHOT = firstSettingsSeen;
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const seenAtFirstCall = readFileSync(firstSettingsSeen, "utf8");
+		assert.doesNotMatch(seenAtFirstCall, /opencode\s*:/, "the settings the stand-in's first call saw name no opencode entry");
+		assert.doesNotMatch(seenAtFirstCall, /copilot\s*:/, "the settings the stand-in's first call saw name no copilot entry");
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual(Object.keys(section(config, "assistants")).sort(), ["claude", "codex", "pi"], "the other assistants stay");
+		assert.equal(config.botName, "Archon Pi", "the Mac's own keys stay");
+		assert.deepEqual(section(section(config, "assistants"), "pi"), { model: "chain/work", enableExtensions: true, interactive: false }, "a kept assistant keeps its own settings");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install leaves a settings file naming neither dropped provider byte for byte unchanged", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), keptProvidersSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(archonConfig(mac.home), keptProvidersSettings, "a Mac whose settings name neither dropped provider keeps its file exactly as it was");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("running install twice gives the same Archon settings file", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersSettings);
+
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		const afterFirst = archonConfig(mac.home);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(archonConfig(mac.home), afterFirst, "the second install changes nothing the first left");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install removes the dropped providers from a block-style assistants section, nested lines and all", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersBlockSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual(Object.keys(section(config, "assistants")).sort(), ["claude", "pi"], "the other assistants stay");
+		assert.deepEqual(section(section(config, "assistants"), "pi"), { model: "chain/work" }, "a kept assistant keeps its own settings");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 /** The Archon update cache install leaves in the Archon home, which the pinned Archon reads before a workflow run. */
 const updateCheckPath = (home: string): string =>
 	join(home, ".local", "share", "factory", "archon", "update-check.json");
 
-/** The fields of Archon's update cache the pinned release reads (packages/paths/src/update-check.ts at v0.18.0). */
+/** The fields of Archon's update cache the pinned release reads (packages/paths/src/update-check.ts at v0.19.0). */
 type UpdateCheckCache = { latestVersion: string; releaseUrl: string; checkedAt: number };
 
 /** A guard that checks an update cache before the test reads its fields. */
@@ -278,7 +389,7 @@ const updateCheck = (home: string): UpdateCheckCache => {
 
 /**
  * Whether the pinned Archon stays quiet with this cache at one moment, by its own rules at
- * v0.18.0 (update-check.ts): a cache older than an hour is refetched from GitHub, and a
+ * v0.19.0 (update-check.ts): a cache older than an hour is refetched from GitHub, and a
  * fresh cache naming the running release has nothing newer to announce. The offsets the
  * tests pass are the moments that matter: just after install, after the hourly refetch,
  * and long after, when a seed that only delayed the notice would be refetched.
@@ -287,7 +398,7 @@ const pinnedArchonStaysQuiet = (cache: UpdateCheckCache, currentVersion: string,
 	now - cache.checkedAt <= 60 * 60 * 1000 && cache.latestVersion === currentVersion;
 
 void test("install seeds Archon's update cache at the pinned version, so a workflow run fetches nothing and announces no upgrade", () => {
-	// The Factory pins Archon and 0.19.0 breaks it (fac-as77.15), so Archon's own upgrade
+	// The Factory pins Archon and a release past the pin breaks it (fac-as77.15), so Archon's own upgrade
 	// notice must never reach a Factory user: the cache install leaves names the pinned
 	// release itself as the latest, checked so far ahead that the pinned Archon treats it
 	// as fresh forever, so it finds nothing newer to fetch or announce at install, an
@@ -312,14 +423,14 @@ void test("install seeds Archon's update cache at the pinned version, so a workf
 });
 
 void test("install resets an update cache that already names a newer Archon to the pinned version", () => {
-	// A Mac that already ran the pinned Archon holds a cache naming v0.19.0, the breaking
-	// release the rehearsal saw announced (fac-mre8.25), so install puts the pinned
+	// A Mac whose update cache already names a newer Archon than the pin (as the rehearsal
+	// saw announced, fac-mre8.25), so install puts the pinned
 	// release back as the latest rather than leaving the newer one for the next run.
 	const mac = makeMac();
 	const pinned = pinnedValue("archon_version");
 
 	try {
-		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.19.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.19.0", checkedAt: Date.now() }));
+		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.20.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.20.0", checkedAt: Date.now() }));
 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);

@@ -14,7 +14,7 @@ nodes:
 
   - id: look-a
     depends_on: [prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -34,7 +34,7 @@ nodes:
 
   - id: look-b
     depends_on: [prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -54,7 +54,7 @@ nodes:
 
   - id: combine
     depends_on: [look-a, look-b]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |

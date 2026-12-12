@@ -29,7 +29,7 @@ nodes:
 
   - id: task
     depends_on: [bead, prompts]
-    model: "@work"
+    model: ["@work", medium]
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_task
