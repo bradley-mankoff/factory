@@ -17,6 +17,7 @@
  * and hang the suite (fac-hotw second pass).
  */
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -146,6 +147,106 @@ const readStatuses = (statusFile: string): Map<string, string> => {
 /** The test provider's record of one session's requests, in a folder of its own so a test
  * that runs two sessions can tell them apart. */
 const logFile = (machine: Machine, name: string): string => path.join(machine.dir, `${name}.jsonl`);
+
+void test("a report kept for a project below the priority floor arrives at its next session, after that session has taken the pane, and only once", async (t) => {
+	// bin/report-pm keeps a report to a project below the Mac's priority floor whose
+	// Manager is not running instead of opening that Manager (fac-as77.22.2). The kept
+	// report must reach the next session as a Notice even when that session is the
+	// pane's first: a Notice already in the file then is recorded as acted on and
+	// never read, so the kept report is delivered only after the session has taken
+	// the pane's Notices. This test drives both public seams: report-pm with a
+	// stand-in herdr on PATH, then a real pi session with this extension.
+	const machine = makeMachine();
+	const project = path.join(machine.dir, "Projects", "calc");
+	fs.mkdirSync(project, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", project]);
+	execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
+	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+	const created = spawnSync(
+		"bd",
+		["create", "--silent", "--type=epic", "--title=calc", "--labels=project-root", "-p=3"],
+		{ cwd: project, encoding: "utf8" },
+	);
+	assert.equal(created.status, 0, `bd create: ${created.stderr || created.stdout}`);
+	const profileDir = path.join(machine.home, ".config", "factory");
+	fs.mkdirSync(profileDir, { recursive: true });
+	fs.writeFileSync(path.join(profileDir, "profile"), "PRIORITY_FLOOR=P2\n");
+	const stubBin = path.join(machine.dir, "bin");
+	fs.mkdirSync(stubBin, { recursive: true });
+	const herdrLog = path.join(machine.dir, "herdr.log");
+	const stubHerdr = path.join(stubBin, "herdr");
+	// The stand-in answers only the pane list report-pm makes before it decides to keep
+	// the report: a workspace create would print no pane id and fail this test.
+	fs.writeFileSync(
+		stubHerdr,
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+	"pane list")
+		printf '{"result":{"panes":[]}}\\n'
+		;;
+esac
+exit 0
+`,
+	);
+	fs.chmodSync(stubHerdr, 0o755);
+	// A Notice already in the file when the pane is first taken: the first session
+	// records it as acted on, and the kept report must still be read after that.
+	const old = "2026-11-18 09:00 Run 50ae54e5 (factory-build) for Bead fac-30 ended merged.";
+	writeNotice(machine, old);
+	const report = "The board export is broken in calc.";
+	const reportPm = path.join(import.meta.dirname, "..", "bin", "report-pm");
+	const kept = spawnSync(reportPm, [project, report], {
+		cwd: machine.dir,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			HOME: machine.home,
+			PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+			HERDR_LOG: herdrLog,
+		},
+	});
+	assert.equal(kept.status, 0, kept.stderr);
+	assert.match(kept.stdout, /next woken/, "report-pm says the report waits until the project is next woken");
+	const herdrCalls = fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean);
+	assert.deepEqual(herdrCalls, ["pane list"], "report-pm opens no herdr space and starts no Manager");
+	assert.deepEqual(
+		fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean),
+		[old],
+		"the kept report is not in the Notice file before the next session",
+	);
+	const heldFile = path.join(path.dirname(machine.noticeFile), "pm-calc.held");
+	const keptReport = fs.readFileSync(heldFile, "utf8");
+	assert.equal(keptReport.trim().split("\n").length, 1, "the report is kept beside the Notice file");
+	assert.ok(keptReport.includes(report), "the kept line is the report");
+
+	const firstLog = logFile(machine, "first");
+	const first = startPi(machine, { log: firstLog }, t);
+	try {
+		await first.ready();
+		const [request] = await waitForRequests(firstLog, 1);
+		assert.ok(conversation(request).includes(report), `the next session is sent the kept report: ${conversation(request)}`);
+		assert.ok(!conversation(request).includes(old), "the Notice already in the file at the first take is not delivered");
+		await first.idle();
+	} finally {
+		await first.stop();
+	}
+
+	const fresh = "2026-11-19 10:00 Run 72c07607 (factory-build) for Bead fac-31 ended merged.";
+	writeNotice(machine, fresh);
+	const nextLog = logFile(machine, "next");
+	const next = startPi(machine, { log: nextLog }, t);
+	try {
+		await next.ready();
+		const [request] = await waitForRequests(nextLog, 1);
+		assert.ok(conversation(request).includes(fresh), "the second session delivers the pending Notice, so it is reading the file");
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(nextLog).length, 1, "the kept report is delivered once only, not again to the next session");
+	} finally {
+		await next.stop();
+	}
+});
 
 void test("a Notice arrives even when the platform tells the session nothing changed", async (t) => {
 	// The watcher pi-notices used went silent in one pane with nothing to show it, and three

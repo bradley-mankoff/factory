@@ -19,7 +19,27 @@ so, so a report is never recorded as delivered when it was not.
 The line is one line, as bin/tell-pm takes it: a longer report goes in a file whose path the
 line names. bin/factory's open_manager makes the same herdr calls for a new project; it
 stays there because `factory new` reports its own failure in its own words.
+
+A project below this Mac's priority floor whose Manager is not running is not woken for a
+report: the report is kept beside the pane's Notice file instead (bin/tell-pm --held), and
+the command says it waits until that project is next woken. The Manager's next session moves
+each kept report into its Notice file only after it has taken the pane's Notices
+(project-manager/notices.ts), so the report is delivered and read rather than recorded as
+acted on. A Manager already running gets the report at once whatever the project's
+priority, and a project at or above the floor, or on a Mac with no floor, is opened and
+answered exactly as before
+(fac-as77.22.2). Whether the project is below the floor is decided by bin/factory's own
+reading, loaded as a module from the bin/factory beside this command: its priority_floor
+reads the PRIORITY_FLOOR line of the Profile, and its project_roadmap reads the project's
+root Bead's priority (P2 when the root Bead names none), the reading `factory floor` and
+the roadmap make, so the three cannot disagree about where the floor stands or which
+Bead is the root; a project with no root Bead, or whose Beads bd cannot read, counts as
+at or above the floor, so the floor never hides a project the roadmap cannot place.
 """
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -77,6 +97,66 @@ def pane_name(folder):
     return done.stdout.strip()
 
 
+_factory_command = None
+
+
+def factory_command():
+    """bin/factory loaded as a module, or None when it cannot be loaded.
+
+    bin/factory guards its main, so loading it runs only its definitions. It stands beside
+    this command in the one bin folder install puts both in, and loading it gives this
+    command the factory command's own priority_floor and project_roadmap: the one reading of the
+    Profile's floor and of a project's root Bead, so report-pm, the roadmap and
+    `factory floor` cannot drift apart (fac-as77.22.2). None when the sibling cannot be
+    loaded, so the caller counts the project as at or above the floor and opens its Manager
+    as this command did before the floor existed.
+    """
+    global _factory_command
+    if _factory_command is None:
+        try:
+            loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            loaded = importlib.util.module_from_spec(spec)
+            loader.exec_module(loaded)
+        except Exception:
+            return None
+        _factory_command = loaded
+    return _factory_command
+
+
+def below_priority_floor(folder):
+    """The Mac's priority floor when the project stands below it, or None when it does not.
+
+    bin/factory's own helpers decide: its priority_floor reads the Profile, and its
+    project_roadmap reads the project's priority from its root Bead (P2 when the root Bead
+    names none), the reading the roadmap makes, so this command holds no second copy of
+    which Bead is the root or of that default. No floor means every project is at or above
+    it, and the project's Beads are never read: a Mac with no floor behaves exactly as it
+    did before the floor existed. A project with no root Bead, whose Beads bd cannot read,
+    or whose sibling factory command cannot be loaded counts as at or above the floor, so
+    the floor never hides a project the roadmap cannot place. bin/factory reports a Beads
+    it could not read on stderr for its own readers; that report is set aside here, because
+    this command answers unreadable Beads by counting the project at or above the floor.
+    """
+    factory = factory_command()
+    if factory is None:
+        return None
+    floor = factory.priority_floor()
+    if floor is None:
+        return None
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            entry = factory.project_roadmap(folder)
+    except OSError:
+        return None
+    priority = entry.get("priority")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return None
+    if priority <= floor:
+        return None
+    return floor
+
+
 def manager_running(pane):
     """Whether a Project Manager runs under the pane's name, the one test the launcher makes
     through bin/pm-find-manager, so the two cannot drift: another pane with the name and an
@@ -130,6 +210,31 @@ def open_manager(folder, pane):
     wait_for_session(pane, opened_at)
 
 
+def keep_report_below_floor(pane, report, floor):
+    """Keeps a report for a Manager below the priority floor's next start, in tell-pm's held
+    file beside its Notice file, and says it waits until the project is next woken. Exits
+    naming tell-pm's failure when it does not keep the report, so nothing reads as kept
+    that was not."""
+    # --held keeps the line beside the pane's Notice file for its next session, which
+    # moves it into the file only after it has taken the pane's Notices: a Notice in the
+    # file before a first session is recorded as acted on.
+    kept = subprocess.run(
+        [os.path.join(BIN, "tell-pm"), "--known", "--held", pane, report],
+        capture_output=True,
+        text=True,
+    )
+    if kept.returncode != 0:
+        sys.exit(
+            f"report-pm: {pane} is below the priority floor P{floor} and no Project Manager is running there, "
+            f"but bin/tell-pm did not keep the report: {(kept.stderr or kept.stdout).strip()}"
+        )
+    print(
+        f"report-pm: {pane} is below the priority floor P{floor} and no Project Manager is running there, "
+        "so the report waits unread until that project is next woken. "
+        "It will be delivered as a Notice when its Project Manager next starts."
+    )
+
+
 def main(argv):
     if len(argv) != 2 or not argv[1].strip():
         sys.exit(USAGE)
@@ -142,7 +247,12 @@ def main(argv):
     folder = top
     pane = pane_name(folder)
     try:
-        if not manager_running(pane):
+        running = manager_running(pane)
+        if not running:
+            floor = below_priority_floor(folder)
+            if floor is not None:
+                keep_report_below_floor(pane, argv[1], floor)
+                return
             open_manager(folder, pane)
     except NotStarted as failure:
         sys.exit(

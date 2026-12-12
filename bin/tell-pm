@@ -10,6 +10,8 @@
 #   tell-pm "<pane>" "<line>"
 #   tell-pm "<epic id>" "<line>"        (or a Bead id under that Epic)
 #   tell-pm --known "<pane>" "<line>"   (the Factory's own helpers; see below)
+#   tell-pm --known --held "<pane>" "<line>"  (bin/report-pm below the priority floor;
+#                                   the line goes to <pane>.held, not the Notice file)
 #
 # A Manager sending a Notice names an Epic Manager by its Epic id, never by a
 # pane name typed by hand: tell-pm works out the pane name through bin/pm-pane's
@@ -36,6 +38,17 @@
 # yet, so those callers pass --known and tell-pm leaves the line without the
 # check above. A Manager never passes --known; it names the Epic by its id.
 #
+# --held is also only for a Factory helper: bin/report-pm passes it with --known
+# when a report goes to a project below the Mac's priority floor whose Manager
+# is not running, so the report is kept beside the Notice file in <pane>.held
+# instead of opening that Manager (fac-as77.22.2). The Manager's next session
+# moves each kept line into the Notice file only after it has taken the pane's
+# Notices (project-manager/notices.ts), because a Notice already in the file
+# when a pane is first taken is recorded as acted on and never read. The kept
+# line is dated and written exactly as a Notice line is, to that other file.
+# --held goes with --known alone: without --known it is refused and nothing is
+# kept, so no caller but a Factory helper that derived the pane can use it.
+#
 # The line is dated so a Notice says when it was sent, and it stays one line because
 # the package delivers one line as one Notice: a line break in the message becomes a
 # space.
@@ -43,12 +56,20 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 
 known=
-if [ "${1:-}" = "--known" ]; then
-	known=1
+held=
+while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ]; do
+	case $1 in
+	--known) known=1 ;;
+	--held) held=1 ;;
+	esac
 	shift
-fi
+done
 [ "$#" -eq 2 ] || {
-	echo "usage: tell-pm [--known] \"<pane or epic id>\" \"<line>\"" >&2
+	echo "usage: tell-pm [--known] [--held] \"<pane or epic id>\" \"<line>\"" >&2
+	exit 2
+}
+[ -z "$held" ] || [ -n "$known" ] || {
+	echo "tell-pm: --held goes with --known (only bin/report-pm passes --held, and it passes --known too), so no report was kept." >&2
 	exit 2
 }
 address=$1
@@ -231,4 +252,6 @@ esac
 
 mkdir -p "$notices"
 line=$(printf '%s' "$msg" | tr '\n' ' ' | sed 's/ *$//')
-printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$notices/$pane.md"
+target=$notices/$pane.md
+[ -z "$held" ] || target=$notices/$pane.held
+printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$target"

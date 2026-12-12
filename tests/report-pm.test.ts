@@ -21,7 +21,18 @@ const startLauncher = path.join(repoRoot, "project-manager", "start");
 /** A pane as herdr lists it: a Project Manager's pane carries the pi agent, a stopped one carries none. */
 type Pane = { label: string; agent?: string; pane_id: string };
 
-type Options = { panes?: Array<Pane>; createExit?: number; waitExit?: number; statusLag?: number };
+type Options = {
+	panes?: Array<Pane>;
+	createExit?: number;
+	waitExit?: number;
+	statusLag?: number;
+	/** The PRIORITY_FLOOR line of the scratch Profile, when the test gives a floor. */
+	floor?: string;
+	/** Give the project a real Beads database, holding no root Bead unless rootPriority names one. */
+	beads?: boolean;
+	/** The priority of the project's root Bead, when the test gives the project one. */
+	rootPriority?: number;
+};
 
 function makeHarness(options: Options = {}) {
 	const root = scratchDir("factory-report-pm-");
@@ -30,6 +41,7 @@ function makeHarness(options: Options = {}) {
 	let project = path.join(root, "Projects", "radio-silence");
 	const herdrLog = path.join(root, "herdr.log");
 	const noticeFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.md");
+	const heldFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.held");
 	const statusFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.status");
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
@@ -38,6 +50,24 @@ function makeHarness(options: Options = {}) {
 	// git prints the repo top without the /tmp -> /private/tmp symlink, so the harness
 	// uses the resolved path throughout, the way start's `cd "$top"` does.
 	project = fs.realpathSync(project);
+	if (options.beads || options.rootPriority !== undefined) {
+		execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
+		execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
+		execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+		if (options.rootPriority !== undefined) {
+			const created = spawnSync(
+				"bd",
+				["create", "--silent", "--type=epic", "--title=radio-silence", "--labels=project-root", `-p=${options.rootPriority}`],
+				{ cwd: project, encoding: "utf8" },
+			);
+			assert.equal(created.status, 0, `bd create: ${created.stderr || created.stdout}`);
+		}
+	}
+	if (options.floor !== undefined) {
+		const profileDir = path.join(home, ".config", "factory");
+		fs.mkdirSync(profileDir, { recursive: true });
+		fs.writeFileSync(path.join(profileDir, "profile"), `PRIORITY_FLOOR=${options.floor}\n`);
+	}
 	const herdr = path.join(bin, "herdr");
 	fs.writeFileSync(
 		herdr,
@@ -73,8 +103,8 @@ exit 0
 	);
 	fs.chmodSync(herdr, 0o755);
 
-	/** What the command reported: its exit code and its error output. */
-	type RunResult = { status: number | null; stderr: string };
+	/** What the command reported: its exit code, what it printed and its error output. */
+	type RunResult = { status: number | null; stdout: string; stderr: string };
 
 	function run(line: string, folder = project): RunResult {
 		// No inherited HERDR_ variables reach the command: a Run started from a Project
@@ -103,13 +133,20 @@ exit 0
 			},
 		});
 
-		return { status: result.status, stderr: result.stderr };
+		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
 
-	const calls = (): Array<string> => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : []);
-	const notices = (): Array<string> => (fs.existsSync(noticeFile) ? fs.readFileSync(noticeFile, "utf8").split("\n").filter(Boolean) : []);
+	/** The non-blank lines of a harness file, or none when the file is not there. */
+	const linesOf = (file: string): Array<string> =>
+		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
-	return { root, project, run, calls, notices };
+	const calls = (): Array<string> => linesOf(herdrLog);
+	const notices = (): Array<string> => linesOf(noticeFile);
+
+	/** The reports kept for the pane's next session: one dated line a report, beside the Notice file. */
+	const held = (): Array<string> => linesOf(heldFile);
+
+	return { root, project, run, calls, notices, held };
 }
 
 void test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
@@ -121,6 +158,68 @@ void test("a report to a project whose Project Manager is running is left at onc
 	assert.deepEqual(h.calls(), ["pane list"], "herdr is only asked which panes run");
 	assert.equal(h.notices().length, 1);
 	assert.match(h.notices()[0], /Run 50ae54e5 for Bead fac-61f ended merged\.$/);
+});
+
+void test("a report to a project below the priority floor with no running Project Manager opens nothing, is kept, and says it waits until the project is next woken", () => {
+	const h = makeHarness({ floor: "P2", rootPriority: 3 });
+
+	const result = h.run("The board export is broken in radio-silence.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /waits/, "the command says the report waits");
+	assert.match(result.stdout, /next woken/, "the command says the report waits until the project is next woken");
+	assert.deepEqual(h.calls(), ["pane list"], "herdr is only asked which panes run: no herdr space is opened and no Manager is started");
+	assert.deepEqual(h.notices(), [], "no Notice is in the file a new session would record as acted on");
+	assert.equal(h.held().length, 1, "the report is kept for the pane's next session");
+	assert.match(h.held()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The board export is broken in radio-silence\.$/);
+});
+
+void test("a report to a project below the priority floor whose Project Manager is running is delivered at once", () => {
+	const h = makeHarness({
+		panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }],
+		floor: "P2",
+		rootPriority: 3,
+	});
+
+	const result = h.run("The board export is broken in radio-silence.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(h.calls(), ["pane list"], "herdr is only asked which panes run");
+	assert.equal(h.notices().length, 1, "the running Manager gets the report at once, whatever its priority");
+	assert.deepEqual(h.held(), [], "nothing is kept for a later session");
+});
+
+void test("a report to a project at or above the priority floor opens its Project Manager as today", () => {
+	const h = makeHarness({ floor: "P2", rootPriority: 1 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().some((call) => call.startsWith("workspace create ")), "a new Project Manager opens in its own space");
+	assert.equal(h.notices().length, 1, "the Notice is left once the session has taken the pane");
+	assert.deepEqual(h.held(), [], "nothing is kept");
+});
+
+void test("a report on a Mac with no priority floor opens the Project Manager as today, whatever the project's priority", () => {
+	const h = makeHarness({ floor: "", rootPriority: 3 });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().some((call) => call.startsWith("workspace create ")), "with no floor every project is woken");
+	assert.equal(h.notices().length, 1);
+	assert.deepEqual(h.held(), [], "nothing is kept");
+});
+
+void test("a project with no root Bead counts as at or above the floor, so its Project Manager opens", () => {
+	const h = makeHarness({ floor: "P2", beads: true });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().some((call) => call.startsWith("workspace create ")), "the floor never hides a project the roadmap cannot place");
+	assert.equal(h.notices().length, 1);
+	assert.deepEqual(h.held(), [], "nothing is kept");
 });
 
 void test("a report to a project with no running Project Manager looks first, then opens one in a new herdr space that takes no focus", () => {

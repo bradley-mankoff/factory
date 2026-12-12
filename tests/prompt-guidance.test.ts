@@ -808,6 +808,11 @@ void test("the Manager instructions say to send an Epic Manager a Notice by its 
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
 	const report = lineMatching(instructions, "When something is wrong with another project");
 	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);
+	assert.match(
+		report,
+		/below the Mac's priority floor.*waits until the project is next woken/,
+		"the paragraph says a report to a project below the priority floor waits for that project's next start instead of opening its Manager (fac-as77.22.2)",
+	);
 	assert.doesNotMatch(instructions, /herdr workspace create/, "the instructions do not list the herdr steps");
 	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
 	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");

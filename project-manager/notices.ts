@@ -37,6 +37,16 @@
  * that ran while the pane was closed, so taking their missing statuses for pending would
  * start a turn on every one of them again (fac-618).
  *
+ * A report kept for a project below the Mac's priority floor lies in `<pane>.held` beside
+ * the Notice file instead (bin/report-pm with bin/tell-pm --held, fac-as77.22.2). The
+ * session holding the pane's lock moves each kept line into the Notice file on its reads,
+ * which run only after `session_start` has taken the pane's Notices in the way above, so a
+ * kept report is delivered and read rather than recorded as acted on at a first session
+ * that never read it. Each kept file is claimed by renaming it before its lines are
+ * appended, and the claim is removed only once they are in the file, so a report is
+ * delivered once; a claim a crashed session left is moved by the next holder the same way,
+ * and were a line ever appended twice it would still be one Notice, named by its hash.
+ *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
  * Notice (2026-11-11). A session that finds a live holder leaves the Notices to it and
@@ -51,6 +61,8 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	readdirSync,
+	renameSync,
 	statSync,
 	unlinkSync,
 	utimesSync,
@@ -248,6 +260,69 @@ const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 	}
 };
 
+/**
+ * Moves the reports kept beside the Notice file in `<pane>.held` into the Notice file.
+ * Called only from `deliver`, which only the session holding the pane's lock runs, and
+ * only on the timer `session_start` starts after it has taken the pane's Notices, so a
+ * kept line is never in the file when the first-session recording reads it. The held file
+ * is claimed by renaming it to `<pane>.held.<pid>` first: one rename wins, so two sessions
+ * cannot both move it, and a report written while the claim is read lands in a fresh held
+ * file for the next read. Claims left by a session that died between the rename and the
+ * append are moved before the held file itself; a claim is removed only once its lines are
+ * in the Notice file, so a failure leaves it for the next read to move rather than losing
+ * a report.
+ */
+const drainHeldReports = (noticeFile: string): void => {
+	const { dir, name } = parse(noticeFile);
+	const heldName = `${name}.held`;
+	let entries: Array<string>;
+
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return;
+	}
+
+	const claims = entries.filter((entry) => entry.startsWith(`${heldName}.`)).sort();
+	const pending = [...claims, ...(entries.includes(heldName) ? [heldName] : [])];
+
+	for (const entry of pending) {
+		let claimed = join(dir, entry);
+
+		if (entry === heldName) {
+			const claim = `${claimed}.${process.pid}`;
+
+			try {
+				renameSync(claimed, claim);
+			} catch {
+				continue; // Another holder claimed it first, or it is gone.
+			}
+
+			claimed = claim;
+		}
+
+		let lines: Array<string>;
+
+		try {
+			lines = wholeLines(readFileSync(claimed, "utf8"));
+		} catch {
+			continue;
+		}
+
+		try {
+			if (lines.length > 0) {appendFileSync(noticeFile, lines.map((line) => `${line}\n`).join(""));}
+		} catch {
+			continue;
+		}
+
+		try {
+			unlinkSync(claimed);
+		} catch {
+			// The lines are in the file; a leftover claim only rewrites them as the same Notice.
+		}
+	}
+};
+
 /** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
 function isErrno(error: unknown): error is { code?: string } {
 	if (!isObject(error)) {
@@ -427,6 +502,10 @@ export default function notices(pi: ExtensionAPI): void {
 		 * nothing, so a backlog paces itself one batch per turn instead of filling the queue
 		 * with a turn for every stranded line at once (fac-1qi). */
 		const deliver = (): void => {
+			// Kept reports move into the file before the batch is picked, whatever the
+			// batch's state: they are pending Notices from here on, delivered under the
+			// same pacing as any other.
+			drainHeldReports(noticeFile);
 			if (deliveredInRun.length > 0) {return;}
 			const statuses = readStatuses(statusFile);
 			let contents: string;
