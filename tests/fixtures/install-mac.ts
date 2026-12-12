@@ -253,6 +253,10 @@ export const makeMac = (options: {
 	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
 	// on the stand-in Mac's PATH, so install finds it in that folder alone.
 	claudeInLocalBin?: boolean;
+	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
+	// in place, so a test sees what install does when Claude Code is still missing
+	// after the installer ran (fac-as77.19.3).
+	claudeInstallerFails?: boolean;
 } = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
@@ -412,6 +416,13 @@ done
 case "$url" in
 	*/checksums.txt) printf '%s  %s\\n' "$(shasum -a 256 "${asset}" | cut -d' ' -f1)" "${assetName}" ;;
 	*/${assetName}) cp "${asset}" "$out" ;;
+	*/claude.ai/install.sh)
+		# Anthropic's official Claude Code installer, as a person gets it with
+		# curl -fsSL https://claude.ai/install.sh | bash: it puts claude in
+		# ~/.local/bin. When CLAUDE_INSTALLER_FAILS is set it puts nothing there.
+		[ "\${CLAUDE_INSTALLER_FAILS:-}" = 1 ] && { printf 'curl: (22) Claude installer unavailable\\n' >&2; exit 22; }
+		printf '%s\\n' 'mkdir -p "$HOME/.local/bin"' 'printf "#!/bin/sh\\nexit 0\\n" > "$HOME/.local/bin/claude"' 'chmod +x "$HOME/.local/bin/claude"'
+		;;
 	*) printf 'curl: not a release URL: %s\\n' "$url" >&2; exit 22 ;;
 esac`,
 	);
@@ -740,8 +751,13 @@ exit 0`;
 		PROVIDER_ADD_COUNT: join(dir, "provider-add.count"),
 		// No test waits out install's pause between pi plugin download attempts.
 		FACTORY_PROVIDER_ADD_PAUSE: "0",
+		// No claude at the absolute Homebrew paths: the test Mac's own /opt/homebrew/bin
+		// is not the stand-in Mac's, so a stand-in Mac with no claude truly has none
+		// anywhere install looks (fac-as77.19.3).
+		FACTORY_CLAUDE_CANDIDATES: join(dir, "no-claude-here", "claude"),
 	};
 
+	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
