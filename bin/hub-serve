@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Serves the hub page read only on the loopback address (fac-ook.1).
+
+    hub-serve <port>
+
+One phone-first page counts what is in motion and lists each active project in
+roadmap order. The page asks this server for its data every few seconds and
+renders it; a script builds that data from the Factory's own state — the
+project list, each project's root Bead and open Epics (bd), its open Asks
+(`factory asks --open --json --project <repo>`), its Runs (archon), and which
+Manager panes herdr has up — an Epic Manager's project is read from its working
+folder under the Factory's epics root, not from its label, whose project part
+bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
+project, and on a Mac with many projects that takes seconds even with the
+projects read in parallel, so the last build is served again for a minute by
+default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
+running in the background while polls keep serving the last answer: the page
+polling every few seconds then costs about one build a minute, not one a
+poll. Roadmap order is the rule `factory roadmap` prints — active
+projects first in priority order, then by due date, paused and retired after
+— read from each project's root Bead, the earliest Bead carrying the
+`project-root` label, the way the roadmap finds it. The page keeps one section
+element per project across its refreshes, so a section the person opens does
+not snap shut when the next data arrives.
+
+"In motion" is the Spec's rule: a project is in motion when one of its Epic
+Managers is up or one of its Runs is running or paused, an EM is in motion
+when its pane is up with an agent in it, and the top counts name the projects,
+Epic Managers and Runs in motion. A project gets a section when it has an open
+Epic (a non-root Epic Bead that is not closed), an EM up, a Run in motion or
+an open Ask, in roadmap order. The port is pinned in one place in
+scripts/install.sh (hub_port), which the login job reads; this server binds
+127.0.0.1 alone and answers GET only, because this first slice only reads.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+IN_MOTION = ("running", "paused")
+ROOT_LABEL = "project-root"
+
+
+def run_json(argv, cwd=None):
+    """A command's JSON answer, or None when it could not answer.
+
+    A read that fails — Archon naming no Runs for a folder, bd refusing a
+    project — is no answer, never an empty list the caller mistakes for one:
+    a broken project contributes nothing and hides nothing else.
+    """
+    try:
+        result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def listed_repos():
+    """Every repo on the Mac's project list, in the order the projects file names them."""
+    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
+    if not os.path.isfile(projects_file):
+        return []
+    with open(projects_file) as handle:
+        return [line.strip() for line in handle if line.strip()]
+
+
+def project_name(repo):
+    """The project a folder is, as the roadmap names it: the folder's own name."""
+    return os.path.basename(os.path.realpath(repo))
+
+
+def open_ask_count(repo):
+    """A project's open Asks, counted from `factory asks --open --json --project`."""
+    asks = run_json([os.path.join(BIN, "factory"), "asks", "--open", "--json", "--project", repo])
+    return len(asks) if isinstance(asks, list) else 0
+
+
+def project_beads(repo):
+    """A project's Beads as data, or [] when bd cannot read them."""
+    beads = run_json(["bd", "-C", repo, "list", "--all", "--json", "--limit", "0"])
+    return beads if isinstance(beads, list) else []
+
+
+def root_bead(beads):
+    """A project's root Bead: the earliest Bead carrying the `project-root` label.
+
+    The label alone cannot name it — a child Epic inherits the label from the
+    root it hangs under — so the earliest one wins, the way `factory roadmap`
+    finds it, and its id is what tells the root from its Epics.
+    """
+    roots = [
+        bead
+        for bead in beads
+        if isinstance(bead, dict) and ROOT_LABEL in (bead.get("labels") or [])
+    ]
+    if not roots:
+        return None
+    roots.sort(key=lambda bead: bead.get("created_at") or "")
+    return roots[0]
+
+
+def runs_in_motion(repo):
+    """A project's Runs running or paused, read from Archon's list for its folder."""
+    answer = run_json(["archon", "workflow", "runs", "--json", "--limit", "100"], cwd=repo)
+    runs = answer.get("runs") if isinstance(answer, dict) else None
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict) and run.get("status") in IN_MOTION]
+
+
+def em_project_from_cwd(cwd, project_names):
+    """The project an Epic Manager pane leads, named by the folder it stands in.
+
+    Every Epic Manager starts in ~/.local/share/factory/epics/<project>/<epic id>
+    (bin/factory builds that path from the home folder), so the folder names
+    the project exactly. The pane's label cannot: bin/pm-pane truncates it to
+    32 characters, and projects sharing the kept prefix share that much of the
+    label. The project segment is taken whole, so a pane standing deeper in
+    its Epic's worktree still names its project, and only a listed project can
+    claim it.
+    """
+    if not isinstance(cwd, str) or not cwd:
+        return None
+    epics_root = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "epics")
+    relative = os.path.relpath(cwd, epics_root)
+    if relative == "." or relative.startswith(".." + os.sep) or relative == "..":
+        return None
+    project = relative.split(os.sep)[0]
+    return project if project in project_names else None
+
+
+def em_panes(repos):
+    """The Epic Manager panes herdr has up, grouped by the project each leads.
+
+    The em- prefix on a pane's label only tells an Epic Manager pane from other
+    panes; its project comes from its working folder, as em_project_from_cwd
+    reads it, because the label's project part is truncated for long names. A
+    pane whose folder names no listed project still counts at the top, beside
+    no project. A pane with no agent in it is stopped, the way
+    bin/pm-find-manager reads it, and counts for nothing.
+    """
+    answer = run_json(["herdr", "pane", "list"])
+    panes = []
+    if isinstance(answer, dict):
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        panes = result.get("panes") if isinstance(result.get("panes"), list) else answer.get("panes", [])
+    project_names = {project_name(repo) for repo in repos}
+    by_project = {}
+    total = 0
+    if not isinstance(panes, list):
+        return total, by_project
+    for pane in panes:
+        if not isinstance(pane, dict) or not pane.get("agent"):
+            continue
+        label = pane.get("label")
+        if not isinstance(label, str) or not label.startswith("em-"):
+            continue
+        total += 1
+        project = em_project_from_cwd(pane.get("cwd"), project_names)
+        if project is not None:
+            by_project[project] = by_project.get(project, 0) + 1
+    return total, by_project
+
+
+def project_state(repo):
+    """One project's roadmap entry, open Epics, open Asks and Runs in motion.
+
+    Roadmap order is `factory roadmap`'s rule read from the root Bead: active
+    projects first, then paused (deferred) and retired (closed), each group in
+    priority order then by due date, projects with no root Bead last. A root
+    with no readable priority counts as P2, the roadmap's own default.
+    """
+    beads = project_beads(repo)
+    root = root_bead(beads)
+    if root is None:
+        group, priority, due = 3, None, None
+    else:
+        group = 2 if root.get("status") == "closed" else 1 if root.get("status") == "deferred" else 0
+        priority = root.get("priority")
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            priority = 2
+        due = root.get("due_at") if isinstance(root.get("due_at"), str) else None
+    root_id = root.get("id") if root else None
+    epics = sum(
+        1
+        for bead in beads
+        if isinstance(bead, dict)
+        and bead.get("issue_type") == "epic"
+        and bead.get("id") != root_id
+        and bead.get("status") != "closed"
+    )
+    return {
+        "priority": priority,
+        "due": due,
+        # Roadmap order, settled here where the root Bead was read: group,
+        # then priority (P2 when the root names none), then due date with
+        # the due-less last. The caller adds the projects-file position.
+        "order": (
+            group,
+            priority if priority is not None else 2,
+            due is None,
+            due or "",
+        ),
+        "open_epics": epics,
+        "open_asks": open_ask_count(repo),
+        "runs": runs_in_motion(repo),
+    }
+
+
+def build_data():
+    """The page's data: the in-motion counts and one entry per active project.
+
+    Each project's Beads, Asks and Runs are read in parallel — the reads are
+    slow commands (bd, archon, factory), not work this server does — so one
+    build over every project takes a few seconds, not a few seconds a project.
+    A project is listed when it has an open Epic, an EM up, a Run in motion or
+    an open Ask, in roadmap order.
+    """
+    repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
+    em_total, em_by_project = em_panes(repos)
+    with ThreadPoolExecutor(max_workers=min(8, len(repos)) or 1) as pool:
+        states = list(pool.map(project_state, repos))
+
+    ordered = []
+    run_total = 0
+    projects_in_motion = 0
+    for index, (repo, state) in enumerate(zip(repos, states)):
+        name = project_name(repo)
+        ems = em_by_project.get(name, 0)
+        runs = state["runs"]
+        run_total += len(runs)
+        if ems or runs:
+            projects_in_motion += 1
+        if state["open_epics"] or ems or runs or state["open_asks"]:
+            ordered.append(
+                (
+                    (*state["order"], index),
+                    {
+                        "project": name,
+                        "priority": state["priority"],
+                        "due": state["due"],
+                        "em_count": ems,
+                        "run_count": len(runs),
+                        "open_epics": state["open_epics"],
+                        "open_asks": state["open_asks"],
+                    },
+                )
+            )
+
+    ordered.sort(key=lambda pair: pair[0])
+    projects = [project for _order, project in ordered]
+    return {
+        "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
+        "projects": projects,
+    }
+
+
+def cache_seconds():
+    """How long a build is served again, from HUB_CACHE_SECONDS or 60 seconds."""
+    try:
+        return max(0.0, float(os.environ.get("HUB_CACHE_SECONDS", "60")))
+    except ValueError:
+        return 60.0
+
+
+_cache = {"at": 0.0, "data": None, "refreshing": False}
+_cache_lock = threading.Lock()
+
+
+def _rebuild():
+    """Build fresh data in the background and store it for the next poll."""
+    try:
+        data = build_data()
+    except Exception:
+        data = None
+    with _cache_lock:
+        if data is not None:
+            _cache["data"] = data
+            _cache["at"] = time.monotonic()
+        _cache["refreshing"] = False
+
+
+def page_data():
+    """The page's data: the last build, refreshed in the background when stale.
+
+    The first poll builds synchronously, so the page never shows an empty
+    answer; after that a poll never waits on a build — it serves the last
+    build and, when that build is older than the cache, starts the one
+    background rebuild every later poll then also serves from.
+    """
+    with _cache_lock:
+        if _cache["data"] is None:
+            _cache["data"] = build_data()
+            _cache["at"] = time.monotonic()
+            return _cache["data"]
+        if time.monotonic() - _cache["at"] < cache_seconds():
+            return _cache["data"]
+        if not _cache["refreshing"]:
+            _cache["refreshing"] = True
+            threading.Thread(target=_rebuild, daemon=True).start()
+        return _cache["data"]
+
+
+PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory — in motion</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; }
+h1 { font-size: 1.25rem; }
+#counts { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
+details { border-top: 1px solid #ccc; padding: 0.6rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Factory</h1>
+<p id="counts">Loading…</p>
+<main id="projects"></main>
+<script>
+const sections = new Map();
+function render(data) {
+  document.getElementById('counts').textContent =
+    data.counts.projects + ' projects · ' + data.counts.ems + ' Epic Managers · ' +
+    data.counts.runs + ' Runs in motion';
+  const main = document.getElementById('projects');
+  const shown = new Set();
+  for (const project of data.projects) {
+    shown.add(project.project);
+    let entry = sections.get(project.project);
+    if (!entry) {
+      const section = document.createElement('details');
+      const header = document.createElement('summary');
+      section.appendChild(header);
+      entry = { section, header };
+      sections.set(project.project, entry);
+    }
+    entry.header.textContent = project.project + ' · ' +
+      (project.priority === null ? 'P—' : 'P' + project.priority) + ' · ' +
+      project.em_count + ' EM · ' + project.run_count + ' Runs';
+    // Appending a section already in the page moves it to the end, which puts
+    // the sections in the data's order while keeping the element itself — and
+    // so the open or closed state the person chose for it.
+    main.appendChild(entry.section);
+  }
+  for (const [name, entry] of sections) {
+    if (!shown.has(name)) {
+      entry.section.remove();
+      sections.delete(name);
+    }
+  }
+}
+async function load() {
+  try {
+    const answer = await fetch('/data.json');
+    render(await answer.json());
+  } catch (error) {
+    document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
+  }
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
+"""
+
+
+class Hub(BaseHTTPRequestHandler):
+    """Answers GET / with the page and GET /data.json with its data, and refuses the rest."""
+
+    def log_message(self, *args):
+        """Says nothing: the page asks every few seconds, and a log line each time is noise."""
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/":
+            self.answer(200, "text/html; charset=utf-8", PAGE.encode())
+        elif path == "/data.json":
+            self.answer(200, "application/json", json.dumps(page_data()).encode())
+        else:
+            self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+
+    def read_only(self):
+        """Refuses every request that would change anything: this slice only reads."""
+        self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
+
+    do_POST = do_DELETE = do_PATCH = do_PUT = read_only
+    do_HEAD = do_GET
+
+    def answer(self, status, content_type, body, headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: hub-serve <port>")
+    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Hub).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -114,6 +114,11 @@ demos_port=8793
 # job's port is the Factory's one place for it, and the Run link a Bead carries to the page
 # reads the same pin rather than naming a second port (fac-mre8.16).
 archon_web_port=3090
+# The port the hub page's server (bin/hub-serve) listens on, on the loopback address alone
+# (fac-ook.1). The login job that starts it at login and the tailscale serve command that
+# forwards the Mac's Tailscale address to it both read it from here, so the two cannot name
+# different ports.
+hub_port=8794
 
 # Homebrew's bin folder is often not on a new terminal's PATH: its installer leaves
 # adding it as a hand step, and many skip it. When brew is not on PATH, take in the
