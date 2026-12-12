@@ -378,7 +378,21 @@ squash)
 		refuse "the Run's commits add nothing to $base that is not already there, so nothing is pushed"
 	fi
 	git -C "$tmp/tree" commit -q -m "$message"
-	if ! out=$(cd "$tmp/tree" && sh -c "${FACTORY_CHECK:-true}" 2>&1); then
+	# A check that exits 127 never ran: its command is not on this shell's PATH, so the
+	# landing note says the check could not run and names the command, rather than reading
+	# as the change failing a check it never faced (fac-mre8.40). The command is read out of
+	# the shell's own `command not found` line; when no line names one, the note says a
+	# command the check needs, which is still that the check could not run.
+	out=$(cd "$tmp/tree" && sh -c "${FACTORY_CHECK:-true}" 2>&1) && check_status=0 || check_status=$?
+	if [ "$check_status" -ne 0 ]; then
+		if [ "$check_status" -eq 127 ]; then
+			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
+			# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
+			# prefix ending in a colon and reads the name just before `command not found`.
+			missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
+			[ -n "$missing" ] || missing="a command the check needs"
+			fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
+		fi
 		fail "$out" "the check failed on the squashed tree, so $base is not pushed"
 	fi
 	if [ -n "$hold" ]; then
