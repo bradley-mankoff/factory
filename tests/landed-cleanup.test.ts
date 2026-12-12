@@ -49,11 +49,50 @@ void test("step 10 keeps the withheld rule to adopt first and never force", () =
 	assert.match(step, /adopt it first/);
 });
 
+/** Step 10's unlanded-Run section, from its opening sentence to the unknown-worktree sentence. */
+function unlandedSection(): string {
+	const section = step10().match(/For a Run whose work never landed[\s\S]*?(?= For any other worktree)/);
+	assert.ok(section, "step 10 names the unlanded Run's cleanup");
+	return section[0];
+}
+
+void test("step 10 says a refusal on an unlanded branch means an open pull request, unpushed commits, commits found only on that branch, uncommitted changes, or the pull request check itself failed", () => {
+	// A bare complete also refuses for unpushed commits, branch-only commits and
+	// uncommitted changes, and under Archon 0.19.0 when the pull request check
+	// itself fails, so step 10 names every cause, as the Notices do.
+	assert.match(unlandedSection(), /refusal means the work still has an open pull request, unpushed commits, commits found only on its branch, or uncommitted changes, or the pull request check itself failed/);
+});
+
+void test("step 10 gives the bare command first for a Run that never landed, then --force once its work is dealt with", () => {
+	// Every unlanded Run keeps the bare command first, because its branch may hold
+	// the only copy of the work and --force would destroy it. A bare complete still
+	// refuses such a branch even after the work is pushed or its held pull request
+	// is closed, so once the work has been dealt with, step 10 removes the worktree
+	// with --force — a withheld Run excepted, which stays on the bare command until
+	// it is adopted.
+	const section = unlandedSection();
+	assert.match(section, /bare `archon complete <branch>` its Notice gives/);
+	assert.match(section, /Once an unlanded Run's work has been adopted, landed, carried into a Bead or a pushed branch, or deliberately dropped \(closing any held pull request it will not land\), the Manager removes the worktree with `archon complete --force <branch>`/);
+	assert.match(section, /A withheld Run stays on the bare command until it is adopted/);
+	assert.match(section, /never clear a withheld Run with `--force`/, "the withheld cleanup still keeps the bare command");
+});
+
+void test("step 10 gives --force at once only to a clean research or no-change task Run, and leaves a dirty one on the bare command", () => {
+	// A clean research Run and a task that changed nothing carry nothing unlanded,
+	// so their removal carries --force at once — but only when the worktree is clean,
+	// because a no-commits marker proves an empty git log, not an empty porcelain,
+	// and a dirty worktree's uncommitted edits are the only copy.
+	const step = step10();
+	assert.match(step, /research Run and a task[^.]*finished without changing files and whose worktree is clean, with no uncommitted changes including untracked files[^.]*archon complete --force <branch>/);
+	assert.match(step, /a dirty one's Notice gives the bare command instead/);
+});
+
 void test("step 10 names a direct removal only for the Run's own cleanup, never for unknown worktrees", () => {
-	// The direct `archon complete --force <branch>` belongs to the Run's own cleanup:
-	// a landed Run whose landing is the proof, or an unlanded Run the Manager has
-	// already inspected. A worktree of unknown provenance goes through the report,
-	// so its sentence names only the DEAD row's command, never the direct one.
+	// The direct `archon complete --force <branch>` belongs to the Run's own cleanup
+	// only where nothing unlanded sits on the branch: a landed Run whose landing is
+	// the proof, a research Run, or a task that changed nothing. A worktree of
+	// unknown provenance goes through the report, so its sentence names only the
+	// DEAD row's command, never the direct one.
 	const step = step10();
 	const unknown = step.match(/For any other worktree[\s\S]*?DEAD row[^;]*;/);
 	assert.ok(unknown, "step 10 names the unknown-provenance worktree");

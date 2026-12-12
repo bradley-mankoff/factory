@@ -168,6 +168,24 @@ void test("the task prompt forbids a git config write in the Run's worktree and 
 	assertNoGitConfigWrite(taskPrompts.task);
 });
 
+/** The paragraph that keeps a Run's agent inside its worktree and leaves after-landing steps to the Manager (fac-mre8.41). */
+const assertStaysInWorktreeAndLeavesAfterLanding = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Steps a Bead names for after its landing, and a Bead carrying the `after-landing` label, belong to the Manager/, "after-landing steps belong to the Manager");
+	assert.match(flat, /do none of them yourself, and name them in your final message as left for the Manager/, "the agent does none of them and names them as left for the Manager");
+	assert.match(flat, /change nothing outside this Run's worktree and `\/tmp`/, "the agent changes nothing outside its worktree and /tmp");
+	assert.match(flat, /never touch the project's main checkout or any other checkout, its branches, a launchd job, a file under `~\/\.config` or `~\/Library`, or any other live setting on this Mac/, "no main checkout, other checkout or branch, launchd job, ~/.config or ~/Library file, or live setting is touched");
+	assert.match(flat, /even when the Bead's text names such a step/, "that holds even when the Bead names such a step");
+};
+
+void test("the work prompt leaves after-landing steps to the Manager and stays inside the Run's worktree and /tmp", () => {
+	assertStaysInWorktreeAndLeavesAfterLanding(buildPrompts.work);
+});
+
+void test("the task prompt leaves after-landing steps to the Manager and stays inside the Run's worktree and /tmp", () => {
+	assertStaysInWorktreeAndLeavesAfterLanding(taskPrompts.task);
+});
+
 void test("the work prompt keeps Beads and git experiments in a scratch repo, never in the Run's worktree", () => {
 	const line = lineMatching(buildPrompts.work, /BEADS_DIR/);
 	assert.match(line, /Beads or git experiments/);
@@ -585,72 +603,79 @@ void test("the EM preamble puts the EM's questions to the Human on its Epic's Be
 void test("the EM preamble sends its Project Manager a Notice in exactly two cases, by who owns what an answer would change", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You send your Project Manager a Notice in exactly two cases, and in no others/);
-	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land/);
+	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(develop, or main where the project has no develop\) so your Project Manager can start the epic review on it/);
+	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
+	assert.match(flat, /each piece's demo yes already approved that piece, and no landing Ask is put for your Epic/);
+	assert.match(flat, /your Project Manager sends you its findings, which are on the Epic, as a Notice: rework what they name/);
 	assert.match(flat, /your Epic itself is wrong and needs your Project Manager's planning/);
 	assert.match(flat, /a decision that would change the Spec, your Epic's scope, or another Epic/);
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
-void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run", () => {
+void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run and factory-epic-review", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
 	assert.match(flat, /never start a building Run yourself, on any Mac/);
-	assert.match(flat, /the one exception is a background research Run \(`factory-research`\)/);
+	assert.match(flat, /the exceptions are a background research Run \(`factory-research`\), which only reads/);
+	assert.match(flat, /`factory-epic-review`, which reviews a finished Epic as one change and lands it on two approvals and builds nothing/);
 	assert.doesNotMatch(flat, /never start a Run yourself, on any Mac\. A lone fix/);
 	assert.match(flat, /A lone fix is an Epic of one Bead/);
 });
 
-void test("the Opening an Epic Manager section agrees that a PM never starts a building Run, the research Run aside", () => {
+void test("the Opening an Epic Manager section agrees that a PM never starts a building Run, the research Run and the epic review aside", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
 	assert.match(flat, /You never start a building Run yourself, on any Mac, the Factory included/);
-	assert.match(flat, /The one exception is a background research Run \(`factory-research`\)/);
+	assert.match(flat, /The exceptions are a background research Run \(`factory-research`\)/);
+	assert.match(flat, /`factory-epic-review` when an Epic is ready to land/);
 	assert.match(flat, /only reads and writes a findings note and never changes code/);
 	assert.match(flat, /building an Epic is the Epic Manager's work from the first Bead to the last/);
 });
 
-void test("the Research Workflows section names factory-research as the one exception, because it only reads and lands nothing", () => {
+void test("the Research Workflows section names factory-research as one of the two exceptions, because it only reads and lands nothing", () => {
 	const flat = part("## Research Workflows").replaceAll(/\s+/g, " ");
-	assert.match(flat, /the one exception to the rule that you never start a building Run yourself/);
+	assert.match(flat, /one of the two exceptions to the rule that you never start a building Run yourself \(`factory-epic-review` is the other, for a finished Epic\)/);
 	assert.match(flat, /`factory-research` only reads and writes a findings note, never changes code and lands nothing/);
 	assert.match(flat, /research feeds your planning/);
 	assert.match(flat, /`archon workflow run factory-research --detach/);
 });
 
-void test("the Project Manager's instructions say how to put an Epic's landing to the Human as a landing Ask", () => {
+void test("the Project Manager's instructions say to start factory-epic-review when its Epic Manager says the Epic is ready to land, with no Ask to the Human", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /factory ask <epic id> landing "<the question>"/);
-	assert.match(flat, /the Epic's title, one plain line per Bead on what it changed/);
-	assert.match(flat, /every check and review passed/);
-	assert.match(flat, /the link to the change/);
-	assert.match(flat, /the Human answers a landing Ask yes or no in his own words, not only `approve` or `reject`/);
-	assert.match(flat, /record one demo video of the Epic's branch with the `record-demo` skill/);
-	assert.match(flat, /something a person sees/);
+	assert.match(flat, /naming the Epic branch and its landing target \(develop, or main where the project has no develop\)/);
+	assert.match(flat, /archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach/);
+	assert.match(flat, /Put no Ask to the Human: the Human does not approve an Epic's landing, and no landing Ask is put for one\./);
+	assert.match(flat, /Each piece's demo approval already approved that piece\./);
+	assert.match(flat, /a spec review against the Epic's Spec and every Bead under it, then a standards review, in separate fresh nodes/);
+	assert.doesNotMatch(flat, /factory ask <epic id> landing/);
 });
 
-void test("the Project Manager's instructions say factory land lands an approved Epic and sends a rejection to its Epic Manager", () => {
+void test("the Project Manager's instructions say the epic review Run lands the Epic through factory land and sends withheld findings back to the Epic Manager", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /factory land <epic id>/);
+	assert.match(flat, /On both approvals the Run itself lands the Epic: it records its approval of the Epic branch head/);
+	assert.match(flat, /runs `factory land <epic id>`/);
 	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
-	assert.match(flat, /A refused landing leaves the Epic open/);
-	assert.match(flat, /refuses an Epic whose landing Ask is not answered with a plain yes/);
-	assert.match(flat, /An approval lands once: `factory land` marks it used when the landing happens/);
-	assert.match(flat, /sends the Human's words to the Epic Manager as a Notice/);
+	assert.match(flat, /You do not run `factory land <epic id>` yourself\./);
+	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; a refused landing leaves the Epic open/);
+	assert.match(flat, /One approval lands once: `factory land` marks it used when the landing happens, so landing again needs a fresh epic review approving the new head\./);
+	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
 });
 
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root`\) listing the Epics develop carries/);
+	assert.match(flat, /moving develop onto main keeps its own landing Ask/);
+	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root` with no parent\) listing the Epics develop carries/);
 	assert.match(flat, /factory land --promote/);
 	assert.match(flat, /refuses without an approved landing Ask on the root Bead, and on a project with no develop/);
-	assert.match(flat, /One approval promotes once, the way an Epic approval lands once/);
+	assert.match(flat, /One approval promotes once, the way an epic-review approval lands once/);
+	assert.match(flat, /The landing Ask kind is for promotions of this kind only/);
 });
 
-void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research exception", () => {
+void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research and factory-epic-review exceptions", () => {
 	// The building section is the Epic Manager's work, so a `run` there instructs the EM, not the PM.
-	// Outside it, the only Run a PM may start is factory-research; the one other `run` line is a
-	// `--dry-run` fixture command, which starts no Run (fac-as77.1.4 review).
+	// Outside it, the Runs a PM may start are factory-research and factory-epic-review; the one other
+	// `run` line is a `--dry-run` fixture command, which starts no Run (fac-as77.1.4 review).
 	const lines = instructions.split("\n");
 	const buildingStart = lines.findIndex((line) => line.startsWith("## Building the Beads"));
 	assert.ok(buildingStart >= 0, "the instructions hold the building section");
@@ -658,8 +683,9 @@ void test("the PM's instructions give no archon workflow run outside the buildin
 	const outside = lines.filter((line, index) => index < buildingStart || (buildingEnd >= 0 && index >= buildingEnd));
 	const starts = outside.filter((line) => line.includes("archon workflow run "));
 	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
+	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
 	for (const line of starts) {
-		assert.ok(line.includes("factory-research") || line.includes("--dry-run"), `no Run start outside the building section apart from factory-research: ${line}`);
+		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
 	}
 });
 
@@ -790,9 +816,21 @@ void test("the Project Manager restores an archive by reading its note.md and fo
 	assert.match(restores, /follow its restore steps/);
 });
 
+void test("the Manager instructions say to send an Epic Manager a Notice by its Epic id or the name em printed, never a pane name typed by hand", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /send an Epic Manager a Notice.*~\/.local\/share\/factory\/bin\/tell-pm.*<epic id>/, "a Notice to an Epic Manager names the Epic by its id, by the installed path a Manager in another project can run");
+	assert.match(flat, /pane name `em` printed/, "or by the pane name em printed");
+	assert.match(flat, /never a pane name typed by hand/, "never a pane name typed by hand");
+});
+
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
 	const report = lineMatching(instructions, "When something is wrong with another project");
 	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);
+	assert.match(
+		report,
+		/below the Mac's priority floor.*waits until the project is next woken/,
+		"the paragraph says a report to a project below the priority floor waits for that project's next start instead of opening its Manager (fac-as77.22.2)",
+	);
 	assert.doesNotMatch(instructions, /herdr workspace create/, "the instructions do not list the herdr steps");
 	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
 	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");

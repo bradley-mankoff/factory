@@ -82,7 +82,7 @@ except Exception:
 if not isinstance(runs, list):
     sys.exit(1)
 for r in runs:
-    if isinstance(r, dict) and r.get("status") in ("running", "paused"):
+    if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
         print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
 '
 }

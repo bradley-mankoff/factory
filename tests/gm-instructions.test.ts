@@ -67,7 +67,8 @@ void test("the instructions say PMs open EMs and its board reads EM panes beside
   const words = text();
   assert.match(words, /opens an EM per Epic with `em <epic id>`/, "a PM opens an EM per Epic with em");
   assert.match(words, /never starts a building Run itself/, "a PM never starts a building Run itself");
-  assert.match(words, /the one exception is a background research Run/, "the one exception is a background research Run");
+  assert.match(words, /the exceptions are a background research Run/, "a background research Run is one of the PM-started Run exceptions");
+  assert.match(words, /factory-epic-review/, "starting factory-epic-review on a finished Epic is the other exception");
   assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
 });
@@ -137,6 +138,46 @@ void test("the GM routes an idea, question or problem that names no project to t
   assert.match(mayDo, /hand the person's words to that project's Manager with `report-pm <project folder> \"<their words>\"`, unchanged/i, "it hands the person's words to that Manager with report-pm, unchanged");
   assert.match(mayDo, /still decide nothing for a Manager/i, "it still decides nothing for a Manager");
   assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
+});
+
+void test("the GM shows each Ask to the person word for word as factory asks gives it, with its demo video link and framing line", () => {
+	const howYouSpeak = text().split("## How you speak")[1]?.replaceAll(/\s+/g, " ");
+	assert.ok(howYouSpeak, "project-manager/gm.md has a How you speak section");
+	assert.match(howYouSpeak, /whenever you show the person an Ask, show its question word for word as `factory asks` gives it, quoted/i, "it shows the question word for word as factory asks gives it, quoted");
+	assert.match(howYouSpeak, /demo video link when the Ask names one/i, "it includes the demo video link when the Ask names one");
+	assert.match(howYouSpeak, /framing line saying what to look for/i, "it includes the framing line saying what to look for");
+	assert.match(howYouSpeak, /never a paraphrase or a summary in its place/i, "it never puts a paraphrase or a summary in the question's place");
+	assert.match(howYouSpeak, /your own plain explanation may come before or after the quote/i, "its own plain explanation may come before or after the quote");
+});
+
+void test("the GM runs factory spaces --close when the person asks it to tidy up", () => {
+	const mayDo = mayDoText();
+	assert.match(mayDo, /tidy the person's herdr spaces when the person asks/i, "it tidies herdr spaces when the person asks");
+	assert.match(mayDo, /run `factory spaces --close`/, "it runs factory spaces --close");
+	assert.match(mayDo, /closes exactly the spaces `factory spaces` marks CLOSE/, "it closes exactly the CLOSE spaces");
+	assert.match(mayDo, /prints how to bring each closed space's Manager back/, "it prints how to bring each closed Manager back");
+});
+
+void test("the GM offers to tidy herdr spaces whenever factory spaces shows a space to close while it reports what waits", () => {
+	const mayDo = mayDoText();
+	assert.match(mayDo, /whenever `factory spaces` shows a space to close while you report what waits/i, "the offer comes whenever factory spaces shows a space to close while it reports what waits");
+	assert.match(mayDo, /offer to tidy up in that same report/i, "it offers to tidy up in that report");
+});
+
+void test("the GM proposes and dispatches only projects at or above the priority floor, in roadmap order, including after keep them going", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /propose which Managers to set going/i, "it still proposes which Managers to set going");
+  assert.match(mayDo, /only projects at or above the priority floor/i, "it proposes and dispatches only projects at or above the floor");
+  assert.match(mayDo, /in roadmap order/i, "dispatch follows roadmap order");
+  assert.match(mayDo, /keep them going[^.]*at or above the (priority )?floor|at or above the (priority )?floor[^.]*keep them going/i, "the floor still bounds dispatch after keep them going");
+});
+
+void test("the GM changes the priority floor only with factory floor on the person's word, showing the old and new value", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /change the Mac's priority floor only on the person's word/i, "it changes the floor only on the person's word");
+  assert.match(mayDo, /`factory floor P2`/, "it sets the floor with factory floor naming the priority");
+  assert.match(mayDo, /`factory floor none`/, "it removes the floor with factory floor none");
+  assert.match(mayDo, /show .*old and new value/i, "it shows the old and new value");
 });
 
 void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
