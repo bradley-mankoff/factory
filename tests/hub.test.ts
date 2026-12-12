@@ -1,10 +1,13 @@
 /**
- * The hub page's first slice (fac-ook.1): one read-only page on the loopback address that
- * counts what is in motion and lists each active project in roadmap order. The seam is the
- * page's own interface: HTTP on one side, and the Factory's own state on the other — a
- * scratch Mac whose projects file names scratch git repos with real Beads (roots, Epics, an
- * open Ask made by the real factory command), a stand-in herdr naming an Epic Manager pane,
- * and a stand-in Archon answering each project's Runs. A caller reads /data.json the way
+ * The hub page (fac-ook.1, fac-ook.3): one read-only page on the loopback address that
+ * counts what is in motion and lists each active project in roadmap order, with each Epic
+ * Manager's in-progress Beads inside it. The seam is the page's own interface: HTTP on one
+ * side, and the Factory's own state on the other — a scratch Mac whose projects file names
+ * scratch git repos with real Beads (roots, Epics, an open Ask made by the real factory
+ * command), a stand-in herdr naming Epic Manager panes standing in their Epic folders, a
+ * stand-in Archon answering each project's Runs and one Run's gets, and the files a node's
+ * model is read from (a Chains file, an Archon config, a Workflow definition and a pi
+ * session). A caller reads /data.json the way
  * the page does every few seconds, and / the way a browser does; nothing here reaches
  * inside bin/hub-serve.
  */
@@ -27,10 +30,27 @@ const pmPane = join(repoRoot, "bin", "pm-pane");
 
 type Reply = { status: number; headers: Record<string, string | Array<string> | undefined>; body: string };
 
+type HubNode = { id: string; state: string; duration: string | null; model: string | null };
+type HubBead = {
+	id: string;
+	title: string;
+	state: string;
+	description: string;
+	run: { id: string; status: string; nodes: Array<HubNode> };
+};
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
-	projects: Array<{ project: string; priority: number | null; em_count: number; run_count: number }>;
+	projects: Array<{
+		project: string;
+		priority: number | null;
+		em_count: number;
+		run_count: number;
+		epic_managers: Array<{ epic: string | null; epic_title: string | null; label: string; run_count: number; beads: Array<HubBead> }>;
+	}>;
 };
+
+/** The markdown the running Bead below carries, as bd holds it. */
+const runningDescription = "# Heading\n\nSome **bold** text.\n\n- one\n- two\n\n<script>alert(1)</script>";
 
 /**
  * One element of the stand-in browser document the page test below runs the page's own
@@ -43,6 +63,7 @@ type PageElement = {
 	open: boolean;
 	parent: PageElement | null;
 	textContent: string;
+	innerHTML: string;
 	appendChild: (child: PageElement) => PageElement;
 	remove: () => void;
 };
@@ -53,6 +74,7 @@ const pageElement = (): PageElement => {
 		children: [],
 		open: false,
 		parent: null,
+		innerHTML: "",
 		get textContent() {
 			return ownText + element.children.map((child) => child.textContent).join("");
 		},
@@ -126,8 +148,8 @@ const scratchMac = (): Mac => {
 		return { repo, rootId };
 	};
 
-	// alpha (P2) is the project in motion: an EM pane is up and two Runs are running or
-	// paused, beside a completed one that counts for nothing.
+	// alpha (P2) is the project in motion: an EM pane is up and two of its six Runs below
+	// are running or paused; the rest count for nothing in motion.
 	const alpha = project("alpha", 2);
 	// beta (P0) has only an open Epic; gamma (P1, due) only an open Ask. Both still get a
 	// section, ahead of alpha in roadmap order.
@@ -160,6 +182,27 @@ const scratchMac = (): Mac => {
 	assert.equal(autocorrectEm, "em-pi--pi-prompt-autocorrect-9na", "and this one, sharing the em-pi- prefix");
 	const emCwd = (name: string, epic: string): string => join(home, ".local", "share", "factory", "epics", name, epic);
 
+	// Alpha's in-progress Beads under its Epic Manager (em-alpha-fac-99, already in
+	// the panes below): one Running, one Paused, one whose Run failed two days ago
+	// and never landed, and three that must not appear — one tried ten days ago, one
+	// whose Run landed (its land node completed) beside the Bead left open, and one
+	// failed two days ago whose Bead is closed.
+	const daysAgo = (days: number): string => new Date(Date.now() - days * 86400000).toISOString();
+	const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3600000).toISOString();
+	const runningBead = bead(alpha.repo, ["--type=task", "--title=Running bead", `--description=${runningDescription}`]);
+	const pausedBead = bead(alpha.repo, ["--type=task", "--title=Paused bead", "--description=Paused work."]);
+	const stalledBead = bead(alpha.repo, ["--type=task", "--title=Stalled bead", "--description=Stalled work."]);
+	const oldBead = bead(alpha.repo, ["--type=task", "--title=Old bead", "--description=Old work."]);
+	const landedBead = bead(alpha.repo, ["--type=task", "--title=Landed bead", "--description=Landed work."]);
+	const closedBead = bead(alpha.repo, ["--type=task", "--title=Closed bead", "--description=Closed work."]);
+	runOrFail(alpha.repo, "bd", ["update", runningBead, "--claim"]);
+	runOrFail(alpha.repo, "bd", ["update", pausedBead, "--claim"]);
+	runOrFail(alpha.repo, "bd", ["close", closedBead]);
+	// Alpha's Epic Manager pane stands in this Epic's folder, so the page heads
+	// its section with this Bead's title, read from alpha's Beads by the folder's
+	// Epic id — never with the id itself.
+	const alphaEpic = bead(alpha.repo, ["--type=epic", "--title=Alpha Epic Title", `--parent=${alpha.rootId}`]);
+
 	bead(beta.repo, ["--type=epic", "--title=Beta Epic", `--parent=${beta.rootId}`]);
 	const closedEpic = bead(delta.repo, ["--type=epic", "--title=Delta Epic", `--parent=${delta.rootId}`]);
 	runOrFail(delta.repo, "bd", ["close", closedEpic]);
@@ -186,7 +229,7 @@ const scratchMac = (): Mac => {
 	// the scratch home, the way bin/factory starts it.
 	const panes = join(root, "panes.json");
 	writeFileSync(panes, `${JSON.stringify({ result: { panes: [
-		{ label: "em-alpha-fac-99", agent: "pi", pane_id: "w1:p9", cwd: emCwd("alpha", "fac-99") },
+		{ label: "em-alpha-fac-99", agent: "pi", pane_id: "w1:p9", cwd: emCwd("alpha", alphaEpic) },
 		{ label: socraticEm, agent: "pi", pane_id: "w1:p7", cwd: emCwd("socratic-dialogue-facilitator", "fac-as77") },
 		{ label: plainVoiceEm, agent: "pi", pane_id: "w1:p6", cwd: emCwd("pi-plain-voice", "pi-plain-voice-9na") },
 		{ label: autocorrectEm, agent: "pi", pane_id: "w1:p5", cwd: emCwd("pi-prompt-autocorrect", "pi-prompt-autocorrect-9na") },
@@ -195,23 +238,18 @@ const scratchMac = (): Mac => {
 	] } })}\n`);
 	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") cat "$HUB_PANES" ;;\nesac\n`, { mode: 0o755 });
 
-	// The stand-in Archon: each project's Runs from its own fixture, keyed by the folder it
-	// was asked in, and an empty attention queue (no Human gates in this slice's Mac).
-	writeFileSync(
-		join(standin, "archon"),
-		`#!/bin/sh
-case "$1 $2" in
-\t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
-\t"workflow attention") printf '{"ok":true,"items":[]}\\n' ;;
-\t*) printf '{}\\n' ;;
-esac
-`,
-		{ mode: 0o755 },
-	);
 	const runsDir = join(root, "runs");
 	mkdirSync(runsDir);
-	const runsByProject: Record<string, Array<{ id: string; status: string }>> = {
-		alpha: [{ id: "run-1", status: "running" }, { id: "run-2", status: "paused" }, { id: "run-3", status: "completed" }],
+	const message = (pane: string, beadId: string): string => `${pane} \u00b7 ${beadId}`;
+	const runsByProject: Record<string, Array<Record<string, string>>> = {
+		alpha: [
+			{ id: "run-1", status: "running", user_message: message("em-alpha-fac-99", runningBead), started_at: hoursAgo(1) },
+			{ id: "run-2", status: "paused", user_message: message("em-alpha-fac-99", pausedBead), started_at: hoursAgo(2) },
+			{ id: "run-3", status: "completed", user_message: message("em-alpha-fac-99", landedBead), started_at: daysAgo(2), completed_at: daysAgo(1) },
+			{ id: "run-stalled", status: "failed", user_message: message("em-alpha-fac-99", stalledBead), started_at: daysAgo(3), completed_at: daysAgo(2) },
+			{ id: "run-old", status: "failed", user_message: message("em-alpha-fac-99", oldBead), started_at: daysAgo(11), completed_at: daysAgo(10) },
+			{ id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) },
+		],
 		epsilon: [{ id: "run-4", status: "running" }],
 	};
 	for (const repo of allRepos) {
@@ -219,13 +257,100 @@ esac
 		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? [] })}\n`);
 	}
 
+	// The stand-in Archon, at the edge: each project's Runs from its own fixture, keyed
+	// by the folder it was asked in; one Run's nodes (`workflow get`) from its fixture,
+	// keyed by Run id; and an empty attention queue (no Human gates in this Mac).
+	// The get fixtures: run-1's nodes as
+	// archon-bar reads them (a shell bead node, a work node answered on the work
+	// Chain's second seat, a running checks node, and a spec node not reached yet),
+	// and run-3's, whose land node completed, so that Run landed.
+	const getDir = join(root, "gets");
+	mkdirSync(getDir);
+	const getFor = (id: string, reply: Record<string, unknown>): void => {
+		writeFileSync(join(getDir, `${id}.json`), `${JSON.stringify(reply)}\n`);
+	};
+	const startedRecently = new Date(Date.now() - 30000).toISOString();
+	getFor("run-1", {
+		workflow_name: "factory-build-gated",
+		working_path: alpha.repo,
+		metadata: { terminal_graph: { node_ids: ["bead", "work", "checks", "spec"] } },
+		nodes: [
+			{ nodeId: "bead", state: "completed", durationMs: 5000 },
+			{ nodeId: "work", state: "completed", durationMs: 65000, execution: { binding: { model: { requested: "chain/work" }, sessionPreview: "sessA" } } },
+			{ nodeId: "checks", state: "running", startedAt: startedRecently, execution: { binding: { model: { requested: "chain/work" } } } },
+		],
+	});
+	getFor("run-2", {
+		workflow_name: "factory-build-gated",
+		working_path: alpha.repo,
+		metadata: { terminal_graph: { node_ids: ["work"] } },
+		nodes: [{ nodeId: "work", state: "running", startedAt: startedRecently, execution: { binding: { model: { requested: "chain/work" } } } }],
+	});
+	getFor("run-stalled", {
+		workflow_name: "factory-build-gated",
+		working_path: alpha.repo,
+		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
+		nodes: [
+			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "land", state: "skipped" },
+		],
+	});
+	getFor("run-3", {
+		workflow_name: "factory-build-gated",
+		working_path: alpha.repo,
+		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
+		nodes: [
+			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "land", state: "completed", durationMs: 3000 },
+		],
+	});
+	writeFileSync(
+		join(standin, "archon"),
+		`#!/bin/sh
+case "$1 $2" in
+\t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
+\t"workflow get") cat "$HUB_GET/$3.json" 2>/dev/null || printf '{}\\n' ;;
+\t"workflow attention") printf '{"ok":true,"items":[]}\\n' ;;
+\t*) printf '{}\\n' ;;
+esac
+`,
+		{ mode: 0o755 },
+	);
+
+	// The files archon-bar reads a node's model from, under the scratch home: the
+	// Chains file (work falls back from DeepSeek to Claude Haiku; spec-review runs
+	// Claude Opus), Archon's config naming each Workflow alias's Chain, the Workflow
+	// definition naming the spec node's alias, and the pi session whose last
+	// assistant reply answered run-1's work node on Claude Haiku.
+	writeFileSync(join(home, ".config", "factory", "chains.json"), `${JSON.stringify({
+		work: [
+			{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
+			{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
+		],
+		"spec-review": [{ model: "claude-bridge/claude-opus-5-5", thinking: "high" }],
+	})}\n`);
+	const archonHome = join(home, ".local", "share", "factory", "archon");
+	mkdirSync(join(archonHome, "workflows", "factory", "factory-build-gated"), { recursive: true });
+	writeFileSync(join(archonHome, "config.yaml"), 'aliases: {"@work": {provider: pi, model: chain/work}, "@spec-review": {provider: pi, model: chain/spec-review}}\n');
+	writeFileSync(
+		join(archonHome, "workflows", "factory", "factory-build-gated", "factory-build-gated.yaml"),
+		'name: factory-build-gated\nnodes:\n  - id: work\n    model: "@work"\n  - id: spec\n    model: "@spec-review"\n',
+	);
+	const sessionFolder = join(home, ".local", "share", "factory", "pi-agent", "sessions", `--${alpha.repo.replace(/^\//, "").replaceAll("/", "-")}--`);
+	mkdirSync(sessionFolder, { recursive: true });
+	writeFileSync(join(sessionFolder, "2026-01-01T00-00-00_sessA1.jsonl"), `${[
+		JSON.stringify({ type: "message", message: { role: "user", content: "work" } }),
+		JSON.stringify({ type: "message", message: { role: "assistant", provider: "opencode-go", model: "deepseek-v4.1-flash" } }),
+		JSON.stringify({ type: "message", message: { role: "assistant", provider: "claude-bridge", model: "claude-haiku-5-5" } }),
+	].join("\n")}\n`);
+
 	mac = {
 		home,
 		standin,
 		panes,
 		// A one-second cache, so the cache test below can watch a stale answer turn
 		// fresh without waiting out the server's own few seconds.
-		env: { ...env, HUB_PANES: panes, HUB_RUNS: runsDir, HUB_CACHE_SECONDS: "1" },
+		env: { ...env, HUB_PANES: panes, HUB_RUNS: runsDir, HUB_GET: getDir, HUB_CACHE_SECONDS: "1" },
 	};
 
 	return mac;
@@ -389,6 +514,91 @@ void test("the page's data counts what is in motion and lists each active projec
 	);
 });
 
+void test("inside a project, each running Epic Manager carries its in-progress Beads under it", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const project = data.projects.find((each) => each.project === "alpha");
+	assert.ok(project, "alpha has a section");
+	// One section for alpha's one Epic Manager whose pane is up, carrying its two
+	// Runs in motion and the Beads in progress under it: the Running and Paused
+	// Beads, and the Stalled Bead whose Run failed two days ago without landing
+	// while the Bead is still open. The ten-day-old failure, the landed Run's Bead
+	// and the closed Bead are not in progress, so none of them is listed.
+	assert.deepEqual(
+		project.epic_managers.map((em) => ({
+			epic_title: em.epic_title,
+			label: em.label,
+			run_count: em.run_count,
+			beads: em.beads.map((bead) => ({ title: bead.title, state: bead.state })),
+		})),
+		// The Epic Manager section is headed by its Epic's title, and a Bead's
+		// state is in plain words, never Beads' raw value.
+		[{
+			epic_title: "Alpha Epic Title",
+			label: "em-alpha-fac-99",
+			run_count: 2,
+			beads: [
+				{ title: "Running bead", state: "in progress" },
+				{ title: "Paused bead", state: "in progress" },
+				{ title: "Stalled bead", state: "open" },
+			],
+		}],
+	);
+});
+
+void test("an Epic Manager up in another project gets a section with nothing in progress under it yet", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const socratic = data.projects.find((each) => each.project === "socratic-dialogue-facilitator");
+	assert.ok(socratic, "socratic-dialogue-facilitator has a section");
+	assert.deepEqual(
+		// No Bead with that id is in this project, so no title is read for it: the
+		// page falls back to the id the pane's folder names.
+		socratic.epic_managers.map((em) => ({ epic: em.epic, epic_title: em.epic_title, run_count: em.run_count, beads: em.beads.length })),
+		[{ epic: "fac-as77", epic_title: null, run_count: 0, beads: 0 }],
+	);
+});
+
+void test("an opened Bead shows its Run's node tree and the Bead's text as Markdown", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const running = data.projects
+		.find((each) => each.project === "alpha")
+		?.epic_managers[0]?.beads.find((bead) => bead.title === "Running bead");
+	assert.ok(running, "the running Bead is listed under alpha's Epic Manager");
+	// The Bead's own text rides along whole, for the page to render as Markdown.
+	assert.equal(running.description, runningDescription);
+	assert.equal(running.run.id, "run-1");
+	assert.equal(running.run.status, "running");
+	// The Run's node tree in Workflow order, each node with its state, the duration
+	// archon-bar shows (a finished node's fixed time, a running node's time so
+	// far, nothing for one not reached) and its model: the work node shows the
+	// model that answered it (Claude Haiku, the work Chain's second seat), the
+	// running checks node shows its Chain's first choice, and the unreached spec
+	// node shows its role's first choice through the Workflow's alias.
+	assert.equal(running.run.nodes.length, 4);
+	assert.deepEqual(running.run.nodes[0], { id: "bead", state: "completed", duration: "5s", model: null });
+	assert.deepEqual(running.run.nodes[1], { id: "work", state: "completed", duration: "1m", model: "Claude Haiku 5.5 \u00b7 high" });
+	const checks = running.run.nodes[2];
+	assert.equal(checks?.id, "checks");
+	assert.equal(checks?.state, "running");
+	assert.equal(checks?.model, "DeepSeek V4.1 Flash \u00b7 max");
+	assert.match(checks?.duration ?? "", /^(\d+s|\d+m|\d+h(\d+m)?)$/, "a running node's duration is its time so far, in the bar's one format");
+	const durationSeconds = (text: string): number => {
+		const hours = /^(\d+)h(\d+)?m?$/.exec(text);
+		if (hours) {return Number(hours[1]) * 3600 + Number(hours[2] ?? 0) * 60;}
+		return Number(text.replace(/[sm]$/, "")) * (text.endsWith("m") ? 60 : 1);
+	};
+	assert.ok(durationSeconds(checks?.duration ?? "0s") >= 30, "and at least the thirty seconds the fixture node has been running");
+	assert.deepEqual(running.run.nodes[3], { id: "spec", state: "pending", duration: null, model: "Claude Opus 5.5 \u00b7 high" });
+});
+
 void test("the page's data is rebuilt at most once a second, so polling every few seconds stays cheap", async (t) => {
 	const machine = scratchMac();
 	const hub = await start();
@@ -491,29 +701,24 @@ void test("a write to the hub server is refused", async (t) => {
 	assert.equal(refused.status, 405, "this first slice changes nothing: the page only reads");
 });
 
-void test("a project section the person opens stays open when the next data arrives", async (t) => {
-	const hub = await start();
-	t.after(hub.stop);
-
-	const answer = await hub.ask("/");
-	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(answer.body);
+/**
+ * The page's own script run against the stand-in browser document above: the two
+ * elements it writes to, its fetch of the page's data handing back whatever `data`
+ * holds when it asks, and its refresh interval captured so a test can fire the next poll
+ * the way the phone's own timer does. `sectionUnder` finds a collapsible section
+ * under a parent whose summary starts with a prefix: a project's first child, an
+ * Epic Manager's first child, a Bead's first child.
+ */
+const runPage = async (body: string, data: () => HubData): Promise<{
+	counts: PageElement;
+	projects: PageElement;
+	sectionUnder: (parent: PageElement, prefix: string) => PageElement;
+	refreshPage: () => Promise<void>;
+}> => {
+	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(body);
 	assert.ok(scriptMatch, "the page carries its script");
-	const script = scriptMatch[1];
-
-	// The browser a caller already is, stood in for at the edge: the two elements the
-	// page writes to, elements it creates, its fetch of /data.json with the data this
-	// test hands it, and the interval it refreshes on. The second arrival below is
-	// that interval firing, exactly as on the phone.
 	const counts = pageElement();
 	const projects = pageElement();
-	const dataOf = (alphaRuns: number): HubData => ({
-		counts: { projects: 2, ems: 1, runs: alphaRuns + 1 },
-		projects: [
-			{ project: "beta", priority: 0, em_count: 0, run_count: 0 },
-			{ project: "alpha", priority: 2, em_count: 1, run_count: alphaRuns },
-		],
-	});
-	let data = dataOf(2);
 	let refresh: (() => Promise<void>) | undefined;
 	const sandbox = {
 		location: { pathname: "/" },
@@ -521,14 +726,14 @@ void test("a project section the person opens stays open when the next data arri
 			createElement: () => pageElement(),
 			getElementById: (id: string) => (id === "counts" ? counts : projects),
 		},
-		fetch: async () => ({ json: async () => data }),
+		fetch: async () => ({ json: async () => data() }),
 		setInterval: (load: () => Promise<void>) => {
 			refresh = load;
 
 			return 1;
 		},
 	};
-	runInContext(script, createContext(sandbox));
+	runInContext(scriptMatch[1], createContext(sandbox));
 	const tick = async (): Promise<void> => {
 		for (let step = 0; step < 5; step++) {
 			await new Promise((resolve) => setTimeout(resolve, 0));
@@ -536,29 +741,166 @@ void test("a project section the person opens stays open when the next data arri
 	};
 	await tick();
 	assert.ok(refresh, "the page refreshes on an interval");
-	const sectionFor = (name: string): PageElement => {
-		const section = projects.children.find((child) => child.children[0]?.textContent.startsWith(`${name} ·`) ?? false);
-		assert.ok(section, `the page shows a section for ${name}`);
+	const captured = refresh;
 
-		return section;
+	return {
+		counts,
+		projects,
+		sectionUnder: (parent, prefix) => {
+			const section = parent.children.find((child) => child.children[0]?.textContent.startsWith(prefix) ?? false);
+			assert.ok(section, `a section starting ${prefix} shows under its parent`);
+
+			return section;
+		},
+		refreshPage: async () => {
+			await captured();
+			await tick();
+		},
 	};
+};
+
+void test("a project section the person opens stays open when the next data arrives", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	// The browser a caller already is, stood in for at the edge by runPage above. The
+	// second arrival below is that interval firing, exactly as on the phone.
+	const dataOf = (alphaRuns: number): HubData => ({
+		counts: { projects: 2, ems: 1, runs: alphaRuns + 1 },
+		projects: [
+			{ project: "beta", priority: 0, em_count: 0, run_count: 0, epic_managers: [] },
+			{ project: "alpha", priority: 2, em_count: 1, run_count: alphaRuns, epic_managers: [] },
+		],
+	});
+	let data = dataOf(2);
+	const page = await runPage(answer.body, () => data);
+	const sectionFor = (name: string): PageElement => page.sectionUnder(page.projects, `${name} ·`);
 	assert.equal(sectionFor("alpha").open, false, "a project section starts closed");
 
 	// The person opens alpha's section, and the next data — alpha now has three Runs
 	// in motion — arrives on the page's own refresh.
 	sectionFor("alpha").open = true;
 	data = dataOf(3);
-	await refresh();
-	await tick();
+	await page.refreshPage();
 	assert.equal(sectionFor("alpha").children[0]?.textContent ?? "", "alpha · P2 · 1 EM · 3 Runs", "the header carries the project's priority and its counts, from the next data");
 	assert.equal(sectionFor("alpha").open, true, "the section the person opened stays open across the refresh");
 	assert.equal(sectionFor("beta").open, false, "a section the person never opened stays closed");
 
 	// Closing it by hand is kept the same way when the data after that arrives.
 	sectionFor("alpha").open = false;
-	await refresh();
-	await tick();
+	await page.refreshPage();
 	assert.equal(sectionFor("alpha").open, false, "the section the person closed stays closed across the refresh");
+});
+
+/** One Bead as the page tests below hand it to the page: its node tree and its Markdown text. */
+const openedBead: HubBead = {
+	id: "alpha-1",
+	title: "Running bead",
+	state: "in progress",
+	description: runningDescription,
+	run: {
+		id: "run-1",
+		status: "running",
+		nodes: [
+			{ id: "work", state: "completed", duration: "1m", model: "Claude Haiku 5.5 \u00b7 high" },
+			{ id: "checks", state: "running", duration: "30s", model: "DeepSeek V4.1 Flash \u00b7 max" },
+		],
+	},
+};
+
+const openedBeadData: HubData = {
+	counts: { projects: 1, ems: 1, runs: 2 },
+	projects: [{
+		project: "alpha",
+		priority: 2,
+		em_count: 1,
+		run_count: 2,
+		epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 2, beads: [openedBead] }],
+	}],
+};
+
+void test("the page shows an opened Bead's Run node tree and its text as Markdown", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => openedBeadData);
+	const sectionUnder = page.sectionUnder;
+	const projectSection = sectionUnder(page.projects, "alpha \u00b7");
+	const emSection = sectionUnder(projectSection, "Mobile page \u00b7");
+	assert.equal(emSection.children[0]?.textContent ?? "", "Mobile page \u00b7 2 Runs", "the Epic Manager header carries its Epic's title and its Run count");
+	const beadSection = sectionUnder(emSection, "Running bead \u00b7");
+	assert.equal(beadSection.children[0]?.textContent ?? "", "Running bead \u00b7 in progress", "a Bead starts collapsed to its title and state");
+	assert.equal(beadSection.open, false, "a Bead starts closed");
+	const treeText = beadSection.children.map((child) => child.textContent).join("\n");
+	assert.match(treeText, /work \u00b7 completed \u00b7 1m \u00b7 Claude Haiku 5.5 \u00b7 high/, "each node shows its state, duration and model");
+	assert.match(treeText, /checks \u00b7 running \u00b7 30s \u00b7 DeepSeek V4.1 Flash \u00b7 max/);
+	const rendered = beadSection.children.map((child) => child.innerHTML).join("\n");
+	assert.match(rendered, /<h1>Heading<\/h1>/, "the Bead's Markdown heading renders as one");
+	assert.match(rendered, /<strong>bold<\/strong>/, "its bold renders as one");
+	assert.match(rendered, /<li>one<\/li>/, "its list items render as ones");
+	assert.match(rendered, /&lt;script&gt;/, "markup in the Bead's text is shown as text, never run");
+	assert.doesNotMatch(rendered, /<script>alert/, "no script tag from the Bead's text reaches the page as markup");
+});
+
+void test("each count word agrees with its number, one and two included", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const oneOfEach: HubData = {
+		...openedBeadData,
+		counts: { projects: 1, ems: 1, runs: 1 },
+		projects: openedBeadData.projects.map((project) => ({
+			...project,
+			run_count: 1,
+			epic_managers: project.epic_managers.map((em) => ({ ...em, run_count: 1 })),
+		})),
+	};
+	let current = oneOfEach;
+	const page = await runPage(answer.body, () => current);
+	assert.equal(page.counts.textContent, "1 project \u00b7 1 Epic Manager \u00b7 1 Run in motion", "one of each reads in the singular at the top of the page");
+	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	assert.equal(projectSection.children[0]?.textContent ?? "", "alpha \u00b7 P2 \u00b7 1 EM \u00b7 1 Run", "and in a project's header");
+	const emSection = page.sectionUnder(projectSection, "Mobile page \u00b7");
+	assert.equal(emSection.children[0]?.textContent ?? "", "Mobile page \u00b7 1 Run", "and in an Epic Manager's header, headed by its Epic's title");
+
+	// Two Epic Managers up in the same project: the project's header takes the
+	// plural for its EM count too, not a bare '2 EM'.
+	current = {
+		...oneOfEach,
+		counts: { projects: 1, ems: 2, runs: 2 },
+		projects: oneOfEach.projects.map((project) => ({
+			...project,
+			em_count: 2,
+			run_count: 2,
+			epic_managers: [
+				...project.epic_managers,
+				{ epic: "fac-98", epic_title: "Second epic", label: "em-alpha-fac-98", run_count: 1, beads: [] },
+			],
+		})),
+	};
+	await page.refreshPage();
+	assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P2 \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
+});
+
+void test("an opened Epic Manager and Bead stay open across a refresh", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => openedBeadData);
+	const sectionUnder = page.sectionUnder;
+	const emSection = sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7");
+	const beadSection = sectionUnder(emSection, "Running bead \u00b7");
+
+	// The person opens the Epic Manager and its Bead; the next data arrives.
+	emSection.open = true;
+	beadSection.open = true;
+	await page.refreshPage();
+	assert.equal(sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7").open, true, "the Epic Manager section stays open across the refresh");
+	assert.equal(sectionUnder(sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7"), "Running bead \u00b7").open, true, "and so does the Bead's");
 });
 
 void test("the hub server answers on the loopback address only", async (t) => {
