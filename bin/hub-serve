@@ -7,10 +7,11 @@ One phone-first page counts what is in motion and lists each active project in
 roadmap order. The page asks this server for its data every few seconds and
 renders it; a script builds that data from the Factory's own state — the
 project list, each project's root Bead and open Epics (bd), its open Asks
-(`factory asks --open --json --project <repo>`), its Runs (archon), and which
-Manager panes herdr has up — an Epic Manager's project is read from its working
-folder under the Factory's epics root, not from its label, whose project part
-bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
+(`factory asks --open --json --project <repo>`), its Runs (archon, told apart by each
+Run's own codebase registration and recorded paths, never by the folder the list was
+asked from), and which Manager panes herdr has up — an Epic Manager's project is read
+from its working folder under the Factory's epics root, not from its label, whose
+project part bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
 project, and on a Mac with many projects that takes seconds even with the
 projects read in parallel, so the last build is served again for a minute by
 default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
@@ -144,13 +145,96 @@ def root_bead(beads):
     return roots[0]
 
 
-def project_runs(repo):
-    """A project's Runs as Archon's list for its folder reports them, newest first."""
+def text_or_none(value):
+    """The value when it is a piece of text, or None when it is not or is empty."""
+    return value if isinstance(value, str) and value else None
+
+
+@dataclass
+class ArchonRegistration:
+    """One project's Archon registration: the codebase id and name Archon answers for it."""
+
+    codebase_id: str = None
+    codebase_name: str = None
+
+
+def archon_registrations():
+    """Archon's registered projects by their folder: {folder: ArchonRegistration}.
+
+    `archon project list --json` names each registration's folder as `default_cwd`,
+    the folder a project in the Factory's project list sits in. A project with no
+    entry is one Archon has not registered. When the list cannot be read the answer
+    is empty, and a Run's project is then told from the paths the Run itself records.
+    """
+    answer = run_json(["archon", "project", "list", "--json"])
+    projects = answer.get("projects") if isinstance(answer, dict) else None
+    registrations = {}
+    if not isinstance(projects, list):
+        return registrations
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        folder = text_or_none(project.get("default_cwd"))
+        if folder is None:
+            continue
+        registrations[os.path.realpath(folder)] = ArchonRegistration(
+            codebase_id=text_or_none(project.get("id")),
+            codebase_name=text_or_none(project.get("name")) or text_or_none(project.get("key")),
+        )
+    return registrations
+
+
+def run_belongs_to(run, repo, registration):
+    """Whether a Run belongs to the project at `repo`, told from the Run itself (fac-ook.9).
+
+    In a folder Archon has not registered, `archon workflow runs --json` lists every
+    project's Runs, so the folder a list was asked from never decides a Run's project.
+    A Run's codebase id (or name) against this project's registration decides it when
+    both sides record one. Otherwise the paths the Run records decide it: its codebase
+    name, the workspace folder it ran in (`output_root`, and the project segment of its
+    `working_path` under a `workspaces` folder), or a `working_path` inside this
+    project's own folder. A Run recording none of these belongs to no project here.
+    """
+    codebase_id = text_or_none(run.get("codebase_id"))
+    codebase_name = text_or_none(run.get("codebase_name"))
+    if registration is not None:
+        if codebase_id is not None and registration.codebase_id is not None:
+            return codebase_id == registration.codebase_id
+        if codebase_name is not None and registration.codebase_name is not None:
+            return codebase_name == registration.codebase_name
+    name = project_name(repo)
+    recorded_names = []
+    if codebase_name is not None:
+        recorded_names.append(codebase_name.rsplit("/", 1)[-1])
+    output_root = text_or_none(run.get("output_root"))
+    if output_root is not None:
+        recorded_names.append(os.path.basename(output_root.rstrip("/")))
+    working_path = text_or_none(run.get("working_path"))
+    if working_path is not None:
+        recorded = os.path.realpath(working_path)
+        folder = os.path.realpath(repo)
+        if recorded == folder or recorded.startswith(folder + os.sep):
+            return True
+        segments = recorded.split(os.sep)
+        if "workspaces" in segments:
+            workspaces_at = segments.index("workspaces")
+            if len(segments) > workspaces_at + 2:
+                recorded_names.append(segments[workspaces_at + 2])
+    return name in recorded_names
+
+
+def project_runs(repo, registration):
+    """A project's Runs, newest first: Archon's list for its folder, kept to its own Runs.
+
+    The list alone is not trusted, because Archon answers a folder it has not
+    registered with every project's Runs; `run_belongs_to` keeps only the Runs that
+    belong to this project, so an unregistered project keeps none of the others'.
+    """
     answer = run_json(["archon", "workflow", "runs", "--json", "--limit", "100"], cwd=repo)
     runs = answer.get("runs") if isinstance(answer, dict) else None
     if not isinstance(runs, list):
         return []
-    return [run for run in runs if isinstance(run, dict)]
+    return [run for run in runs if isinstance(run, dict) and run_belongs_to(run, repo, registration)]
 
 
 def bead_state_text(status):
@@ -618,12 +702,14 @@ def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
     return {pane: [bead for _activity, bead in sorted(entries, key=activity_key)] for pane, entries in grouped.items()}
 
 
-def project_state(repo, em_panes):
+def project_state(repo, em_panes, registration):
     """One project's roadmap entry, open Epics, open Asks, Runs and Epic Managers.
 
     `em_panes` is the Epic Manager panes up in this project ({label, epic} each);
     each carries its Runs in motion (those its pane started) and its
-    in-progress Beads.
+    in-progress Beads. `registration` is this project's Archon registration
+    (codebase id and name, or None when Archon has not registered it), which
+    tells this project's Runs from the Runs Archon lists for its folder.
 
     Roadmap order is `factory roadmap`'s rule read from the root Bead: active
     projects first, then paused (deferred) and retired (closed), each group in
@@ -664,7 +750,7 @@ def project_state(repo, em_panes):
         ),
         "open_epics": epics,
         "open_asks": open_ask_count(repo),
-        "runs": project_runs(repo),
+        "runs": project_runs(repo, registration),
         "em_panes": em_panes,
     }
 
@@ -680,24 +766,44 @@ def build_data():
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = em_panes(repos)
+    registrations = archon_registrations()
     loaded_model_files = model_files()
+    def state_for(repo):
+        return project_state(
+            repo,
+            em_by_project.get(project_name(repo), []),
+            registrations.get(os.path.realpath(repo)),
+        )
+
     with ThreadPoolExecutor(max_workers=min(8, len(repos)) or 1) as pool:
-        states = list(pool.map(lambda repo: project_state(repo, em_by_project.get(project_name(repo), [])), repos))
+        states = list(pool.map(state_for, repos))
 
     ordered = []
     run_total = 0
     projects_in_motion = 0
+    # A backstop beside run_belongs_to: a Run Archon lists for more than one folder
+    # counts once, under the first project in the projects file it belongs to, in
+    # the project count, the top count and each Epic Manager's count alike.
+    seen_run_ids = set()
     for index, (repo, state) in enumerate(zip(repos, states)):
         name = project_name(repo)
         em_panes_up = state["em_panes"]
         ems = len(em_panes_up)
-        runs = [run for run in state["runs"] if run.get("status") in IN_MOTION]
+        own_runs = []
+        for run in state["runs"]:
+            run_id = run.get("id")
+            if isinstance(run_id, str) and run_id:
+                if run_id in seen_run_ids:
+                    continue
+                seen_run_ids.add(run_id)
+            own_runs.append(run)
+        runs = [run for run in own_runs if run.get("status") in IN_MOTION]
         run_total += len(runs)
         if ems or runs:
             projects_in_motion += 1
         if state["open_epics"] or ems or runs or state["open_asks"]:
             labels = {pane["label"] for pane in em_panes_up}
-            grouped = in_progress_beads(state["beads"], state["runs"], labels, repo, loaded_model_files)
+            grouped = in_progress_beads(state["beads"], own_runs, labels, repo, loaded_model_files)
             runs_by_pane = {}
             for run in runs:
                 pane_label, _bead_id = run_message_parts(run)

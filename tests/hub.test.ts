@@ -5,11 +5,12 @@
  * side, and the Factory's own state on the other — a scratch Mac whose projects file names
  * scratch git repos with real Beads (roots, Epics, an open Ask made by the real factory
  * command), a stand-in herdr naming Epic Manager panes standing in their Epic folders, a
- * stand-in Archon answering each project's Runs and one Run's gets, and the files a node's
- * model is read from (a Chains file, an Archon config, a Workflow definition and a pi
- * session). A caller reads /data.json the way
- * the page does every few seconds, and / the way a browser does; nothing here reaches
- * inside bin/hub-serve.
+ * stand-in Archon answering each registered project's Runs, every Run for a folder it has
+ * not registered (the way real Archon answers there), the registered projects themselves,
+ * and one Run's gets, and the files a node's model is read from (a Chains file, an Archon
+ * config, a Workflow definition and a pi session). A caller reads /data.json the way the
+ * page does every few seconds, and / the way a browser does; nothing here reaches inside
+ * bin/hub-serve.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
@@ -241,25 +242,53 @@ const scratchMac = (): Mac => {
 	const runsDir = join(root, "runs");
 	mkdirSync(runsDir);
 	const message = (pane: string, beadId: string): string => `${pane} \u00b7 ${beadId}`;
-	const runsByProject: Record<string, Array<Record<string, string>>> = {
-		alpha: [
-			{ id: "run-1", status: "running", user_message: message("em-alpha-fac-99", runningBead), started_at: hoursAgo(1) },
-			{ id: "run-2", status: "paused", user_message: message("em-alpha-fac-99", pausedBead), started_at: hoursAgo(2) },
-			{ id: "run-3", status: "completed", user_message: message("em-alpha-fac-99", landedBead), started_at: daysAgo(2), completed_at: daysAgo(1) },
-			{ id: "run-stalled", status: "failed", user_message: message("em-alpha-fac-99", stalledBead), started_at: daysAgo(3), completed_at: daysAgo(2) },
-			{ id: "run-old", status: "failed", user_message: message("em-alpha-fac-99", oldBead), started_at: daysAgo(11), completed_at: daysAgo(10) },
-			{ id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) },
-		],
-		epsilon: [{ id: "run-4", status: "running" }],
+	// Each Run records the codebase it belongs to and the Archon workspace folder for
+	// that codebase, the way real Archon answers: codebase_id and codebase_name name
+	// the registration, output_root is that workspace folder, and working_path is the
+	// Run's worktree inside it. Alpha and epsilon are the two projects this stand-in
+	// Archon has registered; every other project's folder answers with all of these
+	// Runs, as real Archon lists every project's Runs for a folder it has not
+	// registered (fac-ook.9), so the page must tell a Run's project from the Run itself.
+	const codebaseFor = (project: string): Record<string, string> => ({
+		codebase_id: `codebase-${project}`,
+		codebase_name: `bradley-mankoff/${project}`,
+		output_root: join(home, ".local", "share", "factory", "archon", "workspaces", "bradley-mankoff", project),
+	});
+	const runFor = (project: string, run: Record<string, string>): Record<string, string> => {
+		const codebase = codebaseFor(project);
+
+		return { ...codebase, working_path: join(codebase.output_root ?? "", "worktrees", "archon", `task-${run.id}`), ...run };
 	};
+	const alphaRuns = [
+		runFor("alpha", { id: "run-1", status: "running", user_message: message("em-alpha-fac-99", runningBead), started_at: hoursAgo(1) }),
+		runFor("alpha", { id: "run-2", status: "paused", user_message: message("em-alpha-fac-99", pausedBead), started_at: hoursAgo(2) }),
+		runFor("alpha", { id: "run-3", status: "completed", user_message: message("em-alpha-fac-99", landedBead), started_at: daysAgo(2), completed_at: daysAgo(1) }),
+		runFor("alpha", { id: "run-stalled", status: "failed", user_message: message("em-alpha-fac-99", stalledBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
+		runFor("alpha", { id: "run-old", status: "failed", user_message: message("em-alpha-fac-99", oldBead), started_at: daysAgo(11), completed_at: daysAgo(10) }),
+		runFor("alpha", { id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
+	];
+	const epsilonRuns = [runFor("epsilon", { id: "run-4", status: "running" })];
+	const runsByProject: Record<string, Array<Record<string, string>>> = { alpha: alphaRuns, epsilon: epsilonRuns };
+	const allRuns = [...alphaRuns, ...epsilonRuns];
 	for (const repo of allRepos) {
 		const name = basename(repo);
-		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? [] })}\n`);
+		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? allRuns })}\n`);
 	}
+	// The projects this stand-in Archon knows, as `archon project list --json` answers:
+	// each registration's folder is the project's repo, and beta, gamma, delta and the
+	// other scratch projects are absent because Archon has never registered them.
+	const archonProjects = join(root, "archon-projects.json");
+	writeFileSync(archonProjects, `${JSON.stringify({ projects: [alpha, epsilon].map(({ repo }) => {
+		const project = basename(repo);
+
+		return { id: `codebase-${project}`, name: `bradley-mankoff/${project}`, key: `bradley-mankoff/${project}`, default_cwd: repo };
+	}) })}\n`);
 
 	// The stand-in Archon, at the edge: each project's Runs from its own fixture, keyed
-	// by the folder it was asked in; one Run's nodes (`workflow get`) from its fixture,
-	// keyed by Run id; and an empty attention queue (no Human gates in this Mac).
+	// by the folder it was asked in — all Runs for a folder it has not registered, as
+	// real Archon answers there; the registered projects (`project list`); one Run's
+	// nodes (`workflow get`) from its fixture, keyed by Run id; and an empty attention
+	// queue (no Human gates in this Mac).
 	// The get fixtures: run-1's nodes as
 	// archon-bar reads them (a shell bead node, a work node answered on the work
 	// Chain's second seat, a running checks node, and a spec node not reached yet),
@@ -308,6 +337,7 @@ const scratchMac = (): Mac => {
 		join(standin, "archon"),
 		`#!/bin/sh
 case "$1 $2" in
+\t"project list") cat "$HUB_PROJECTS" ;;
 \t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
 \t"workflow get") cat "$HUB_GET/$3.json" 2>/dev/null || printf '{}\\n' ;;
 \t"workflow attention") printf '{"ok":true,"items":[]}\\n' ;;
@@ -350,7 +380,7 @@ esac
 		panes,
 		// A one-second cache, so the cache test below can watch a stale answer turn
 		// fresh without waiting out the server's own few seconds.
-		env: { ...env, HUB_PANES: panes, HUB_RUNS: runsDir, HUB_GET: getDir, HUB_CACHE_SECONDS: "1" },
+		env: { ...env, HUB_PANES: panes, HUB_RUNS: runsDir, HUB_PROJECTS: archonProjects, HUB_GET: getDir, HUB_CACHE_SECONDS: "1" },
 	};
 
 	return mac;
@@ -512,6 +542,30 @@ void test("the page's data counts what is in motion and lists each active projec
 			{ project: "alpha", priority: 2, em_count: 1, run_count: 2 },
 		],
 	);
+});
+
+void test("a Run counts once, under the project it belongs to, when Archon lists it for a project it does not know", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const runCountOf = (projectName: string): number => {
+		const project = data.projects.find((each) => each.project === projectName);
+		assert.ok(project, `${projectName} has a section`);
+
+		return project.run_count;
+	};
+	// The stand-in Archon lists alpha's and epsilon's Runs for beta too, because it
+	// has never registered beta's folder (fac-ook.9). Beta's own count stays at 0,
+	// alpha and epsilon keep their own Runs, and the top count is the Runs in motion
+	// themselves (alpha's two and epsilon's one), not those Runs under every project.
+	assert.equal(runCountOf("beta"), 0, "beta has no Run of its own, so the Runs Archon lists for its unregistered folder count nothing there");
+	assert.equal(runCountOf("alpha"), 2);
+	assert.equal(runCountOf("epsilon"), 1);
+	assert.equal(data.counts.runs, 3, "the top count is the three Runs in motion, counted once each");
+	// Alpha's Epic Manager counts the same Runs its pane started, under alpha only.
+	const alpha = data.projects.find((each) => each.project === "alpha");
+	assert.deepEqual(alpha?.epic_managers.map((em) => em.run_count), [2], "alpha's Epic Manager carries alpha's two Runs in motion");
 });
 
 void test("inside a project, each running Epic Manager carries its in-progress Beads under it", async (t) => {
