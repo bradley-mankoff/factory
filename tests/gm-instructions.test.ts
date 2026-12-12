@@ -149,6 +149,20 @@ void test("the GM shows each Ask to the person word for word as factory asks giv
 	assert.match(howYouSpeak, /your own plain explanation may come before or after the quote/i, "its own plain explanation may come before or after the quote");
 });
 
+void test("the GM runs factory spaces --close when the person asks it to tidy up", () => {
+	const mayDo = mayDoText();
+	assert.match(mayDo, /tidy the person's herdr spaces when the person asks/i, "it tidies herdr spaces when the person asks");
+	assert.match(mayDo, /run `factory spaces --close`/, "it runs factory spaces --close");
+	assert.match(mayDo, /closes exactly the spaces `factory spaces` marks CLOSE/, "it closes exactly the CLOSE spaces");
+	assert.match(mayDo, /prints how to bring each closed space's Manager back/, "it prints how to bring each closed Manager back");
+});
+
+void test("the GM offers to tidy herdr spaces whenever factory spaces shows a space to close while it reports what waits", () => {
+	const mayDo = mayDoText();
+	assert.match(mayDo, /whenever `factory spaces` shows a space to close while you report what waits/i, "the offer comes whenever factory spaces shows a space to close while it reports what waits");
+	assert.match(mayDo, /offer to tidy up in that same report/i, "it offers to tidy up in that report");
+});
+
 void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
