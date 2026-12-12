@@ -280,10 +280,10 @@ if (args[1] === "create") {
 	// naming the Epic branch head both reviews approved, and the landing-used mark
 	// of an earlier landing taken off, as a fresh landing Ask takes it off.
 	const approveEpicReview = (head?: string): void => {
-		const approved = head ?? execFileSync("git", ["-C", epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		const approvedHead = head ?? execFileSync("git", ["-C", epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 		const unspent = spawnSync(join(bin, "bd"), ["label", "remove", epic, "landing-used"], { encoding: "utf8", env });
 		assert.equal(unspent.status, 0, unspent.stderr);
-		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approved}`], { encoding: "utf8", env });
+		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
 	};
 	const bead = (id: string): ShownBead => {

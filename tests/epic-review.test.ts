@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -66,9 +66,10 @@ type Run = {
 /**
  * One Run's ground: a temporary home holding the real bin/bead where the Workflow finds
  * it, a stateful stand-in `bd` on PATH, and a real repository whose Epic branch carries
- * one commit. The Epic's `epic-branch:` label names `branch`, which need not exist.
+ * one commit. The Epic's `epic-branch:` label names `labelledBranch`, which need not
+ * exist in the repo (`head()` still reads the repo's own Epic branch).
  */
-const makeRun = (branch: string = epicBranch): Run => {
+const makeRun = (labelledBranch: string = epicBranch): Run => {
 	const dir = scratchDir("factory-epic-review-");
 	const home = join(dir, "home");
 	const factoryBin = join(home, ".local", "share", "factory", "bin");
@@ -80,7 +81,7 @@ const makeRun = (branch: string = epicBranch): Run => {
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 	symlinkSync(join(root, "bin", "bead"), join(factoryBin, "bead"));
-	writeFileSync(stateFile, JSON.stringify({ labels: [`epic-branch:${branch}`], comments: [] }) + "\n");
+	writeFileSync(stateFile, JSON.stringify({ labels: [`epic-branch:${labelledBranch}`], comments: [] }) + "\n");
 
 	// Beads, at the edge: `label list` prints one label per line the way the real bd
 	// does, and add, remove and comments keep their state in the one file.
@@ -128,6 +129,9 @@ const makeRun = (branch: string = epicBranch): Run => {
 	};
 	delete env.ADOPTED_RUN_DIR;
 
+	const readState = (): { labels: Array<string>; comments: Array<string> } =>
+		JSON.parse(readFileSync(stateFile, "utf8")) as { labels: Array<string>; comments: Array<string> };
+
 	return {
 		dir,
 		repo,
@@ -138,8 +142,8 @@ const makeRun = (branch: string = epicBranch): Run => {
 
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 		},
-		labels: () => (JSON.parse(readFileSync(stateFile, "utf8")) as { labels: Array<string> }).labels,
-		comments: () => (JSON.parse(readFileSync(stateFile, "utf8")) as { comments: Array<string> }).comments,
+		labels: () => readState().labels,
+		comments: () => readState().comments,
 		advanceEpicBranch: () => {
 			git(repo, ["checkout", "-q", epicBranch]);
 			writeFileSync(join(repo, "late.txt"), "a late commit\n");
@@ -151,13 +155,15 @@ const makeRun = (branch: string = epicBranch): Run => {
 	};
 };
 
-void test("epic-target saves the Epic branch head the reviews will judge", () => {
+void test("epic-target saves the branch, target and head together for the reviews and the approval node", () => {
 	const run = makeRun();
 
 	try {
 		const result = run.node("epic-target");
 
 		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(join(run.artifacts, "epic-branch"), "utf8"), `${epicBranch}\n`);
+		assert.equal(readFileSync(join(run.artifacts, "epic-target"), "utf8"), "main\n", "with no develop in the repo, the landing target is main");
 		assert.equal(readFileSync(join(run.artifacts, "epic-head"), "utf8"), `${run.head()}\n`, "the saved head is the branch's head");
 		assert.match(result.stdout, new RegExp(run.head()), "the reviews are shown the same head");
 	} finally {
@@ -230,15 +236,3 @@ void test("approve-epic refuses to label an Epic when no head was saved for it",
 	}
 });
 
-void test("epic-target's saved artifacts name the branch, target and head together", () => {
-	const run = makeRun();
-
-	try {
-		assert.equal(run.node("epic-target").status, 0);
-		assert.equal(readFileSync(join(run.artifacts, "epic-branch"), "utf8"), `${epicBranch}\n`);
-		assert.equal(readFileSync(join(run.artifacts, "epic-target"), "utf8"), "main\n", "with no develop in the repo, the landing target is main");
-		assert.ok(existsSync(join(run.artifacts, "epic-head")));
-	} finally {
-		run.remove();
-	}
-});
