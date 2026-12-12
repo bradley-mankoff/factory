@@ -196,9 +196,11 @@ ROOT_LABEL = "project-root"
 # The words a landing Ask's answer opens with to read as a plain yes or a plain no, in the
 # Human's own words rather than one strict word (fac-as77.14). "not" alone reads as no, so
 # "not yet" needs no phrase of its own; the yes phrases are needed because their first word
-# ("ship", "land", "do", "sounds", "looks") is no yes word on its own.
+# ("ship", "do", "sounds", "looks") is no yes word on its own. "land" alone is a yes word
+# too, because a landing Ask asks whether to land, so the question's own verb is the most
+# natural single-word yes (fac-mre8.47).
 LANDING_YES_WORDS = {
-    "yes", "y", "yeah", "yep", "yup", "approve", "approved", "ok", "okay", "sure", "lgtm", "go",
+    "yes", "y", "yeah", "yep", "yup", "approve", "approved", "ok", "okay", "sure", "lgtm", "go", "land",
 }
 LANDING_YES_PHRASES = {("ship", "it"), ("land", "it"), ("do", "it"), ("sounds", "good"), ("looks", "good")}
 LANDING_NO_WORDS = {

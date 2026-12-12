@@ -416,7 +416,7 @@ void test("a rejected promotion landing reaches the PM who asked it, not the EM"
 	}
 });
 
-for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "yes, ship it", "sounds good"]) {
+for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "yes, ship it", "sounds good", "land", "Land.", "LAND!", "land it"]) {
 	void test(`factory land --promote lands develop on main when its landing Ask was answered '${answer}'`, () => {
 		const mac = makeMac();
 
