@@ -207,6 +207,19 @@ const pmPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane => ({
 	...overrides,
 });
 
+/** An Epic Manager pane for the scratch project's one Epic, done standing in its
+ * real linked worktree, as bin/em leaves it. */
+const emPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
+	pmPane(machine, {
+		pane_id: "w1:p3",
+		tab_id: "w1:t3",
+		label: "em-repo-fac-123",
+		agent_status: "done",
+		cwd: machine.epicWorktree("fac-123"),
+		agent_session: { value: "/sessions/em.jsonl" },
+		...overrides,
+	});
+
 /** Herdr's sidebar plugin pane: no agent, no label a Manager would carry. */
 const sidebarPane = (machine: Machine): Pane => ({
 	pane_id: "w1:p9",
@@ -366,14 +379,7 @@ void test("an Epic Manager whose Epic is still open is KEEP", () => {
 	machine.herdr(
 		oneSpace([
 			pmPane(machine),
-			pmPane(machine, {
-				pane_id: "w1:p3",
-				tab_id: "w1:t3",
-				label: "em-repo-fac-123",
-				agent_status: "done",
-				cwd: machine.epicWorktree("fac-123"),
-				agent_session: { value: "/sessions/em.jsonl" },
-			}),
+			emPane(machine),
 		]),
 	);
 
@@ -390,14 +396,7 @@ void test("an Epic Manager whose Epic is closed does not keep the space", () => 
 	machine.herdr(
 		oneSpace([
 			pmPane(machine),
-			pmPane(machine, {
-				pane_id: "w1:p3",
-				tab_id: "w1:t3",
-				label: "em-repo-fac-123",
-				agent_status: "done",
-				cwd: machine.epicWorktree("fac-123"),
-				agent_session: { value: "/sessions/em.jsonl" },
-			}),
+			emPane(machine),
 			sidebarPane(machine),
 		]),
 	);
@@ -491,14 +490,7 @@ void test("factory spaces --close prints pm --session <id> in the project for a 
 	machine.archon({});
 	machine.herdr(
 		oneSpace([
-			pmPane(machine, {
-				pane_id: "w1:p3",
-				tab_id: "w1:t3",
-				label: "em-repo-fac-123",
-				agent_status: "done",
-				cwd: machine.epicWorktree("fac-123"),
-				agent_session: { value: "/sessions/em.jsonl" },
-			}),
+			emPane(machine),
 		]),
 	);
 
@@ -520,14 +512,7 @@ void test("factory spaces --close prints plain pm in the project for a closed Ep
 	machine.archon({});
 	machine.herdr(
 		oneSpace([
-			pmPane(machine, {
-				pane_id: "w1:p3",
-				tab_id: "w1:t3",
-				label: "em-repo-fac-123",
-				agent_status: "done",
-				cwd: machine.epicWorktree("fac-123"),
-				agent_session: undefined,
-			}),
+			emPane(machine, { agent_session: undefined }),
 		]),
 	);
 
@@ -552,6 +537,18 @@ void test("a space herdr does not say whether it is focused is KEEP", () => {
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /KEEP {2}repo \(w1\).*could not read.*focused/i, "the reason says whether the space is focused could not be read");
+});
+
+void test("an Epic Manager pane whose folder herdr names cannot be read is read by its label, and its closed Epic does not keep the space", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(oneSpace([emPane(machine, { cwd: "/no-such-folder/epic-worktree" })]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic the label names is closed");
 });
 
 void test("a space holding only a sidebar pane is KEEP, with no Manager to close or keep for", () => {

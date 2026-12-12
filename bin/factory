@@ -2152,13 +2152,10 @@ def herdr_list(herdr, key, *args):
     return found if isinstance(found, list) else None
 
 
-def space_sanitize(text):
-    """A folder or Bead name as bin/pm-pane writes it into a pane label.
-
-    The same rule, kept beside the reads that reverse it: lowercased, any character
-    outside [a-z0-9_-] becomes a dash.
-    """
-    return re.sub(r"[^a-z0-9_-]", "-", str(text).lower())
+def pane_folder(pane):
+    """The folder herdr names for a pane: its working folder, or where its foreground
+    program stands, or None."""
+    return pane.get("cwd") or pane.get("foreground_cwd")
 
 
 def is_plugin_pane(pane):
@@ -2204,30 +2201,37 @@ def pane_session_id(pane):
     return name[: -len(".jsonl")] if name.endswith(".jsonl") else name
 
 
-def pane_project(pane, kind):
+def pane_project(pane):
     """The project a Manager pane belongs to: its folder's main checkout, or None.
 
     A Project Manager stands in its project's main checkout and an Epic Manager in
     its Epic's linked worktree, so the folder herdr names resolves the same way
     `--project` does. A pane naming no folder anyone can read falls back to the
-    project on the list whose folder the pane label was made from.
+    project on the list whose pane label bin/pm-pane makes from it, through that
+    one rule, so a label truncated or hashed to herdr's length still matches.
     """
-    cwd = pane.get("cwd") or pane.get("foreground_cwd")
+    cwd = pane_folder(pane)
     if cwd and os.path.isdir(os.path.expanduser(str(cwd))):
         return main_checkout(str(cwd))
     label = str(pane.get("label") or "")
+    kind = manager_kind(label)
     best = None
+    best_part = ""
     for repo in listed_repos():
-        folder_part = space_sanitize(project_name(repo))
-        if kind == "pm" and label == f"pm-{folder_part}":
+        # The project part of a Manager label is bin/pm-pane's Project Manager
+        # name without its pm-: one rule names both panes.
+        pm_name = pane_named_by_pm_pane(repo)
+        project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
+        if not project_part:
+            continue
+        if kind == "pm" and label == pm_name:
             return repo
-        if kind == "em" and label.startswith(f"em-{folder_part}-"):
-            if best is None or len(folder_part) > len(space_sanitize(project_name(best))):
-                best = repo
+        if kind == "em" and label.startswith(f"em-{project_part}-") and len(project_part) > len(best_part):
+            best, best_part = repo, project_part
     return best
 
 
-def space_project_reason(repo, cache):
+def space_project_reason(repo, reason_by_project):
     """Why a Manager's project keeps its space, or None when nothing there waits.
 
     Nothing waits when the project's Beads carry neither an open Ask nor an answered
@@ -2237,8 +2241,8 @@ def space_project_reason(repo, cache):
     per command, so a space holding a Project Manager and its Epic Managers asks
     about their one project a single time.
     """
-    if repo in cache:
-        return cache[repo]
+    if repo in reason_by_project:
+        return reason_by_project[repo]
     project = project_name(repo)
     reason = None
     if not os.path.isdir(repo):
@@ -2267,7 +2271,7 @@ def space_project_reason(repo, cache):
                 reason = f"could not read {project}'s paused Runs"
             elif paused:
                 reason = f"{project} has a Run paused"
-    cache[repo] = reason
+    reason_by_project[repo] = reason
     return reason
 
 
@@ -2275,11 +2279,10 @@ def epic_bead(repo, pane):
     """The Epic an Epic Manager pane leads, read from its Beads, or None.
 
     An EM stands in its Epic's worktree, whose folder is the Epic id, so that folder
-    names the Epic first. Where the label was made from a folder no git can read,
-    the Epic id the label carries (its dots sanitized away) is matched against the
-    project's Beads instead.
+    names the Epic first. Where that folder names no Bead, the pane label is
+    matched against the name bin/pm-pane makes for each of the project's Beads.
     """
-    cwd = pane.get("cwd") or pane.get("foreground_cwd")
+    cwd = pane_folder(pane)
     if cwd:
         candidate = os.path.basename(os.path.realpath(os.path.expanduser(str(cwd))))
         shown = bd_json("-C", repo, "show", candidate, "--json")
@@ -2287,18 +2290,19 @@ def epic_bead(repo, pane):
         if isinstance(bead, dict) and bead.get("id"):
             return bead
     label = str(pane.get("label") or "")
-    prefix = f"em-{space_sanitize(project_name(repo))}-"
-    if label.startswith(prefix):
-        wanted = label[len(prefix) :]
+    if label.startswith("em-"):
         listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
         if isinstance(listed, list):
             for bead in listed:
-                if isinstance(bead, dict) and space_sanitize(bead.get("id", "")) == wanted:
+                # bin/pm-pane's own name for this Bead's Epic Manager is the one
+                # rule, truncated and hashed labels included, so the label is
+                # matched against it rather than a second copy of the rule.
+                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"])) == label:
                     return bead
     return None
 
 
-def space_verdict(workspace, panes, cache):
+def space_verdict(workspace, panes, reason_by_project):
     """One space's verdict: (KEEP or CLOSE, its plain reason, its Managers).
 
     CLOSE needs every condition at once, so the checks run in the order a person
@@ -2331,37 +2335,33 @@ def space_verdict(workspace, panes, cache):
             if status:
                 return "KEEP", f"{pane_label}'s agent is {status}", []
             return "KEEP", f"could not read {pane_label}'s agent status", []
-    found = []
+    manager_records = []
     has_epic = False
     for pane, kind, pane_label in managers:
-        repo = pane_project(pane, kind)
+        repo = pane_project(pane)
         if not repo:
             return "KEEP", f"could not read {pane_label}'s project", []
-        reason = space_project_reason(repo, cache)
+        reason = space_project_reason(repo, reason_by_project)
         if reason:
             return "KEEP", reason, []
-        epic = None
         if kind == "em":
             bead = epic_bead(repo, pane)
             if not bead:
                 return "KEEP", f"could not read {pane_label}'s Epic", []
-            epic = str(bead.get("id"))
             if bead.get("status") != "closed":
-                return "KEEP", f"Epic {epic} is still open", []
+                return "KEEP", f"Epic {bead.get('id')} is still open", []
             has_epic = True
-        found.append(
+        manager_records.append(
             {
                 "label": pane_label,
-                "kind": kind,
                 "project": repo,
-                "epic": epic,
                 "session": pane_session_id(pane),
             }
         )
     reason = "its Managers are idle or done, nothing waits on the person, and no Run is running or paused"
     if has_epic:
         reason += ", and its Epic is closed"
-    return "CLOSE", reason, found
+    return "CLOSE", reason, manager_records
 
 
 def resume_command(manager):
@@ -2399,7 +2399,7 @@ def spaces(argv):
     panes = herdr_list(herdr, "panes", "pane", "list")
     if workspaces is None or panes is None:
         sys.exit("factory: could not read herdr spaces, so nothing was listed or closed")
-    cache = {}
+    reason_by_project = {}
     failed = False
     for workspace in workspaces:
         if not isinstance(workspace, dict):
@@ -2412,7 +2412,7 @@ def spaces(argv):
             for pane in panes
             if isinstance(pane, dict) and str(pane.get("workspace_id") or "") == wid
         ]
-        verdict, reason, managers = space_verdict(workspace, mine, cache)
+        verdict, reason, managers = space_verdict(workspace, mine, reason_by_project)
         heading = f"{label} ({wid})" if wid else label
         if verdict == "CLOSE" and close:
             try:
