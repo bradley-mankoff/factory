@@ -168,6 +168,24 @@ void test("the task prompt forbids a git config write in the Run's worktree and 
 	assertNoGitConfigWrite(taskPrompts.task);
 });
 
+/** The paragraph that keeps a Run's agent inside its worktree and leaves after-landing steps to the Manager (fac-mre8.41). */
+const assertStaysInWorktreeAndLeavesAfterLanding = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Steps a Bead names for after its landing, and a Bead carrying the `after-landing` label, belong to the Manager/, "after-landing steps belong to the Manager");
+	assert.match(flat, /do none of them yourself, and name them in your final message as left for the Manager/, "the agent does none of them and names them as left for the Manager");
+	assert.match(flat, /change nothing outside this Run's worktree and `\/tmp`/, "the agent changes nothing outside its worktree and /tmp");
+	assert.match(flat, /never touch the project's main checkout or any other checkout, its branches, a launchd job, a file under `~\/\.config` or `~\/Library`, or any other live setting on this Mac/, "no main checkout, other checkout or branch, launchd job, ~/.config or ~/Library file, or live setting is touched");
+	assert.match(flat, /even when the Bead's text names such a step/, "that holds even when the Bead names such a step");
+};
+
+void test("the work prompt leaves after-landing steps to the Manager and stays inside the Run's worktree and /tmp", () => {
+	assertStaysInWorktreeAndLeavesAfterLanding(buildPrompts.work);
+});
+
+void test("the task prompt leaves after-landing steps to the Manager and stays inside the Run's worktree and /tmp", () => {
+	assertStaysInWorktreeAndLeavesAfterLanding(taskPrompts.task);
+});
+
 void test("the work prompt keeps Beads and git experiments in a scratch repo, never in the Run's worktree", () => {
 	const line = lineMatching(buildPrompts.work, /BEADS_DIR/);
 	assert.match(line, /Beads or git experiments/);
