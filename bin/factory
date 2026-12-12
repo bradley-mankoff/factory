@@ -1240,10 +1240,12 @@ def login_shell_path():
     The shell is the caller's SHELL, or the one the person's account names when the caller
     has none (a screen started by launchd may carry neither a full PATH nor a SHELL). It is
     asked as a login shell, interactive as well, because most people put Homebrew on PATH in
-    the file only an interactive shell reads. Its answer is read from the line the question
-    marks, so anything the shell prints while starting cannot be mistaken for the PATH; a
-    shell that prints no marked line leaves its last line as the answer. Fish joins its PATH
-    list itself, so it is asked in its own words.
+    the file only an interactive shell reads. Its answer is read only from the line the
+    question marks, so anything the shell prints while starting cannot be mistaken for the
+    PATH; a shell that prints no marked line answers nothing, because an unmarked last line
+    is any text the shell printed, not a PATH anyone asked for. Fish joins its PATH list
+    itself, so it is asked in its own words. Undecodable bytes in what the shell prints are
+    replaced rather than raising, so stray rc output cannot crash the gate answer.
     """
     shell = os.environ.get("SHELL") or None
     if not shell:
@@ -1262,7 +1264,12 @@ def login_shell_path():
     )
     try:
         done = subprocess.run(
-            [shell, "-ilc", question], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10
+            [shell, "-ilc", question],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -1272,7 +1279,7 @@ def login_shell_path():
     for line in lines:
         if line.startswith("FACTORY-PATH:"):
             return line[len("FACTORY-PATH:") :] or None
-    return lines[-1] if lines else None
+    return None
 
 
 def adopt_person_path():
@@ -1281,15 +1288,17 @@ def adopt_person_path():
     A resumed Run inherits the PATH of the process that answered its gate, and a screen
     started by launchd carries only the bare PATH launchd gives, which holds no Homebrew
     folder: the landing then dies on `npm: command not found` for a check that never ran
-    (fac-mre8.40). What the caller already had stays first, so a pane whose PATH is full is
-    undisturbed; behind it come the folders the person's login shell prints, then the
-    folders a Mac installs tools in, the way bin/land finds gh. Each folder appears once.
+    (fac-mre8.40). When the login shell answers, its PATH comes first in its own order, so
+    the person's tools win over the system's: a launchd screen's /usr/bin holds Apple's own
+    python3, git and make, which would shadow the Homebrew ones the person's shell uses.
+    Behind it come any folders the caller had that the login shell lacks. When the login
+    shell cannot be asked, the caller's PATH stands as it was. Each folder appears once.
     """
-    folders = list(os.environ.get("PATH", "").split(":"))
+    folders = []
     from_login_shell = login_shell_path()
     if from_login_shell:
         folders.extend(from_login_shell.split(":"))
-    folders.extend([os.path.join(os.path.expanduser("~"), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    folders.extend(os.environ.get("PATH", "").split(":"))
     seen = set()
     ordered = []
     for folder in folders:

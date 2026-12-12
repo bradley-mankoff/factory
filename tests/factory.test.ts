@@ -381,6 +381,13 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		{ mode: 0o755 },
 	);
 
+	// The login shell a gate answer asks for its PATH (fac-mre8.40), stood in at the edge:
+	// it runs the -c question factory asks with the caller's PATH unchanged, so adopting
+	// the person's PATH is a no-op unless a test gives the shell a PATH of its own. Without
+	// this every answer test would depend on the real login shell of the Mac the tests run
+	// on, whose startup files rewrite PATH in their own way.
+	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 
 	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Project
@@ -394,6 +401,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		...inherited,
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		SHELL: join(bin, "login-shell"),
 		TZ: "UTC",
 		BD_LOG: log,
 		BD_FIXTURE: fixtureFile,
@@ -1640,7 +1648,12 @@ void test("a gate answered from a process whose PATH lacks Homebrew starts Archo
 		mkdirSync(homebrewBin, { recursive: true });
 		const personPath = `${stubBin}:${homebrewBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
 		const loginShell = join(mac.dir, "login-shell");
-		writeFileSync(loginShell, `#!/bin/sh\nprintf '%s\\n' '${personPath}'\n`, { mode: 0o755 });
+		// The stand-in is a shell: it carries the person's PATH the way their rc files set it,
+		// then runs the -c question factory asks it (its last argument), so the marked
+		// FACTORY-PATH line is the path a real login shell takes, not a last-line fallback.
+		// It runs that question without login startup, which on a Mac (/etc/profile) would
+		// rewrite PATH to the system default and undo the person's.
+		writeFileSync(loginShell, `#!/bin/sh\nexport PATH='${personPath}'\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
 		mac.setEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: loginShell });
 
 		const result = mac.run(["answer", "run-a", "approve"], repo);
@@ -1649,8 +1662,43 @@ void test("a gate answered from a process whose PATH lacks Homebrew starts Archo
 		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
 		assert.ok(approve, "Archon is asked to approve the gate");
 		const startedWith = approve.path.split(":");
-		assert.ok(startedWith.includes(stubBin), "Archon starts with the folder its own stand-in sits in, which the bare caller PATH lacks");
-		assert.ok(startedWith.includes(homebrewBin), "Archon starts with the person's Homebrew folder, so the resumed Run finds the project's tools");
+		const personFolders = personPath.split(":");
+		assert.deepEqual(startedWith.slice(0, personFolders.length), personFolders, "Archon starts with the person's login-shell PATH first, in its own order, so the person's tools win over the bare folders a launchd screen carries");
+		assert.ok(startedWith.indexOf("/usr/sbin") > startedWith.indexOf(homebrewBin), "a folder only the caller had follows the login shell's folders, never ahead of them");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate answered when the person's rc files print bytes that are not UTF-8 still answers the gate", () => {
+	// Interactive rc files can print anything, including bytes no text decoding accepts.
+	// Asking the login shell for its PATH must not crash the answer with a decode error
+	// before the gate is answered (fac-mre8.40): undecodable bytes are replaced, the
+	// marked PATH line is still read, and Archon is asked to approve.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+			},
+		});
+		const stubBin = join(mac.dir, "bin");
+		const personPath = `${stubBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
+		const loginShell = join(mac.dir, "login-shell");
+		writeFileSync(loginShell, `#!/bin/sh\nprintf '\\377\\376\\n'\nexport PATH='${personPath}'\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+		mac.setEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: loginShell });
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
+		assert.ok(approve, "Archon is asked to approve the gate, undecodable rc output notwithstanding");
+		assert.ok(approve.path.split(":")[0] === stubBin, "Archon still starts with the person's login-shell PATH");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

@@ -686,6 +686,24 @@ void test("a check whose command is not on PATH is reported as a check that coul
 	}
 });
 
+void test("a multi-line check whose command is not on PATH is reported as a check that could not run, naming the command", () => {
+	// A check with more than one line makes sh name the missing command with its line
+	// number (`sh: line 2: npm: command not found`); the landing note must still name npm
+	// rather than fall back to "a command the check needs" (fac-mre8.40).
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "true\nnpm ci" });
+
+	try {
+		const before = ref(mac, "pm/branch");
+		const result = mac.land([], { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" });
+
+		assert.notEqual(result.status, 0, "a check that cannot run stops the landing");
+		assert.match(landingNote(mac), /^refused to land: the check could not run because npm is not on PATH/, "the landing note names npm for a multi-line check");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a Run whose shell has launchd's bare PATH still lands its pull request, finding gh in the person's own folder", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", ghInOwnFolder: true, barePath: true });
 
