@@ -161,6 +161,7 @@ model call.
 """
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -1247,24 +1248,23 @@ def login_shell_path():
     itself, so it is asked in its own words. Undecodable bytes in what the shell prints are
     replaced rather than raising, so stray rc output cannot crash the gate answer.
     """
-    shell = os.environ.get("SHELL") or None
+    shell = os.environ.get("SHELL")
     if not shell:
         try:
-            import pwd
-
             shell = pwd.getpwuid(os.getuid()).pw_shell or None
-        except Exception:
+        except (KeyError, OSError):
             shell = None
     if not shell or not os.path.isabs(shell) or not os.path.exists(shell):
         return None
-    question = (
-        "echo FACTORY-PATH:(string join : $PATH)"
+    marker = "FACTORY-PATH:"
+    path_question = (
+        f"echo {marker}(string join : $PATH)"
         if os.path.basename(shell) == "fish"
-        else 'printf "\\nFACTORY-PATH:%s\\n" "$PATH"'
+        else f'printf "\\n{marker}%s\\n" "$PATH"'
     )
     try:
-        done = subprocess.run(
-            [shell, "-ilc", question],
+        shell_answer = subprocess.run(
+            [shell, "-ilc", path_question],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -1273,12 +1273,12 @@ def login_shell_path():
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if done.returncode != 0:
+    if shell_answer.returncode != 0:
         return None
-    lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
-    for line in lines:
-        if line.startswith("FACTORY-PATH:"):
-            return line[len("FACTORY-PATH:") :] or None
+    for line in shell_answer.stdout.splitlines():
+        line = line.strip()
+        if line.startswith(marker):
+            return line[len(marker) :] or None
     return None
 
 

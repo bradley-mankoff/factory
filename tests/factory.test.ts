@@ -1698,7 +1698,9 @@ void test("a gate answered when the person's rc files print bytes that are not U
 		assert.equal(result.status, 0, result.stderr);
 		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
 		assert.ok(approve, "Archon is asked to approve the gate, undecodable rc output notwithstanding");
-		assert.ok(approve.path.split(":")[0] === stubBin, "Archon still starts with the person's login-shell PATH");
+		const startedWith = approve.path.split(":");
+		const personFolders = personPath.split(":");
+		assert.deepEqual(startedWith.slice(0, personFolders.length), personFolders, "Archon still starts with the person's login-shell PATH, in its own order");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
