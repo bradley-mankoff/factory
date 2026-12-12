@@ -2,17 +2,20 @@
  * The Profile-named opt-in add-ons for install's steps outside the Factory's folders
  * (fac-amz.5, fac-0r6.2): the `commands` add-on links the Factory's commands into
  * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
- * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
- * server and the Beads board at login. A neutral Profile names neither, so its install
+ * skills folder, the `login-jobs` add-on writes the launchd jobs that start the herdr
+ * server and the Beads board at login, and the `hub` add-on writes the hub page's login
+ * job and, where the Profile names Tailscale serving, forwards a path of the Mac's
+ * Tailscale address to it (fac-ook.2). A neutral Profile names none of them, so its install
  * writes nothing outside the Factory's folders. The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, pinnedValue, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** squashProfile names both outside add-ons; this names only the ones the test lists. */
@@ -29,6 +32,66 @@ const commandLinks = (mac: Mac): Array<[string, string]> => {
 		["activity", join(factory, "bin", "activity")],
 	];
 };
+
+type Job = {
+	Label: string;
+	RunAtLoad: boolean;
+	ProgramArguments: Array<string>;
+	EnvironmentVariables: Record<string, string>;
+};
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the launchd job before the test reads its program. */
+function isJob(value: unknown): value is Job {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("Label" in value) || !("RunAtLoad" in value) || !("ProgramArguments" in value) || !("EnvironmentVariables" in value)) {
+		return false;
+	}
+
+	if (typeof value.Label !== "string" || typeof value.RunAtLoad !== "boolean") {
+		return false;
+	}
+
+	if (!Array.isArray(value.ProgramArguments)) {
+		return false;
+	}
+
+	if (!value.ProgramArguments.every(isString)) {
+		return false;
+	}
+
+	const env: unknown = value.EnvironmentVariables;
+
+	if (typeof env !== "object" || env === null || Array.isArray(env)) {
+		return false;
+	}
+
+	return Object.values(env).every(isString);
+}
+
+/** The hub page's login job as install leaves it. */
+const hubJobPath = (mac: Mac): string => join(mac.home, "Library", "LaunchAgents", "factory.hub.plist");
+
+/** The launchd job as launchd reads it. */
+const hubJobAt = (mac: Mac): Job => {
+	const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", hubJobPath(mac)], { encoding: "utf8" }));
+
+	if (!isJob(parsed)) {
+		throw new Error("plutil did not print the hub job");
+	}
+
+	return parsed;
+};
+
+/** The port the hub page's server listens on: the one place it lives is the pin at the top of install.sh. */
+const hubPort = pinnedValue("hub_port");
 
 /** The login jobs the `login-jobs` add-on writes, by the plist file each leaves. */
 const loginJobs = (mac: Mac): Array<string> =>
@@ -102,6 +165,79 @@ void test("naming only login-jobs writes the herdr and board jobs, with no comma
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
+});
+
+void test("with hub named and Tailscale serving named, install writes the hub page's login job and forwards /hub/ to its server on the tailnet", () => {
+	const mac = makeMac({ profile: addonsProfile("hub"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const job = hubJobAt(mac);
+		assert.equal(job.Label, "factory.hub");
+		assert.equal(job.RunAtLoad, true, "the hub page's server starts at login");
+		assert.deepEqual(
+			job.ProgramArguments,
+			[join(mac.home, ".local", "share", "factory", "bin", "hub-serve"), hubPort],
+			"the job runs the hub page's server at the pinned port",
+		);
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.hub\.plist/, "install loads the hub job now");
+		assert.equal(
+			logOf(mac.logs.tailscale).trim(),
+			`serve --bg --set-path /hub/ http://127.0.0.1:${hubPort}`,
+			"the Mac's Tailscale address forwards its /hub/ path to the hub server, and nothing else is published this way",
+		);
+		// The commands add-on is not named here, so no ~/.local/bin/archon link exists
+		// for the page's server to find: its bare `archon` reads must resolve through
+		// the Factory's own commands folder on the job's PATH, or every Run read fails
+		// and the page silently shows none.
+		assert.equal(existsSync(join(mac.home, ".local", "bin", "archon")), false, "the commands add-on is off, so no archon link stands on the usual PATH folder");
+		assert.ok(
+			(job.EnvironmentVariables.PATH ?? "").split(":").includes(join(mac.home, ".local", "share", "factory", "commands")),
+			"the hub job's PATH carries the Factory's commands folder, where the archon wrapper lives",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("with hub named and no Tailscale serving, install writes the hub job and publishes nothing", () => {
+	const mac = makeMac({ profile: addonsProfile("hub") });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.ok(existsSync(hubJobPath(mac)), "the hub page's login job is written");
+		assert.equal(logOf(mac.logs.tailscale), "", "nothing is forwarded to the tailnet, so the page is reached on the Mac alone");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("without hub, install writes neither the hub job nor its tailnet forwarding, even where Tailscale serving is named", () => {
+	const mac = makeMac({ profile: addonsProfile("login-jobs"), profileExtra: "DEMOS_SERVE=tailscale\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(existsSync(hubJobPath(mac)), false, "no hub login job is written");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.hub/, "no hub job is loaded");
+		assert.match(logOf(mac.logs.tailscale), /--set-path \/demos/, "the demo folder is still published as before");
+		assert.doesNotMatch(logOf(mac.logs.tailscale), /--set-path \/hub/, "the hub page is forwarded nowhere");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("the shipped Profile explains the hub add-on beside FACTORY_ADDONS", () => {
+	assert.match(
+		shippedProfile(),
+		/`hub` writes the launchd job factory\.hub/,
+		"the add-ons explanation in the shipped Profile says what the hub add-on writes",
+	);
 });
 
 void test("the demo job needs the login-jobs add-on as well as DEMOS_SERVE", () => {

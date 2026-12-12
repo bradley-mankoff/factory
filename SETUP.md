@@ -139,11 +139,11 @@ Show the two lists by running:
 ~/.local/share/factory/release/scripts/setup addons
 ```
 
-The first list is the Factory's own add-ons, all ticked: the commands, login jobs and
-Archon's web page install.sh writes outside the Factory's folders, beside archon-bar and
-bead-preview. The second is the vetted extensions and plugins, all unticked, so nothing
-else outside the Factory installs unless the person ticks it. Ask which ones to change,
-then run:
+The first list is the Factory's own add-ons, all ticked: the commands, login jobs,
+Archon's web page and the hub page install.sh writes outside the Factory's folders,
+beside archon-bar and bead-preview. The second is the vetted extensions and plugins,
+all unticked, so nothing else outside the Factory installs unless the person ticks it.
+Ask which ones to change, then run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup addons --yes
@@ -151,8 +151,8 @@ then run:
 
 with `--on <name>` and `--off <name>` for each change they asked for.
 
-The choice is recorded in the Profile. The commands, login-jobs and archon-web add-ons
-take effect the next time install runs, so run the installed install again now:
+The choice is recorded in the Profile. The commands, login-jobs, archon-web and hub
+add-ons take effect the next time install runs, so run the installed install again now:
 
 ```bash
 ~/.local/share/factory/release/scripts/install.sh

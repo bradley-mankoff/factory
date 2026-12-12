@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -284,6 +284,68 @@ const start = async (): Promise<{ port: number; ask: (path: string, method?: str
 	};
 };
 
+/** One GET through a stand-in address, following redirects the way a browser does and handing back the final address. */
+const getThrough = async (startUrl: URL): Promise<{ url: URL; reply: Reply }> => {
+	let url = startUrl;
+	for (let hop = 0; hop < 5; hop++) {
+		const reply = await new Promise<Reply>((resolve, reject) => {
+			const call = request({ host: url.hostname, port: Number(url.port), path: `${url.pathname}${url.search}`, method: "GET" }, (answer) => {
+				const chunks: Array<Buffer> = [];
+				answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+				answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks).toString("utf8") }));
+			});
+			call.on("error", reject);
+			call.end();
+		});
+		const location = reply.headers.location;
+		if (reply.status >= 300 && reply.status < 400 && typeof location === "string") {
+			url = new URL(location, url);
+			continue;
+		}
+
+		return { url, reply };
+	}
+	throw new Error(`too many redirects from ${startUrl.href}`);
+};
+
+/**
+ * A stand-in for `tailscale serve --set-path /hub/`: the /hub/ mount only, a bare /hub
+ * redirected to /hub/, and the /hub prefix stripped before proxying to the hub server,
+ * as Tailscale's serve does (`http.StripPrefix` of the mount point without its trailing
+ * slash). Anything outside the mount is answered 404 by the stand-in itself, so a page
+ * that asks for its data by an address outside /hub/ fails here exactly as it would on
+ * the phone.
+ */
+const startTailscaleStandin = async (hubPort: number): Promise<{ port: number; stop: () => void }> => {
+	const proxy = createHttpServer((incoming, outgoing) => {
+		const path = (incoming.url ?? "/").split("?")[0] ?? "/";
+		if (path === "/hub") {
+			outgoing.writeHead(301, { Location: "/hub/" });
+			outgoing.end();
+			return;
+		}
+		if (!path.startsWith("/hub/")) {
+			outgoing.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+			outgoing.end("not found\n");
+			return;
+		}
+		const call = request({ host: "127.0.0.1", port: hubPort, path: path.slice("/hub".length), method: incoming.method ?? "GET" }, (answer) => {
+			outgoing.writeHead(answer.statusCode ?? 500, answer.headers);
+			answer.pipe(outgoing);
+		});
+		call.on("error", () => {
+			outgoing.writeHead(502);
+			outgoing.end();
+		});
+		call.end();
+	});
+	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+	const address = proxy.address();
+	assert.ok(address !== null && typeof address !== "string", "the stand-in's kernel named a port");
+
+	return { port: address.port, stop: () => { proxy.closeAllConnections(); proxy.close(); } };
+};
+
 void test("the page's data counts what is in motion and lists each active project in roadmap order", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
@@ -367,9 +429,58 @@ void test("the page served on the loopback address polls for its data and collap
 	assert.equal(answer.status, 200);
 	assert.match(String(answer.headers["content-type"]), /text\/html/);
 	assert.match(answer.body, /width=device-width/, "the page is phone width first");
-	assert.match(answer.body, /\/data\.json/, "the page asks the server for its data");
+	assert.match(answer.body, /data\.json/, "the page asks the server for its data, by a name relative to its own address");
 	assert.match(answer.body, /setInterval/, "and asks again every few seconds with no model involved");
 	assert.match(answer.body, /details/, "each project is a collapsible section");
+});
+
+void test("through a Tailscale /hub/ mount that strips the prefix, the page opened at /hub/ and at a bare /hub loads its data", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+	const mount = await startTailscaleStandin(hub.port);
+	t.after(mount.stop);
+
+	const outside = await getThrough(new URL(`http://127.0.0.1:${mount.port}/data.json`));
+	assert.equal(outside.reply.status, 404, "the stand-in serves nothing outside /hub/, so asking there would fail on the phone too");
+
+	// Open /hub through the mount (a bare /hub lands on /hub/), take the page's own
+	// script, and run it as the phone's browser would at the address it was opened
+	// at: its fetch resolves against that address and goes back through the mount,
+	// which strips /hub before the hub server sees it. Asked at a bare /hub, the
+	// page must still build /hub/data.json, never /data.json.
+	const countsWhenOpenedAt = async (pathname: string): Promise<string> => {
+		// getThrough follows the bare /hub redirect to /hub/, so a 200 here also proves that landing.
+		const opened = await getThrough(new URL(`http://127.0.0.1:${mount.port}${pathname}`));
+		assert.equal(opened.reply.status, 200);
+		const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(opened.reply.body);
+		assert.ok(scriptMatch, "the page carries its script");
+		const counts = pageElement();
+		const projects = pageElement();
+		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
+		const sandbox = {
+			location: { pathname, href: pageUrl.href },
+			document: {
+				createElement: () => pageElement(),
+				getElementById: (id: string) => (id === "counts" ? counts : projects),
+			},
+			fetch: async (asked: string) => {
+				const { reply } = await getThrough(new URL(asked, pageUrl));
+
+				return { ok: reply.status === 200, status: reply.status, json: async () => JSON.parse(reply.body) as unknown };
+			},
+			setInterval: () => 1,
+		};
+		runInContext(scriptMatch[1] ?? "", createContext(sandbox));
+		const deadline = Date.now() + 30000;
+		while (counts.textContent === "" && Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+
+		return counts.textContent;
+	};
+
+	assert.equal(await countsWhenOpenedAt("/hub/"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at /hub/, the page loads its data through the stripped /hub prefix");
+	assert.equal(await countsWhenOpenedAt("/hub"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at a bare /hub, the page still loads its data through the /hub prefix");
 });
 
 void test("a write to the hub server is refused", async (t) => {
@@ -405,6 +516,7 @@ void test("a project section the person opens stays open when the next data arri
 	let data = dataOf(2);
 	let refresh: (() => Promise<void>) | undefined;
 	const sandbox = {
+		location: { pathname: "/" },
 		document: {
 			createElement: () => pageElement(),
 			getElementById: (id: string) => (id === "counts" ? counts : projects),

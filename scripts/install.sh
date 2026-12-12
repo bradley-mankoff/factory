@@ -18,8 +18,10 @@
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, and `archon-web` writes the launchd
-# job that starts Archon's web page at login, so a neutral Profile's install
-# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2, fac-mre8.16). Project Managers
+# job that starts Archon's web page at login, and `hub` writes the launchd job that starts
+# the hub page's server at login and, where the Profile names Tailscale serving, forwards
+# a path of the Mac's Tailscale address to it, so a neutral Profile's install
+# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
@@ -872,6 +874,9 @@ WRAPPER
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
+	# The hub page's server at login, only where the Profile names the hub add-on, with
+	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
+	if addon_on hub; then publish_hub; fi
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -891,6 +896,22 @@ WRAPPER
 	fi
 }
 
+# Forwards one path of this Mac's Tailscale address to a loopback server, so only the
+# tailnet reaches it: $1 is the path ("/demos" or "/hub/"), $2 the server's port, and $3
+# what is published, named in the messages below ("the demo videos", "the hub page").
+# The Tailscale CLI ships inside the Mac app and is often not on PATH, so the app's own
+# binary is used when PATH has none, as bin/land finds gh. Setting the same path again
+# changes nothing, so a second install is safe.
+serve_on_tailnet() {
+	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+	[ -x "$tailscale_bin" ] || {
+		echo "skipped publishing $3: no tailscale command on PATH or in /Applications/Tailscale.app" >&2
+		return 0
+	}
+	"$tailscale_bin" serve --bg --set-path "$1" "http://127.0.0.1:$2" >/dev/null ||
+		echo "note: tailscale could not publish $3; run: tailscale serve --bg --set-path $1 http://127.0.0.1:$2" >&2
+}
+
 # Publishes the Factory's demo folder on this Mac's own tailnet when the Profile asks, so
 # a gate's video link, <DEMOS_URL>/<run id>.mp4, plays wherever the Human taps it
 # (fac-3mz.7). DEMOS_SERVE=tailscale starts a login job that serves the folder on the
@@ -899,22 +920,14 @@ WRAPPER
 # install publishes nothing. The Mac App Store and standalone editions of Tailscale cannot
 # serve a folder from disk ("Path serving is not supported on macOS due to sandbox
 # restrictions"), but both forward a path to a local server, which is how this Mac already
-# serves its other services (fac-3mz.10). Setting the same path again changes nothing, so a
-# second install is safe. The Tailscale CLI ships inside the Mac app and is often not on
-# PATH, so the app's own binary is used when PATH has none, as bin/land finds gh.
+# serves its other services (fac-3mz.10).
 publish_demos() {
 	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
 	# The demo job is a login job too, so it needs the login-jobs add-on as well as the
 	# serve key (fac-amz.5).
 	addon_on login-jobs || return 0
 	demos_job
-	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-	[ -x "$tailscale_bin" ] || {
-		echo "skipped publishing demo videos: no tailscale command on PATH or in /Applications/Tailscale.app" >&2
-		return 0
-	}
-	"$tailscale_bin" serve --bg --set-path /demos "http://127.0.0.1:$demos_port" >/dev/null ||
-		echo "note: tailscale could not publish the demo folder; run: tailscale serve --bg --set-path /demos http://127.0.0.1:$demos_port" >&2
+	serve_on_tailnet /demos "$demos_port" "the demo videos"
 }
 
 # The local web server for the demo folder, as its own launchd job started at login.
@@ -1070,6 +1083,52 @@ archon_web_job() {
 PLIST
 )
 	login_job factory.archon-web "$new"
+}
+
+# The hub page on this Mac's own tailnet, where the Profile asks for both the hub add-on
+# and Tailscale serving (fac-ook.2): the login job below starts the page's server on the
+# loopback address at the pinned port, and `tailscale serve` forwards the /hub/ path of
+# the Mac's Tailscale address to it, tailnet only, as publish_demos forwards /demos,
+# so the person's phone reaches the page from anywhere on their tailnet and nothing else
+# does. Without Tailscale serving the page is reached on the Mac alone, at the same port.
+# The mount carries its trailing slash, and Tailscale strips the /hub prefix before it
+# proxies (its serve handler wraps the proxy in http.StripPrefix of the mount point
+# without the slash): a bare /hub lands on /hub/, /hub/data.json reaches the server as
+# /data.json, and the page builds that data address from its own address, slash-ended,
+# so it loads through the mount and at the Mac's own root alike.
+publish_hub() {
+	hub_job
+	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
+	serve_on_tailnet /hub/ "$hub_port" "the hub page"
+}
+
+# The hub page's server, as its own launchd job started at login (fac-ook.2). It binds
+# the loopback address alone at the pinned port, so where tailscale serve forwards /hub/
+# to it (publish_hub) only the tailnet reaches it, and on the Mac alone the page is at
+# that port with no forwarding. Loading the job runs it, so the page is up today.
+# login_job writes the file again and reloads the job only when its text changes, so a
+# second install leaves it running. The job's PATH carries the Factory's commands
+# folder first, ahead of ~/.local/bin: bin/hub-serve calls a bare `archon`, which is
+# the wrapper install keeps in that folder, and without the commands add-on no
+# ~/.local/bin/archon link exists — with only the usual folders every Archon read
+# would fail and the page would silently show no Runs at all (fac-ook.2).
+hub_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.hub</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/hub-serve</string><string>$hub_port</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>$factory/commands:/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.hub "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon

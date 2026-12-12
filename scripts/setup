@@ -365,6 +365,7 @@ addon_reason() {
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
 	bead-preview) echo "opens a Bead as a rendered page beside the pane" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
+	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
 	login-jobs) echo "starts the herdr server and the Beads board at login" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
 	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
@@ -461,11 +462,11 @@ phone_step() {
 
 # The Factory's own add-ons and the vetted extensions beside them (fac-amz.3). The first
 # list is ticked and the second is not, so a newcomer starts with what the Factory needs and
-# nothing that is only proven to work with it. `commands`, `login-jobs` and `archon-web` are
-# the add-ons install.sh acts on: the command links, the login jobs (fac-amz.5) and Archon's
-# web page at login (fac-mre8.16); archon-bar and bead-preview are recorded for their own
-# installers.
-factory_addons="archon-bar archon-web bead-preview commands login-jobs"
+# nothing that is only proven to work with it. `commands`, `login-jobs`, `archon-web` and
+# `hub` are the add-ons install.sh acts on: the command links, the login jobs (fac-amz.5),
+# Archon's web page at login (fac-mre8.16) and the hub page at login (fac-ook.2);
+# archon-bar and bead-preview are recorded for their own installers.
+factory_addons="archon-bar archon-web bead-preview commands hub login-jobs"
 vetted_extensions="pi-herdr-ding pi-soft-delete herdr-click-open"
 
 # A flag that takes a value must be followed by one, or the usage is refused.

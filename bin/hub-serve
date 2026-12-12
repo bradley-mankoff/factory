@@ -365,7 +365,15 @@ function render(data) {
 }
 async function load() {
   try {
-    const answer = await fetch('/data.json');
+    // The data address is built from this page's own address, slash-ended, never
+    // from the root: through tailscale serve's /hub/ mount the prefix is stripped
+    // before the server sees the request, so /hub/data.json reaches it as
+    // /data.json, while an absolute /data.json would land outside the mount and
+    // fail — and a bare /hub has no trailing slash to resolve a plain relative
+    // name against. On the Mac alone the page sits at /, so the same build asks
+    // for /data.json there.
+    const pagePath = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+    const answer = await fetch(pagePath + 'data.json');
     render(await answer.json());
   } catch (error) {
     document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
