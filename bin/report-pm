@@ -114,6 +114,10 @@ def factory_command():
     global _factory_command
     if _factory_command is None:
         try:
+            # Loading the sibling factory command must write no bytecode: the loader
+            # would otherwise leave a __pycache__ folder beside bin/factory, dirtying
+            # every checkout, Run worktree and installed copy that runs this command.
+            sys.dont_write_bytecode = True
             loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
             spec = importlib.util.spec_from_loader(loader.name, loader)
             loaded = importlib.util.module_from_spec(spec)

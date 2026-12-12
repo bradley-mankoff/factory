@@ -32,6 +32,8 @@ type Options = {
 	beads?: boolean;
 	/** The priority of the project's root Bead, when the test gives the project one. */
 	rootPriority?: number;
+	/** Run a scratch copy of this repo's bin folder, so a bytecode cache beside the copy shows without dirtying this repo's bin folder. */
+	scratchBin?: boolean;
 };
 
 function makeHarness(options: Options = {}) {
@@ -46,6 +48,17 @@ function makeHarness(options: Options = {}) {
 	fs.mkdirSync(home, { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(project, { recursive: true });
+	const scratchBin = options.scratchBin ? path.join(root, "bin-copy") : null;
+	if (scratchBin) {
+		fs.mkdirSync(scratchBin, { recursive: true });
+		for (const name of ["report-pm", "factory", "pm-pane", "pm-find-manager", "tell-pm"]) {
+			const from = path.join(repoRoot, "bin", name);
+			const to = path.join(scratchBin, name);
+			fs.copyFileSync(from, to);
+			fs.chmodSync(to, 0o755);
+		}
+	}
+	const command = scratchBin ? path.join(scratchBin, "report-pm") : reportPm;
 	execFileSync("git", ["init", "-q", project]);
 	// git prints the repo top without the /tmp -> /private/tmp symlink, so the harness
 	// uses the resolved path throughout, the way start's `cd "$top"` does.
@@ -115,8 +128,10 @@ exit 0
 		for (const key of Object.keys(base)) {
 			if (key.startsWith("HERDR_")) {delete base[key];}
 		}
+		// A runner that sets PYTHONDONTWRITEBYTECODE would hide a bytecode cache this command writes itself.
+		delete base.PYTHONDONTWRITEBYTECODE;
 
-		const result = spawnSync(reportPm, [folder, line], {
+		const result = spawnSync(command, [folder, line], {
 			cwd: home,
 			encoding: "utf8",
 			env: {
@@ -146,7 +161,7 @@ exit 0
 	/** The reports kept for the pane's next session: one dated line a report, beside the Notice file. */
 	const held = (): Array<string> => linesOf(heldFile);
 
-	return { root, project, run, calls, notices, held };
+	return { root, project, run, calls, notices, held, scratchBin: scratchBin ?? "" };
 }
 
 void test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
@@ -335,6 +350,17 @@ void test("a status file left by an earlier session does not count: the report w
 		"the new session records the file before any Notice is in it, not the earlier session's file",
 	);
 	assert.equal(h.notices().length, 1, "the Notice is left after the new session takes the pane");
+});
+
+void test("running report-pm leaves no __pycache__ folder beside the bin/factory it loads", () => {
+	const h = makeHarness({ scratchBin: true });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.scratchBin, "the harness made the scratch copy of the bin folder");
+	assert.equal(fs.existsSync(path.join(h.scratchBin, "__pycache__")), false, "loading bin/factory as a module writes no bytecode cache beside the copy");
+	assert.equal(h.notices().length, 1, "the report is left as it is when the bin folder is this repo's own");
 });
 
 void test("a folder that is not there is refused before herdr is asked anything", () => {
