@@ -67,7 +67,8 @@ void test("the instructions say PMs open EMs and its board reads EM panes beside
   const words = text();
   assert.match(words, /opens an EM per Epic with `em <epic id>`/, "a PM opens an EM per Epic with em");
   assert.match(words, /never starts a building Run itself/, "a PM never starts a building Run itself");
-  assert.match(words, /the one exception is a background research Run/, "the one exception is a background research Run");
+  assert.match(words, /the exceptions are a background research Run/, "a background research Run is one of the PM-started Run exceptions");
+  assert.match(words, /factory-epic-review/, "starting factory-epic-review on a finished Epic is the other exception");
   assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
 });

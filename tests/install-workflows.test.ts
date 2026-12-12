@@ -59,7 +59,7 @@ const runArchon = (home: string, args: Array<string>) =>
 	});
 
 /** The core Workflows, each named as the folder and the YAML file that hold it. */
-const coreWorkflows = ["factory-build", "factory-build-gated", "factory-register", "factory-research", "factory-task"];
+const coreWorkflows = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-register", "factory-research", "factory-task"];
 
 /**
  * Asserts that `archon workflow test` printed a passing line for every core Workflow and that

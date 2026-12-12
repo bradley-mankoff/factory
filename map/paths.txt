@@ -140,6 +140,7 @@
       flows/combine  — The checks on the node that combines the two findings files (fac-qpv.3)
     factory-task/  — factory-task: one node with no review, for an answer or a change the Bead spells out
       flows/task  — The task node's checks (fac-qpv.3)
+    factory-epic-review/  — factory-epic-review: reviews a whole Epic branch as one change and lands it on two approvals, with no landing Ask to the Human (fac-mre8.28)
     factory-register/  — factory-register: registers a repo with Archon from its main checkout, one shell node and no model (fac-qpv.6.5)
   skills/  — Factory skills
     grilling/  — Interview the Human about an Idea in rounds on the Idea's Epic, each round an Ask framed so one word answers it (fac-3mz.6)
@@ -265,6 +266,9 @@
       factory-task/  — factory-task: one node with no review, for an answer or a change the Bead spells out
         factory-task.yaml
         flows/task  — The task node's checks (fac-qpv.3)
+      factory-epic-review/  — factory-epic-review: reviews a whole Epic branch as one change and lands it on two approvals, with no landing Ask to the Human (fac-mre8.28)
+        factory-epic-review.yaml
+        fixtures/  — approved and spec-withheld stubs
       factory-register/  — factory-register: registers a repo with Archon from its main checkout, one shell node and no model (fac-qpv.6.5)
         factory-register.yaml
     other/  — The person's own group, beside the core one; it holds only a README.md so far, and install never writes here
