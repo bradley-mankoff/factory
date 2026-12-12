@@ -63,7 +63,14 @@ or the Project Manager does. On a Bead Ask it refuses a Bead that no longer carr
 writes the dated answer first and swaps the label second, then leaves a Notice for the
 pane that asked, through bin/tell-pm, the way a Run's ending does: an Epic Manager's Ask is
 answered back to the Epic Manager's pane wherever the Human answers it, and an Ask with no
-recorded asker still goes to the project's Project Manager (fac-as77.1.1). On a Human gate
+recorded asker still goes to the project's Project Manager (fac-as77.1.1). When no Manager
+runs in that pane, the answer starts that Manager the way bin/report-pm does — a Project
+Manager for a pm- pane, the Epic Manager for an em- pane whose Epic is open, otherwise the
+project's Project Manager — waits until it is ready, and only then leaves the Notice, so
+the answer is acted on rather than waiting unread in a file no session reads; it prints
+which Manager it started. When the Manager cannot be started, the answer is still
+recorded, the command ends well, and it prints one plain sentence saying no Manager is
+running to act on it (fac-mre8.35). On a Human gate
 it runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
 project's Archon queue no longer lists, then records the answer on the Run's Bead and
 leaves the same Notice, for the pane the Run's message names. A gate has no answered label:
@@ -156,6 +163,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
@@ -1001,33 +1009,212 @@ def em_pane_name(main, epic):
     return pane_named_by_pm_pane(main, epic) or f"em-{project_name(main)}-{epic}"
 
 
+# How long an answer waits for a Manager it started to take its pane's Notices, the
+# wait bin/report-pm makes (fac-mre8.35).
+MANAGER_SESSION_TIMEOUT = 60
+MANAGER_NOTICES = os.path.join(FACTORY_ROOT, "notices")
+# The launcher a started Manager runs: project-manager/start beside this command's folder,
+# the one bin/report-pm runs, so an answer starts the same Manager typing pm or em would.
+MANAGER_START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
+
+
+class ManagerNotStarted(Exception):
+    """A Manager that could not be found or started, with the reason in words."""
+
+
+class HerdrUnreadable(Exception):
+    """herdr could not be asked which Managers run, with the reason in words.
+
+    bin/pm-find-manager exits 2 then — herdr missing from PATH, or its pane list not
+    answering — and its contract is that the caller starts as today and a failed herdr
+    never blocks. For an answer that means the Notice is left as every answer left it:
+    bin/tell-pm --known needs no herdr, so a Manager that is running in fact still reads
+    it, where treating exit 2 as no Manager would drop it (fac-mre8.35).
+    """
+
+
+def manager_running(pane):
+    """Whether a Manager runs under the pane's name, through bin/pm-find-manager, the one
+    test the launchers make, so the answer cannot drift from them: another pane with the
+    name and an agent in it counts, a stopped one does not. Raises HerdrUnreadable when
+    herdr cannot be asked (bin/pm-find-manager exit 2)."""
+    try:
+        done = subprocess.run([os.path.join(BIN, "pm-find-manager"), pane], capture_output=True, text=True)
+    except OSError as failure:
+        raise HerdrUnreadable(str(failure))
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    raise HerdrUnreadable((done.stderr or done.stdout).strip() or "herdr pane list did not answer")
+
+
+def run_herdr(*args):
+    """Runs one herdr command, or raises ManagerNotStarted with its error."""
+    output, error = run_command(["herdr", *args], os.getcwd())
+    if error is not None:
+        raise ManagerNotStarted(error)
+    return output
+
+
+def wait_for_manager_session(pane, opened_at):
+    """Waits until the Manager's session has taken its pane's Notices.
+
+    A started session marks the Notices already in its pane's file as acted on, then
+    refreshes the status file beside it, so a Notice left before that is one it marks.
+    Only a status file written after the open counts, so one an earlier session left
+    never ends the wait, and pi draws its footer before its session runs, so the footer
+    alone is not enough. Raises ManagerNotStarted on timeout.
+    """
+    status = os.path.join(MANAGER_NOTICES, f"{pane}.status")
+    deadline = time.monotonic() + MANAGER_SESSION_TIMEOUT
+    while True:
+        try:
+            if os.path.getmtime(status) > opened_at:
+                return
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            raise ManagerNotStarted(f"its session did not take its Notices within {MANAGER_SESSION_TIMEOUT} seconds")
+        time.sleep(0.2)
+
+
+def open_answer_manager(folder, pane, command):
+    """Opens a Manager in a new herdr space that takes no focus, the way bin/report-pm
+    opens a Project Manager: the space in folder, the Manager started in its pane, then a
+    wait for its session to take the pane's Notices. Returns once the Manager is ready, so
+    a Notice left then is delivered.
+
+    No wait for pi's footer: the session taking the Notices already proves the Manager is
+    ready, and the footer text varies — pi writes "(chain) " only when more than one
+    provider is available, and an Epic Manager started on the Project Manager's model when
+    the Chains file has no em role shows pm there — so a footer wait can time out after a
+    Manager did start, and the answer would be dropped for the Manager that just started.
+    """
+    opened_at = time.time()
+    try:
+        created = json.loads(run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus"))
+        pane_id = created["result"]["root_pane"]["pane_id"]
+    except (ValueError, KeyError, TypeError):
+        raise ManagerNotStarted(f"herdr workspace create named no pane for {pane}")
+    run_herdr("pane", "run", pane_id, command)
+    wait_for_manager_session(pane, opened_at)
+
+
+def epic_of_bead(repo, bead):
+    """The Epic holding a Bead, walked up the parent chain bd records, or None.
+
+    The Bead itself when bd calls it an Epic, as bin/tell-pm resolves an Epic id: no part
+    of the Epic is guessed from a pane name, which bin/pm-pane may have shortened.
+    """
+    current = bead
+    for _ in range(10):
+        record = bead_record(repo, current)
+        if record is None:
+            return None
+        if record.get("issue_type") == "epic":
+            return record
+        current = record.get("parent")
+        if not current:
+            return None
+    return None
+
+
+def answer_manager(bead, asking_pane, repo):
+    """The Manager an answer goes to: its pane, the folder it starts in, and the command
+    that starts it there.
+
+    A pm- pane takes the Project Manager it names, in the project's main checkout. An
+    em- pane whose Epic is still open — the Epic bd's parent chain records for this Bead,
+    whose pane name bin/pm-pane makes is the asking pane — takes that Epic Manager in its
+    standing worktree, started as an EM with its Epic and branch exported, the way
+    project-manager/em starts one in a new tab. Every other pane — an em- pane for a
+    closed or unreadable Epic, a gm pane, an Ask with no recorded asker — takes the
+    project's Project Manager instead, named by the project's .archon/.env or, where it
+    names none, by bin/pm-pane's rule for the main checkout.
+    """
+    main = main_checkout(repo)
+    if asking_pane and asking_pane.startswith("em-"):
+        epic = epic_of_bead(main, bead)
+        if epic and epic.get("status") != "closed" and epic.get("id") and em_pane_name(main, str(epic["id"])) == asking_pane:
+            epic_id = str(epic["id"])
+            worktree = os.path.join(FACTORY_ROOT, "epics", project_name(main), epic_id)
+            if os.path.isdir(worktree):
+                branch = epic_branch_of(epic)
+                if not branch:
+                    status, shown = git_at(worktree, "branch", "--show-current")
+                    branch = shown if status == 0 else ""
+                command = f"FACTORY_EM_EPIC={epic_id} "
+                if branch:
+                    command += f"FACTORY_PM_BRANCH={branch} "
+                return asking_pane, worktree, command + MANAGER_START
+    if asking_pane and asking_pane.startswith("pm-"):
+        pane = asking_pane
+    else:
+        pane = (
+            file_value(os.path.join(main, ".archon", ".env"), "FACTORY_PM_AGENT")
+            or pane_named_by_pm_pane(main)
+            or asking_pane
+        )
+    return pane, main, MANAGER_START
+
+
 def tell_asking_pane(bead, words, asking_pane):
     """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
     pane is the one the Ask records asking it, so an Epic Manager's answer reaches its own
     pane wherever the Human answered it; an Ask with no recorded asker falls back to the
-    pane the folder's .archon/.env names, the project's Project Manager, as every answer
-    did before asking panes were recorded (fac-as77.1.1). A project naming neither pane
-    names nobody to tell, so the answer is recorded and the command ends saying so. A caller
-    whose own FACTORY_PM_AGENT is that pane recorded the answer itself: a Notice would
-    arrive after its turn describing a thing it has already done (fac-oa9), so the command
-    leaves none and says so in its one line. Every other caller, a screen or another pane,
-    leaves the Notice the asking pane would otherwise miss.
+    project's Project Manager, as every answer did before asking panes were recorded
+    (fac-as77.1.1). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
+    itself: a Notice would arrive after its turn describing a thing it has already done
+    (fac-oa9), so the command leaves none and says so in its one line.
+
+    When no Manager runs in the pane the Notice would go to, the answer starts that
+    Manager the way bin/report-pm does and leaves the Notice only once it is ready, so
+    the answer is delivered instead of waiting unread in a file no session reads
+    (fac-mre8.35). When herdr cannot be asked which Managers run (bin/pm-find-manager
+    exit 2: herdr missing from PATH, or its pane list not answering), the Notice is left
+    as every answer left it, because bin/tell-pm --known needs no herdr and a failed
+    herdr never blocks. When the Manager cannot be started, the answer stays recorded on
+    the Bead — state first, as it was written — and the command ends well saying no
+    Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
+    started) is reported as that failure, non-zero, never as no Manager running.
     """
     repo = os.getcwd()
     project = project_name(repo)
+    # The pane the answer would go to as things stand: the asking pane, or the project's
+    # Project Manager where the Ask records none. A Manager running there is told there,
+    # as every answer was; only a pane with no running Manager needs one started, and
+    # answer_manager says which one that is.
     pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
-    if not pane:
-        sys.exit(
-            f"factory: recorded the Human's answer on {bead}, but {repo}/.archon/.env names no "
-            f"FACTORY_PM_AGENT, so {project}'s Project Manager was not told"
-        )
-    if os.environ.get("FACTORY_PM_AGENT") == pane:
+    if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
         print(
             f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
             "itself, so no Notice was left."
         )
+        return
+    started = False
+    no_manager = False
+    try:
+        if not (pane and manager_running(pane)):
+            pane, folder, command = answer_manager(bead, asking_pane, repo)
+            if not pane:
+                raise ManagerNotStarted("no Manager pane was named")
+            if not manager_running(pane):
+                open_answer_manager(folder, pane, command)
+                started = True
+    except HerdrUnreadable:
+        # herdr could not be asked, so nothing is started and the Notice is left below as
+        # every answer left it, for the pane as it stood — resolved through
+        # answer_manager only where no pane was recorded or named at all.
+        if not pane:
+            pane, _, _ = answer_manager(bead, asking_pane, repo)
+            no_manager = not pane
+    except ManagerNotStarted:
+        no_manager = True
+    if no_manager:
+        print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
         return
     # --known: the pane above came from the Ask's record or the project's .env, recorded
     # state rather than a name typed at send time, so tell-pm leaves the Notice without
@@ -1038,7 +1225,10 @@ def tell_asking_pane(bead, words, asking_pane):
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
         sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
-    print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+    if started:
+        print(f"factory: recorded the Human's answer on {bead} and told {pane}; started {pane}.")
+    else:
+        print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
 
 
 def answer_gate(run, words):
