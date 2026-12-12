@@ -1,0 +1,8 @@
+bead: "fac-9 · Build the Epic work [P1 · OPEN]"
+prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "review_standards": "Review the standards.", "marker_work": "FLOWS {}"}'
+epic-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nLanding target: develop\nEpic branch head: 0123abc"
+checks: "CHECKS PASSED"
+code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
+spec: {approved: false, feedback: "One Bead under the Epic is only partly done against the Spec."}
+spec-withheld: ""
+tell-project-manager: ""
