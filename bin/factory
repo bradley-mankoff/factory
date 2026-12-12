@@ -101,7 +101,7 @@ words, as every Ask's answer is.
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
 and the source install left, fetches the newest release from that source and installs it in
 place of the current one, replacing the Factory's own release folder whole. It refuses
-while any Run is running or paused, naming the Run it waits for, because an install under
+while any Run is running, paused or pending, naming the Run it waits for, because an install under
 a live Run breaks it. It never touches what is the person's own: the Profile, the Chains
 file, the person's Workflow groups in the library or their projects. When it is done it
 says that running Project Managers pick the change up at their next start. On a Mac
@@ -1450,7 +1450,7 @@ def find_run_scope():
 
 
 def runs_in_flight():
-    """Every Run Archon lists as running or paused, or None when Archon cannot be read.
+    """Every Run Archon lists as running, paused or pending, or None when Archon cannot be read.
 
     An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
     start, but the Run's nodes call the live helpers the install replaces, so a check
@@ -1477,7 +1477,7 @@ def runs_in_flight():
     return [
         (str(one.get("id", "?")), str(one.get("status", "?")))
         for one in runs
-        if isinstance(one, dict) and one.get("status") in ("running", "paused")
+        if isinstance(one, dict) and one.get("status") in ("running", "paused", "pending")
     ]
 
 
@@ -1656,8 +1656,8 @@ def update(argv):
 
     It reads the version and the source the install left, fetches the newest release
     from that source and installs it in place of the current one, replacing the
-    Factory's own release folder whole. It refuses while any Run is running or
-    paused, naming the Run it waits for, because an install under a live Run breaks
+    Factory's own release folder whole. It refuses while any Run is running,
+    paused or pending, naming the Run it waits for, because an install under a live Run breaks
     it. It never touches what is the person's own: the Profile, the Chains file, the
     person's Workflow groups in the library or their projects. On a Mac installed
     from a clone it says so and changes nothing. With `--extensions` it refreshes the

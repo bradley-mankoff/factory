@@ -326,6 +326,21 @@ void test("a paused Run also holds the Runs' folder back", () => {
 	assert.match(result.stdout, /Runs' extensions: skipped/);
 });
 
+void test("a pending Run also holds the Runs' folder back", () => {
+	const h = makeHarness();
+	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
+	const result = h.runUpdate();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		h.piCalls().map((call) => call.folder),
+		[h.pmDir],
+		"a pending Run is about to start, so refreshing its helpers under it is never safe",
+	);
+	assert.match(result.stdout, /Runs' extensions: skipped/);
+	assert.match(result.stdout, /ghi789 \(pending\)/, "the output names the pending Run in flight");
+});
+
 void test("pinned packages keep their versions", () => {
 	const h = makeHarness();
 	const result = h.runUpdate();
