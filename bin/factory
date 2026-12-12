@@ -1012,7 +1012,7 @@ def em_pane_name(main, epic):
 # How long an answer waits for a Manager it started to take its pane's Notices, the
 # wait bin/report-pm makes (fac-mre8.35).
 MANAGER_SESSION_TIMEOUT = 60
-MANAGER_NOTICES = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "notices")
+MANAGER_NOTICES = os.path.join(FACTORY_ROOT, "notices")
 # The launcher a started Manager runs: project-manager/start beside this command's folder,
 # the one bin/report-pm runs, so an answer starts the same Manager typing pm or em would.
 MANAGER_START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
@@ -1051,13 +1051,10 @@ def manager_running(pane):
 
 def run_herdr(*args):
     """Runs one herdr command, or raises ManagerNotStarted with its error."""
-    try:
-        done = subprocess.run(["herdr", *args], capture_output=True, text=True)
-    except OSError as failure:
-        raise ManagerNotStarted(str(failure))
-    if done.returncode != 0:
-        raise ManagerNotStarted((done.stderr or done.stdout).strip() or f"herdr {' '.join(args[:2])} exited {done.returncode}")
-    return done.stdout
+    output, error = run_command(["herdr", *args], os.getcwd())
+    if error is not None:
+        raise ManagerNotStarted(error)
+    return output
 
 
 def wait_for_manager_session(pane, opened_at):
@@ -1123,15 +1120,6 @@ def epic_of_bead(repo, bead):
     return None
 
 
-def worktree_branch(worktree):
-    """The branch a standing worktree folder is on, or '' when git cannot say."""
-    try:
-        done = subprocess.run(["git", "-C", worktree, "branch", "--show-current"], capture_output=True, text=True)
-    except OSError:
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
-
-
 def answer_manager(bead, asking_pane, repo):
     """The Manager an answer goes to: its pane, the folder it starts in, and the command
     that starts it there.
@@ -1150,9 +1138,12 @@ def answer_manager(bead, asking_pane, repo):
         epic = epic_of_bead(main, bead)
         if epic and epic.get("status") != "closed" and epic.get("id") and em_pane_name(main, str(epic["id"])) == asking_pane:
             epic_id = str(epic["id"])
-            worktree = os.path.join(os.path.dirname(MANAGER_NOTICES), "epics", project_name(main), epic_id)
+            worktree = os.path.join(FACTORY_ROOT, "epics", project_name(main), epic_id)
             if os.path.isdir(worktree):
-                branch = epic_branch_of(epic) or worktree_branch(worktree)
+                branch = epic_branch_of(epic)
+                if not branch:
+                    status, shown = git_at(worktree, "branch", "--show-current")
+                    branch = shown if status == 0 else ""
                 command = f"FACTORY_EM_EPIC={epic_id} "
                 if branch:
                     command += f"FACTORY_PM_BRANCH={branch} "
@@ -1204,6 +1195,7 @@ def tell_asking_pane(bead, words, asking_pane):
         )
         return
     started = False
+    no_manager = False
     try:
         if not (pane and manager_running(pane)):
             pane, folder, command = answer_manager(bead, asking_pane, repo)
@@ -1218,10 +1210,10 @@ def tell_asking_pane(bead, words, asking_pane):
         # answer_manager only where no pane was recorded or named at all.
         if not pane:
             pane, _, _ = answer_manager(bead, asking_pane, repo)
-            if not pane:
-                print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
-                return
+            no_manager = not pane
     except ManagerNotStarted:
+        no_manager = True
+    if no_manager:
         print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
         return
     # --known: the pane above came from the Ask's record or the project's .env, recorded
