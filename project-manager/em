@@ -324,7 +324,12 @@ except Exception:
 # it. The exports ride on the command the new pane's shell runs. $first_message is pi's
 # first message, the way a 'get to work' message starts a Project Manager, so the EM
 # starts working on its Epic instead of sitting idle at pi's prompt (fac-as77.1.9).
-first_message="Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
+# The leading * is the skip prefix prompt add-ons that correct typing honour: such an
+# add-on strips a leading * and then leaves the rest of the message as written, applying
+# neither its corrections nor its notes, so the Epic id must reach the Epic Manager as
+# written rather than rewritten. On a Mac without such an add-on the Manager simply
+# reads a leading * before the message.
+first_message="*Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
 herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start '$first_message'" || {
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1

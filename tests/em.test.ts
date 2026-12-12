@@ -287,8 +287,8 @@ void test("em starts pi with a first message naming the Epic, so the EM starts w
 	const firstMessage = launch.args.find((arg) => arg.includes("get to work")) ?? "";
 	assert.equal(
 		firstMessage,
-		"Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.",
-		"pi starts with one first message naming the Epic and telling the EM to get to work on it",
+		"*Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.",
+		"pi starts with one first message naming the Epic and telling the EM to get to work on it, starting with * so a prompt add-on that corrects typing leaves it as written",
 	);
 });
 
