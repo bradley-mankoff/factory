@@ -59,7 +59,7 @@ function makeHarness(
 		// once (the default), "delayed" records it about two seconds later, and
 		// "header-only" writes the session header and never a first message, which is
 		// the stalled start fac-mre8.34 exists to name.
-		sessionMode?: string;
+		sessionMode?: "started" | "delayed" | "header-only";
 	} = {},
 ) {
 	const root = scratchDir("factory-em-");
@@ -136,15 +136,18 @@ function makeHarness(
 	fs.writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "$ARCHON_LOG"\nexit 0\n`);
 	fs.chmodSync(archon, 0o755);
 
-	// The harness runs a scratch copy of the Factory folder, so em and
-	// project-manager/start resolve $factory to the copy: start names
-	// PI_CODING_AGENT_DIR=<copy>/pm-agent whatever the calling shell holds, and
-	// the stand-in pi records its session under the folder start hands it,
-	// exactly as a real pi records one: sessions/--<cwd>--/*.jsonl, a header
-	// first and the first message after it. The caller side instead names a
-	// different, empty folder (see run below), so a pass proves em watches the
-	// folder start uses, not the caller's. Nothing is written into the real
-	// checkout, which install tests rsync whole.
+	// The harness runs a scratch copy of the files em and project-manager/start
+	// read from the Factory folder, so both resolve $factory to the copy: start
+	// names PI_CODING_AGENT_DIR=<copy>/pm-agent whatever the calling shell
+	// holds, and the stand-in pi records its session under the folder start
+	// hands it, exactly as a real pi records one: sessions/--<cwd>--/*.jsonl, a
+	// header first and the first message after it. The caller side instead
+	// names a different, empty folder (see run below), so a pass proves em
+	// watches the folder start uses, not the caller's. Nothing is written into
+	// the real checkout, which install tests rsync whole. Only the files those
+	// two commands read are copied: copying the whole tracked tree took seconds
+	// per harness measured on this Mac, and the check stays fast (AGENTS.md,
+	// Fast checks).
 	const sessionStub = path.join(root, "session-stub.py");
 	fs.writeFileSync(
 		sessionStub,
@@ -163,21 +166,35 @@ function makeHarness(
 			"    if mode == 'started':",
 			"        f.write(json.dumps(user) + '\\n')",
 			"if mode == 'delayed':",
-			"    subprocess.Popen(['sh', '-c', f\"sleep 2; printf '%s\\\\n' '{json.dumps(user)}' >> '{path}'\"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
+			"    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], \"a\", encoding=\"utf8\").write(sys.argv[2] + \"\\\\n\")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
 			"print(path)",
 			"",
 		].join("\n"),
 	);
 	const factory = path.join(root, "factory");
 	fs.mkdirSync(factory, { recursive: true });
-	for (const file of execFileSync("git", ["-C", repoRoot, "ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean)) {
+	// The files em and start read from $factory: em itself and start, the three
+	// bin/ helpers they call, and the prompt files start passes to pi. A file
+	// start or em learns to read joins this list, or its absence fails the run
+	// loudly rather than passing against the real checkout.
+	for (const file of [
+		"GLOSSARY.md",
+		"bin/archon-register",
+		"bin/pm-find-manager",
+		"bin/pm-pane",
+		"project-manager/em",
+		"project-manager/em-preamble.md",
+		"project-manager/instructions.md",
+		"project-manager/start",
+		"project-manager/status-check.md",
+	]) {
 		const source = path.join(repoRoot, file);
-		if (!fs.existsSync(source)) {continue;}
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
 		fs.copyFileSync(source, copy);
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
+	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
 	const em = path.join(factory, "project-manager", "em");
 
 	const pi = path.join(bin, "pi");

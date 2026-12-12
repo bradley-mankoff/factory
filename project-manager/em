@@ -367,17 +367,20 @@ for name in sorted(names):
     if path in existing:
         continue
     try:
-        lines = open(path, encoding="utf8").readlines()
+        session = open(path, encoding="utf8")
     except OSError:
         continue
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except Exception:
-            continue
-        message = entry.get("message") if isinstance(entry, dict) else None
-        if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "user":
-            sys.exit(0)
+    with session:
+        for line in session:
+            try:
+                entry = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            message = entry.get("message")
+            if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "user":
+                sys.exit(0)
 sys.exit(1)
 '
 }
@@ -403,9 +406,10 @@ while ! session_started; do
 		# in ? among the last few shown names the stall; without one, the
 		# last shown lines are what there is to quote.
 		pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
-		last_shown=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep '?$' | tail -n 1)
+		shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+		last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
 		if [ -z "$last_shown" ]; then
-			last_shown=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 3 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | paste -sd ' / ' -)
+			last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
 		fi
 		if [ -n "$last_shown" ]; then
 			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows: $last_shown" >&2
