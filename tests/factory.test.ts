@@ -312,25 +312,27 @@ if (project.warning) {
 
 	// A herdr stub first on PATH, so no call the command makes reaches the real herdr. It writes
 	// down each call and answers `pane list` from HERDR_PANES (its default below: the Managers
-	// these tests name are running), opens a workspace or refuses to as HERDR_CREATE_EXIT says,
-	// and on `pane wait-output` writes down the Notice lines then standing, touches
-	// HERDR_STATUS_FILE as a started Manager's session taking its Notices would, or refuses as
-	// HERDR_WAIT_EXIT says.
+	// these tests name are running), or refuses to list as HERDR_LIST_EXIT says, so
+	// bin/pm-find-manager exits 2 the way it does when herdr is missing from PATH. It opens a
+	// workspace or refuses to as HERDR_CREATE_EXIT says, and on `pane run` writes down the
+	// Notice lines then standing, touches HERDR_STATUS_FILE as a started Manager's session
+	// taking its Notices would, or refuses as HERDR_RUN_EXIT says.
 	writeFileSync(
 		join(bin, "herdr"),
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 case "$1 $2" in
 "pane list")
+	[ "\${HERDR_LIST_EXIT:-0}" = 0 ] || { echo "herdr pane list did not answer" >&2; exit 1; }
 	printf '{"result":{"panes":%s}}\\n' "$HERDR_PANES"
 	;;
 "workspace create")
 	[ "\${HERDR_CREATE_EXIT:-0}" = 0 ] || { echo "no room for a workspace" >&2; exit 1; }
 	printf '{"result":{"root_pane":{"pane_id":"w9-1"}}}\\n'
 	;;
-"pane wait-output")
+"pane run")
+	[ "\${HERDR_RUN_EXIT:-0}" = 0 ] || { echo "no pane to run in" >&2; exit 1; }
 	printf 'notice lines when ready: %s\\n' "$(cat "$HERDR_NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
-	[ "\${HERDR_WAIT_EXIT:-0}" = 0 ] || exit 1
 	if [ -n "$HERDR_STATUS_FILE" ]; then mkdir -p "$(dirname "$HERDR_STATUS_FILE")"; touch "$HERDR_STATUS_FILE"; fi
 	;;
 esac
@@ -405,7 +407,8 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 			{ label: "pm-news", agent: "pi", pane_id: "w1:p2" },
 		]),
 		HERDR_CREATE_EXIT: "0",
-		HERDR_WAIT_EXIT: "0",
+		HERDR_LIST_EXIT: "0",
+		HERDR_RUN_EXIT: "0",
 		HERDR_STATUS_FILE: "",
 		HERDR_NOTICE_FILE: "",
 	};
@@ -1148,7 +1151,7 @@ void test("factory answer for a Project Manager that is not running starts it in
 			calls.some((call) => call.startsWith("pane run w9-1 ") && call.includes("project-manager/start")),
 			"the Project Manager starts in that space's pane",
 		);
-		assert.ok(calls.includes("pane wait-output w9-1 --match (chain) pm --timeout 60000"), "the command waits for its pi");
+		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no footer wait: the session taking its Notices is the readiness proof, whatever role its footer shows");
 		assert.ok(calls.includes("notice lines when ready: 0"), "no Notice is in the file while the Project Manager starts");
 		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
 		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Notice is left once the Manager is ready");
@@ -1203,7 +1206,7 @@ void test("factory answer for an Epic Manager that is not running starts that Ep
 			),
 			"the Epic Manager starts as its Epic's Manager, on its branch",
 		);
-		assert.ok(calls.includes("pane wait-output w9-1 --match (chain) em --timeout 60000"), "the command waits for its pi");
+		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no footer wait: the session taking its Notices is the readiness proof, whatever role its footer shows");
 		assert.ok(calls.includes("notice lines when ready: 0"), "no Notice is in the file while the Epic Manager starts");
 		assert.match(result.stdout, /started em-calc-fac-epic/, "the command prints which Manager it started");
 		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["em-calc-fac-epic.md"], "only the Epic Manager is told, once ready");
@@ -1263,7 +1266,7 @@ void test("factory answer whose Manager cannot be started still records the answ
 		const repo = mac.project("calc");
 		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
 		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
-		mac.setEnv({ HERDR_PANES: "[]", HERDR_WAIT_EXIT: "1" });
+		mac.setEnv({ HERDR_PANES: "[]", HERDR_RUN_EXIT: "1" });
 
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
@@ -1281,6 +1284,58 @@ void test("factory answer whose Manager cannot be started still records the answ
 		const lines = result.stdout.split("\n").filter(Boolean);
 		assert.equal(lines.length, 1, "the command prints one plain sentence");
 		assert.match(lines[0], /no Manager is running to act on it/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer whose herdr cannot be read still leaves its Notice, as every answer did", () => {
+	// bin/pm-find-manager exits 2 when herdr is missing from PATH or its pane list does not
+	// answer (a caller like the menu bar app may have no herdr on its PATH): that means the
+	// caller starts as today and a failed herdr never blocks, and bin/tell-pm --known needs
+	// no herdr, so the Notice is left for the running Manager exactly as before (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ HERDR_LIST_EXIT: "1" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /told pm-calc/, "the command says the pane was told");
+		assert.doesNotMatch(result.stdout, /no Manager is running/, "an unreadable herdr is not reported as no Manager");
+		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create")), false, "no Manager is started on an unreadable herdr");
+		assert.deepEqual(mac.notices(), ["pm-calc.md"], "the Notice is left, as before");
+		assert.match(mac.notice("pm-calc").trim(), /The Human answered Ask fac-1 in calc: Yes, round up\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer whose tell-pm refuses is reported as its failure, not as no Manager running", () => {
+	// The Project Manager is running and factory answer leaves its Notice through
+	// bin/tell-pm: when tell-pm cannot leave it (here the notices folder is a file, so no
+	// Notice can be written), the failure is the old non-zero error naming tell-pm, never
+	// the plain sentence that is true only when no Manager runs (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		const factoryFolder = join(mac.dir, "home", ".local", "share", "factory");
+		mkdirSync(factoryFolder, { recursive: true });
+		writeFileSync(join(factoryFolder, "notices"), "not a folder\n");
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.notEqual(result.status, 0, "a tell-pm failure ends non-zero");
+		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "the report names tell-pm's failure");
+		assert.doesNotMatch(result.stdout, /no Manager is running/, "the report does not say no Manager is running when one was found");
+		assert.ok(bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"), "the answer is on the Bead");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
