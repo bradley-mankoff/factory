@@ -78,8 +78,8 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 		};
 	}
 
-	function runTellPm(address: string, message: string, extraEnv: Record<string, string> = {}, cwd = home): Result {
-		const result = spawnSync(tellPm, [address, message], { cwd, encoding: "utf8", env: env(extraEnv) });
+	function runTellPm(address: string, message: string, extraEnv: Record<string, string> = {}, cwd = home, flags: Array<string> = []): Result {
+		const result = spawnSync(tellPm, [...flags, address, message], { cwd, encoding: "utf8", env: env(extraEnv) });
 
 		return { status: result.status, stderr: result.stderr };
 	}
@@ -119,6 +119,25 @@ void test("tell-pm appends one dated line to the pane's Notice file and types no
 	assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Run 50ae54e5 \(factory-build\) for Bead fac-qpv\.2\.1 ended failed\.$/);
 	assert.match(lines[1], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Run 61bf65f6 \(factory-build\) for Bead fac-qpv\.2\.2 ended merged\.$/);
 	assert.equal(harness.herdrCalls(), "", "tell-pm must not type into any pane");
+});
+
+void test("tell-pm refuses --held without --known and keeps nothing", () => {
+	// --held is bin/report-pm's alone, and it goes with --known there: a Manager passing
+	// --held by hand would keep a report in a file no session reads as a Notice until the
+	// pane next starts, so the flag is refused unless --known says a Factory helper derived
+	// the pane (fac-as77.22.2). The pane is one a Manager has used, so only the missing
+	// --known can be the refusal's cause.
+	const harness = makeHarness();
+	harness.managerUsed("pm-factory");
+
+	const result = harness.runTellPm("pm-factory", "Run 50ae54e5 for Bead fac-as77.22.2 ended merged.", {}, harness.home, ["--held"]);
+
+	assert.notEqual(result.status, 0, "--held without --known is refused");
+	assert.match(result.stderr, /--held/, "the refusal names the flag");
+	assert.match(result.stderr, /--known/, "the refusal names the flag it must go with");
+	const heldFile = path.join(harness.home, ".local", "share", "factory", "notices", "pm-factory.held");
+	assert.equal(fs.existsSync(heldFile), false, "no report is kept");
+	assert.equal(fs.existsSync(harness.noticeFile("pm-factory")), false, "no Notice is left either");
 });
 
 void test("tell-pm names the Notice file after the pane it is given, not the folder it runs in", () => {

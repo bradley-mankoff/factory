@@ -317,6 +317,13 @@ void test("without DEMOS_SERVE install starts no demo job and publishes nothing"
 	}
 });
 
+void test("the one shipped Profile names PRIORITY_FLOOR empty beside a comment saying what it does", () => {
+	const profile = shippedProfile();
+	assert.match(profile, /^PRIORITY_FLOOR=$/m, "the example names the floor empty, so a new install has no floor");
+	assert.match(profile, /priority floor/i, "a comment says what the priority floor does");
+	assert.match(profile, /factory floor/, "the comment names the command that changes it");
+});
+
 void test("the one shipped Profile explains SPEC_REVIEW beside the other choices", () => {
 	const profile = shippedProfile();
 	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");
