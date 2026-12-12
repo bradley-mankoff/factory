@@ -386,9 +386,10 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       branch=$(bd label list "$epic_id" | sed -n 's/^ *- *epic-branch://p' | head -1)
       [ -n "$branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
+      resolve_head() { git rev-parse --verify -q "refs/heads/$1" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$1" 2>/dev/null; }
       target=main
-      if git rev-parse --verify -q refs/heads/develop >/dev/null || git rev-parse --verify -q refs/remotes/origin/develop >/dev/null; then target=develop; fi
-      head=$(git rev-parse --verify -q "refs/heads/$branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$branch" 2>/dev/null)
+      if resolve_head develop >/dev/null; then target=develop; fi
+      head=$(resolve_head "$branch")
       [ -n "$head" ] || { echo "factory-epic-review: $epic_id names Epic branch $branch, which this repo cannot name, so there is nothing to review" >&2; exit 1; }
       printf '%s\n' "$branch" >"$ARTIFACTS_DIR/epic-branch"
       printf '%s\n' "$target" >"$ARTIFACTS_DIR/epic-target"

@@ -168,7 +168,8 @@ KINDS = ("decision", "grilling", "spec-review", LANDING, GATE)
 LABEL = "waiting-on-human"
 ANSWERED = "answered"
 # The label a landing that happened leaves on the Bead whose approval it used, so one
-# approval lands once: a fresh landing Ask takes it off (fac-as77.1.5).
+# approval lands once: a fresh landing Ask (a promotion's) or a fresh epic review (an
+# Epic's) takes it off (fac-as77.1.5, fac-mre8.28).
 LANDING_USED = "landing-used"
 # The label prefix the epic review's approval carries, naming the Epic branch head both
 # of its reviews approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
@@ -1880,13 +1881,18 @@ def git_at(repo, *args):
     return done.returncode, done.stdout.strip()
 
 
+def branch_head(repo, branch):
+    """The head sha of a branch where the repo names it locally or on origin, or ''."""
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        status, head = git_at(repo, "rev-parse", "--verify", "-q", ref)
+        if status == 0 and head:
+            return head
+    return ""
+
+
 def has_branch(repo, branch):
     """True when the repo names the branch locally or on origin."""
-    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, _ = git_at(repo, "rev-parse", "--verify", "-q", ref)
-        if status == 0:
-            return True
-    return False
+    return bool(branch_head(repo, branch))
 
 
 def land_main_checkout():
@@ -2047,11 +2053,9 @@ def land_epic(epic):
     # Epic Manager's worktree is consulted: a landing that already happened removed
     # that worktree, and the refusal for landing again on the spent approval must
     # still name the approval, not the missing worktree.
-    head_status, head = git_at(main, "rev-parse", f"refs/heads/{branch}")
-    if head_status != 0 or not head:
-        head_status, head = git_at(main, "rev-parse", f"refs/remotes/origin/{branch}")
-    if head_status != 0 or not head:
-        sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed")
+    head = branch_head(main, branch)
+    if not head:
+        sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed.")
     require_epic_review_approved(main, epic, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
