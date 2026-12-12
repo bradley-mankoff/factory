@@ -17,6 +17,7 @@ reads it from there instead of from a label.
     factory land <epic id>                                         land an approved Epic
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
+    factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
     factory spaces [--close]                                       list herdr spaces as CLOSE or KEEP, closing the CLOSE ones with --close
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
@@ -129,7 +130,24 @@ then the paused and retired ones set apart under their own headings, then any li
 project that has no roadmap entry, with its reason. --json prints the same entries as
 data, in the same order, for the GM to read. A listed folder that is missing, a
 project whose Beads cannot be read, or one with no root Bead is named with its reason
-and does not fail the command, so one broken project never hides the rest.
+and does not fail the command, so one broken project never hides the rest. When this
+Mac's Profile names a priority floor, the text form draws a line between the last
+project at or above the floor and the first below it in each group, and the JSON form
+says for each project, as `at_or_above_floor`, whether it is at or above the floor: a
+project's priority is its root Bead's, P2 when the root Bead names none, and a project
+with no root Bead counts as at or above the floor. With no floor, or the key missing
+or empty, both forms print exactly as they did before the floor existed.
+
+`factory floor` shows this Mac's priority floor: the lowest project priority the
+Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
+no argument it prints the floor the Profile names, or that there is none. With a
+priority, `factory floor P2`, it sets the floor to that priority (P0 to P4); with
+`factory floor none` it removes the floor, leaving the line empty. Each change
+prints the old and new value, changes only the PRIORITY_FLOOR line and leaves every
+other Profile line byte for byte as it was, adding the line at the end of a Profile
+written before the key existed. A value that is not a priority or none is refused
+and changes nothing. Missing or empty means no floor, so every project is woken, as
+on a new install.
 
 `factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
 the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
@@ -219,6 +237,7 @@ USAGE = (
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory roadmap [--json] "
+    "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
     "| factory land <epic id> | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
@@ -882,6 +901,107 @@ def roadmap_row(entry):
     return "  ".join(parts)
 
 
+def priority_floor():
+    """This Mac's priority floor from its Profile, as a priority number, or None for no floor.
+
+    The PRIORITY_FLOOR line names it (P0 to P4); the key missing, empty, or naming
+    anything else means no floor, so every project is woken, as on a new install
+    (fac-as77.22.1). The one helper every reader of the floor reads through, so the
+    roadmap and `factory floor` cannot disagree about what the line says.
+    """
+    value = file_value(PROFILE, "PRIORITY_FLOOR")
+    return priority_number(value.strip()) if value is not None else None
+
+
+def priority_number(text):
+    """A priority named P0 to P4, in either case, as its number, or None for any other words.
+
+    The one place that reads a priority's spelling, so the floor the roadmap draws
+    and the floor `factory floor` accepts cannot drift apart (fac-as77.22.1).
+    """
+    match = re.fullmatch(r"[Pp]([0-4])", text)
+    return int(match.group(1)) if match else None
+
+
+def floor_name(floor_value):
+    """A priority floor as the words a person reads: P2, or no floor when there is none."""
+    return f"P{floor_value}" if floor_value is not None else "no floor"
+
+
+def write_priority_floor(value):
+    """Writes the PRIORITY_FLOOR line of the Profile to the value given, changing no other line.
+
+    The first line naming the key is replaced in place, keeping its line ending, and
+    every other line stays byte for byte as it was; a Profile naming no such line
+    gains one at its end, unless the value is empty, when removing a floor from a
+    Profile that names none changes nothing there. A missing Profile is made, holding
+    only the floor line a set asked for. Only a missing Profile counts as missing:
+    a Profile that cannot be read is refused rather than rewritten from empty,
+    which would lose every other line, and a Profile that cannot be written is
+    refused the same way, each as a plain `factory:` line saying the floor was
+    not changed instead of a traceback (fac-as77.22.1).
+    """
+    try:
+        with open(PROFILE, newline="") as handle:
+            content = handle.read()
+        existed = True
+    except FileNotFoundError:
+        content = ""
+        existed = False
+    except OSError as error:
+        sys.exit(f"factory: could not read the Profile ({error.strerror or error}), so the priority floor was not changed")
+    lines = content.splitlines(True)
+    for index, line in enumerate(lines):
+        if line.strip().startswith("PRIORITY_FLOOR="):
+            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+            lines[index] = f"PRIORITY_FLOOR={value}{ending}"
+            updated = "".join(lines)
+            break
+    else:
+        if existed and not value:
+            return
+        prefix = content
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        updated = prefix + f"PRIORITY_FLOOR={value}\n"
+    try:
+        if not existed:
+            os.makedirs(os.path.dirname(PROFILE), exist_ok=True)
+        with open(PROFILE, "w", newline="") as handle:
+            handle.write(updated)
+    except OSError as error:
+        sys.exit(f"factory: could not write the Profile ({error.strerror or error}), so the priority floor was not changed")
+
+
+def floor(argv):
+    """Shows, sets or removes this Mac's priority floor, printing the old and new value.
+
+    With no argument it prints the floor the Profile names, or that there is none.
+    `factory floor P2` sets it to the priority named (P0 to P4, in either case);
+    `factory floor none` removes it. A change writes only the PRIORITY_FLOOR line of
+    the Profile; any other value is refused, naming what a floor may be, and changes
+    nothing (fac-as77.22.1).
+    """
+    if len(argv) > 1:
+        sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{USAGE}")
+    old = priority_floor()
+    if not argv:
+        if old is None:
+            print("factory: no priority floor (every project is woken)")
+        else:
+            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
+        return
+    number = priority_number(argv[0])
+    if argv[0].lower() == "none":
+        new, value = None, ""
+    elif number is not None:
+        new, value = number, f"P{number}"
+    else:
+        sys.exit(f"factory: '{argv[0]}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
+    write_priority_floor(value)
+    print(f"factory: priority floor changed from {floor_name(old)} to {floor_name(new)}")
+
+
 def roadmap(argv):
     """Prints every project on the Mac's project list from its root Bead.
 
@@ -891,7 +1011,12 @@ def roadmap(argv):
     own headings, in the same order. Listed folders with no roadmap entry, a folder that
     is missing, Beads bd cannot read, or Beads with no root Bead, close the list with
     their reasons, in the order the projects file names them. --json prints the same
-    entries as data, in the same order, for the GM to read. It only reads Beads and
+    entries as data, in the same order, for the GM to read. When the Profile names a
+    priority floor, the text form draws a line above the first project below it in
+    each group (between the last project at or above the floor and the first below
+    it, or above the whole group when none sits above it) and the JSON form carries
+    `at_or_above_floor` for each project; with no floor both forms print exactly as
+    they did before. It only reads Beads and
     the projects file, never writes, and never reaches the network: the GM's first
     look across projects stays cheap and the same every time.
     """
@@ -921,7 +1046,22 @@ def roadmap(argv):
     retired = sorted((e for e in entries if e["state"] == "retired"), key=order_key)
     problems = [e for e in entries if e["state"] not in ("active", "paused", "retired")]
     ordered = active + paused + retired + problems
+    floor_value = priority_floor()
+
+    def at_or_above(entry):
+        # A project's priority is its root Bead's, P2 when the root Bead names none
+        # (project_roadmap already reads it so); a project with no roadmap entry has
+        # no priority to fail the floor, so it counts as at or above it and the floor
+        # never hides a project the roadmap cannot place (fac-as77.22.1).
+        priority = entry.get("priority")
+        if floor_value is None or not isinstance(priority, int):
+            return True
+        return priority <= floor_value
+
     if as_json:
+        if floor_value is not None:
+            for entry in ordered:
+                entry["at_or_above_floor"] = at_or_above(entry)
         print(json.dumps(ordered, indent=2))
         return
     if not ordered:
@@ -938,7 +1078,14 @@ def roadmap(argv):
         if index:
             print()
         print(heading)
+        floor_drawn = False
         for entry in group:
+            # The line goes above the first project below the floor, even when no
+            # project in the group sits above it, so a group set entirely aside
+            # still shows the floor (fac-as77.22.1, spec review 2026-12-12).
+            if floor_value is not None and not floor_drawn and not at_or_above(entry):
+                print(f"--- priority floor P{floor_value}: projects below this line wait ---")
+                floor_drawn = True
             print(roadmap_row(entry))
     if problems:
         if sections:
@@ -2729,6 +2876,8 @@ def main(argv):
         land(rest)
     elif verb == "roadmap":
         roadmap(rest)
+    elif verb == "floor":
+        floor(rest)
     elif verb == "spaces":
         spaces(rest)
     elif verb == "new":
