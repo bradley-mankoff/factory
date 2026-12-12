@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -72,21 +72,21 @@ const askBeads = (stdout: string): Array<string> => {
 };
 
 /** A guard that checks parsed Archon calls before the test reads their folders. */
-function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
+function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string; path: string }> {
 	if (!Array.isArray(value)) {
 		return false;
 	}
 
-	return value.every((call: unknown): call is { args: Array<string>; cwd: string } => {
+	return value.every((call: unknown): call is { args: Array<string>; cwd: string; path: string } => {
 		if (typeof call !== "object" || call === null || Array.isArray(call)) {
 			return false;
 		}
 
-		if (!("args" in call) || !("cwd" in call)) {
+		if (!("args" in call) || !("cwd" in call) || !("path" in call)) {
 			return false;
 		}
 
-		return Array.isArray(call.args) && call.args.every(isString) && isString(call.cwd);
+		return Array.isArray(call.args) && call.args.every(isString) && isString(call.cwd) && isString(call.path);
 	});
 }
 
@@ -152,7 +152,7 @@ type Mac = {
 	) => { status: number | null; stdout: string; stderr: string };
 	calls: () => Array<Array<string>>;
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
-	archonCalls: () => Array<{ args: Array<string>; cwd: string }>;
+	archonCalls: () => Array<{ args: Array<string>; cwd: string; path: string }>;
 	/** Every call the stand-in herdr answered, one line each. */
 	herdrCalls: () => Array<string>;
 	notice: (pane: string) => string;
@@ -346,7 +346,7 @@ exit 0
 		`#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
+fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd(), path: process.env.PATH || "" }) + "\\n");
 const shown = JSON.parse(fs.readFileSync(process.env.ARCHON_FIXTURE, "utf8"));
 const project = shown[fs.realpathSync(process.cwd())] || {};
 const sub = args[1];
@@ -1611,6 +1611,46 @@ void test("factory answer approves a gate in Archon, comments the answer on its 
 			0,
 			"a gate has no answered label: Archon's queue is its state",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate answered from a process whose PATH lacks Homebrew starts Archon with the person's full PATH from their login shell", () => {
+	// A screen started by launchd (archon-bar, Heeler) carries only the bare PATH launchd
+	// gives, so a gate it answers resumes its Run with none of the person's tools on PATH
+	// and the landing dies on `npm: command not found` (fac-mre8.40). The person's full PATH
+	// is the one their login shell prints, whose stand-in here names the stub bin first (where
+	// the stand-in Archon sits, on no caller PATH), then a Homebrew folder holding no caller
+	// entry, then node's folder so the stand-ins running under it are found.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+			},
+		});
+		const stubBin = join(mac.dir, "bin");
+		const homebrewBin = join(mac.dir, "homebrew", "bin");
+		mkdirSync(homebrewBin, { recursive: true });
+		const personPath = `${stubBin}:${homebrewBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
+		const loginShell = join(mac.dir, "login-shell");
+		writeFileSync(loginShell, `#!/bin/sh\nprintf '%s\\n' '${personPath}'\n`, { mode: 0o755 });
+		mac.setEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: loginShell });
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
+		assert.ok(approve, "Archon is asked to approve the gate");
+		const startedWith = approve.path.split(":");
+		assert.ok(startedWith.includes(stubBin), "Archon starts with the folder its own stand-in sits in, which the bare caller PATH lacks");
+		assert.ok(startedWith.includes(homebrewBin), "Archon starts with the person's Homebrew folder, so the resumed Run finds the project's tools");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

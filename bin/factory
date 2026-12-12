@@ -71,7 +71,10 @@ the answer is acted on rather than waiting unread in a file no session reads; it
 which Manager it started. When the Manager cannot be started, the answer is still
 recorded, the command ends well, and it prints one plain sentence saying no Manager is
 running to act on it (fac-mre8.35). On a Human gate
-it runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
+it first puts the person's full PATH, the one their login shell prints, on its own
+environment: the resumed Run inherits the answering process's PATH, and a screen started
+by launchd carries only the bare one, so its landing died on a missing npm (fac-mre8.40).
+It then runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
 project's Archon queue no longer lists, then records the answer on the Run's Bead and
 leaves the same Notice, for the pane the Run's message names. A gate has no answered label:
 it is done when Archon no longer lists it. A caller whose own FACTORY_PM_AGENT is the pane
@@ -1231,6 +1234,71 @@ def tell_asking_pane(bead, words, asking_pane):
         print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
 
 
+def login_shell_path():
+    """The PATH the person's login shell prints, or None when it cannot be asked or prints none.
+
+    The shell is the caller's SHELL, or the one the person's account names when the caller
+    has none (a screen started by launchd may carry neither a full PATH nor a SHELL). It is
+    asked as a login shell, interactive as well, because most people put Homebrew on PATH in
+    the file only an interactive shell reads. Its answer is read from the line the question
+    marks, so anything the shell prints while starting cannot be mistaken for the PATH; a
+    shell that prints no marked line leaves its last line as the answer. Fish joins its PATH
+    list itself, so it is asked in its own words.
+    """
+    shell = os.environ.get("SHELL") or None
+    if not shell:
+        try:
+            import pwd
+
+            shell = pwd.getpwuid(os.getuid()).pw_shell or None
+        except Exception:
+            shell = None
+    if not shell or not os.path.isabs(shell) or not os.path.exists(shell):
+        return None
+    question = (
+        "echo FACTORY-PATH:(string join : $PATH)"
+        if os.path.basename(shell) == "fish"
+        else 'printf "\\nFACTORY-PATH:%s\\n" "$PATH"'
+    )
+    try:
+        done = subprocess.run(
+            [shell, "-ilc", question], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith("FACTORY-PATH:"):
+            return line[len("FACTORY-PATH:") :] or None
+    return lines[-1] if lines else None
+
+
+def adopt_person_path():
+    """Puts the person's full PATH on this process, so a gate answer starts Archon with it.
+
+    A resumed Run inherits the PATH of the process that answered its gate, and a screen
+    started by launchd carries only the bare PATH launchd gives, which holds no Homebrew
+    folder: the landing then dies on `npm: command not found` for a check that never ran
+    (fac-mre8.40). What the caller already had stays first, so a pane whose PATH is full is
+    undisturbed; behind it come the folders the person's login shell prints, then the
+    folders a Mac installs tools in, the way bin/land finds gh. Each folder appears once.
+    """
+    folders = list(os.environ.get("PATH", "").split(":"))
+    from_login_shell = login_shell_path()
+    if from_login_shell:
+        folders.extend(from_login_shell.split(":"))
+    folders.extend([os.path.join(os.path.expanduser("~"), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    seen = set()
+    ordered = []
+    for folder in folders:
+        if folder and folder not in seen:
+            seen.add(folder)
+            ordered.append(folder)
+    os.environ["PATH"] = ":".join(ordered)
+
+
 def answer_gate(run, words):
     """Answers a Human gate in Archon, records it on the Run's Bead, tells the pane the Run
     started from unless the command runs in that pane itself.
@@ -1282,6 +1350,11 @@ def answer(argv):
     if not joined:
         sys.exit(f"factory: answer needs the Human's words for {ask_id}\n{USAGE}")
     if words[0] in (APPROVE, REJECT):
+        # Before Archon is asked anything: this process answers in whatever screen the Human
+        # tapped, whose PATH may be launchd's bare one, and the Run resumed by the answer
+        # inherits it (fac-mre8.40). Adopting the person's full PATH here gives every Archon
+        # call below it, approve included, the folders the resumed Run's landing needs.
+        adopt_person_path()
         waiting = archon_json(os.getcwd(), "workflow", "attention", ask_id, "--json")
         item = waiting.get("item") if isinstance(waiting, dict) and waiting.get("ok") else None
         if isinstance(item, dict):
