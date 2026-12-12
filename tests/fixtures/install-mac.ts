@@ -540,8 +540,17 @@ exit 0`,
 		);
 	}
 
-	// tailscale, as far as install can tell: each serve call is logged and accepted.
-	stub(join(bin, "tailscale"), String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"`);
+	// tailscale, as far as install can tell: each call is logged and accepted, and
+	// `status --json` answers as a signed-in Mac's does, naming the person's login
+	// as the owner of this machine (User[Self.UserID].LoginName) and this Mac's own
+	// Tailscale DNS name (Self.DNSName, trailing dot and all, as Tailscale writes it).
+	stub(
+		join(bin, "tailscale"),
+		String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"
+case "$*" in
+"status --json") printf '{"Self":{"UserID":7,"DNSName":"macbook.tailnet-name.ts.net."},"User":{"7":{"LoginName":"person@example.com"}}}\n' ;;
+esac`,
+	);
 	// uv, as far as install can tell: each call is logged, and a code-review-graph install
 	// leaves an executable in the Factory's own tools folder, where a Run's code-map helper
 	// finds it without anything outside the Factory's folders.

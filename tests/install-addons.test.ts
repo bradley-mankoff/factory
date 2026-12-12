@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, pinnedValue, shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
@@ -185,8 +185,18 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.hub\.plist/, "install loads the hub job now");
 		assert.equal(
 			logOf(mac.logs.tailscale).trim(),
-			`serve --bg --set-path /hub/ http://127.0.0.1:${hubPort}`,
-			"the Mac's Tailscale address forwards its /hub/ path to the hub server, and nothing else is published this way",
+			`status --json\nserve --bg --set-path /hub/ http://127.0.0.1:${hubPort}`,
+			"install asks Tailscale who owns this Mac, then its address forwards the /hub/ path to the hub server, and nothing else is published this way",
+		);
+		assert.match(
+			readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"),
+			/^HUB_TAILSCALE_LOGIN='person@example\.com'$/m,
+			"the person's Tailscale login is recorded in the Profile, so the hub server accepts its answers over Tailscale from that identity alone",
+		);
+		assert.match(
+			readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8"),
+			/^HUB_TAILSCALE_NAME='macbook\.tailnet-name\.ts\.net'$/m,
+			"and this Mac's own Tailscale name is recorded beside it (its trailing dot dropped), so the hub server accepts answers only at that name or the loopback address",
 		);
 		// The commands add-on is not named here, so no ~/.local/bin/archon link exists
 		// for the page's server to find: its bare `archon` reads must resolve through

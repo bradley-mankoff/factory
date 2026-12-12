@@ -174,6 +174,17 @@ PROTECTED_TARGETS=
 # before it plays an mp4. Without this key install starts no server and publishes nothing to
 # the tailnet. Hand-edited; no setup step writes it.
 # DEMOS_SERVE=tailscale
+#
+# The person's Tailscale login and this Mac's own Tailscale name, recorded by install when
+# it forwards the hub page to the tailnet as above: install reads both from
+# `tailscale status --json` and writes these two lines, replacing any an earlier install
+# recorded. The hub page's server accepts an answer sent over Tailscale only at this Mac's
+# name, only when the identity Tailscale passes with the request is this login, and only
+# carrying the key the page itself carries, as every answer must; on the Mac alone the
+# loopback address at the hub port is the name that counts. No lines here when
+# Tailscale cannot say who owns this Mac, and then no answer is taken over Tailscale.
+# HUB_TAILSCALE_LOGIN='you@example.com'
+# HUB_TAILSCALE_NAME='your-mac.your-tailnet.ts.net'
 
 # Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
 # own folders below. The library holds the core group factory/ that install writes, and

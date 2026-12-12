@@ -1099,13 +1099,71 @@ PLIST
 publish_hub() {
 	hub_job
 	[ "${DEMOS_SERVE-}" = tailscale ] || return 0
+	record_hub_tailscale
 	serve_on_tailnet /hub/ "$hub_port" "the hub page"
+}
+
+# The person's Tailscale login and this Mac's own Tailscale name, recorded in the
+# Profile for the hub page's server to check answers over Tailscale against
+# (fac-ook.4): the login (User[Self.UserID].LoginName in `tailscale status --json`)
+# is who may answer, and the name (Self.DNSName there, its trailing dot dropped)
+# is the one name such an answer may arrive under besides the loopback address.
+# Those two lines are written, replacing any an earlier install recorded, and no
+# other line of the Profile is touched; a name Tailscale does not give writes no
+# name line. When Tailscale names no owner — no command, a signed-out Mac, a
+# tagged machine — nothing is written and an earlier line stands.
+record_hub_tailscale() {
+	tailscale_bin=$(command -v tailscale 2>/dev/null) || tailscale_bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+	[ -x "$tailscale_bin" ] || return 0
+	identity=$(
+		"$tailscale_bin" status --json 2>/dev/null |
+			python3 -c 'import json, sys
+try:
+    status = json.load(sys.stdin)
+    print(status["User"][str(status["Self"]["UserID"])]["LoginName"])
+    print(status["Self"].get("DNSName", "").rstrip("."))
+except Exception:
+    pass' 2>/dev/null
+	) || identity=
+	login=$(printf '%s\n' "$identity" | sed -n '1p')
+	name=$(printf '%s\n' "$identity" | sed -n '2p')
+	[ -n "$login" ] || return 0
+	python3 - "$profile" "$login" "$name" <<'EOF'
+import sys
+
+path, login, name = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def quoted(key, value):
+    return key + "='" + value.replace("'", "'\\''") + "'"
+
+
+try:
+    with open(path) as handle:
+        lines = handle.read().splitlines()
+except OSError:
+    lines = []
+lines = [
+    each
+    for each in lines
+    if not each.startswith("HUB_TAILSCALE_LOGIN=") and not each.startswith("HUB_TAILSCALE_NAME=")
+]
+lines.append(quoted("HUB_TAILSCALE_LOGIN", login))
+if name:
+    lines.append(quoted("HUB_TAILSCALE_NAME", name))
+with open(path, "w") as handle:
+    handle.write("\n".join(lines) + "\n")
+EOF
 }
 
 # The hub page's server, as its own launchd job started at login (fac-ook.2). It binds
 # the loopback address alone at the pinned port, so where tailscale serve forwards /hub/
 # to it (publish_hub) only the tailnet reaches it, and on the Mac alone the page is at
 # that port with no forwarding. Loading the job runs it, so the page is up today.
+# Where the page is forwarded to the tailnet, publish_hub also records the
+# person's Tailscale login and this Mac's Tailscale name in the Profile
+# (record_hub_tailscale above), which the hub server checks answers over
+# Tailscale against.
 # login_job writes the file again and reloads the job only when its text changes, so a
 # second install leaves it running. The job's PATH carries the Factory's commands
 # folder first, ahead of ~/.local/bin: bin/hub-serve calls a bare `archon`, which is
