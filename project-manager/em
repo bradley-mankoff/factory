@@ -337,15 +337,17 @@ except Exception:
 first_message="*Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
 # The new EM's session file, which pi writes under the Managers' folder's sessions/
 # --<cwd>-- subfolder for the worktree (getDefaultSessionDirPath, the rule start
-# leaves in place). That folder is PI_CODING_AGENT_DIR when the calling shell names
-# one (a Manager's pane exports the Managers' folder, the same folder start names),
-# else $factory/pm-agent. The files already there are listed before the start
-# command is typed, so only a session this start creates can end the wait below:
-# an earlier EM of this Epic recorded a first message long ago, and counting it
-# would report this start as begun when its pi may be stopped at a question.
+# leaves in place). That folder is $factory/pm-agent, exactly as start names it
+# (PI_CODING_AGENT_DIR=$factory/pm-agent, whatever PI_CODING_AGENT_DIR the calling
+# shell holds): reading the caller's variable here would watch a folder pi never
+# writes to whenever the shell names any other. The files already there are listed
+# before the start command is typed, so only a session this start creates can end
+# the wait below: an earlier EM of this Epic recorded a first message long ago,
+# and counting it would report this start as begun when its pi may be stopped at
+# a question.
 worktree_real=$(cd "$worktree" && pwd -P) || worktree_real=$worktree
 encoded_worktree=$(printf '%s' "$worktree_real" | sed 's|^/||' | tr '/\\:' '---')
-session_dir="${PI_CODING_AGENT_DIR:-$factory/pm-agent}/sessions/--$encoded_worktree--"
+session_dir="$factory/pm-agent/sessions/--$encoded_worktree--"
 existing_sessions=$(ls "$session_dir"/*.jsonl 2>/dev/null || true)
 # Whether a session this start created has recorded a user message, pi's first
 # message being the entry whose message role is user in the session's JSONL.
@@ -396,7 +398,15 @@ esac
 elapsed=0
 while ! session_started; do
 	if [ "$elapsed" -ge "$start_timeout" ]; then
-		last_shown=$(herdr pane read "$new_pane" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+		# What the pane shows, in one line: pi's own last line is its footer
+		# even when it has stopped at a question above it, so a line ending
+		# in ? among the last few shown names the stall; without one, the
+		# last shown lines are what there is to quote.
+		pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
+		last_shown=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep '?$' | tail -n 1)
+		if [ -z "$last_shown" ]; then
+			last_shown=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 3 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | paste -sd ' / ' -)
+		fi
 		if [ -n "$last_shown" ]; then
 			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows: $last_shown" >&2
 		else

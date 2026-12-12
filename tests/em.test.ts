@@ -13,7 +13,6 @@ import { scratchDir } from "./fixtures/scratch.ts";
 // pi records the Epic Manager's start. The tests read those logs and the scratch repo back
 // through git and bd's log, never the command's internals (fac-as77.1.3, Epic Seam 1).
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const em = path.join(repoRoot, "project-manager", "em");
 
 type Launch = {
 	cwd: string;
@@ -137,14 +136,15 @@ function makeHarness(
 	fs.writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "$ARCHON_LOG"\nexit 0\n`);
 	fs.chmodSync(archon, 0o755);
 
-	// em reads the new EM's session back from the Managers' pi folder it inherits
-	// (PI_CODING_AGENT_DIR, else <factory>/pm-agent), while project-manager/start
-	// names PI_CODING_AGENT_DIR=<checkout>/pm-agent whatever the harness sets. So
-	// the harness sets PI_CODING_AGENT_DIR to a scratch Managers' folder for em and
-	// STUB_PI_CODING_AGENT_DIR to the same folder for the stand-in pi, which records
-	// its session there exactly as a real pi records one under the folder start
-	// names: sessions/--<cwd>--/*.jsonl, a header first and the first message after
-	// it. Nothing is written into the checkout, which install tests rsync whole.
+	// The harness runs a scratch copy of the Factory folder, so em and
+	// project-manager/start resolve $factory to the copy: start names
+	// PI_CODING_AGENT_DIR=<copy>/pm-agent whatever the calling shell holds, and
+	// the stand-in pi records its session under the folder start hands it,
+	// exactly as a real pi records one: sessions/--<cwd>--/*.jsonl, a header
+	// first and the first message after it. The caller side instead names a
+	// different, empty folder (see run below), so a pass proves em watches the
+	// folder start uses, not the caller's. Nothing is written into the real
+	// checkout, which install tests rsync whole.
 	const sessionStub = path.join(root, "session-stub.py");
 	fs.writeFileSync(
 		sessionStub,
@@ -168,7 +168,17 @@ function makeHarness(
 			"",
 		].join("\n"),
 	);
-	const pmAgent = path.join(root, "pm-agent");
+	const factory = path.join(root, "factory");
+	fs.mkdirSync(factory, { recursive: true });
+	for (const file of execFileSync("git", ["-C", repoRoot, "ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean)) {
+		const source = path.join(repoRoot, file);
+		if (!fs.existsSync(source)) {continue;}
+		const copy = path.join(factory, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+	const em = path.join(factory, "project-manager", "em");
 
 	const pi = path.join(bin, "pi");
 	fs.writeFileSync(
@@ -185,7 +195,7 @@ function makeHarness(
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
-python3 "$STUB_SESSION_PY" "\${STUB_PI_CODING_AGENT_DIR:-$PI_CODING_AGENT_DIR}" "$PWD" "\${STUB_SESSION_MODE:-started}" >/dev/null 2>&1 || true
+python3 "$STUB_SESSION_PY" "$PI_CODING_AGENT_DIR" "$PWD" "\${STUB_SESSION_MODE:-started}" >/dev/null 2>&1 || true
 exit 0
 `,
 	);
@@ -277,11 +287,16 @@ exit 0
 				BD_LOG: bdLog,
 				BD_SHOW: bdShow,
 				ARCHON_LOG: archonLog,
-				PI_CODING_AGENT_DIR: pmAgent,
-				STUB_PI_CODING_AGENT_DIR: pmAgent,
+				// The calling shell names a Managers' folder start does not use:
+				// start replaces it with <factory>/pm-agent, so em must watch
+				// that folder too, never this one.
+				PI_CODING_AGENT_DIR: path.join(root, "caller-pm-agent"),
 				STUB_SESSION_PY: sessionStub,
 				STUB_SESSION_MODE: options.sessionMode ?? "started",
-				HERDR_PANE_READ: "starting pi\nTrust the files in this folder? [y/N]",
+				// A real pi pane does not end on the line pi stopped at: a trust
+				// question sits above its options, a hint and pi's footer, so the
+				// stall sentence must reach the question, not only the last line.
+				HERDR_PANE_READ: "Trust project folder?\nYes\nNo\n↑160 ↓62k … claude-opus-5-5 • high",
 				HERDR_ENV: "1",
 				HERDR_PANE_ID: "w1:p1",
 				HERDR_PANES: JSON.stringify([pmPane]),
@@ -296,7 +311,7 @@ exit 0
 		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, factory, run, calls };
 }
 
 void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
@@ -422,7 +437,7 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
-	const instructions = launch.args.indexOf(path.join(repoRoot, "project-manager", "instructions.md"));
+	const instructions = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "instructions.md")));
 	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
 	const preamble = launch.args[instructions + 2] ?? "";
 	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
@@ -612,7 +627,7 @@ void test("em fails naming the pane and what it last shows when the new Epic Man
 	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
 	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
 	assert.match(lines[0], /first message/, "the sentence says the first message never arrived");
-	assert.match(lines[0], /Trust the files in this folder\? \[y\/N\]/, "the sentence names what the pane last shows");
+	assert.match(lines[0], /Trust project folder\?/, "the sentence names the question the pane shows, not only pi's footer on its last line");
 	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
 	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
 });
