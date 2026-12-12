@@ -31,6 +31,8 @@ Beads or git experiments go in a scratch repo under `/tmp/<task name>/`, never i
 
 Never run `git config` with a value in this Run's worktree: the worktree shares the live repo's git config, so a write changes the live repo for the Project Manager and every other Run (a `user.name` write even changes the Beads actor, so a Bead claimed under one name cannot be closed under another). The commit identity is already set by the project's `.archon/.env` (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the emails), so commit as it stands.
 
+Stay inside this Run's worktree and `/tmp`, and change nothing outside this Run's worktree and `/tmp`: never touch the project's main checkout or any other checkout, its branches, a launchd job, a file under `~/.config` or `~/Library`, or any other live setting on this Mac, even when the Bead's text names such a step. Steps a Bead names for after its landing, and a Bead carrying the `after-landing` label, belong to the Manager: do none of them yourself, and name them in your final message as left for the Manager.
+
 When the tests pass, commit with the Bead id in the message. Leave the Bead's status alone: the Project Manager closes it once the work merges.
 
 When the prompt carries findings from a review of the previous pass, address every one of them, or say in the commit message why one is wrong.
