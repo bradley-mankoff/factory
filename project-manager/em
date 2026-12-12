@@ -25,7 +25,12 @@
 # Run the EM starts. The tab opens without taking focus, so the person's screen stays
 # where they were typing, and pi starts with a first message naming the Epic and
 # telling the EM to get to work on it, so the EM starts working instead of sitting
-# idle at pi's prompt (fac-as77.1.9).
+# idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
+# about a minute, until the new EM's session records its first message, and only then
+# prints the pane name and exits 0; a start that stalls (a question pi stops at, say)
+# exits nonzero with one sentence naming the pane and what it last shows, read with
+# herdr pane read, so the stall is visible at once instead of an idle pane (fac-mre8.34).
+# FACTORY_EM_START_TIMEOUT names that wait in seconds, for a caller that must not wait a minute.
 #
 # A second em for the same Epic jumps to the running EM's tab and starts no second pi,
 # as a second pm does; it closes nothing, because the pane em was typed in may be the
@@ -330,8 +335,90 @@ except Exception:
 # written rather than rewritten. On a Mac without such an add-on the Manager simply
 # reads a leading * before the message.
 first_message="*Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
+# The new EM's session file, which pi writes under the Managers' folder's sessions/
+# --<cwd>-- subfolder for the worktree (getDefaultSessionDirPath, the rule start
+# leaves in place). That folder is $factory/pm-agent, exactly as start names it
+# (PI_CODING_AGENT_DIR=$factory/pm-agent, whatever PI_CODING_AGENT_DIR the calling
+# shell holds): reading the caller's variable here would watch a folder pi never
+# writes to whenever the shell names any other. The files already there are listed
+# before the start command is typed, so only a session this start creates can end
+# the wait below: an earlier EM of this Epic recorded a first message long ago,
+# and counting it would report this start as begun when its pi may be stopped at
+# a question.
+worktree_real=$(cd "$worktree" && pwd -P) || worktree_real=$worktree
+encoded_worktree=$(printf '%s' "$worktree_real" | sed 's|^/||' | tr '/\\:' '---')
+session_dir="$factory/pm-agent/sessions/--$encoded_worktree--"
+existing_sessions=$(ls "$session_dir"/*.jsonl 2>/dev/null || true)
+# Whether a session this start created has recorded a user message, pi's first
+# message being the entry whose message role is user in the session's JSONL.
+session_started() {
+	[ -d "$session_dir" ] || return 1
+	EXISTING_SESSIONS=$existing_sessions SESSION_DIR=$session_dir python3 -c '
+import json, os, sys
+existing = set(os.environ.get("EXISTING_SESSIONS", "").splitlines())
+try:
+    names = os.listdir(os.environ["SESSION_DIR"])
+except OSError:
+    sys.exit(1)
+for name in sorted(names):
+    if not name.endswith(".jsonl"):
+        continue
+    path = os.path.join(os.environ["SESSION_DIR"], name)
+    if path in existing:
+        continue
+    try:
+        session = open(path, encoding="utf8")
+    except OSError:
+        continue
+    with session:
+        for line in session:
+            try:
+                entry = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            message = entry.get("message")
+            if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "user":
+                sys.exit(0)
+sys.exit(1)
+'
+}
 herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start '$first_message'" || {
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }
+# Typing the start command is not the EM starting: pi may stop at a question before
+# its first message, with herdr showing the pane idle and nothing saying so. Wait a
+# bounded time for the session to record that message, and fail plainly, naming the
+# pane and what it last shows, when it has not (fac-mre8.34).
+start_timeout=${FACTORY_EM_START_TIMEOUT:-60}
+case "$start_timeout" in
+*[!0-9]* | '')
+	start_timeout=60
+	;;
+esac
+elapsed=0
+while ! session_started; do
+	if [ "$elapsed" -ge "$start_timeout" ]; then
+		# What the pane shows, in one line: pi's own last line is its footer
+		# even when it has stopped at a question above it, so a line ending
+		# in ? among the last few shown names the stall; without one, the
+		# last shown lines are what there is to quote.
+		pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
+		shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+		last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
+		if [ -z "$last_shown" ]; then
+			last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
+		fi
+		if [ -n "$last_shown" ]; then
+			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows: $last_shown" >&2
+		else
+			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows nothing" >&2
+		fi
+		exit 1
+	fi
+	sleep 1
+	elapsed=$((elapsed + 1))
+done
 printf '%s\n' "$pane"
