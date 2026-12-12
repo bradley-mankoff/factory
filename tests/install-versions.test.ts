@@ -245,6 +245,96 @@ void test("install nests days under retention when block-style retention has oth
 	}
 });
 
+/** Today's Archon settings shape naming the two providers 0.19.0 dropped (fac-as77.21.1). */
+const droppedProvidersSettings =
+	"{botName: Archon Pi, defaultAssistant: pi, assistants: {claude: {}, codex: {}, opencode: {}, copilot: {}, pi: {model: chain/work, enableExtensions: true, interactive: false}}, tiers: {small: {provider: pi, model: chain/work}, medium: {provider: pi, model: chain/work}, large: {provider: pi, model: chain/work}}, aliases: {\"@work\": {provider: pi, model: chain/work}}, retention: {days: false}}\n";
+
+/** A settings file naming neither dropped provider, with irregular spacing a rewrite would normalise. */
+const keptProvidersSettings =
+	"{botName: Archon Pi,  defaultAssistant: pi, assistants: {claude: {}, codex: {}, pi: {model: chain/work}}, retention: {days: false}}\n";
+
+/** The same dropped entries in the block style a hand-written settings file may use. */
+const droppedProvidersBlockSettings =
+	"botName: Archon Pi\nassistants:\n  claude: {}\n  copilot:\n    account: work\n  opencode: {}\n  pi:\n    model: chain/work\nretention:\n  days: false\n";
+
+void test("install removes the copilot and opencode providers Archon 0.19.0 dropped before the first Archon command reads the settings", () => {
+	// Archon 0.19.0 fails to load a settings file naming either dropped provider, so
+	// install removes both as a plain file edit before it runs any Archon command:
+	// the stand-in copies the settings at its first call, and that copy names neither,
+	// while the other assistants and keys stay. The edit is harmless under the older
+	// Archon this Mac starts on, so it lands before the version move (fac-as77.21.1).
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+	const firstSettingsSeen = join(dirname(mac.home), "first-settings-seen.yaml");
+	mac.env.ARCHON_SETTINGS_SNAPSHOT = firstSettingsSeen;
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const seenAtFirstCall = readFileSync(firstSettingsSeen, "utf8");
+		assert.doesNotMatch(seenAtFirstCall, /opencode\s*:/, "the settings the stand-in's first call saw name no opencode entry");
+		assert.doesNotMatch(seenAtFirstCall, /copilot\s*:/, "the settings the stand-in's first call saw name no copilot entry");
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual(Object.keys(section(config, "assistants")).sort(), ["claude", "codex", "pi"], "the other assistants stay");
+		assert.equal(config.botName, "Archon Pi", "the Mac's own keys stay");
+		assert.deepEqual(section(section(config, "assistants"), "pi"), { model: "chain/work", enableExtensions: true, interactive: false }, "a kept assistant keeps its own settings");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install leaves a settings file naming neither dropped provider byte for byte unchanged", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), keptProvidersSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(archonConfig(mac.home), keptProvidersSettings, "a Mac whose settings name neither dropped provider keeps its file exactly as it was");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("running install twice gives the same Archon settings file", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersSettings);
+
+		const first = mac.install();
+		assert.equal(first.status, 0, first.stderr || first.stdout);
+		const afterFirst = archonConfig(mac.home);
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.equal(archonConfig(mac.home), afterFirst, "the second install changes nothing the first left");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install removes the dropped providers from a block-style assistants section, nested lines and all", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0" });
+
+	try {
+		writeFileSync(archonConfigPath(mac.home), droppedProvidersBlockSettings);
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const config = archonConfigYaml(mac.home);
+		assert.deepEqual(Object.keys(section(config, "assistants")).sort(), ["claude", "pi"], "the other assistants stay");
+		assert.deepEqual(section(section(config, "assistants"), "pi"), { model: "chain/work" }, "a kept assistant keeps its own settings");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 /** The Archon update cache install leaves in the Archon home, which the pinned Archon reads before a workflow run. */
 const updateCheckPath = (home: string): string =>
 	join(home, ".local", "share", "factory", "archon", "update-check.json");

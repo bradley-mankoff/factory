@@ -290,6 +290,17 @@ export const makeMac = (options: {
 	 * shape install stamps, not Archon's own words: one reference file teaching the gate
 	 * verbs the Factory answers another way. */
 	const archonStub = (version: string): string => `
+# When a test sets ARCHON_SETTINGS_SNAPSHOT, the stand-in copies the Archon home's
+# settings file at its first call beside that path, so the test reads what the first
+# Archon command this install ran would have seen (fac-as77.21.1). Later calls leave
+# that copy alone, and a Mac naming no snapshot pays nothing.
+if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" ]; then
+	if [ -n "\${ARCHON_HOME-}" ] && [ -f "$ARCHON_HOME/config.yaml" ]; then
+		cp "$ARCHON_HOME/config.yaml" "$ARCHON_SETTINGS_SNAPSHOT"
+	else
+		printf '' > "$ARCHON_SETTINGS_SNAPSHOT"
+	fi
+fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
