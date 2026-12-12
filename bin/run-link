@@ -6,7 +6,7 @@
 # One click from a Bead's record of a Run opens the Run's page, so the record carries
 # this address right after the Run id. It is the loopback address at the port the
 # archon-web login job serves Archon's web page on, and the Run page's path in that
-# web UI, /console/r/<run id> in Archon 0.18.0 (`archon serve --download-only` fetches
+# web UI, /console/r/<run id> (`archon serve --download-only` fetches
 # the web UI that path was read from).
 #
 # The port is not named here a second time: it is read from the archon_web_port pin in

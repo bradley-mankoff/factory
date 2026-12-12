@@ -284,6 +284,15 @@ export const makeMac = (options: {
 	const archonVersion = options.archonVersion ?? pinnedArchon;
 	const receipt = join(archonHome, "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
 
+	/** The provider protocol each known Archon release's pi provider speaks: 0.19.0's is
+	 * protocol 6, which it requires at connect, and 0.18.0's is protocol 4. A release this
+	 * list does not name keeps the protocol 3 every stand-in receipt carried before them.
+	 * The stand-in writes the protocol its own release speaks, so a test can read back a
+	 * reinstall. A future release earns its entry here when its protocol is known, the way
+	 * the version pins beside it are recorded only once read. */
+	const knownProtocols: Record<string, number> = { "0.18.0": 4, "0.19.0": 6 };
+	const protocolFor = (version: string): number => knownProtocols[version.replace(/^v/, "")] ?? 3;
+
 	/** An Archon binary that behaves as far as install can tell: it names its version, logs
 	 * each call, writes its provider receipt on `provider add`, adds its archon-cli skill
 	 * under the path `skill add` is given, and lists no aliases. The skill text is the
@@ -317,7 +326,7 @@ case "$1 $2" in
 			exit 1
 		fi
 		mkdir -p "$(dirname "${receipt}")"
-		printf '{"tag": "${version}", "descriptor": {"protocol": 3}}\\n' > "${receipt}"
+		printf '{"tag": "${version}", "descriptor": {"protocol": ${protocolFor(version)}}}\\n' > "${receipt}"
 		;;
 	"skill add")
 		dest="\${3:-.}"
@@ -352,7 +361,7 @@ exit 0`;
 	if (!withoutCore) {
 		stub(join(archonHome, "bin", "archon"), archonStub(archonVersion));
 		mkdirSync(dirname(receipt), { recursive: true });
-		writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": 3}}\n`);
+		writeFileSync(receipt, `{"tag": "${archonVersion}", "descriptor": {"protocol": ${protocolFor(archonVersion)}}}\n`);
 	}
 
 	// The release asset a download gets, and the checksums file that names it: a binary for

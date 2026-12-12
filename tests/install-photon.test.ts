@@ -1,13 +1,13 @@
 /**
  * A Run's agents see images because install places Photon's wasm beside the pi
  * provider (fac-61pv). pi resizes every image it reads with the Photon library,
- * whose code loads photon_rs_bg.wasm from its own folder; Archon 0.18.0 runs pi
+ * whose code loads photon_rs_bg.wasm from its own folder; Archon 0.19.0 runs pi
  * nodes inside the compiled program plugins/archon-provider-pi, which carries
  * Photon's code with the build machine's folder baked in, so that file is never
  * found and every resize returns nothing. install puts the file beside the
  * provider program, at $ARCHON_HOME/plugins/photon_rs_bg.wasm, from the
- * Factory's own pi, because both the build set's pi 1.7.0 and the Manager set's
- * pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly. The seam is
+ * Factory's own pi, because both the build set's pi 1.9.0 and the Manager set's
+ * pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly. The seam is
  * installation: scripts/install.sh runs on a temporary Mac with stand-ins at
  * the system's edges, and the test reads back the file install leaves beside
  * the provider. Nothing here looks inside install.sh.

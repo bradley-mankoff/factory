@@ -5,7 +5,7 @@
  * own code. A group beside the core group stands in for the person's own Workflows.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -51,9 +51,9 @@ const tree = (dir: string): Array<string> => {
 	return out;
 };
 
-const runArchon = (home: string, args: Array<string>) =>
+const runArchon = (home: string, args: Array<string>, cwd: string = home) =>
 	spawnSync(join(home, "bin", "archon"), args, {
-		cwd: home,
+		cwd,
 		encoding: "utf8",
 		env: { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" },
 	});
@@ -185,6 +185,33 @@ void test("no core Workflow uses the removed outcome_field or returns.final, whi
 	}
 
 	assert.deepEqual(offenders, [], "every core Workflow loads under the pinned Archon");
+});
+
+void test("archon validate workflows is clean for every core Workflow after install", () => {
+	const home = makeArchonHome();
+
+	try {
+		assert.equal(install(home).status, 0);
+		// The tiers an install sets through bin/archon-roles, all on the work Chain: a core
+		// Workflow's model is a preference list that keeps its role first and ends in one of
+		// these tiers, which is the form `archon validate workflows` accepts for a global
+		// Workflow (a bare @alias is not portable). No alias is defined here, so the tier is
+		// what resolves, exactly as a Mac without the Factory roles would resolve it.
+		writeFileSync(
+			join(home, "config.yaml"),
+			"tiers:\n  small: {provider: pi, model: chain/work}\n  medium: {provider: pi, model: chain/work}\n  large: {provider: pi, model: chain/work}\n",
+		);
+		const project = scratchDir("factory-validate-project-");
+		execFileSync("git", ["init", "-q", "-b", "main", project]);
+
+		for (const name of coreWorkflows) {
+			const result = runArchon(home, ["validate", "workflows", name], project);
+			assert.equal(result.status, 0, `${name}: ${result.stdout}${result.stderr}`);
+			assert.match(result.stdout, new RegExp(`^\\s*${name}\\s+ok$`, "m"), `${name} validated clean`);
+		}
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });
 
 void test("archon workflow test passes on every core Workflow after install", () => {

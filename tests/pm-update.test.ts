@@ -45,7 +45,7 @@ const packagesOf = (file: string): Array<string> => {
 };
 
 const pinnedPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"npm:pi-web-access@0.48.0",
 ];
@@ -349,7 +349,7 @@ void test("pinned packages keep their versions", () => {
 
 	for (const dir of [h.pmDir, h.runsDir]) {
 		const packages = packagesOf(path.join(dir, "settings.json"));
-		assert.ok(packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"), "the pinned bridge stays at its installed version in " + dir);
+		assert.ok(packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the pinned bridge stays at its installed version in " + dir);
 		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
 	}
 	for (const call of h.piCalls()) {
@@ -368,7 +368,7 @@ void test("a command other than exactly update --extensions would move the pins"
 	});
 	const packages = packagesOf(path.join(h.pmDir, "settings.json"));
 
-	assert.ok(!packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"), "the stand-in moves the pins when the command is not exactly update --extensions");
+	assert.ok(!packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the stand-in moves the pins when the command is not exactly update --extensions");
 });
 
 void test("it prints what changed per folder and that running Managers need a restart", () => {

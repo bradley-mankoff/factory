@@ -609,8 +609,8 @@ void test("pm keeps the project's settings but runs the Manager in the Factory's
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
 });
 
-void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.8.0", () => {
-	// pi 1.8.0 resolves a session opened by path to getDefaultSessionDirPath, which is
+void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.10.0", () => {
+	// pi 1.10.0 resolves a session opened by path to getDefaultSessionDirPath, which is
 	// $PI_CODING_AGENT_DIR/sessions/--<cwd>--: the subfolders every existing Manager
 	// session lives in. Naming the flat sessions/ as PI_CODING_AGENT_SESSION_DIR would
 	// instead make list and resume read only that flat folder, hiding every existing

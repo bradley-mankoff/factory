@@ -69,26 +69,26 @@ profile=$config/profile
 # Two version sets. The build set is Archon and the pi it bundles: Run nodes use the pi inside
 # Archon's pi provider, so builds move only when Archon does. build_pi_version is the
 # @earendil-works/pi-coding-agent entry of Archon's bun.lock at the release tag
-# (github.com/coleam00/Archon), 1.7.0 at v0.18.0. It is recorded here and read by the version
+# (github.com/coleam00/Archon), 1.9.0 at v0.19.0. It is recorded here and read by the version
 # set test, not installed separately. Archon, its pi and the bridge still move together, in
 # one commit after a test Run, even when that leaves the Factory behind new pi features (the
 # Human, 2026-10-21; fac-88m.1). The Manager set is the Factory's own pi, which Project
 # Managers run through commands/pi and which moves ahead of the builds' pi, so Managers get
 # pi's fixes without waiting for an Archon release (fac-zz7). install.sh makes this machine
 # match both sets.
-archon_version=0.18.0
-build_pi_version=1.7.0
-manager_pi_version=1.8.0
+archon_version=0.19.0
+build_pi_version=1.9.0
+manager_pi_version=1.10.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.2-factory.1,
-# which is upstream 0.13.2 plus one commit making bundledClaudeExecutable() find the Claude
-# Agent SDK by walking up from its own folder. The fork exists because Archon 0.18.0 runs Run
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.1,
+# which is upstream 0.13.3 plus one commit making bundledClaudeExecutable() find the Claude
+# Agent SDK by walking up from its own folder. The fork exists because Archon 0.19.0 runs Run
 # nodes inside its compiled program, where the stock lookup by bare name fails and every
 # Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.2 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.7.0 and the
-# Managers' 1.8.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.3 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
+# Managers' 1.10.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -100,7 +100,7 @@ web_search=pi-web-access@0.48.0
 bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
-# pi 1.7.0 and the Manager set's pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# pi 1.9.0 and the Manager set's pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4
@@ -1147,7 +1147,7 @@ EOF
 # alone. This runs before install runs any Archon command at all, the version probe
 # included: a Mac whose binary is already the pinned one would otherwise have that
 # probe read the very settings 0.19.0 refuses, and a Mac moving to it would meet them
-# at its first command under the new binary. The edit is harmless under 0.18.0, so it
+# at its first command under the new binary. The edit is harmless under an older Archon, so it
 # lands before the version move. Asking Archon itself to unset them was passed over:
 # that command is an Archon command, so it would read the settings it must remove
 # first. A settings file naming neither is left byte for byte unchanged, so running
@@ -1251,10 +1251,10 @@ EOF
 }
 
 # Archon's own upgrade notice is switched off by seeding its update cache. The pinned
-# Archon (0.18.0) has no switch for the check: before a workflow run it refetches the
+# Archon (0.19.0) has no switch for the check: before a workflow run it refetches the
 # latest release from GitHub when its cache in $ARCHON_HOME/update-check.json is over an
 # hour old, and announces anything newer, with `brew upgrade archon` advice that breaks a
-# Factory (0.19.0 is breaking for it, fac-as77.15; seen on the test Mac, fac-mre8.25).
+# Factory when the newer Archon is breaking for it (fac-as77.15; seen on the test Mac, fac-mre8.25).
 # The Factory updates Archon itself when the pin moves, so install writes the cache naming
 # the pinned release as the latest. checkedAt sits 36,500 days ahead because a just-now
 # check would only delay the notice: the hourly refetch would learn the newer release
@@ -1280,7 +1280,7 @@ EOF
 }
 
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it
-# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.18.0
+# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.19.0
 # runs pi nodes inside the compiled program $ARCHON_HOME/plugins/archon-provider-pi, which
 # carries Photon's code with the build machine's folder baked in, so that file is never
 # found and every resize returns nothing. pi then looks for photon_rs_bg.wasm in three

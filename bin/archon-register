@@ -28,13 +28,20 @@ fi
 # The main checkout's branch is named as the project's base because this Run takes no
 # worktree: without one Archon follows the remote's default branch, and a repo with no
 # remote to ask stops before its shell node runs.
+#
+# --no-wait, because Archon 0.19.0 otherwise makes a start on a checkout another Run
+# holds wait for that Run to end instead of returning (observed on a scratch Archon home:
+# "Waiting for this checkout, held by run ... The run starts when that run ends"), and
+# registration runs inside a Manager start, which must not hang beside a running build.
+# With --no-wait Archon refuses at once naming the holding Run; registration then fails
+# loudly here and the next Manager start registers the repo once the checkout is free.
 branch=$(git -C "$main" branch --show-current)
 register() {
 	cd "$main" || return 1
 	if [ -n "$branch" ]; then
-		"$archon" workflow run factory-register --no-worktree --base-branch "$branch" register
+		"$archon" workflow run factory-register --no-worktree --no-wait --base-branch "$branch" register
 	else
-		"$archon" workflow run factory-register --no-worktree register
+		"$archon" workflow run factory-register --no-worktree --no-wait register
 	fi
 }
 if out=$(register 2>&1); then

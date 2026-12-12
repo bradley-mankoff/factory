@@ -1,8 +1,8 @@
 /**
  * bin/run-link prints a Run's address in Archon's web UI from its id (fac-mre8.17), so a
  * Bead's record of a Run links to the Run's page: the loopback address, the port the
- * archon-web login job uses, and the Run page's path in Archon's web UI, `/console/r/<id>`
- * in Archon 0.18.0, read from the downloaded web bundle (`archon serve --download-only`).
+ * archon-web login job uses, and the Run page's path in Archon's web UI, `/console/r/<id>`,
+ * read from the downloaded web bundle (`archon serve --download-only`).
  * The seam is the command. Nothing here looks inside bin/run-link.
  */
 import assert from "node:assert/strict";

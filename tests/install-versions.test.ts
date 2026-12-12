@@ -29,33 +29,39 @@ function isReceipt(value: unknown): value is { tag: string } {
 	return typeof value.tag === "string";
 }
 
+/** The path of the pi provider's receipt in a test Mac's Archon home. */
+const receiptPath = (home: string): string =>
+	join(home, ".local", "share", "factory", "archon", "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
+
+/** What a test Mac's pi provider receipt says, as untyped JSON for the guards below to check. */
+const readReceipt = (home: string): unknown => JSON.parse(readFileSync(receiptPath(home), "utf8"));
+
 /** The version the pi provider's receipt names; Archon writes it when `provider add pi` runs. */
 const receiptTag = (home: string): string => {
-	const parsed: unknown = JSON.parse(
-		readFileSync(
-			join(
-				home,
-				".local",
-				"share",
-				"factory",
-				"archon",
-				"plugins",
-				"installed",
-				"coleam00",
-				"Archon",
-				"plugins",
-				"provider-pi",
-				"receipt.json",
-			),
-			"utf8",
-		),
-	);
+	const parsed: unknown = readReceipt(home);
 
 	if (!isReceipt(parsed)) {
 		throw new Error("the provider receipt names no tag");
 	}
 
 	return parsed.tag;
+};
+
+/** The provider protocol the pi provider's receipt names. */
+const receiptProtocol = (home: string): number => {
+	const parsed: unknown = readReceipt(home);
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!("descriptor" in parsed) ||
+		typeof parsed.descriptor !== "object" ||
+		parsed.descriptor === null ||
+		!("protocol" in parsed.descriptor) ||
+		typeof parsed.descriptor.protocol !== "number"
+	) {
+		throw new Error("the provider receipt names no protocol");
+	}
+	return parsed.descriptor.protocol;
 };
 
 /** How many times a test's Archon stand-in was asked to add the pi provider. */
@@ -72,6 +78,21 @@ void test("install moves a Mac on the previous Archon release to the pinned one 
 		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
 		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home reports the pinned release");
 		assert.equal(receiptTag(mac.home), pinned, "the provider installed with that binary is the same release's");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a Mac moving from Archon 0.18.0 to the pinned release reinstalls Archon's pi provider at protocol 6", () => {
+	const mac = makeMac({ archonVersion: "v0.18.0" });
+
+	try {
+		assert.equal(receiptProtocol(mac.home), 4, "the Mac starts on 0.18.0's protocol 4 provider");
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 1, "the moved Archon pin reinstalls Archon's pi provider once");
+		assert.equal(receiptTag(mac.home), "v0.19.0", "the reinstalled provider is the pinned release's");
+		assert.equal(receiptProtocol(mac.home), 6, "Archon 0.19.0 requires provider protocol 6");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -339,7 +360,7 @@ void test("install removes the dropped providers from a block-style assistants s
 const updateCheckPath = (home: string): string =>
 	join(home, ".local", "share", "factory", "archon", "update-check.json");
 
-/** The fields of Archon's update cache the pinned release reads (packages/paths/src/update-check.ts at v0.18.0). */
+/** The fields of Archon's update cache the pinned release reads (packages/paths/src/update-check.ts at v0.19.0). */
 type UpdateCheckCache = { latestVersion: string; releaseUrl: string; checkedAt: number };
 
 /** A guard that checks an update cache before the test reads its fields. */
@@ -368,7 +389,7 @@ const updateCheck = (home: string): UpdateCheckCache => {
 
 /**
  * Whether the pinned Archon stays quiet with this cache at one moment, by its own rules at
- * v0.18.0 (update-check.ts): a cache older than an hour is refetched from GitHub, and a
+ * v0.19.0 (update-check.ts): a cache older than an hour is refetched from GitHub, and a
  * fresh cache naming the running release has nothing newer to announce. The offsets the
  * tests pass are the moments that matter: just after install, after the hourly refetch,
  * and long after, when a seed that only delayed the notice would be refetched.
@@ -377,7 +398,7 @@ const pinnedArchonStaysQuiet = (cache: UpdateCheckCache, currentVersion: string,
 	now - cache.checkedAt <= 60 * 60 * 1000 && cache.latestVersion === currentVersion;
 
 void test("install seeds Archon's update cache at the pinned version, so a workflow run fetches nothing and announces no upgrade", () => {
-	// The Factory pins Archon and 0.19.0 breaks it (fac-as77.15), so Archon's own upgrade
+	// The Factory pins Archon and a release past the pin breaks it (fac-as77.15), so Archon's own upgrade
 	// notice must never reach a Factory user: the cache install leaves names the pinned
 	// release itself as the latest, checked so far ahead that the pinned Archon treats it
 	// as fresh forever, so it finds nothing newer to fetch or announce at install, an
@@ -402,14 +423,14 @@ void test("install seeds Archon's update cache at the pinned version, so a workf
 });
 
 void test("install resets an update cache that already names a newer Archon to the pinned version", () => {
-	// A Mac that already ran the pinned Archon holds a cache naming v0.19.0, the breaking
-	// release the rehearsal saw announced (fac-mre8.25), so install puts the pinned
+	// A Mac whose update cache already names a newer Archon than the pin (as the rehearsal
+	// saw announced, fac-mre8.25), so install puts the pinned
 	// release back as the latest rather than leaving the newer one for the next run.
 	const mac = makeMac();
 	const pinned = pinnedValue("archon_version");
 
 	try {
-		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.19.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.19.0", checkedAt: Date.now() }));
+		writeFileSync(updateCheckPath(mac.home), JSON.stringify({ latestVersion: "0.20.0", releaseUrl: "https://github.com/coleam00/Archon/releases/tag/v0.20.0", checkedAt: Date.now() }));
 
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
