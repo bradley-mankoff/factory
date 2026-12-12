@@ -647,7 +647,7 @@ void test("the Project Manager's instructions say the epic review Run lands the 
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /moving develop onto main keeps its own landing Ask/);
-	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root`\) listing the Epics develop carries/);
+	assert.match(flat, /Put a landing Ask on the project's root Bead \(the Epic labelled `project-root` with no parent\) listing the Epics develop carries/);
 	assert.match(flat, /factory land --promote/);
 	assert.match(flat, /refuses without an approved landing Ask on the root Bead, and on a project with no develop/);
 	assert.match(flat, /One approval promotes once, the way an epic-review approval lands once/);
@@ -796,6 +796,13 @@ void test("the Project Manager restores an archive by reading its note.md and fo
 	const restores = softDelete(part("## Putting work down"));
 	assert.match(restores, /read that `note\.md`/);
 	assert.match(restores, /follow its restore steps/);
+});
+
+void test("the Manager instructions say to send an Epic Manager a Notice by its Epic id or the name em printed, never a pane name typed by hand", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /send an Epic Manager a Notice.*~\/.local\/share\/factory\/bin\/tell-pm.*<epic id>/, "a Notice to an Epic Manager names the Epic by its id, by the installed path a Manager in another project can run");
+	assert.match(flat, /pane name `em` printed/, "or by the pane name em printed");
+	assert.match(flat, /never a pane name typed by hand/, "never a pane name typed by hand");
 });
 
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {

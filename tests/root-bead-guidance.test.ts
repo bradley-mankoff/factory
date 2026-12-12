@@ -2,7 +2,8 @@
  * New Epics open under the project's root Bead, and Managers treat the GM's
  * messages as the person's words (fac-3s1x.3). Every project's Beads holds one root
  * Bead standing for the project itself (fac-3s1x.1): the one Epic labelled
- * project-root, with every Epic of the project nested under it. The planning skills
+ * project-root with no parent (a child made under the root by hand inherits the label,
+ * fac-mre8.31), with every Epic of the project nested under it. The planning skills
  * that open an Epic (grilling, wayfinder for a Map, to-spec for each Spec from a Map)
  * open it under that root Bead, so the roadmap tree stays whole; a new Epic's id
  * gains one part and existing ids do not change. The Project Manager's instructions
@@ -49,6 +50,26 @@ void test("to-spec makes a new Epic under the project's root Bead", () => {
 	assert.match(toSpec, /under the project's root Bead/);
 	assert.match(toSpec, /--parent=<root id> --no-inherit-labels/);
 	assert.match(toSpec, /project-root/);
+});
+
+void test("the planning skills name the root Bead as the project-root Epic with no parent", () => {
+	// A child made under the root by hand inherits its project-root label, so the
+	// label alone does not name the root: the root is the labelled Epic with no
+	// parent (fac-mre8.31).
+	for (const [name, skill] of [
+		["grilling", grilling],
+		["wayfinder", wayfinder],
+		["to-spec", toSpec],
+	] as const) {
+		const flat = skill.replaceAll(/\s+/g, " ");
+		assert.match(flat, /Epic labelled `project-root`[^.]*no parent/, `${name} names the root Bead as the labelled Epic with no parent`);
+	}
+});
+
+void test("the Manager's instructions name the root Bead as the project-root Epic with no parent", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Epic labelled `project-root`[^.]*no parent/);
+	assert.match(flat, /Every `bd create --parent[^`]*` passes `--no-inherit-labels`/, "every bd create --parent passes --no-inherit-labels, so a child never inherits the root's label");
 });
 
 void test("the Manager leaves the root Bead's roadmap fields alone", () => {

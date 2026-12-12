@@ -543,3 +543,11 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
 	assert.match(long, /^em-a+-fac-123$/);
 });
+
+void test("em prints the Epic Manager's pane name, so a Manager never builds it by hand", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), `em printed its pane name: ${result.stdout}`);
+});

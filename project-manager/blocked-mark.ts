@@ -15,6 +15,15 @@
  * check asks `factory asks` for the open ones, and an answered Ask is left out by the
  * command itself. With no open Ask left the extension emits `active: false`.
  *
+ * The tab gets a mark of its own beside the pane mark (fac-as77.20.1): herdr 0.9.5 draws no
+ * state on a tab and has no setting for it, so while the pane is blocked this extension
+ * renames its own herdr tab -- the tab HERDR_TAB_ID names -- so the label starts with a
+ * hand-raised mark, ✋, keeping the tab's own name beside it, and renames it back when the
+ * Ask is answered or deferred and no open Ask is left. The Human sees at a glance which
+ * tab in a project's space waits on them, without opening it. A session naming no tab
+ * renames nothing, and a herdr that fails or is missing changes nothing: the pane mark
+ * above still rises and falls, and the Manager runs as it did before the tab mark.
+ *
  * Only Asks this pane asked mark it. An Ask records the pane that asked it, and this pane
  * counts only its own: an Epic Manager's Ask blocks the Epic Manager's pane, not the
  * Project Manager's, so the Project Manager's view stays clean of minute-to-minute
@@ -35,9 +44,17 @@
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+/** The mark a blocked Manager's tab label starts with: a hand raised for the Human's attention (fac-as77.20.1). */
+const WAITING_MARK = "✋";
+
 /** The parts of an Ask the pane's label needs, as `factory asks --json` lists them. The
  * asking pane is the pane that asked it, or null when the Ask records none. */
 type Ask = { bead: string; kind: string; question: string; asking_pane?: string | null };
+
+/** A guard that checks a value is an object with readable fields before the reader reads them. */
+function isObject(value: unknown): value is object {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /** A guard that checks a parsed field before the pane's label reads it as text. */
 function isString(value: unknown): value is string {
@@ -46,7 +63,7 @@ function isString(value: unknown): value is string {
 
 /** A guard that checks one parsed Ask before the pane's label reads its Bead, kind and question. */
 function isAsk(value: unknown): value is Ask {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -105,6 +122,59 @@ function openAsks(repo: string): Promise<Array<Ask> | undefined> {
  * question. With several open, the first listed is the one named, as a gate comes first. */
 const askLabel = (ask: Ask): string => `${ask.bead} ${ask.kind}: ${ask.question}`;
 
+/** One `herdr` call's stdout, or undefined when herdr is missing or the call fails. */
+function herdr(args: Array<string>): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		execFile("herdr", args, { encoding: "utf8" }, (error, stdout) => {
+			if (error) {return resolve(undefined);}
+
+			resolve(stdout);
+		});
+	});
+}
+
+/** The tab's current label, or undefined when herdr could not answer. */
+async function tabLabel(tabId: string): Promise<string | undefined> {
+	const stdout = await herdr(["tab", "get", tabId]);
+
+	if (stdout === undefined) {return undefined;}
+
+	try {
+		const parsed: unknown = JSON.parse(stdout);
+
+		if (!isObject(parsed) || !("result" in parsed) || !isObject(parsed.result)) {return undefined;}
+
+		if (!("tab" in parsed.result) || !isObject(parsed.result.tab)) {return undefined;}
+
+		if (!("label" in parsed.result.tab)) {return undefined;}
+
+		const label: unknown = parsed.result.tab.label;
+
+		return isString(label) ? label : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Names the tab `label`, resolving when herdr answers or fails. */
+async function renameTab(tabId: string, label: string): Promise<void> {
+	await herdr(["tab", "rename", tabId, label]);
+}
+
+/** The tab label with any waiting mark taken off: the tab's own name, as it was without the mark. */
+function ownTabLabel(label: string): string {
+	if (label === WAITING_MARK) {return "";}
+
+	return label.startsWith(`${WAITING_MARK} `) ? label.slice(WAITING_MARK.length + 1) : label;
+}
+
+/** The tab label as it reads while the pane waits: the waiting mark first, the tab's own name beside it. */
+function markedTabLabel(label: string): string {
+	const own = ownTabLabel(label);
+
+	return own ? `${WAITING_MARK} ${own}` : WAITING_MARK;
+}
+
 export default function blockedMark(pi: ExtensionAPI): void {
 	// A session outside herdr has no pane to mark, and herdr's integration is not loaded.
 	if (!process.env.HERDR_PANE_ID) {return;}
@@ -114,6 +184,35 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	let marked = false;
 	/** The number of the newest check, so an answer overtaken by a later one is dropped. */
 	let newestCheck = 0;
+
+	/**
+	 * Puts the waiting mark on this session's tab label while the pane is blocked, and takes
+	 * it off when it is not, keeping the rest of the label as it was. The label is read from
+	 * herdr each time, so a name the Human gave the tab by hand is the name kept beside the
+	 * mark. A session naming no tab, a herdr that cannot be reached and a stale check all
+	 * leave the tab alone, so the pane mark is never held up by the tab.
+	 */
+	async function syncTabMark(thisCheck: number, blocked: boolean): Promise<void> {
+		const tabId = process.env.HERDR_TAB_ID;
+
+		if (!tabId) {return;}
+
+		const label = await tabLabel(tabId);
+
+		if (label === undefined || thisCheck !== newestCheck) {return;}
+
+		const wanted = blocked ? markedTabLabel(label) : ownTabLabel(label);
+
+		if (wanted === label) {return;}
+
+		// No own name is left to restore: renaming to an empty label would leave herdr
+		// naming the tab, so the mark alone is left standing rather than guessed at.
+		if (!wanted) {return;}
+
+		// A rename herdr refused is simply read again at the next check, which re-reads
+		// the label and so tries the wanted one again rather than forgetting it.
+		await renameTab(tabId, wanted);
+	}
 
 	async function check(repo: string): Promise<void> {
 		const thisCheck = ++newestCheck;
@@ -135,12 +234,19 @@ export default function blockedMark(pi: ExtensionAPI): void {
 			: asks;
 
 		if (ownAsks.length > 0) {
-			if (marked) {return;}
-			marked = true;
-			pi.events.emit("herdr:blocked", { active: true, label: askLabel(ownAsks[0]) });
-		} else if (marked) {
-			marked = false;
-			pi.events.emit("herdr:blocked", { active: false });
+			if (!marked) {
+				marked = true;
+				pi.events.emit("herdr:blocked", { active: true, label: askLabel(ownAsks[0]) });
+			}
+			// The tab mark follows the pane mark, but never holds it up: it is placed after
+			// the event above, and a tab herdr cannot reach leaves the pane mark standing.
+			await syncTabMark(thisCheck, true);
+		} else {
+			if (marked) {
+				marked = false;
+				pi.events.emit("herdr:blocked", { active: false });
+			}
+			await syncTabMark(thisCheck, false);
 		}
 	}
 
