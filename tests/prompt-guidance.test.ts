@@ -7,7 +7,9 @@
  * node prompt says: bin/node-prompts' output for a Workflow, and the guide files under
  * prompts/guides/ that output sends an agent to read on a named condition. One test also
  * runs the put-work-down copy command a prompt hands an agent against a real linked worktree,
- * so a convention that would damage the Run's folder cannot pass by reading right (fac-iaw.1).
+ * so a convention that would damage the Run's folder cannot pass by reading right (fac-iaw.1). The work
+ * prompt, the Manager instructions and the spec review also carry the rule that a change altering a
+ * fact updates every document stating it in the same change (fac-as77.23.3).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -265,6 +267,31 @@ void test("the work prompt says which seam to take when neither the Bead nor its
 	const line = lineMatching(buildPrompts.work, /highest existing seam/);
 	assert.match(line, /commit message/);
 	assert.match(line, /catches and misses/);
+});
+
+/** The rule that every document stays true, as the work prompt, the Manager instructions and the spec review each state it (fac-as77.23.3). */
+const assertEveryDocumentStaysTrue = (text: string): void => {
+	const flat = text.replaceAll(/\s+/g, " ");
+	assert.match(flat, /a change that alters a fact updates, in the same change, every document that states it/);
+	assert.match(flat, /the project's ownership statement included/);
+};
+
+void test("the work prompt says a change that alters a fact updates every document that states it, in the same change", () => {
+	assertEveryDocumentStaysTrue(buildPrompts.work);
+});
+
+void test("the spec review counts a document the change made false as a finding", () => {
+	const flat = buildPrompts.review_spec.replaceAll(/\s+/g, " ");
+	assert.match(flat, /a document left stating something the change made false/);
+	assert.match(flat, /as a finding/);
+});
+
+void test("the spec review states the rule that a change that alters a fact updates every document that states it", () => {
+	assertEveryDocumentStaysTrue(buildPrompts.review_spec);
+});
+
+void test("the Manager instructions say a change that alters a fact updates every document that states it, in the same change", () => {
+	assertEveryDocumentStaysTrue(instructions);
 });
 
 void test("the work prompt treats a hard test as the wrong module shape, and says which way to reshape it", () => {
