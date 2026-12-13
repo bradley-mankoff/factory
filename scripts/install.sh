@@ -1420,12 +1420,16 @@ EOF
 # the project itself, labelled project-root with no parent and titled with the project's
 # folder name. A child made under the root by hand inherits the label, so a labelled
 # Epic with a parent is never taken for the root (fac-mre8.31). The
-# GM reads these to order projects. Made when the project has none, with every open
+# GM reads these to order projects, and their descriptions to route an idea to the
+# project that owns what it shows or changes. Made when the project has none, with every open
 # top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
 # and its children); a root the person or the GM already set is never changed, so a
-# second run is safe. "Open" reads as not closed, so paused work still nests while closed
-# history stays top-level. A project whose Beads cannot be read keeps its setup without
-# one, with a note, so one broken project never stops the rest.
+# second run is safe. A new root starts with the three empty headings of the project's
+# ownership statement (Owns; Does not own; Reads from), which the project's own Manager
+# fills in at its status check; an existing description is left alone. "Open" reads as
+# not closed, so paused work still nests while closed history stays top-level. A
+# project whose Beads cannot be read keeps its setup without one, with a note, so one
+# broken project never stops the rest.
 ensure_root_bead() {
 	repo=$1
 	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $repo keeps no root Bead" >&2; return 0; }
@@ -1460,9 +1464,7 @@ if roots:
     root = roots[0]["id"]
 else:
     made = run_bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
-               "-d", f"The roadmap entry for the {name} project. It carries the project's priority, "
-               "due date, tags and whether it is active, paused or retired. "
-               "Every Epic of the project sits under it.")
+               "-d", "Owns:\n\nDoes not own:\n\nReads from:")
     if made.returncode != 0:
         sys.stderr.write(f"note: {repo} keeps no root Bead: {(made.stderr or made.stdout).strip()}\n")
         sys.exit(0)

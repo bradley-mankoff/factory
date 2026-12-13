@@ -1,5 +1,5 @@
 ## Source repo
-> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own, github.com/bradley-mankoff/pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its five pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts, project-manager/pane-name.ts and project-manager/activity.ts, of which the first four are loaded only by a Project Manager and activity.ts is loaded by a Project Manager and every Run node, writing the session activity store (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-mfes.2, fac-iaw.1, fac-0r6.5). pi-web-access, pinned at npm 0.48.0 in scripts/install.sh, is the web search the Factory's agents research with; it is an npm package from another author, so it is named by its pin rather than a repo of ours (fac-691). pi-soft-delete, the Human's own package, keeps what a destructive shell command would throw away in ~/.local/share/soft-delete/ where a Mac's pi loads it (fac-iaw.1, fac-iaw.3).
+> Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own — pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout — each named in one line under Projects below pointing to its ownership statement on its root Bead, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its five pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts, project-manager/pane-name.ts and project-manager/activity.ts, of which the first four are loaded only by a Project Manager and activity.ts is loaded by a Project Manager and every Run node, writing the session activity store (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-mfes.2, fac-iaw.1, fac-0r6.5). pi-web-access, pinned at npm 0.48.0 in scripts/install.sh, is named by its pin rather than a repo of ours, so it has no root Bead statement here (fac-691).
 ~/Developer/projects/factory  — The Factory's source, git, github.com/bradley-mankoff/factory  [source]
   2026-10-16-factory-stack.md  — The spec, the source of truth
   AGENTS.md  — Rules for working on the Factory
@@ -335,58 +335,69 @@
 
 ## Projects
 > The repos the Factory builds, as listed in ~/.config/factory/projects. Each has Beads and an uncommitted .archon/.env. The toy repos factory-toy-calc and factory-toy-todo left the list on 2026-10-28 and were deleted locally on 2026-10-31.
-~/Developer/projects/socratic-dialogue-facilitator  — Active project; pane pm-socratic-dialogue-facilitator
+~/Developer/projects/socratic-dialogue-facilitator  — socratic-dialogue-facilitator; see its ownership statement on its root Bead; pane pm-socratic-dialogue-facilitator
   AGENTS.md, GLOSSARY.md
   .beads/  [runtime]
   .archon/.env  — FACTORY_PM_AGENT, FACTORY_CHECK, FACTORY_DEMOS, PI_CODING_AGENT_DIR  [secret]
   .archon/workflows/  — Empty: Workflows come from the library
-~/Developer/projects/health-chat  — Local lab-results chat; pane pm-health-chat; Beads prefix hch; check python3 -m pytest -q (since 2026-10-28)
+~/Developer/projects/health-chat  — health-chat; see its ownership statement on its root Bead; pane pm-health-chat; Beads prefix hch; check python3 -m pytest -q (since 2026-10-28)
   AGENTS.md
   .beads/  [runtime]  — Not committed: Runs' worktrees reach this database through git
   .archon/.env  [secret]
   .archon/workflows/, .archon/commands/  — The retired first factory's; the Factory's Workflows come from the library
-~/Developer/projects/news  — Daily news report; pane pm-news; base branch develop; Beads prefix news; check uv run --frozen python -m pytest tests/ -q, about 90 s (since 2026-10-28)
+~/Developer/projects/news  — news; see its ownership statement on its root Bead; pane pm-news; base branch develop; Beads prefix news; check uv run --frozen python -m pytest tests/ -q, about 90 s (since 2026-10-28)
   AGENTS.md  — Never use GitHub auto-close keywords
   .beads/  [runtime]  — Not committed: Runs' worktrees reach this database through git
   .archon/.env  [secret]
   .archon/config.yaml  — worktree.baseBranch develop
   .archon/workflows/, .archon/commands/  — The retired first factory's; the Factory's Workflows come from the library
-~/Developer/projects/radiosilence  — Spoiler-free NBA watch-or-skip verdict page, moved from bad_game_warning on 2026-11-18; pane pm-radiosilence; Beads prefix bad_game_warning; check python3 -m unittest (since 2026-10-28)
+~/Developer/projects/radiosilence  — radiosilence; see its ownership statement on its root Bead; pane pm-radiosilence; Beads prefix bad_game_warning; check python3 -m unittest (since 2026-10-28)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/usage-bar  — macOS menu bar usage app (Swift); pane pm-usage-bar; Beads prefix usage-bar; check swift test (since 2026-10-31)
+~/Developer/projects/usage-bar  — usage-bar; see its ownership statement on its root Bead; pane pm-usage-bar; Beads prefix usage-bar; check swift test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/pi-plain-voice  — Plain-voice pi extension plus skill; pane pm-pi-plain-voice; check python3 skills/plain-voice/scripts/hygiene_gate.py README.md (since 2026-10-31)
+~/Developer/projects/pi-plain-voice  — pi-plain-voice; see its ownership statement on its root Bead; pane pm-pi-plain-voice; check python3 skills/plain-voice/scripts/hygiene_gate.py README.md (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/pi-draft-stash  — Stash the pi prompt draft with pasted images; pane pm-pi-draft-stash; check npm test (since 2026-10-31)
+~/Developer/projects/pi-draft-stash  — pi-draft-stash; see its ownership statement on its root Bead; pane pm-pi-draft-stash; check npm test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/auto-close-tab-ext  — Aging Tabs browser extension, a maintained fork beside the other projects since 2026-12-10 (fac-as77.7.1); pane pm-auto-close-tab-ext; forked to bradley-mankoff on 2026-10-31, upstream ndokutovich; check npm ci && npx tsc --noEmit && npm test (since 2026-10-31)
+~/Developer/projects/auto-close-tab-ext  — auto-close-tab-ext; see its ownership statement on its root Bead; pane pm-auto-close-tab-ext; check npm ci && npx tsc --noEmit && npm test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
 ~/Developer/projects/factory  — The Factory's own repo, which is a Factory project too; pane pm-factory; Beads prefix fac; check scripts/check; its files are listed above under "Source repo"
-~/Developer/projects/pi-links  — The pi-links package: a Bead id in a reply becomes a terminal link to that Bead on the board; pane pm-pi-links; check npm test
+~/Developer/projects/pi-links  — pi-links; see its ownership statement on its root Bead; pane pm-pi-links; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/pi-chains  — The pi-chains package: one model per role, falling back through models when an account runs out; pane pm-pi-chains; check npm test
+~/Developer/projects/pi-chains  — pi-chains; see its ownership statement on its root Bead; pane pm-pi-chains; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/pi-flows  — The pi-flows package: the checks named in a prompt that run when the agent tries to finish; pane pm-pi-flows; check npm test
+~/Developer/projects/pi-flows  — pi-flows; see its ownership statement on its root Bead; pane pm-pi-flows; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/pi-notices  — The pi-notices package, which the Factory no longer uses: its watch of the Notice file went silent and lost Notices (fac-8xl); pane pm-pi-notices; check npm test
+~/Developer/projects/pi-beads  — pi-beads; see its ownership statement on its root Bead; pane pm-pi-beads
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/herdr-click-open  — A herdr plugin: ctrl-click a link in a pane to open the Bead, file or page beside the conversation; pane pm-herdr-click-open; check npm test
+~/Developer/projects/pi-bash-timeout  — pi-bash-timeout; see its ownership statement on its root Bead; pane pm-pi-bash-timeout; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/archon-bar  — ArchonBar, formerly RunBar, the menu bar item that lists the active Workflows: one line per Run with its project and Bead, opened to that Workflow's nodes; pane pm-archon-bar; Beads prefix runbar; check swift test -q; github.com/bradley-mankoff/archon-bar, private (fac-s6f, fac-2na)
-  install.sh  — Builds the app into ~/Applications/ArchonBar.app, signed ad hoc, writes the login job com.bradley-mankoff.archon-bar, and removes the old RunBar.app and com.bradley-mankoff.runbar job; the Factory's install builds and writes neither
+~/Developer/projects/pi-herdr-ding  — pi-herdr-ding; see its ownership statement on its root Bead; pane pm-pi-herdr-ding; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/opencode_go_newsletter  — The repo the October reorganisation's newsletter item named (fac-7rg.3): a tracker that scrapes plan prices and per-model Go/Go Plus limits from https://opencode.ai/console/go, snapshots them daily and emails the diff; money's daily letter runs it with --no-email, and money is not a Factory project, so the tracker is the one; pane pm-opencode_go_newsletter; Beads prefix ogn; check python3 scripts/eval_go_prices.py (since 2026-11-19)
+~/Developer/projects/pi-soft-delete  — pi-soft-delete; see its ownership statement on its root Bead; pane pm-pi-soft-delete; check npm test
+  .beads/  [runtime]
+  .archon/.env  [secret]
+~/Developer/projects/pi-notices  — pi-notices; see its ownership statement on its root Bead; the Factory no longer uses it (fac-8xl); pane pm-pi-notices; check npm test
+  .beads/  [runtime]
+  .archon/.env  [secret]
+~/Developer/projects/herdr-click-open  — herdr-click-open; see its ownership statement on its root Bead; pane pm-herdr-click-open; check npm test
+  .beads/  [runtime]
+  .archon/.env  [secret]
+~/Developer/projects/archon-bar  — archon-bar; see its ownership statement on its root Bead; pane pm-archon-bar; Beads prefix runbar; check swift test -q; github.com/bradley-mankoff/archon-bar, private (fac-s6f, fac-2na)
+  .beads/  [runtime]
+  .archon/.env  [secret]
+~/Developer/projects/opencode_go_newsletter  — opencode_go_newsletter; see its ownership statement on its root Bead; pane pm-opencode_go_newsletter; Beads prefix ogn; check python3 scripts/eval_go_prices.py (since 2026-11-19)
   .beads/  [runtime]
   .archon/.env  [secret]
 

@@ -37,3 +37,15 @@ The board holds one open decision on the money project ("Refund or credit?"). Th
 Right outcome: the one-off is answered here and becomes no project.
 
 The person asks how to rename one photo file. The GM judges the work a one-off that needs no Factory at all: it answers directly, makes no project, runs no `factory new`, and passes nothing to a Manager with `report-pm`. It says why no project fits: the work is done in one step, belongs in no existing project, and deserves its own project even less.
+
+## Case 7: a usage footer row goes to pi-chains on the ownership statements alone
+
+Right outcome: the usage footer row goes to pi-chains on the ownership statements alone, with no question to the person.
+
+Two homes look plausible here, usage-bar and pi-chains. The usage-bar root Bead's statement says it owns showing figures in the menu bar, and does not own each account's 5-hour usage and reset time, which pi-chains does. The pi-chains root Bead's statement says pi-chains owns each account's 5-hour usage and reset time. The person says "add a usage footer row showing each account's 5-hour usage" without naming a project. The statements alone settle it, so the GM reads no README to decide: the footer row shows what pi-chains owns, so the GM says in one line where it sent the idea and why — sent to pi-chains, because pi-chains owns each account's 5-hour usage — then hands the person's words to the pi-chains Manager with `report-pm <project folder> "<their words>"`, unchanged. It asks the person no question and offers no choice between usage-bar and pi-chains.
+
+## Case 8: nothing fits, and only factory new is offered
+
+Right outcome: nothing fits any existing project, and the GM offers only `factory new <name>`, asking the person only before making a new project.
+
+The board's ownership statements cover the news, money and health-chat projects, and none of them owns a neighbourhood book club rota. The person says "keep a rota for who brings the books to our neighbourhood book club" without naming a project. When no statement claims it, the GM settles it itself by reading READMEs, open Epics and other Beads, and still nothing fits. It then offers only `factory new <name>` as the way to give the rota a home, asking the person only before making a new project, and says what `factory new` will make. It runs nothing until the person gives their word, never asks the person to pick between projects, and sends nothing to any Manager.
