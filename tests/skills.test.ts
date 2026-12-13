@@ -63,6 +63,28 @@ void test("each engineering skill names only files that install puts in place", 
 	}
 });
 
+void test("the gm-council helper ships beside the skill through the Managers' pi folder link", () => {
+	const link = join(managerPiFolder, "skills", "gm-council");
+	assert.ok(existsSync(join(link, "scripts", "watch-panes.py")), "the helper ships beside the skill through the link");
+});
+
+void test("the gm-council skill runs its helper from where install puts the skill", () => {
+	const text = installedSkill("gm-council");
+	assert.match(text, /~\/\.local\/share\/factory\/skills\/gm-council\/scripts\/watch-panes\.py/, "it runs the helper from where install puts the skill");
+	assert.ok(
+		existsSync(join(mac.home, ".local", "share", "factory", "skills", "gm-council", "scripts", "watch-panes.py")),
+		"the named helper is installed",
+	);
+});
+
+void test("the gm-council skill names no path in the GM's scratch skills folder", () => {
+	assert.doesNotMatch(installedSkill("gm-council"), /\.local\/state\/factory\/gm\/skills\//, "no path names the GM's scratch skills folder");
+});
+
+void test("the gm-council skill keeps council folders outside every project", () => {
+	assert.match(installedSkill("gm-council"), /~\/\.local\/state\/factory\/gm\/councils\//, "council folders stay under ~/.local/state/factory/gm/councils/");
+});
+
 void test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
 	assert.equal(holdsEntry(join(mac.home, ".agents", "skills"), "code-review"), false, "~/.agents/skills holds no code-review entry");
 	assert.equal(holdsEntry(join(mac.home, ".local", "share", "factory", "skills"), "code-review"), false, "the installed Factory holds no code-review skill");

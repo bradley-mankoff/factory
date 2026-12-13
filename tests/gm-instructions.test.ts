@@ -180,6 +180,12 @@ void test("the GM changes the priority floor only with factory floor on the pers
   assert.match(mayDo, /show .*old and new value/i, "it shows the old and new value");
 });
 
+void test("the GM uses the gm-council skill when two or more Managers must settle one question", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /gm-council skill/i, "it names the gm-council skill where it describes passing words to Managers");
+  assert.match(mayDo, /two or more Managers[^.]*one question/i, "it uses the skill when two or more Managers must settle one question");
+});
+
 void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
