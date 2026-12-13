@@ -18,6 +18,13 @@ const toyCases = join(root, "project-manager", "gm-toy-cases.md");
 const text = (): string => readFileSync(instructions, "utf8");
 const cases = (): string => readFileSync(toyCases, "utf8");
 
+/** One numbered toy case as one line, so a check for that case cannot pass on another case's words. */
+const caseText = (number: number): string => {
+  const section = cases().split(/\n## Case \d+:/)[number];
+  assert.ok(section, `project-manager/gm-toy-cases.md has Case ${number}`);
+  return section.replaceAll(/\s+/g, " ");
+};
+
 /** The 'What you may do' list as one line, so a check reads the list the GM reads rather than copying the slice that extracts it. */
 const mayDoText = (): string => {
   const section = text().split("What you may do:")[1]?.split("What you never do:")[0];
@@ -130,11 +137,12 @@ void test("the GM's opening summary names routing an idea, question or problem t
   assert.match(opening, /route an idea, question or problem that names no project to the right project's Manager/i, "the opening summary names routing as part of the GM's job");
 });
 
-void test("the GM routes an idea, question or problem that names no project to the right project's Manager, saying which project and why", () => {
+void test("the GM routes an idea, question or problem that names no project to the right project's Manager, saying where it sent the idea and why", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /idea, a question or a problem without naming a project/i, "it covers an idea, question or problem that names no project");
-  assert.match(mayDo, /which project it belongs to from the project list \(`~\/.config\/factory\/projects`\), each project's root Bead and its open Epics/, "it works out the project from the project list, each root Bead and the open Epics");
-  assert.match(mayDo, /say which project you chose and why in one line/i, "it says which project it chose and why in one line");
+  assert.match(mayDo, /ownership statement.*Owns, Does not own and Reads from section of its root Bead's description/s, "it works out the project from each project's ownership statement in its root Bead");
+  assert.match(mayDo, /owns what the idea shows or changes/, "the idea goes to the project that owns what it shows or changes");
+  assert.match(mayDo, /say in one line where you sent it and why/i, "it says in one line where it sent the idea and why");
   assert.match(mayDo, /hand the person's words to that project's Manager with `report-pm <project folder> \"<their words>\"`, unchanged/i, "it hands the person's words to that Manager with report-pm, unchanged");
   assert.match(mayDo, /still decide nothing for a Manager/i, "it still decides nothing for a Manager");
   assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
@@ -180,10 +188,30 @@ void test("the GM changes the priority floor only with factory floor on the pers
   assert.match(mayDo, /show .*old and new value/i, "it shows the old and new value");
 });
 
-void test("the GM asks in one question when an idea fits no project or plausibly two, and offers factory new when it fits none", () => {
+void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {
   const mayDo = mayDoText();
-  assert.match(mayDo, /fits no project, or plausibly two/i, "it covers fitting no project, or plausibly two");
-  assert.match(mayDo, /ask the person in one question with your recommendation/i, "it asks the person in one question with its recommendation");
-  assert.match(mayDo, /framed so one word answers it/i, "the question is framed so one word answers it");
-  assert.match(mayDo, /offer `factory new <name>` when it fits no project at all/i, "it offers factory new when it fits no project at all");
+  assert.match(mayDo, /two statements seem to claim it, or none does/i, "it covers two statements seeming to claim it, or none");
+  assert.match(mayDo, /settle it yourself by reading READMEs, open Epics and other Beads/i, "it settles the tie or no fit itself by reading READMEs, open Epics and other Beads");
+  assert.doesNotMatch(mayDo, /fits no project, or plausibly two/i, "it no longer sends the person a choice between projects");
+  assert.doesNotMatch(mayDo, /ask the person in one question/i, "it never asks the person to pick a project in one question");
+  assert.match(mayDo, /never ask the person to pick between projects/i, "it never asks the person to pick between projects");
+  assert.match(mayDo, /ask[^.]*only before making a new project with `factory new`/i, "it asks the person only before making a new project with factory new");
+  assert.match(mayDo, /offer only `factory new <name>` when it fits no project/i, "when nothing fits it offers only factory new");
+});
+
+void test("the toy cases send the usage footer row to pi-chains on the ownership statements alone, with no question to the person", () => {
+  const words = caseText(7);
+  assert.match(words, /usage footer row goes to pi-chains on the ownership statements alone/i, "Case 7 sends the usage footer row to pi-chains on the statements alone");
+  assert.match(words, /usage-bar[^.]*pi-chains|pi-chains[^.]*usage-bar/s, "Case 7 holds two candidate homes, usage-bar and pi-chains");
+  assert.match(words, /pi-chains owns each account's 5-hour usage/i, "the pi-chains statement owns each account's 5-hour usage");
+  assert.match(words, /reads no README/i, "Case 7 is settled on the statements alone, so the GM reads no README");
+  assert.match(words, /no question to the person/i, "Case 7 asks the person no question");
+});
+
+void test("the toy cases offer only factory new when nothing fits, and send nothing to any Manager", () => {
+  const words = caseText(8);
+  assert.match(words, /nothing fits[^.]*offers only `factory new <name>`/i, "Case 8 offers only factory new when nothing fits");
+  assert.match(words, /asking the person only before making a new project/i, "Case 8 asks only before making a new project");
+  assert.match(words, /never asks the person to pick between projects/i, "Case 8 never asks the person to pick between projects");
+  assert.match(words, /sends nothing to any Manager/i, "Case 8 sends nothing to any Manager");
 });
