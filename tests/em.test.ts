@@ -173,13 +173,14 @@ function makeHarness(
 	);
 	const factory = path.join(root, "factory");
 	fs.mkdirSync(factory, { recursive: true });
-	// The files em and start read from $factory: em itself and start, the three
+	// The files em and start read from $factory: em itself and start, the
 	// bin/ helpers they call, and the prompt files start passes to pi. A file
 	// start or em learns to read joins this list, or its absence fails the run
 	// loudly rather than passing against the real checkout.
 	for (const file of [
 		"GLOSSARY.md",
 		"bin/archon-register",
+		"bin/merge-json",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
 		"project-manager/em",

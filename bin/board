@@ -8,8 +8,9 @@
 # the port the Bead links name too, and it is registered with every project listed in
 # ~/.config/factory/projects, which is how beads-ui learns a project.
 #
-# The server starts in the first project in that list with a Beads database, since a fresh
-# browser tab shows the board's current project and the home folder holds none.
+# The server starts in the first listed main checkout with a Beads database (the first
+# listed linked worktree when no main checkout is listed), since a fresh browser tab shows
+# the board's current project and the home folder holds none.
 #
 # beads-ui keeps the projects it knows in the running server, not on disk, so they are
 # registered again at each login; a project registered twice is still known once.
@@ -37,26 +38,66 @@ port=${BOARD_PORT:-3917}
 # registers later starts with the running one, so the boot below runs in the first project
 # that holds a Beads database, before the loop that registers every project; the home
 # folder is only the fallback when no project holds one.
+#
+# A main checkout and its linked worktrees share one Beads database (fac-uf8d.1), and
+# bin/beads-groups holds that one rule for this board and bin/factory alike
+# (fac-uf8d.3): given the listed checkouts it prints one line per checkout — the
+# checkout, its shared database, the checkout that database is read through, and
+# whether it is its repo's main checkout or a linked worktree — so the board boots in
+# and registers a database once. The boot takes the first listed main checkout with a
+# Beads database, falling back to the first listed linked worktree when no main
+# checkout with one is listed, it being then the one checkout that represents the
+# database. The loop below skips a listed checkout whose database the boot or an
+# earlier listed checkout already covers, whatever the order of the list; a submodule
+# has a database of its own, so it is registered beside its superproject.
+here=$(cd "$(dirname "$0")" && pwd)
+
 projects=$HOME/.config/factory/projects
-boot=
+set --
 if [ -f "$projects" ]; then
 	while IFS= read -r repo; do
-		if [ -d "$repo/.beads" ]; then
-			boot=$repo
-			break
-		fi
+		[ -n "$repo" ] || continue
+		set -- "$@" "$repo"
 	done < "$projects"
 fi
+# A helper that cannot run leaves no groups: the board then boots in the home folder
+# and registers nothing, rather than not starting at all.
+groups=$("$here/beads-groups" "$@" || true)
+group_lines=$(mktemp "${TMPDIR:-/tmp}/board-groups.XXXXXX")
+printf '%s\n' "$groups" > "$group_lines"
+boot=
+fallback_boot=
+boot_key=
+fallback_key=
+while IFS="$(printf '\t')" read -r repo key _reader kind; do
+	[ -n "$repo" ] || continue
+	[ -d "$repo/.beads" ] || continue
+	if [ -z "$fallback_boot" ]; then fallback_boot=$repo; fallback_key=$key; fi
+	[ "$kind" = main ] || continue
+	boot=$repo
+	boot_key=$key
+	break
+done < "$group_lines"
+boot=${boot:-$fallback_boot}
+boot_key=${boot_key:-$fallback_key}
 boot=${boot:-$HOME}
 (cd "$boot" && "$bdui" start --port "$port") || echo "board: could not start the board in $boot" >&2
-if [ -f "$projects" ]; then
-	while IFS= read -r repo; do
-		[ -d "$repo" ] || continue
-		# A start in a project starts the server if it is down and registers the project
-		# with the running one, so one loop covers the first login and every later one.
-		(cd "$repo" && "$bdui" start --port "$port") || echo "board: could not register $repo" >&2
-	done < "$projects"
-fi
+# The Beads databases the board has a start for, one database key a line: the boot's first.
+registered=$boot_key
+while IFS="$(printf '\t')" read -r repo key _reader kind; do
+	[ -n "$repo" ] || continue
+	[ -d "$repo" ] || continue
+	# A checkout whose database is already covered is skipped, so the board shows each
+	# database once. A linked worktree whose main checkout is not listed is not covered,
+	# so it is registered here.
+	if printf '%s\n' "$registered" | grep -qxF "$key"; then continue; fi
+	registered="$registered
+$key"
+	# A start in a project starts the server if it is down and registers the project
+	# with the running one, so one loop covers the first login and every later one.
+	(cd "$repo" && "$bdui" start --port "$port") || echo "board: could not register $repo" >&2
+done < "$group_lines"
+rm -f "$group_lines"
 # The board is up even before the first project is in the list, so its first link opens.
 cd "$boot"
 exec "$bdui" start --port "$port"

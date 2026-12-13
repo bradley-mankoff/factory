@@ -23,6 +23,7 @@ type Harness = {
 	home: string;
 	repos: Array<string>;
 	scratch: (name: string) => string;
+	linkedWorktree: (repo: string, name: string) => string;
 	rootBead: (repo: string, options?: { priority?: number; due?: string; status?: string }) => string;
 	setProjects: (repos: Array<string>) => void;
 	run: (args: Array<string>) => { status: number | null; stdout: string; stderr: string };
@@ -57,6 +58,17 @@ const makeHarness = (): Harness => {
 		return repo;
 	};
 
+	const linkedWorktree = (repo: string, name: string): string => {
+		const worktree = join(dir, name);
+		execFileSync("git", [
+			"-C", repo, "-c", "user.name=Factory Test", "-c", "user.email=factory-test@example.com",
+			"commit", "--quiet", "--allow-empty", "-m", "first commit",
+		]);
+		execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+
+		return worktree;
+	};
+
 	const rootBead = (repo: string, options: { priority?: number; due?: string; status?: string } = {}): string => {
 		const args = [
 			"create",
@@ -85,6 +97,7 @@ const makeHarness = (): Harness => {
 		home,
 		repos,
 		scratch,
+		linkedWorktree,
 		rootBead,
 		setProjects: (listed: Array<string>) => {
 			writeFileSync(join(home, ".config", "factory", "projects"), listed.map((repo) => `${repo}\n`).join(""));
@@ -272,6 +285,32 @@ void test("roadmap lists a project once from its root Bead when a child Epic inh
 			[root],
 			"the data names the root Bead, once",
 		);
+	});
+});
+
+void test("roadmap lists a project once when its main checkout and a linked worktree are both listed", () => {
+	// A linked worktree shares its main checkout's Beads database, so reading both
+	// listed checkouts would list the same root Bead twice, once under each folder
+	// name (fac-uf8d.1). The roadmap reads each database once.
+	onMac((harness) => {
+		const alpha = harness.scratch("alpha");
+		const root = harness.rootBead(alpha, { priority: 1 });
+		const linked = harness.linkedWorktree(alpha, "alpha-build");
+		harness.setProjects([alpha, linked]);
+
+		const result = harness.run(["roadmap"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(
+			projectRows(result.stdout).map((row) => row.split("  ")[0]),
+			["alpha"],
+			"the project is listed once, under its main checkout's name",
+		);
+
+		const data = harness.run(["roadmap", "--json"]);
+		assert.equal(data.status, 0, data.stderr || data.stdout);
+		const parsed: unknown = JSON.parse(data.stdout);
+		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
+		assert.deepEqual(parsed.map((entry) => entry["bead"]), [root], "the data names the root Bead once");
 	});
 });
 

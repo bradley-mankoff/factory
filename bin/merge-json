@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Merge JSON keys into a live JSON file, in one place (fac-uf8d.3).
+
+scripts/install.sh merges settings, bridge settings and trust with this, and a
+Manager's start trusts the checkout it leads with it, so the merge cannot drift
+between the installer and the launcher. The live file is rewritten only when the
+merge changes it, so running a merge twice changes nothing the second time.
+
+    merge-json <live file> <new file | JSON object>
+    merge-json <live file> --key <name>
+
+<new file> is a path to a JSON file, or a JSON object given as one argument; either
+way its keys merge over the live file's, keeping the keys already there. With
+--key, <name> merges as one key set to true: a Manager's start passes its checkout
+folder that way, one argument, so a folder name holding a quote or a backslash
+needs no JSON escaping in the shell. A live file that cannot be read as JSON, and
+a <new> that is neither a file nor a JSON object, fail without writing; callers
+that must go on regardless (a Manager's start) ignore the failure themselves.
+"""
+import json
+import os
+import sys
+
+
+def json_object(value, what):
+    """The JSON object value, or exit naming what was not one: keys merge only from an object."""
+    if not isinstance(value, dict):
+        sys.exit(f"merge-json: {what} is not a JSON object")
+    return value
+
+
+def main(argv):
+    if len(argv) < 3:
+        sys.exit("merge-json: expected a live file and a new file, a JSON object or --key <name>")
+    live, rest = argv[1], argv[2:]
+    if rest[:1] == ["--key"] and len(rest) == 2:
+        new = {rest[1]: True}
+    elif len(rest) == 1 and os.path.isfile(rest[0]):
+        with open(rest[0]) as handle:
+            new = json_object(json.load(handle), rest[0])
+    elif len(rest) == 1:
+        new = json_object(json.loads(rest[0]), rest[0])
+    else:
+        sys.exit(f"merge-json: expected a new file, a JSON object or --key <name>, got {' '.join(rest)!r}")
+    data = {}
+    if os.path.exists(live):
+        with open(live) as handle:
+            data = json_object(json.load(handle), live)
+    merged = {**data, **new}
+    if merged != data:
+        with open(live, "w") as handle:
+            json.dump(merged, handle, indent=2)
+        with open(live, "a") as handle:
+            handle.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
