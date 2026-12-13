@@ -59,6 +59,10 @@ type Machine = {
 	repo: string;
 	/** A linked worktree of the project at the folder an EM for this Epic stands in. */
 	epicWorktree: (epic: string) => string;
+	/** A person's own linked worktree of the project, at the folder named, as pm in it would lead. */
+	linkedWorktree: (name: string) => string;
+	/** Adds a folder to the Mac's projects list, as a Manager's start adds the checkout it leads. */
+	listRepo: (repoPath: string) => void;
 	beads: (state: BeadsState) => void;
 	archon: (state: ArchonState) => void;
 	herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => void;
@@ -166,6 +170,15 @@ const makeMachine = (): Machine => {
 			const worktree = join(dir, "epics", "repo", epic);
 			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
 			return worktree;
+		},
+		linkedWorktree: (name: string): string => {
+			const worktree = join(dir, "worktrees", name);
+			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+			return worktree;
+		},
+		listRepo: (repoPath: string) => {
+			const projectsFile = join(home, ".config", "factory", "projects");
+			writeFileSync(projectsFile, `${readFileSync(projectsFile, "utf8")}${repoPath}\n`);
 		},
 		beads: (state: BeadsState) => {
 			writeFileSync(join(beadsDir, "open.json"), `${JSON.stringify(state.openAsks ?? [])}\n`);
@@ -550,6 +563,42 @@ void test("an Epic Manager pane whose folder herdr names cannot be read is read 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic the label names is closed");
 });
+
+// pm-<linked folder> stands in the linked worktree, whether or not the projects list
+// names it — a Manager's start put it there beside the main checkout when the worktree
+// holds Beads, and a worktree with no .beads/ of its own is never added. Either way its
+// project is that checkout: the one its pane names, else the folder it stands in (where
+// its session lives), never that folder's main checkout, so the way back cds there
+// (fac-uf8d.1).
+for (const listed of [true, false]) {
+	void test(`a linked checkout's Project Manager belongs to that checkout, so its space brings it back there, ${listed ? "listed" : "not on the project list"}`, () => {
+		const machine = makeMachine();
+		const linked = machine.linkedWorktree("repo-build");
+		if (listed) {machine.listRepo(linked);}
+		machine.beads({});
+		machine.archon({});
+		machine.herdr(oneSpace([pmPane(machine, { label: "pm-repo-build", cwd: linked })]));
+
+		const result = machine.run(["spaces", "--close"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
+			["workspace close w1"],
+			"the space is closed",
+		);
+		assert.match(
+			result.stdout,
+			new RegExp(`cd ${realpathSync(linked)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
+			"the line brings the Manager back in the linked checkout it leads",
+		);
+		assert.doesNotMatch(
+			result.stdout,
+			new RegExp(`cd ${realpathSync(machine.repo)} && pm --session`),
+			"the way back does not cd to the main checkout",
+		);
+	});
+}
 
 void test("a space holding only a sidebar pane is KEEP, with no Manager to close or keep for", () => {
 	const machine = makeMachine();

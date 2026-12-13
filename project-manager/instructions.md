@@ -74,7 +74,7 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
 4. **Commit the Workflow where it belongs.** Changing a core Workflow is the maintainer's work in the Factory's repo: it changes there, with its line in that group's router and the Bead id in the message, and is then installed, which replaces the whole core group; never edit `$LIBRARY/factory/`, which the next install overwrites. A Mac that installed a tagged release of the core cannot change it: fork the Workflow into a group of the person's own instead. A Workflow of your own goes in the person's own group beside `factory/` in the library, a folder of the person's choosing, committed and pushed there: `git -C $LIBRARY add <that group>/` (never `-A`, which would commit the core group install wrote), `git -C $LIBRARY commit -m "..."`, `git -C $LIBRARY pull --rebase`, `git -C $LIBRARY push`. Runs read the library directly, so the project's repo holds no copy.
 5. **Start the Run**, naming yourself first and the Bead last, so the Archon web UI's input
    line says which Project Manager started it: `archon workflow run <name> --detach "$FACTORY_PM_AGENT · <bead id>"`.
-   `start` names this pane `pm-<folder>` for the project's main checkout (an EM's pane is
+   `start` names this pane `pm-<folder>` for the checkout `start` was run in (an EM's pane is
    `em-<project>-<epic id>`), and exports that name as `FACTORY_PM_AGENT`. The Workflows read the Bead from the end of
    that message, so the last field must be its id. A Run's last node reads your pane from the
    first field of that message, so the pane name first is the whole address of a Notice:
