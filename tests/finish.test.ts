@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -24,6 +24,21 @@ type Harness = {
 	branch: (name: string) => void;
 	/** Writes a file in the folder bin/finish runs in, uncommitted, as an agent's edit is. */
 	writeUncommitted: (name: string, text: string) => void;
+	/** Commits a file on the current branch, as a node's own commit is. */
+	commit: (name: string, text: string) => void;
+	/**
+	 * Makes the folder a worktree on this branch whose head is already on a remote:
+	 * the Epic branch is pushed, and this branch is cut from its head and never pushed,
+	 * as an epic review Run's branch is. The worktree is clean and carries no commit
+	 * that is on no remote.
+	 */
+	branchAtPushedHead: (name: string) => void;
+	/**
+	 * Makes the folder a worktree on this branch tracking a local branch at the same
+	 * head, with no remote at all: `@{upstream}..HEAD` counts 0 while the commit is
+	 * on no remote branch.
+	 */
+	branchTrackingLocalBranchAtHead: (name: string, upstream: string) => void;
 	note: (name: string, text?: string) => void;
 	run: (workflow: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
 	notice: (pane: string) => string;
@@ -53,6 +68,30 @@ function makeHarness(): Harness {
 
 	const writeUncommitted = (name: string, text: string) => writeFileSync(join(dir, name), text);
 
+	const commit = (name: string, text: string) => {
+		writeFileSync(join(dir, name), text);
+		execFileSync("git", ["-C", dir, "add", name]);
+		execFileSync("git", ["-C", dir, "commit", "-qm", `add ${name}`]);
+	};
+
+	const branchAtPushedHead = (name: string) => {
+		branch(name);
+		// The harness folder is the repo, so its remote sits beside it: a bare repo
+		// under the same scratch prefix, holding the branch's head as the pushed
+		// Epic branch holds it. Pushing teaches this repo's origin/<name> ref, so
+		// the branch's commits are on a remote while the branch itself is not.
+		const remote = trackScratch(`${dir}-remote.git`);
+		execFileSync("git", ["init", "-q", "--bare", remote]);
+		execFileSync("git", ["-C", dir, "remote", "add", "origin", remote]);
+		execFileSync("git", ["-C", dir, "push", "-q", "origin", `HEAD:${name}`]);
+	};
+
+	const branchTrackingLocalBranchAtHead = (name: string, upstream: string) => {
+		branch(name);
+		execFileSync("git", ["-C", dir, "branch", upstream, "HEAD"]);
+		execFileSync("git", ["-C", dir, "branch", `--set-upstream-to=${upstream}`, name]);
+	};
+
 	const note = (name: string, text = "") => writeFileSync(join(artifacts, name), text);
 
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) =>
@@ -71,7 +110,7 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, note, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -81,6 +120,8 @@ const REFUSAL = "A refusal means the work still has an open pull request, unpush
 function assertBareRemoval(line: string, branch: string): void {
 	assert.ok(line.includes(`archon complete ${branch}. ${REFUSAL}`), `the Notice gives the bare command for ${branch} with the refusal sentence: ${line}`);
 	assert.doesNotMatch(line, /--force/, "the Notice hands over no forced removal");
+	assert.doesNotMatch(line, /adopt or drop/, "the Notice gives no adopt-or-drop instruction");
+	assert.doesNotMatch(line, /goes with the Run/, "the Notice does not predict the worktree goes with the Run");
 }
 
 /** The one Notice line a Run left, without the date bin/tell-pm adds. */
@@ -621,6 +662,154 @@ void test("a failed Run that ended without a landing names the bare removal, bec
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-build-1795000000026");
+});
+
+void test("a clean epic review with nothing unpushed says its worktree goes with the Run and names no removal", () => {
+	// The c85dbad3 shape (fac-as77.26.1): a withheld epic review, clean, on a branch
+	// cut from the pushed Epic branch at its head, so no commit sits on no remote.
+	// Archon removes a completed Run's worktree when it is clean and has no unpushed
+	// commits, and that removal starts after bin/finish runs, so the Notice predicts
+	// it: the worktree goes with the Run. Naming `archon complete` instead sends the
+	// Project Manager racing that removal, which answers "1 not found" or fails
+	// half-way through the tree.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000050");
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval; " +
+			"the findings are on Bead fac-1. Its worktree goes with the Run, so no removal is needed.",
+	);
+	assert.doesNotMatch(line, /archon complete/);
+});
+
+void test("a failed epic review names the bare removal, because Archon releases only a completed Run's worktree", () => {
+	// Clean and pushed is not enough (fac-as77.26.1, second review): Archon 0.19.0 sends
+	// a Run with a failed node down its failure path, which never calls the completed-Run
+	// assessment or release — only a completed Run's worktree is released, and all 60 failed
+	// Runs since 2026-12-01 carry no worktree_disposition in archon.db. factory-epic-review's
+	// tell-project-manager runs with trigger_rule: all_done, so bin/finish also runs after
+	// approve-epic, land-epic or recheck fails, or a review agent times out, leaving a clean
+	// tree at the pushed Epic head and no notes. Promising "goes with the Run" there names no
+	// removal command for a worktree that stays, so the prediction is earned only by a
+	// withheld note or a real landing, the endings that complete the Run.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000054");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000054");
+});
+
+void test("a landed epic review with nothing unpushed says its worktree goes with the Run, as a withheld one does", () => {
+	// The other ending that completes the Run (fac-as77.26.1): factory land landed
+	// the Epic, so Archon's completed-Run assessment releases the clean worktree
+	// after bin/finish, exactly as for a withheld review. The landing note's real
+	// landing line earns the prediction, and the Notice names no removal command
+	// to race it.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000055");
+	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it)\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it). " +
+			"Its worktree goes with the Run, so no removal is needed.",
+	);
+	assert.doesNotMatch(line, /archon complete/);
+});
+
+void test("an epic review whose landing was refused names the bare removal, because a refusal completes no Run", () => {
+	// bin/land writes the landing note for a refusal too (fac-as77.26.1): a refused
+	// landing — factory land refusing in land-epic, say — is neither a withheld note
+	// nor a real landing, so it earns no release prediction even on a clean, pushed
+	// tree. The Notice keeps the bare command, with no adopt-or-drop instruction,
+	// because the branch duplicates the Epic head by construction.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000056");
+	h.note("landing", "refused to land: the Epic branch has moved since the reviews approved it\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000056");
+});
+
+void test("a dirty epic review's Notice names the bare removal, because Archon keeps a worktree with uncommitted changes", () => {
+	// Archon retains a completed Run's worktree with uncommitted changes for the
+	// Project Manager's look (Run d628900f: retained, reason uncommitted_changes),
+	// so the worktree is still there to remove: the Notice names the bare command
+	// with the refusal sentence, never --force word for word. The branch holds
+	// nothing to adopt or drop, so no adopt-or-drop instruction rides along.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000051");
+	h.note("withheld", "the spec review\n");
+	h.writeUncommitted("file.txt", "edited and never committed\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000051");
+});
+
+void test("an epic review with an unpushed commit names the bare removal, because Archon keeps that worktree too", () => {
+	// Clean is only half of Archon's release rule: a commit on no remote also keeps
+	// the worktree (retained, reason unpushed_commits), and it may be the only copy
+	// of that commit, so the Notice keeps the bare command and its refusal sentence.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000052");
+	h.note("withheld", "the spec review\n");
+	h.commit("extra.txt", "committed here and nowhere else\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000052");
+});
+
+void test("a clean epic review whose branch tracks a local branch at its head names the bare removal, because its commit is on no remote", () => {
+	// A stale or local upstream must not earn the release prediction (fac-as77.26.2):
+	// counting `@{upstream}..HEAD` gives 0 here, because the branch tracks a local
+	// branch at the same head, yet the commit sits on no remote branch, so Archon
+	// keeps the worktree. Counting commits on no remote (`HEAD --not --remotes`)
+	// keeps the bare command, the safe side.
+	const h = makeHarness();
+	h.branchTrackingLocalBranchAtHead("factory-epic-review-1795000000057", "epic-head-1795000000057");
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000057");
+});
+
+void test("a clean build Run with nothing unpushed still names the bare removal, because the prediction is the epic review's", () => {
+	// The release prediction belongs to factory-epic-review, whose branch duplicates
+	// the Epic branch head by construction (fac-as77.26.1). Another Workflow's clean
+	// tree proves nothing about its branch, so its Notice keeps the bare command.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-build-1795000000053");
+
+	const result = h.run("factory-build");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-build-1795000000053");
 });
 
 void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {
