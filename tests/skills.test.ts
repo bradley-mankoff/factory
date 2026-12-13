@@ -69,12 +69,7 @@ void test("the gm-council helper ships beside the skill through the Managers' pi
 });
 
 void test("the gm-council skill runs its helper from where install puts the skill", () => {
-	const text = installedSkill("gm-council");
-	assert.match(text, /~\/\.local\/share\/factory\/skills\/gm-council\/scripts\/watch-panes\.py/, "it runs the helper from where install puts the skill");
-	assert.ok(
-		existsSync(join(mac.home, ".local", "share", "factory", "skills", "gm-council", "scripts", "watch-panes.py")),
-		"the named helper is installed",
-	);
+	assert.match(installedSkill("gm-council"), /~\/\.local\/share\/factory\/skills\/gm-council\/scripts\/watch-panes\.py/, "it runs the helper from where install puts the skill");
 });
 
 void test("the gm-council skill names no path in the GM's scratch skills folder", () => {
