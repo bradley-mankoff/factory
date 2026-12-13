@@ -121,8 +121,18 @@ esac
 exit 0
 `,
 	);
+	// The clock at the edge: start waits three seconds on a duplicate start so its
+	// announcement can be read before the pane closes (fac-uf8d.2). The stand-in
+	// records the wait in the herdr log instead of taking the time, so the test
+	// sees the wait happened without the suite spending three real seconds on it.
+	const sleep = path.join(bin, "sleep");
+	fs.writeFileSync(sleep, `#!/bin/sh
+printf 'sleep %s\\n' "$*" >> "$HERDR_LOG"
+exit 0
+`);
 	fs.chmodSync(pi, 0o755);
 	fs.chmodSync(herdr, 0o755);
+	fs.chmodSync(sleep, 0o755);
 
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
 
@@ -575,11 +585,30 @@ void test("pm-pane prints a pane name herdr accepts whatever the folder is calle
 		["/Users/me/Developer/projects/factory", "pm-factory"],
 		["/Users/me/Developer/My.Project_Name", "pm-my-project_name"],
 		["/Users/me/Developer/My Project", "pm-my-project"],
-		[`/Users/me/Developer/${"a".repeat(40)}`, `pm-${"a".repeat(29)}`],
+		[`/Users/me/Developer/${"a".repeat(40)}`, `pm-${"a".repeat(22)}-b4dd7d`],
 	];
 
 	for (const [folder, pane] of cases) {
 		assert.equal(paneName(folder), `${pane}\n`, folder);
+	}
+});
+
+void test("pm-pane gives two long folder names sharing their first 29 characters different pane names", () => {
+	// A name over herdr's limit takes the hashed form, the same truncation the
+	// Epic Manager form takes, so the first 29 characters of the folder name
+	// alone never decide the pane: two checkouts sharing that prefix, such as
+	// data-oaklawn-providers-<one suffix> and data-oaklawn-providers-<another>,
+	// keep different panes and a second start cannot jump to the first one's
+	// Manager (fac-uf8d.2). Each name here is checked only against the other
+	// and against herdr's limit, never against a hash recomputed in the test.
+	const shared = "a".repeat(29);
+	const first = paneName(`/Users/me/Developer/${shared}b-first`).trim();
+	const second = paneName(`/Users/me/Developer/${shared}c-second`).trim();
+
+	assert.notEqual(first, second, "folder names sharing their first 29 characters get different pane names");
+	for (const pane of [first, second]) {
+		assert.ok(pane.length <= 32, `the name stops at herdr's limit: ${pane}`);
+		assert.match(pane, /^pm-[a-z0-9_-]+$/, `the name is one herdr accepts: ${pane}`);
 	}
 });
 
@@ -683,32 +712,66 @@ void test("start names the pane's own chains file, so a scoped edit reaches only
 	);
 });
 
-void test("pm in a second pane jumps to the running Manager instead of starting another, closing its own pane last", () => {
+void test("pm in a second pane says where the running Manager is, waits three seconds, then jumps and closes its own pane last", () => {
 	// One Project Manager per project (fac-mfes.1): when another pane already carries the
 	// project's pane name with an agent in it, the launcher starts no pi, focuses that
 	// pane's workspace and tab, and closes its own pane last. It renames nothing, so the
-	// live Manager's pane keeps its name, and it touches no registration.
+	// live Manager's pane keeps its name, and it touches no registration. And the pane pm
+	// was run from says where the running Manager is and waits three seconds for the line
+	// to be read before anything is focused or closed, so a second start never silently
+	// takes the person's pane away (fac-uf8d.2).
 	const h = makeHarness();
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
-		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	// The launcher's own words and the herdr stand-in's log go to one ordered file, by
+	// pointing HERDR_LOG at the file the launcher's stdout is appended to, so the order
+	// in that file is the order a person in the pane would see things happen: line out,
+	// wait, focus, close. Reading stdout and the log separately could not prove that.
+	const orderLog = path.join(h.root, "order.log");
+	const capture = path.join(h.root, "capture-order");
+	const result = spawnSync("sh", ["-c", 'exec "$0" >>"$1"', path.join(repoRoot, "project-manager", "pm"), orderLog], {
+		cwd: h.repo,
+		encoding: "utf8",
+		env: h.childEnv({ HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, HERDR_LOG: orderLog, CAPTURE: capture }),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Manager is already running");
-	const calls = fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean);
-	assert.deepEqual(calls, [
+	assert.ok(!fs.existsSync(capture), "no pi starts when the Manager is already running");
+	assert.deepEqual(fs.readFileSync(orderLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"start: the Project Manager for this checkout is already running as pm-repo in herdr workspace w9, tab w9:t2. Closing this pane and jumping there.",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",
 	]);
-	assert.equal(result.stdout, "");
-	assert.ok(!result.stdout.includes("pm-repo") && !result.stderr.includes("pm-repo"), "it says nothing about which pane holds the Manager");
 	assert.deepEqual(archonCalls(h.archonLog), [], "a refused start registers nothing with Archon");
 	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md")), "a refused start leaves the Notice file untouched");
+});
+
+void test("an EM start in a second pane says where the running Epic Manager is before the jump", () => {
+	// The same seam, the EM words (fac-uf8d.2): an Epic Manager start that finds its pane
+	// already running announces the Epic Manager, its pane, workspace and tab, waits, and
+	// only then jumps and closes its own pane last.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EM_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Epic Manager is already running");
+	assert.equal(result.stdout.trim(), "start: the Epic Manager for this Epic is already running as em-repo-fac-123 in herdr workspace w9, tab w9:t2. Closing this pane and jumping there.");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"sleep 3",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
 });
 
 void test("pm --session jumps to the running Manager too, instead of resuming beside it", () => {
@@ -727,6 +790,7 @@ void test("pm --session jumps to the running Manager too, instead of resuming be
 	assert.ok(!fs.existsSync(result.capture), "no pi starts for --session when the Manager is already running");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",
@@ -750,6 +814,7 @@ void test("a launcher started with a first message jumps to the running Manager 
 	assert.ok(!fs.existsSync(result.capture), "no pi starts for a first message when the Manager is already running");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",

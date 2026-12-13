@@ -238,12 +238,15 @@ fi
 # anything, look for a Manager that is already running under this project's name.
 # bin/pm-find-manager makes the one test, the pane's name plus an agent in it, which
 # bin/report-pm makes through the same helper, so the two cannot drift; this pane never
-# counts as another, so restarting in its own pane starts as today. On a jump the launcher
-# focuses the running Manager's workspace and tab, then closes its own pane last, because
-# that ends its own shell, and says nothing about which pane holds the Manager. Outside
-# herdr there is no pane to close, so it prints one line and exits nonzero. When herdr is
-# missing or answers nothing usable, the helper exits 2 and the start goes on as today, so
-# a failed herdr never blocks a Manager.
+# counts as another, so restarting in its own pane starts as today. On a jump the pane pm
+# was run from first says in plain words that the Manager for this checkout is already
+# running and where it is, its workspace and tab, waits three seconds so that line can be
+# read, and only then focuses that workspace and tab and closes its own pane last, because
+# that ends its own shell, so a second start never silently takes the person's pane away
+# (fac-uf8d.2). The wait is timed rather than waiting for Enter, so a script that starts
+# pm is never held on a keypress. Outside herdr there is no pane to close, so it prints
+# one line and exits nonzero. When herdr is missing or answers nothing usable, the helper
+# exits 2 and the start goes on as today, so a failed herdr never blocks a Manager.
 own_pane=
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	own_pane=$HERDR_PANE_ID
@@ -251,10 +254,22 @@ fi
 if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
 	manager_workspace=${manager_target%% *}
 	manager_tab=${manager_target#* }
+	if [ -n "$manager_workspace" ] && [ -n "$manager_tab" ] && [ "$manager_tab" != "$manager_workspace" ]; then
+		manager_where="in herdr workspace $manager_workspace, tab $manager_tab"
+	else
+		manager_where="in herdr"
+	fi
 	if [ -z "$own_pane" ]; then
-		echo "start: the Manager $pane is already running in herdr" >&2
+		echo "start: the Manager $pane is already running $manager_where" >&2
 		exit 1
 	fi
+	if [ -n "$em_epic" ]; then
+		manager_role="the Epic Manager for this Epic"
+	else
+		manager_role="the Project Manager for this checkout"
+	fi
+	echo "start: $manager_role is already running as $pane $manager_where. Closing this pane and jumping there."
+	sleep 3
 	herdr workspace focus "$manager_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$manager_tab" >/dev/null 2>&1 || true
 	herdr pane close "$own_pane" >/dev/null 2>&1 || true
