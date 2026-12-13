@@ -2,8 +2,11 @@
  * The root Bead of a project (fac-3s1x.1): one Epic in each project's own Beads standing
  * for the project itself, carrying its priority, due date, tags and whether it is active,
  * paused or retired, with every Epic of the project nested under it. The GM reads
- * these to order projects. Setting a project up for the Factory (the install step for one
- * project, which a full install runs for every listed project and factory new runs for a
+ * these to order projects, and their descriptions to route an idea to the project that
+ * owns what it shows or changes: a new root Bead starts with the three empty headings
+ * of its ownership statement (Owns; Does not own; Reads from), which its Manager fills
+ * in, and a description already there is left alone. Setting a project up for the
+ * Factory (the install step for one project, which a full install runs for every listed project and factory new runs for a
  * new one) makes the root Bead when the project has none, and moves every open top-level
  * Epic under it keeping their ids. It is safe to run again, and never resets a root Bead
  * the person or the GM already set. The seam is the installed setup step and the
@@ -100,6 +103,17 @@ const allBeads = (repo: string): Array<JsonRecord> => bdBeads(repo, ["list", "--
 /** The project's root Beads: the Epics labelled as its root. */
 const rootBeads = (repo: string): Array<JsonRecord> =>
 	allBeads(repo).filter((bead) => isStringList(bead["labels"]) && bead["labels"].includes(rootLabel));
+
+/** Make one Bead in a project from the extra `bd create` arguments, handing back its id. */
+const makeBead = (repo: string, ...args: Array<string>): string => {
+	const result = spawnSync("bd", ["create", "--silent", "--type=epic", ...args], {
+		cwd: repo,
+		encoding: "utf8",
+	});
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout.trim();
+};
 
 /** Make one open Epic in a project, handing back its id. */
 const makeEpic = (repo: string, title: string): string => {
@@ -200,6 +214,39 @@ void test("setting up a scratch project with open top-level Epics gives it one r
 	});
 });
 
+void test("a new project's root Bead starts with the three empty ownership statement headings, not the old boilerplate sentence", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1, "the project holds exactly one root Bead");
+		assert.equal(
+			roots[0]["description"],
+			"Owns:\n\nDoes not own:\n\nReads from:",
+			"the new root Bead carries the three empty statement headings, in order",
+		);
+	});
+});
+
+void test("setting up a project whose root Bead already has a description leaves that description unchanged", () => {
+	onMac(installedMac(), (mac) => {
+		const repo = scratchProject(mac, "demo");
+		const root = makeBead(repo, "--title=demo", `--labels=${rootLabel}`, "-d", "Owns: the demo thing.");
+		const descriptionBeforeSetup = bdBeads(repo, ["show", root, "--json"])[0]?.["description"];
+
+		const result = setupProject(mac, repo);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const roots = rootBeads(repo);
+		assert.equal(roots.length, 1, "setup makes no second root Bead");
+		assert.equal(roots[0]["id"], root, "the root Bead is the one the project already held");
+		assert.equal(roots[0]["description"], descriptionBeforeSetup, "its existing description is left unchanged");
+	});
+});
+
 void test("factory new gives a new project its root Bead", () => {
 	onMac(installedMac(), (mac) => {
 		const result = factoryNew(mac, "demo-project");
@@ -217,14 +264,7 @@ void test("factory new gives a new project its root Bead", () => {
 void test("a project whose Beads already hold a root Bead keeps it as it is", () => {
 	onMac(installedMac(), (mac) => {
 		const repo = scratchProject(mac, "demo");
-		const created = spawnSync(
-			"bd",
-			["create", "--silent", "--type=epic", "--title=Roadmap", "--labels=project-root,roadmap", "--priority=0", "--due=2026-12-31"],
-			{ cwd: repo, encoding: "utf8" },
-		);
-
-		assert.equal(created.status, 0, created.stderr || created.stdout);
-		const root = created.stdout.trim();
+		const root = makeBead(repo, "--title=Roadmap", "--labels=project-root,roadmap", "--priority=0", "--due=2026-12-31");
 
 		runBd(repo, ["update", root, "--status=deferred"]);
 
@@ -262,13 +302,7 @@ void test("setting up a project whose only project-root-labelled Epic is a child
 		// A child carrying the root's label is not the root: the root Bead is the
 		// project-root Epic with no parent (fac-mre8.31). Made under the parent with
 		// the label set the way an inherited one reads.
-		const created = spawnSync(
-			"bd",
-			["create", "--silent", "--type=epic", `--parent=${parentEpic}`, "--title=Child Epic", `--labels=${rootLabel}`],
-			{ cwd: repo, encoding: "utf8" },
-		);
-		assert.equal(created.status, 0, created.stderr || created.stdout);
-		const child = created.stdout.trim();
+		const child = makeBead(repo, `--parent=${parentEpic}`, "--title=Child Epic", `--labels=${rootLabel}`);
 
 		const result = setupProject(mac, repo);
 		assert.equal(result.status, 0, result.stderr || result.stdout);

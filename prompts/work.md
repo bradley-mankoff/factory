@@ -21,6 +21,8 @@ In the commit message, say which interface you built and what the alternative wo
 
 **The guides.** Read `~/.local/share/factory/prompts/guides/module-design.md` when the change adds a module, changes an interface or moves a seam: it holds the design words and where a seam goes. Read `~/.local/share/factory/prompts/guides/test-design.md` when a test must reach something that is not plain computation — a database, a network service, the file system, a clock, or another module's internals: it says how to stand in for it.
 
+**Keep every document true:** a change that alters a fact updates, in the same change, every document that states it, the project's ownership statement included, so no document is left stating something the change made false.
+
 **The loop.** One behaviour at a time: write one test at the seam, run it and see it fail, then write only the code that makes it pass. Then the next behaviour. Add nothing the Bead does not ask for. Refactoring the Bead asks for is this loop's work; refactoring it does not ask for belongs to the review.
 
 When this Mac's pi loads pi-soft-delete, before a shell command that would throw work away it keeps a copy of what the command will destroy, and then it lets the command run. Nothing is refused and nothing waits on the Human. Its archives are in `~/.local/share/soft-delete/`, one folder per command, named for its date, time and rule, holding what was copied and a `note.md` naming the command, the folder it ran in, the session file and the restore steps; archives older than a week are purged. When the Human asks for something back, find the folder whose note names it, read that `note.md` and follow its restore steps, never guess at a restore.
