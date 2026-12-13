@@ -8,8 +8,10 @@
  * open it under that root Bead, so the roadmap tree stays whole; a new Epic's id
  * gains one part and existing ids do not change. The Project Manager's instructions
  * leave the root Bead's roadmap fields to the person through the GM, their one
- * writer, and treat a Notice from the GM carrying the person's words as the
- * person's own message. The seam is the guidance text itself, as the agent reads it:
+ * writer, keep the root Bead's ownership statement (Owns; Does not own, naming the
+ * project that does; Reads from) current in the same change that moves what the
+ * project owns in or out, and treat a Notice from the GM carrying the person's words
+ * as the person's own message. The seam is the guidance text itself, as the agent reads it:
  * the three skill files and the Manager's instructions. Prior art:
  * tests/prompt-guidance.test.ts (text the agent reads) and tests/to-beads-labels.test.ts
  * (a skill's command run as written by the real bd).
@@ -79,6 +81,16 @@ void test("the Manager leaves the root Bead's roadmap fields alone", () => {
 	assert.match(instructions, /labels/);
 	assert.match(instructions, /status/);
 	assert.match(instructions, /one writer/);
+});
+
+void test("the Manager's instructions say the Manager keeps the root Bead's ownership statement current in the same change that moves ownership, and never touches the roadmap fields", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /ownership statement/, "the instructions name the root Bead's ownership statement");
+	assert.match(flat, /Owns; Does not own, each line naming the project that does; and Reads from/, "the statement has its three parts, with Does not own naming who does");
+	assert.match(flat, /in the same change/, "the statement is updated in the same change");
+	assert.match(flat, /moves something this project owns in or out/, "that same-change update follows a move of ownership in or out");
+	assert.match(flat, /never set its priority, due date, labels or status yourself/, "the Manager never sets the roadmap fields");
+	assert.match(flat, /person, through the GM, is their one writer/, "the roadmap fields stay the person's through the GM");
 });
 
 void test("a Notice from the GM carrying the person's words is the person's own message", () => {
