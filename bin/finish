@@ -29,9 +29,11 @@
 #                    the Bead, so the Notice names them here (fac-as77.3).
 #   findings.md      a research Run's combine node: the answer.
 #
-# The Run leaves its worktree behind, and nothing else removes it, so the Notice ends with
-# how to remove it, naming the branch the worktree is on, which is the branch bin/finish
-# reads in the folder it runs in. A landed Run needs no report: bin/land proved its content
+# The Run leaves its worktree behind, so the Notice ends with how to remove it, naming
+# the branch the worktree is on, which is the branch bin/finish reads in the folder it
+# runs in. One ending, the epic review's usual one, is the exception: Archon removes
+# that worktree after bin/finish has run, as the epic review paragraph below says.
+# A landed Run needs no report: bin/land proved its content
 # into the destination seconds earlier, so removal is safe by construction and the landed
 # line names the direct command with that landing as its proof, carrying --force because
 # Archon 0.14.0's git-cherry check refuses a bare archon complete for a squash of two or
@@ -51,7 +53,32 @@
 # Archon version, and under Archon 0.19.0 also when the pull request check itself fails.
 # A withheld Run's line is the same bare shape with one more instruction: adopt or drop
 # the work on its branch first, because bin/land does not land a withheld Run and the
-# adopting Run starts from that branch.
+# adopting Run starts from that branch. An epic review is the exception in both
+# directions (fac-as77.26.1): its branch is cut from the Epic branch at its head and its
+# nodes commit nothing, so the branch duplicates the Epic branch and holds nothing to
+# adopt or drop. After bin/finish, the last node, has run, Archon assesses a completed
+# Run's worktree and removes it when the tree is clean and no commit sits on no remote
+# (its records say worktree_disposition release; retained otherwise, for
+# uncommitted_changes or unpushed_commits). A clean epic review at the Epic head meets
+# that rule by construction, because the Epic branch itself is on the remote, so
+# bin/finish predicts the removal it cannot yet see and the Notice says the worktree
+# goes with the Run and names no removal command. The prediction holds only for an
+# ending that completes the Run — a withheld note or a real landing (`landed`):
+# Archon releases only on its completed path, and a Run with a failed node takes its
+# failure path, which never assesses or releases the worktree. factory-epic-review's
+# tell-project-manager runs with trigger_rule: all_done, so bin/finish also runs
+# after approve-epic, land-epic or recheck fails or a review agent times out, on a
+# clean tree at the pushed Epic head; those endings keep the bare command, because
+# their worktree stays. Archon counts unpushed commits against the remote's tips
+# and also retains a worktree in use or workspace-retained, neither of which
+# bin/finish can see; it reads its own possibly stale refs/remotes instead, and a
+# stale ref can only push the prediction toward the bare command, the safe side.
+# Naming archon complete there raced Archon's own removal on Run c85dbad3: the bare
+# command failed while the tree was being deleted, 17 tracked files were found deleted,
+# and a later --force answered "1 not
+# found"; Runs d087f331 and 1fa2d55b were released the same way. An epic review Archon
+# will keep, because it is dirty or carries a commit on no remote, keeps the bare
+# command and the refusal sentence instead, without the adopt-or-drop instruction.
 #
 # A research Run is the one ending without a Bead: it names the findings file its answer
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
@@ -187,18 +214,50 @@ if [ -n "$branch" ]; then
 	refusal="A refusal means the work still has an open pull request, unpushed commits, commits found only on its branch, or uncommitted changes, or the pull request check itself failed."
 	# --force is earned only by a clean worktree (see the header): porcelain emptiness is
 	# the same check a bare complete runs first, untracked files included, so a dirty
-	# no-commits or research worktree falls through to the bare command below.
-	if [ -n "$nothing_unlanded" ] && [ -n "$(git status --porcelain --untracked-files=all 2>/dev/null)" ]; then
+	# no-commits or research worktree falls through to the bare command below. One
+	# reading of the tree serves that check and the release prediction below.
+	tree_status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>/dev/null)
+	if [ -n "$nothing_unlanded" ] && [ -n "$tree_status" ]; then
 		nothing_unlanded=
 	fi
-	if [ -n "$withheld" ]; then
+	# Archon's completed-Run assessment, predicted at finish time (see the header):
+	# a clean tree and no commit on no remote, and Archon removes the worktree once
+	# this last node has run. Only an epic review's Notice predicts it, because its
+	# branch duplicates the Epic head by construction, and only for an ending that
+	# completes the Run — a withheld note or a real landing: a failed Run's worktree
+	# is never released, clean or not, so it keeps the bare command below. A count
+	# that cannot be read never earns the prediction, so an unreadable tree keeps a
+	# removal command.
+	released_with_run=
+	unpushed=
+	if [ "$workflow" = factory-epic-review ] && { [ -n "$withheld" ] || [ -n "$landed" ]; }; then
+		if [ -z "$tree_status" ]; then
+			if git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1; then
+				unpushed=$(git rev-list --count '@{upstream}..HEAD' 2>/dev/null) || unpushed=
+			else
+				unpushed=$(git rev-list --count HEAD --not --remotes 2>/dev/null) || unpushed=
+			fi
+			if [ "$unpushed" = 0 ]; then released_with_run=1; fi
+		fi
+	fi
+	bare_removal="$notice When you no longer need it, remove its worktree: archon complete $branch. $refusal"
+	if [ -n "$released_with_run" ]; then
+		notice="$notice Its worktree goes with the Run, so no removal is needed."
+	elif [ "$workflow" = factory-epic-review ] && [ -z "$landed" ]; then
+		# An epic review Archon will keep — dirty, with a commit on no remote, or ended
+		# by a failed node (see the header): its branch duplicates the Epic branch at
+		# its head, so there is no work to adopt or drop, and the bare command with the
+		# refusal sentence is the safe line. A landed epic review Archon keeps takes
+		# the landed line below instead.
+		notice="$bare_removal"
+	elif [ -n "$withheld" ]; then
 		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch. $refusal"
 	elif [ -n "$landed" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
 	elif [ -n "$nothing_unlanded" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch."
 	else
-		notice="$notice When you no longer need it, remove its worktree: archon complete $branch. $refusal"
+		notice="$bare_removal"
 	fi
 fi
 
