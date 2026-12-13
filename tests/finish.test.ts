@@ -33,6 +33,12 @@ type Harness = {
 	 * that is on no remote.
 	 */
 	branchAtPushedHead: (name: string) => void;
+	/**
+	 * Makes the folder a worktree on this branch tracking a local branch at the same
+	 * head, with no remote at all: `@{upstream}..HEAD` counts 0 while the commit is
+	 * on no remote branch.
+	 */
+	branchTrackingLocalBranchAtHead: (name: string, upstream: string) => void;
 	note: (name: string, text?: string) => void;
 	run: (workflow: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
 	notice: (pane: string) => string;
@@ -80,6 +86,12 @@ function makeHarness(): Harness {
 		execFileSync("git", ["-C", dir, "push", "-q", "origin", `HEAD:${name}`]);
 	};
 
+	const branchTrackingLocalBranchAtHead = (name: string, upstream: string) => {
+		branch(name);
+		execFileSync("git", ["-C", dir, "branch", upstream, "HEAD"]);
+		execFileSync("git", ["-C", dir, "branch", `--set-upstream-to=${upstream}`, name]);
+	};
+
 	const note = (name: string, text = "") => writeFileSync(join(artifacts, name), text);
 
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) =>
@@ -98,7 +110,7 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, note, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -108,6 +120,8 @@ const REFUSAL = "A refusal means the work still has an open pull request, unpush
 function assertBareRemoval(line: string, branch: string): void {
 	assert.ok(line.includes(`archon complete ${branch}. ${REFUSAL}`), `the Notice gives the bare command for ${branch} with the refusal sentence: ${line}`);
 	assert.doesNotMatch(line, /--force/, "the Notice hands over no forced removal");
+	assert.doesNotMatch(line, /adopt or drop/, "the Notice gives no adopt-or-drop instruction");
+	assert.doesNotMatch(line, /goes with the Run/, "the Notice does not predict the worktree goes with the Run");
 }
 
 /** The one Notice line a Run left, without the date bin/tell-pm adds. */
@@ -692,8 +706,6 @@ void test("a failed epic review names the bare removal, because Archon releases 
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-epic-review-1795000000054");
-	assert.doesNotMatch(line, /adopt or drop/);
-	assert.doesNotMatch(line, /goes with the Run/);
 });
 
 void test("a landed epic review with nothing unpushed says its worktree goes with the Run, as a withheld one does", () => {
@@ -733,8 +745,6 @@ void test("an epic review whose landing was refused names the bare removal, beca
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-epic-review-1795000000056");
-	assert.doesNotMatch(line, /adopt or drop/);
-	assert.doesNotMatch(line, /goes with the Run/);
 });
 
 void test("a dirty epic review's Notice names the bare removal, because Archon keeps a worktree with uncommitted changes", () => {
@@ -753,8 +763,6 @@ void test("a dirty epic review's Notice names the bare removal, because Archon k
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-epic-review-1795000000051");
-	assert.doesNotMatch(line, /adopt or drop/);
-	assert.doesNotMatch(line, /goes with the Run/);
 });
 
 void test("an epic review with an unpushed commit names the bare removal, because Archon keeps that worktree too", () => {
@@ -771,8 +779,23 @@ void test("an epic review with an unpushed commit names the bare removal, becaus
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-epic-review-1795000000052");
-	assert.doesNotMatch(line, /adopt or drop/);
-	assert.doesNotMatch(line, /goes with the Run/);
+});
+
+void test("a clean epic review whose branch tracks a local branch at its head names the bare removal, because its commit is on no remote", () => {
+	// A stale or local upstream must not earn the release prediction (fac-as77.26.2):
+	// counting `@{upstream}..HEAD` gives 0 here, because the branch tracks a local
+	// branch at the same head, yet the commit sits on no remote branch, so Archon
+	// keeps the worktree. Counting commits on no remote (`HEAD --not --remotes`)
+	// keeps the bare command, the safe side.
+	const h = makeHarness();
+	h.branchTrackingLocalBranchAtHead("factory-epic-review-1795000000057", "epic-head-1795000000057");
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assertBareRemoval(line, "factory-epic-review-1795000000057");
 });
 
 void test("a clean build Run with nothing unpushed still names the bare removal, because the prediction is the epic review's", () => {
@@ -787,7 +810,6 @@ void test("a clean build Run with nothing unpushed still names the bare removal,
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-build-1795000000053");
-	assert.doesNotMatch(line, /goes with the Run/);
 });
 
 void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {

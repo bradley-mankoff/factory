@@ -75,10 +75,10 @@
 # stale ref can only push the prediction toward the bare command, the safe side.
 # Naming archon complete there raced Archon's own removal on Run c85dbad3: the bare
 # command failed while the tree was being deleted, 17 tracked files were found deleted,
-# and a later --force answered "1 not
-# found"; Runs d087f331 and 1fa2d55b were released the same way. An epic review Archon
-# will keep, because it is dirty or carries a commit on no remote, keeps the bare
-# command and the refusal sentence instead, without the adopt-or-drop instruction.
+# and a later --force answered "1 not found"; Runs d087f331 and 1fa2d55b were released
+# the same way. An epic review Archon will keep, because it is dirty or carries a commit
+# on no remote, keeps the bare command and the refusal sentence instead, without the
+# adopt-or-drop instruction.
 #
 # A research Run is the one ending without a Bead: it names the findings file its answer
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
@@ -216,6 +216,13 @@ if [ -n "$branch" ]; then
 	# the same check a bare complete runs first, untracked files included, so a dirty
 	# no-commits or research worktree falls through to the bare command below. One
 	# reading of the tree serves that check and the release prediction below.
+	# --porcelain=v1 is guaranteed not to change with Git's version or the user's
+	# configuration, which makes it safe for a script to read; only emptiness is read
+	# here, so the human-readable status and the richer v2 format are both passed over.
+	# --ignore-submodules=none counts a submodule containing untracked or modified
+	# files, or whose HEAD has moved, as dirty, and overrides any ignore setting in
+	# the repository's own configuration, where the default could pass a dirty
+	# submodule over and read the tree clean.
 	tree_status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>/dev/null)
 	if [ -n "$nothing_unlanded" ] && [ -n "$tree_status" ]; then
 		nothing_unlanded=
@@ -229,15 +236,11 @@ if [ -n "$branch" ]; then
 	# that cannot be read never earns the prediction, so an unreadable tree keeps a
 	# removal command.
 	released_with_run=
-	unpushed=
+	unpushed_count=
 	if [ "$workflow" = factory-epic-review ] && { [ -n "$withheld" ] || [ -n "$landed" ]; }; then
 		if [ -z "$tree_status" ]; then
-			if git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1; then
-				unpushed=$(git rev-list --count '@{upstream}..HEAD' 2>/dev/null) || unpushed=
-			else
-				unpushed=$(git rev-list --count HEAD --not --remotes 2>/dev/null) || unpushed=
-			fi
-			if [ "$unpushed" = 0 ]; then released_with_run=1; fi
+			unpushed_count=$(git rev-list --count HEAD --not --remotes 2>/dev/null) || unpushed_count=
+			if [ "$unpushed_count" = 0 ]; then released_with_run=1; fi
 		fi
 	fi
 	bare_removal="$notice When you no longer need it, remove its worktree: archon complete $branch. $refusal"
