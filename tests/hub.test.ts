@@ -70,6 +70,101 @@ const alphaAskQuestion = "Should the alpha Epic start its second Bead today?";
 const gateQuestion1 = "Does the gated demo look and feel right? Reply yes to approve, or no with what to change.";
 const gateQuestion2 = "Does the second gated demo look right? Reply yes to approve, or no with what to change.";
 const gateVideo = (run: string): string => `https://hub-test.example/demos/${run}.mp4`;
+/** A grilling round in the format the grilling skill writes (fac-ook.11): a bold round heading, each question opening with ❓ **Qn** - **title**, its context and question, and a ➡️ recommended answer, separated by ---, and For your information last. */
+const grillingRound = [
+	"**Round 2**",
+	"",
+	"❓ **Q1** - **Which feed ships first?**",
+	"",
+	"The archive feed is ready today with `fast`: true set in **bold**, but the live feed still needs its key.",
+	"",
+	"Which feed should ship first?",
+	"",
+	"➡️ **Ship** the `archive` feed first",
+	"",
+	"---",
+	"",
+	"❓ **Q2** - **What is the list called?**",
+	"",
+	"The page header has room for one short name.",
+	"",
+	"Should the list keep its plain name?",
+	"",
+	"➡️ Keep the plain list name",
+	"",
+	"---",
+	"",
+	"❓ **Q3** - **When do phones get it?**",
+	"",
+	"Phones are the first screen most questions are read on.",
+	"",
+	"Should phones see the page from the first day?",
+	"",
+	"➡️ Send it to phones from the first day",
+	"",
+	"---",
+	"",
+	"**For your information**: The archive key arrives on `Tuesday`.",
+	"",
+	"The **alpha** feed stays dark until then.",
+	""
+].join("\n");
+const grillingAsk: HubAsk = { bead: "fac-99", run: null, kind: "grilling", question: grillingRound, video: null, asking_pane: "pm-alpha" };
+const grillingData = (ask: HubAsk): HubData => ({
+	counts: { projects: 1, ems: 0, runs: 0 },
+	projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
+});
+/** The text a person reads in a part of the page: plain text as written, and rendered Markdown with its tags taken away, the way a browser shows it. */
+const shownText = (root: PageElement): string =>
+	walkPage(root).map((each) => {
+		if (each.innerHTML) {
+			return each.innerHTML
+				.replace(/<\/?(?:p|h[1-6]|li|ul|ol|pre|div)[^>]*>/g, " ")
+				.replace(/<[^>]*>/g, "")
+				.replace(/&lt;/g, "<")
+				.replace(/&gt;/g, ">")
+				.replace(/&quot;/g, '"')
+				.replace(/&amp;/g, "&")
+				.replace(/\s+/g, " ");
+		}
+		if (Array.from(each.children).length === 0) {return each.textContent;}
+
+		return "";
+	}).join(" ");
+/** The rendered markup a part of the page carries, as the stand-in browser holds it. */
+const shownHtml = (root: PageElement): string => walkPage(root).map((each) => each.innerHTML).join("\n");
+/** The Ask block in this page for the question-or-round text it carries. */
+const grillingBlockOf = (page: Awaited<ReturnType<typeof runPage>>, text: string): PageElement => {
+	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const found = Array.from(projectSection.children).find((child) => child.tagName === "div" && shownText(child).includes(text));
+	assert.ok(found, "the Ask block sits directly in its project section");
+
+	return found;
+};
+/** Every element under a root whose class is exactly the name given. */
+const withClass = (root: PageElement, name: string): Array<PageElement> =>
+	walkPage(root).filter((each) => each.className === name);
+/** The button with the label in a part of the page, as the stand-in browser holds it. */
+const buttonIn = (root: PageElement, label: string): PageElement => {
+	const found = walkPage(root).find((each) => each.tagName === "button" && each.textContent === label);
+	assert.ok(found, `the part carries a ${label} button`);
+
+	return found;
+};
+/** The answer box in a part of the page, as the stand-in browser holds it. */
+const boxIn = (root: PageElement, message = "the part carries a box for its own answer"): PageElement => {
+	const found = walkPage(root).find((each) => each.tagName === "input");
+	assert.ok(found, message);
+
+	return found;
+};
+/** The page over one grilling Ask (the round by default), and the Ask block it shows. */
+const grillingPage = async (hub: Awaited<ReturnType<typeof start>>, ask: HubAsk = grillingAsk) => {
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => grillingData(ask));
+
+	return { page, block: grillingBlockOf(page, "Which feed ships first?") };
+};
 /** The person's Tailscale login the scratch Mac's Profile records, the way install records the real one. */
 const personLogin = "person@example.com";
 /** This Mac's own Tailscale name, recorded beside the login the way install records both. */
@@ -92,6 +187,7 @@ type PageChildren = Iterable<PageElement> & { length: number; item: (index: numb
 type PageElement = {
 	children: PageChildren;
 	tagName: string;
+	className: string;
 	open: boolean;
 	/** The stand-in browser's focus marker: set by a test as a browser would focus this element, and dropped by remove() from the page, the way a browser moves focus away from a node taken out (or moved within) the document. */
 	focused: boolean;
@@ -138,6 +234,7 @@ const pageElement = (tagName = "div"): PageElement => {
 	const element: PageElement = {
 		children,
 		tagName,
+		className: "",
 		open: false,
 		focused: false,
 		value: "",
@@ -1321,6 +1418,179 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { project: "alpha", bead: "fac-99", run: null, answer: "Start it Tuesday." });
 });
 
+void test("a grilling round shows one card per question with its recommended answer, and no For your information part anywhere on the page", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { block } = await grillingPage(hub);
+	const visible = shownText(block);
+	assert.match(visible, /Round 2/, "the round's heading shows above its cards");
+	assert.doesNotMatch(visible, /\*\*/, "the heading's Markdown renders instead of showing its asterisks");
+	assert.doesNotMatch(visible, /`/, "and no backtick from the round's Markdown shows either");
+	const rendered = shownHtml(block);
+	assert.match(rendered, /<strong>Round 2<\/strong>/, "the heading renders as Markdown");
+	assert.match(rendered, /<code>fast<\/code>/, "code in a question's body renders as Markdown");
+	assert.match(rendered, /<strong>bold<\/strong>/, "and bold in a question's body renders as Markdown");
+	assert.match(rendered, /<strong>Ship<\/strong> the <code>archive<\/code> feed first/, "a recommended answer renders as Markdown too");
+	const cards = withClass(block, "grilling-question");
+	assert.equal(cards.length, 3, "one card per question in the round");
+	const expectedCards: Array<[string, string, string]> = [
+		["Q1", "Which feed ships first?", "Ship the archive feed first"],
+		["Q2", "What is the list called?", "Keep the plain list name"],
+		["Q3", "When do phones get it?", "Send it to phones from the first day"],
+	];
+	for (const [number, title, recommended] of expectedCards) {
+		const card = cards.find((each) => shownText(each).includes(number) && shownText(each).includes(title));
+		assert.ok(card, `a card for ${number} - ${title} shows`);
+		assert.ok(shownText(card).includes(recommended), `the card for ${number} shows its recommended answer`);
+		buttonIn(card, "Yes");
+		boxIn(card, `the card for ${number} carries a box for its own answer`);
+	}
+	assert.doesNotMatch(visible, /For your information/, "no For your information heading shows anywhere on the page");
+	assert.doesNotMatch(visible, /The archive key arrives/, "and none of its words show either");
+	assert.doesNotMatch(visible, /alpha feed stays dark/, "including its second part");
+	assert.doesNotMatch(shownHtml(block), /For your information|archive key arrives|alpha feed stays dark/, "the For your information part is not in the page's markup at all");
+	const yesToAll = walkPage(block).filter((each) => each.tagName === "button" && each.textContent === "Yes to all");
+	assert.equal(yesToAll.length, 1, "one yes-to-all button for the whole round");
+});
+
+void test("answering some questions in a grilling round, skipping one, records one composed answer with the skipped question absent", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page, block } = await grillingPage(hub);
+	const cards = withClass(block, "grilling-question");
+	assert.equal(cards.length, 3, "the round has its three cards");
+	// Q1 takes its recommendation, Q2 answers in its own words, and Q3 is
+	// skipped: neither its Yes nor its box is touched.
+	await buttonIn(cards[0] as PageElement, "Yes").onclick?.();
+	boxIn(cards[1] as PageElement).value = "use the live feed name instead";
+	await buttonIn(block, "Submit answers").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "submitting the round sent one answer, through the same path as any Ask");
+	assert.deepEqual(
+		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		{ project: "alpha", bead: "fac-99", run: null, answer: "Q1: yes. Q2: no, use the live feed name instead." },
+		"the recorded answer names the answered questions and leaves the skipped Q3 out, so it stays open",
+	);
+});
+
+void test("typed words that already open with yes or no in a grilling round are recorded as typed, and other words gain a no", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const cases: Array<[string, string]> = [
+		["yes", "Q2: yes."],
+		["yes, the archive one", "Q2: yes, the archive one."],
+		["No way, use X", "Q2: No way, use X."],
+		["no, use X", "Q2: no, use X."],
+		["archive feed", "Q2: no, archive feed."],
+	];
+	for (const [typedWords, expected] of cases) {
+		const page = await runPage(answer.body, () => grillingData(grillingAsk));
+		const block = grillingBlockOf(page, "Which feed ships first?");
+		const card = withClass(block, "grilling-question")[1] as PageElement;
+		const box = boxIn(card, "the second card carries its box");
+		box.value = typedWords;
+		await buttonIn(block, "Submit answers").onclick?.();
+		assert.equal(page.sentToServer.length, 1, `typing ${JSON.stringify(typedWords)} sent one answer`);
+		assert.equal((JSON.parse(page.sentToServer[0]?.body ?? "") as { answer: string }).answer, expected, `typing ${JSON.stringify(typedWords)} records ${expected}`);
+	}
+});
+
+void test("yes to all in a grilling round records yes", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page, block } = await grillingPage(hub);
+	await buttonIn(block, "Yes to all").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "yes to all sent one answer");
+	assert.deepEqual(
+		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		{ project: "alpha", bead: "fac-99", run: null, answer: "yes" },
+		"accepting every recommendation in one tap records the one word yes",
+	);
+});
+
+void test("accepting every question in a grilling round and submitting records yes", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page, block } = await grillingPage(hub);
+	for (const card of withClass(block, "grilling-question")) {
+		await buttonIn(card, "Yes").onclick?.();
+	}
+	await buttonIn(block, "Submit answers").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "submitting sent one answer");
+	assert.equal((JSON.parse(page.sentToServer[0]?.body ?? "") as { answer: string }).answer, "yes", "every question taking its recommendation records yes, not a list of yeses");
+});
+
+void test("a grilling Ask whose text is not a round shows as an ordinary Ask", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { block } = await grillingPage(hub, { ...grillingAsk, question: "Which feed ships first?" });
+	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === "Which feed ships first?"), "its text shows word for word, as one block");
+	assert.equal(withClass(block, "grilling-question").length, 0, "and no question cards");
+	buttonIn(block, "Yes");
+	buttonIn(block, "Answer");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and its one box");
+	assert.ok(!walkPage(block).some((each) => each.textContent === "Yes to all"), "and no yes-to-all button");
+});
+
+void test("a grilling round the parser cannot split shows as an ordinary Ask, never as an error", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	// Q2 carries no recommended answer, so the round cannot be split into cards.
+	const brokenRound = grillingRound.replace("➡️ Keep the plain list name\n", "");
+	assert.notEqual(brokenRound, grillingRound, "the broken round really lost a recommended answer");
+	const { block } = await grillingPage(hub, { ...grillingAsk, question: brokenRound });
+	assert.equal(withClass(block, "grilling-question").length, 0, "no cards are made from a round that cannot be split");
+	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === brokenRound), "the whole text shows word for word instead");
+	buttonIn(block, "Yes");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and the ordinary one box");
+});
+
+void test("typed words and a chosen Yes in a grilling round survive a refresh", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page, block } = await grillingPage(hub);
+	const cards = withClass(block, "grilling-question");
+	await buttonIn(cards[0] as PageElement, "Yes").onclick?.();
+	const box = boxIn(cards[1] as PageElement, "the second card carries its box");
+	box.value = "half-typed answer";
+	box.focused = true;
+	await page.refreshPage();
+	const refreshedCards = withClass(block, "grilling-question");
+	assert.equal(refreshedCards.length, 3, "the refresh shows the same three cards, not a second set");
+	const refreshedBox = boxIn(refreshedCards[1] as PageElement);
+	assert.equal(refreshedBox, box, "and the same box element");
+	assert.equal(box.value, "half-typed answer", "with its typed words still there");
+	assert.equal(box.focused, true, "and still focused, so typing carries on through the poll");
+	const refreshedYes = buttonIn(refreshedCards[0] as PageElement, "Yes");
+	assert.equal(refreshedYes?.className, "grilling-yes selected", "and the chosen Yes on the first card is still chosen");
+});
+
+void test("a plain Ask keeps its half-typed answer when its question text changes on a refresh", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	let current = grillingData({ ...grillingAsk, question: "Which feed ships first?" });
+	const page = await runPage(answer.body, () => current);
+	const block = grillingBlockOf(page, "Which feed ships first?");
+	const typed = boxIn(block, "the plain Ask carries its box");
+	typed.value = "half-typed answer";
+	current = grillingData({ ...grillingAsk, question: "Which feed ships tomorrow instead?" });
+	await page.refreshPage();
+	const changedBlock = grillingBlockOf(page, "Which feed ships tomorrow instead?");
+	assert.equal(changedBlock, block, "the same Ask block is kept when its text changes");
+	const typedAfterChange = boxIn(changedBlock, "and its box is rebuilt for the new text");
+	assert.equal(typedAfterChange.value, "half-typed answer", "with the half-typed words still there");
+});
+
 void test("a typed answer survives a refresh with its box still focused, a refused answer shows the server's message, and the person's section choice is kept", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
@@ -1482,6 +1752,37 @@ void test("projects follow roadmap order on a refresh while the page is open, a 
 	// moved, so the person typing in it keeps the keyboard through the reorder.
 	assert.equal(typed.focused, true, "the typed box in the section that kept its place still has focus after the reordering refresh");
 	assert.equal(typed.value, "half-typed answer", "and its words are still there");
+});
+
+void test("a grilling Ask answered from the page records the composed answer on its Bead, as factory answer does", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const id = bead(machine.repos.alpha, ["--type=epic", "--title=Grilling round epic"]);
+	const asked = spawnSync(factoryCommand, ["ask", id, "grilling", grillingRound], {
+		cwd: machine.repos.alpha,
+		encoding: "utf8",
+		env: { ...machine.env, FACTORY_PM_AGENT: "em-alpha-fac-99" },
+	});
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const shown = data.projects
+		.find((each) => each.project === "alpha")
+		?.epic_managers[0]?.asks.find((ask) => ask.bead === id);
+	assert.ok(shown, "the grilling Ask rides along in the page's data, under the Epic Manager that asked it");
+	assert.equal(shown.kind, "grilling", "as a grilling Ask");
+	assert.equal(shown.question, grillingRound, "with the round word for word");
+	const page = await hub.ask("/");
+	const composed = "Q1: yes. Q2: no, use the live feed name instead.";
+	const reply = await answerViaHub(hub, { project: "alpha", bead: id, run: null, answer: composed }, { "X-Hub-Key": pageKey(page.body) });
+	assert.equal(reply.status, 200, reply.body);
+	assert.ok(!openAsksOf(machine, machine.repos.alpha).some((ask) => ask.bead === id), "the Ask is no longer open");
+	assert.ok(
+		commentsOn(machine.repos.alpha, id).some((text) => new RegExp(`^The Human's answer, \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}: ${composed.replaceAll(".", "\\.")}$`).test(text)),
+		"the Bead carries the dated composed answer, exactly as the words were sent",
+	);
+	assert.match(noticeFor(machine, "em-alpha-fac-99"), new RegExp(`The Human answered Ask ${id} in alpha: Q1: yes\\. Q2: no, use the live feed name instead\\.`), "the asking Epic Manager gets its Notice with the composed answer");
 });
 
 void test("answering from the page with typed words records the answer exactly as factory answer does, and the asking Epic Manager gets its Notice", async (t) => {

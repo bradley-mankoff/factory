@@ -41,8 +41,13 @@ pane is up, as a plain block the page never collapses. Its project and Epic
 Manager sections start open whenever they hold an Ask, open again when an Ask
 new to them arrives while the page is open, and the person's own open or
 closed choice is kept for the Asks already shown. The person answers one
-from the page with a yes or typed words; the answer runs `factory answer` in
-the project's folder with the words as given (a gate reads the person's words
+from the page with a yes or typed words; a grilling round shows as one card
+per question, each with its recommended answer, its own yes button and its
+own box, and one yes to all for the round (the round's For your information
+part is not shown on the page at all), and submitting it sends the one
+composed answer the grilling skill reads, with a skipped question left out
+so it stays open; the answer runs `factory answer` in the project's folder
+with the words as given (a gate reads the person's words
 the way factory answer reads a landing's: words that read as yes approve it,
 words that read as no reject it with those words as the reason, and words
 that read as neither are refused), so the answer is recorded exactly as
@@ -1280,6 +1285,9 @@ details details details { margin-left: 1.5rem; }
 .ask a { overflow-wrap: anywhere; }
 .ask button, .ask input { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
 .ask-message:empty { display: none; }
+.grilling-heading { font-weight: 600; }
+.grilling-question { border-top: 1px solid #ddd; padding: 0.4rem 0; margin-top: 0.4rem; }
+.grilling-yes.selected { font-weight: 700; background: #dde8dd; }
 .priority-message:empty { display: none; }
 summary select { font-size: 1rem; }
 </style>
@@ -1512,35 +1520,232 @@ function priorityControl(projectName, header, current) {
   }
   return entry;
 }
+// A grilling round split into its questions, or null when it cannot be split.
+//
+// The grilling skill writes a round as a bold heading, each question opening
+// with an emoji, Qn and a bold title, its context and question under it and a
+// recommended answer on the arrow line, the questions separated by --- and
+// For your information last, with no question after it: that part is parsed
+// only so its lines are never mistaken for a question, and the page never
+// shows it. A round is split only when every such header is whole, no
+// question number repeats and each question carries a recommended answer:
+// anything else returns null and the Ask shows as it always has, never as
+// an error.
+function parseGrillingRound(text) {
+  if (typeof text !== 'string' || !text) { return null; }
+  const questions = [];
+  const numbers = new Set();
+  const headingLines = [];
+  let pastInformationPart = false;
+  let current = null;
+  let inRecommended = false;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (pastInformationPart) { continue; }
+    const informationHeading = /^\*\*For your information\*\*:?/.test(trimmed);
+    if (informationHeading) {
+      if (!questions.length) { return null; }
+      pastInformationPart = true;
+      current = null;
+      continue;
+    }
+    const header = /^\u2753\s*\*\*Q(\d+)\*\*\s*-\s*\*\*(.+?)\*\*\s*$/.exec(trimmed);
+    if (header) {
+      const number = header[1];
+      if (numbers.has(number)) { return null; }
+      numbers.add(number);
+      current = { number, title: header[2], body: [], recommended: [] };
+      questions.push(current);
+      inRecommended = false;
+      continue;
+    }
+    if (trimmed.startsWith('\u2753')) { return null; }
+    const recommended = /^\u27a1\uFE0F?\s*(.*)$/.exec(trimmed);
+    if (recommended) {
+      if (!current) { return null; }
+      inRecommended = true;
+      if (recommended[1]) { current.recommended.push(recommended[1]); }
+      continue;
+    }
+    if (/^---\s*$/.test(trimmed)) { current = null; inRecommended = false; continue; }
+    if (!trimmed) { if (current && !inRecommended) { current.body.push(line); } continue; }
+    if (inRecommended && current) { current.recommended.push(trimmed); continue; }
+    if (current) { current.body.push(line); continue; }
+    if (questions.length) { return null; }
+    headingLines.push(trimmed);
+  }
+  if (!questions.length) { return null; }
+  for (const question of questions) {
+    if (!question.recommended.join(' ').trim()) { return null; }
+  }
+  return {
+    heading: headingLines.join('\n'),
+    questions: questions.map((question) => ({
+      number: question.number,
+      title: question.title,
+      body: question.body.join('\n').trim(),
+      recommended: question.recommended.join(' '),
+    })),
+  };
+}
+// One composed answer for a round, as the grilling skill reads it.
+//
+// Each question with typed words answers with those words: as typed when
+// they already open with yes or no ("Qn: yes.", "Qn: No way, use X."), and
+// with a "no, " in front otherwise ("Qn: no, <words>."), and each one whose
+// Yes was chosen answers "Qn: yes."; a question with neither is left out, so
+// it stays open for the next round. When every question took its
+// recommendation the whole answer is the one word "yes", as Yes to all sends.
+// Typed words win over a chosen Yes on the same card, so a correction typed
+// after tapping Yes is the answer that is recorded.
+function composeGrillingAnswer(round, cards) {
+  const entries = [];
+  let everyRecommendation = round.questions.length > 0;
+  for (const card of cards) {
+    const words = card.typed.value.trim();
+    if (words) {
+      entries.push('Q' + card.number + ': ' + (/^(yes|no)\b/i.test(words) ? words : 'no, ' + words));
+      everyRecommendation = false;
+    } else if (card.accepted) {
+      entries.push('Q' + card.number + ': yes.');
+    } else {
+      everyRecommendation = false;
+    }
+  }
+  if (!entries.length) { return ''; }
+  if (everyRecommendation) { return 'yes'; }
+  return entries.map((entry) => /[.?!]$/.test(entry) ? entry : entry + '.').join(' ');
+}
+// One parsed round as cards under its Ask block: one card per question with its
+// own Yes button and answer box, and one Yes to all and one submit for the
+// round. The round's For your information part is not shown at all. Choosing
+// Yes on a card only marks that question accepted; nothing is sent until the
+// round is submitted, so the Ask records the one composed answer. A card kept
+// from an earlier build of the same block keeps its typed words and its
+// chosen Yes by question number, so a refresh rebuilding the cards never
+// takes the person's half-typed answer away. The heading, each title, body
+// and recommended answer go through markdownHtml, the page's one Markdown
+// renderer, so the round reads as written instead of showing its asterisks
+// and backticks literally.
+function grillingRoundView(entry, round) {
+  const previous = new Map();
+  for (const card of (entry.grilling ? entry.grilling.cards : [])) {
+    previous.set(card.number, card);
+  }
+  const container = document.createElement('div');
+  container.className = 'grilling-round';
+  // One part of the round as rendered Markdown: the heading, each question's
+  // title, body and recommended answer are all shown the same way.
+  const markdownPart = (markdown) => {
+    const part = document.createElement('div');
+    part.innerHTML = markdownHtml(markdown);
+    return part;
+  };
+  if (round.heading) {
+    const heading = markdownPart(round.heading);
+    heading.className = 'grilling-heading';
+    container.appendChild(heading);
+  }
+  const cards = [];
+  for (const question of round.questions) {
+    const cardElement = document.createElement('div');
+    cardElement.className = 'grilling-question';
+    cardElement.appendChild(markdownPart('**Q' + question.number + '** - **' + question.title + '**'));
+    if (question.body) { cardElement.appendChild(markdownPart(question.body)); }
+    cardElement.appendChild(markdownPart('\u27a1\uFE0F ' + question.recommended));
+    const kept = previous.get(question.number);
+    const card = { number: question.number, accepted: kept ? kept.accepted : false, typed: null };
+    const controls = document.createElement('div');
+    const yes = document.createElement('button');
+    const showChosenYes = () => { yes.className = card.accepted ? 'grilling-yes selected' : 'grilling-yes'; };
+    showChosenYes();
+    yes.textContent = 'Yes';
+    yes.onclick = () => {
+      card.accepted = !card.accepted;
+      showChosenYes();
+    };
+    const typed = document.createElement('input');
+    typed.placeholder = 'Type an answer for Q' + question.number;
+    if (kept) { typed.value = kept.typed.value; }
+    card.typed = typed;
+    controls.appendChild(yes);
+    controls.appendChild(typed);
+    cardElement.appendChild(controls);
+    container.appendChild(cardElement);
+    cards.push(card);
+  }
+  const roundControls = document.createElement('div');
+  const yesToAll = document.createElement('button');
+  yesToAll.textContent = 'Yes to all';
+  yesToAll.onclick = async () => { await sendAnswer(entry, 'yes'); };
+  const submit = document.createElement('button');
+  submit.textContent = 'Submit answers';
+  submit.onclick = async () => {
+    const composed = composeGrillingAnswer(round, cards);
+    if (!composed) {
+      entry.message.textContent = 'Answer at least one question, or choose Yes to all.';
+      return;
+    }
+    await sendAnswer(entry, composed);
+  };
+  roundControls.appendChild(yesToAll);
+  roundControls.appendChild(submit);
+  container.appendChild(roundControls);
+  return { container, cards };
+}
 // One Ask waiting on the person, in full: its question word for word, its
 // demo link when it has one, and a yes button beside a box for typed words.
 // A plain block, never a collapsible section: what waits on the person is
 // never shut away, at the project or Epic Manager level it belongs to.
 //
 // The block is kept across refreshes by its Ask's key, the way section()
-// keeps a section's element, so the words typed into its box — and the
-// focus on it — survive the next poll instead of being rebuilt empty every
-// five seconds. Its question, demo link and message are refreshed in place
-// on a kept block; its box is never touched. position is the Ask's place
+// keeps a section's element, so the words typed into its boxes — and the
+// focus on them — survive the next poll instead of being rebuilt empty every
+// five seconds. showAskBody below rebuilds a kept block's body only when its
+// kind or question changed, keeping each card's typed words and chosen Yes.
+// position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
 // section's summary, ahead of the Epic Manager and Bead sections inside it,
 // on the first load and after every refresh alike, and a block already
 // sitting in its place is left where it is rather than moved.
 const askEntries = new Map();
-function askBlock(projectName, ask, parent, position) {
-  const key = keyForAsk(projectName, ask);
-  let entry = askEntries.get(key);
-  if (!entry) {
-    const block = document.createElement('div');
-    block.className = 'ask';
+// What one Ask block currently shows: its kind and question, the one pair a
+// refresh compares against before touching the block, so a kept block (and the
+// typed words and focus in its boxes) is left exactly as it is while the same
+// Ask is merely shown again. A changed Ask has its old body taken out and the
+// new one — cards for a round it now parses as, the plain question otherwise —
+// put before its message, keeping each card's typed words and chosen Yes and,
+// for a plain Ask, the words already typed into its box, as they were kept
+// before a changed question rebuilt the box at all.
+function askBodySignature(ask) {
+  return (ask.kind || '') + '\0' + ask.question;
+}
+function showAskBody(entry, ask) {
+  const keptTyped = entry.typed ? entry.typed.value : '';
+  for (const shown of [entry.question, entry.controls, entry.grilling ? entry.grilling.container : null]) {
+    if (shown) { shown.remove(); }
+  }
+  entry.question = null;
+  entry.controls = null;
+  const round = ask.kind === 'grilling' ? parseGrillingRound(ask.question) : null;
+  if (round) {
+    const view = grillingRoundView(entry, round);
+    entry.grilling = view;
+    // The plain box is gone with the plain body, so no stale typed words of
+    // an earlier plain Ask survive into a later one through entry.typed.
+    entry.typed = null;
+    entry.block.insertBefore(view.container, entry.message);
+  } else {
+    entry.grilling = null;
     const question = document.createElement('p');
-    block.appendChild(question);
+    question.textContent = ask.question;
     const controls = document.createElement('div');
     const yes = document.createElement('button');
     yes.textContent = 'Yes';
     yes.onclick = async () => { await sendAnswer(entry, 'yes'); };
     const typed = document.createElement('input');
     typed.placeholder = 'Type an answer';
+    typed.value = keptTyped;
     const send = document.createElement('button');
     send.textContent = 'Answer';
     send.onclick = async () => {
@@ -1550,16 +1755,29 @@ function askBlock(projectName, ask, parent, position) {
     controls.appendChild(yes);
     controls.appendChild(typed);
     controls.appendChild(send);
-    block.appendChild(controls);
+    entry.block.insertBefore(question, entry.message);
+    entry.block.insertBefore(controls, entry.message);
+    entry.question = question;
+    entry.controls = controls;
+    entry.typed = typed;
+  }
+  entry.shownSignature = askBodySignature(ask);
+}
+function askBlock(projectName, ask, parent, position) {
+  const key = keyForAsk(projectName, ask);
+  let entry = askEntries.get(key);
+  if (!entry) {
+    const block = document.createElement('div');
+    block.className = 'ask';
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.appendChild(message);
-    entry = { block, question, link: null, typed, message, project: projectName, ask };
+    entry = { block, question: null, controls: null, grilling: null, link: null, typed: null, message, project: projectName, ask, shownSignature: null };
     askEntries.set(key, entry);
   }
   entry.project = projectName;
   entry.ask = ask;
-  if (entry.question.textContent !== ask.question) { entry.question.textContent = ask.question; }
+  if (entry.shownSignature !== askBodySignature(ask)) { showAskBody(entry, ask); }
   if (ask.video) {
     if (!entry.link) {
       entry.link = document.createElement('a');
