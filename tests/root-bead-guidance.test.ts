@@ -12,7 +12,12 @@
  * project that does; Reads from) current in the same change that moves what the
  * project owns in or out, and treat a Notice from the GM carrying the person's words
  * as the person's own message. The seam is the guidance text itself, as the agent reads it:
- * the three skill files and the Manager's instructions. Prior art:
+ * the three skill files and the Manager's instructions. The same file also guards the
+ * design document, the glossary and the map of paths (fac-as77.23.4): each other project
+ * is named there in one line pointing to its ownership statement on its root Bead, and
+ * neither stale usage fact (no helper reads the plan's usage; a one-hour retry for a
+ * used-up account with no reset time) stands in the design document or the glossary.
+ * Prior art:
  * tests/prompt-guidance.test.ts (text the agent reads) and tests/to-beads-labels.test.ts
  * (a skill's command run as written by the real bd).
  */
@@ -29,6 +34,9 @@ const grilling = readFileSync(join(root, "skills", "grilling", "SKILL.md"), "utf
 const wayfinder = readFileSync(join(root, "skills", "wayfinder", "SKILL.md"), "utf8");
 const toSpec = readFileSync(join(root, "skills", "to-spec", "SKILL.md"), "utf8");
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8");
+const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+const mapPaths = readFileSync(join(root, "map", "paths.txt"), "utf8");
 
 void test("grilling opens the Idea's Epic under the project's root Bead", () => {
 	assert.match(grilling, /under the project's root Bead/);
@@ -91,6 +99,61 @@ void test("the Manager's instructions say the Manager keeps the root Bead's owne
 	assert.match(flat, /moves something this project owns in or out/, "that same-change update follows a move of ownership in or out");
 	assert.match(flat, /never set its priority, due date, labels or status yourself/, "the Manager never sets the roadmap fields");
 	assert.match(flat, /person, through the GM, is their one writer/, "the roadmap fields stay the person's through the GM");
+});
+
+void test("the design document and glossary state neither stale usage fact", () => {
+	for (const [name, text] of [["the design document", spec], ["the glossary", glossary]] as const) {
+		assert.doesNotMatch(text, /No helper reads the plan's usage/, `${name} does not say no helper reads the plan's usage`);
+		assert.doesNotMatch(text, /one hour (?:when|after)[^.]*names none|one hour after the account was marked used up/, `${name} does not state the one-hour retry for a used-up account with no reset time`);
+	}
+});
+
+void test("the design document and glossary state the true usage facts pi-chains owns", () => {
+	assert.match(glossary, /twenty minutes after the account was marked used up when the message names none/, "the glossary states pi-chains' twenty-minute fallback");
+	assert.match(spec, /pi-chains reads each account's 5-hour usage and reset time/, "the design document states pi-chains reads the usage");
+});
+
+/**
+ * Asserts that the one line in `text` starting with `prefix` points to its ownership
+ * statement on its root Bead, naming the line by `what` when it is missing or silent.
+ */
+function assertOneLinePointsToRootBead(text: string, prefix: string, what: string): void {
+	const line = text.split("\n").find((candidate) => candidate.startsWith(prefix));
+	assert.ok(line, `${what} has a line starting ${prefix}`);
+	assert.match(line, /ownership statement on its root Bead/, `${what} is one line pointing to its statement`);
+}
+
+void test("the design document names each other pi package in one line pointing to its root Bead statement", () => {
+	for (const name of ["pi-beads", "pi-links", "pi-chains", "pi-herdr-ding", "pi-flows", "pi-bash-timeout", "pi-soft-delete"]) {
+		assertOneLinePointsToRootBead(spec, `- \`${name}\``, `the design document's ${name} line`);
+	}
+});
+
+void test("the map names each other project in one line pointing to its root Bead statement", () => {
+	const otherProjects = [
+		"socratic-dialogue-facilitator",
+		"health-chat",
+		"news",
+		"radiosilence",
+		"usage-bar",
+		"pi-plain-voice",
+		"pi-draft-stash",
+		"auto-close-tab-ext",
+		"pi-links",
+		"pi-chains",
+		"pi-flows",
+		"pi-beads",
+		"pi-bash-timeout",
+		"pi-herdr-ding",
+		"pi-soft-delete",
+		"pi-notices",
+		"herdr-click-open",
+		"archon-bar",
+		"opencode_go_newsletter",
+	];
+	for (const name of otherProjects) {
+		assertOneLinePointsToRootBead(mapPaths, `~/Developer/projects/${name}  —`, `the map's ${name} line`);
+	}
 });
 
 void test("a Notice from the GM carrying the person's words is the person's own message", () => {
