@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serves the hub page on the loopback address (fac-ook.1, fac-ook.3, fac-ook.4).
+"""Serves the hub page on the loopback address (fac-ook.1, fac-ook.3, fac-ook.4, fac-ook.6).
 
     hub-serve <port>
 
@@ -59,7 +59,14 @@ and also carry the identity Serve passes with it, the person's login recorded
 at install (HUB_TAILSCALE_LOGIN), which a tagged tailnet device, given no
 identity headers but free to spoof the copied-through loopback Host, cannot
 show; the key on top of that login is what stops
-a website spending the person's stamped identity on a forged request.
+a website spending the person's stamped identity on a forged request. The
+person also changes a project's roadmap priority from its header on the page:
+the change updates the project's root Bead — the one record of its priority,
+the same Bead `factory roadmap` reads — through `bd update`, and the next data
+build lists the project in its new place, so reordering needs no pane. A
+priority is P0 to P4 and nothing else; a project with no root Bead has nothing
+to hold a new one and is refused. The same key and identity guard this action
+as every other.
 
 "In motion" is the Spec's rule: a project is in motion when one of its Epic
 Managers is up or one of its Runs is running or paused, an EM is in motion
@@ -68,7 +75,8 @@ Epic Managers and Runs in motion. A project gets a section when it has an open
 Epic (a non-root Epic Bead that is not closed), an EM up, a Run in motion or
 an open Ask, in roadmap order. The port is pinned in one place in
 scripts/install.sh (hub_port), which the login job reads; this server binds
-127.0.0.1 alone and answers GET, plus the one POST that records an answer.
+127.0.0.1 alone and answers GET, plus the POSTs that record an answer and
+change a priority.
 """
 import importlib.machinery
 import importlib.util
@@ -141,6 +149,11 @@ def listed_repos():
 def project_name(repo):
     """The project a folder is, as the roadmap names it: the folder's own name."""
     return os.path.basename(os.path.realpath(repo))
+
+
+def repo_named(project):
+    """The repo on this Mac's project list with this project's name, or None when no folder there has it."""
+    return next((each for each in listed_repos() if project_name(each) == project), None)
 
 
 def open_asks(repo):
@@ -923,18 +936,39 @@ def cache_seconds():
         return 60.0
 
 
-_cache = {"at": 0.0, "data": None, "refreshing": False}
+_cache = {"at": 0.0, "data": None, "refreshing": False, "generation": 0}
 _cache_lock = threading.Lock()
 
 
-def _rebuild():
-    """Build fresh data in the background and store it for the next poll."""
+def invalidate_cache():
+    """Forgets the last build, so the next poll rebuilds instead of serving it.
+
+    An action (an answer recorded, a priority changed) is exactly what the
+    served build no longer shows, so the page must not keep reading the build
+    from before it for the rest of the cache's minute. It also raises the
+    cache's generation, so a background rebuild that started before the action
+    throws its result away instead of writing the pre-action build back over
+    the fresh one the next poll makes.
+    """
+    with _cache_lock:
+        _cache["data"] = None
+        _cache["at"] = 0.0
+        _cache["generation"] += 1
+
+
+def _rebuild(generation):
+    """Build fresh data in the background and store it for the next poll.
+
+    The build keeps the generation it started at; if an action invalidated
+    the cache meanwhile (the generation moved), the build's data predates
+    that action, so it is thrown away rather than served.
+    """
     try:
         data = build_data()
     except Exception:
         data = None
     with _cache_lock:
-        if data is not None:
+        if data is not None and _cache["generation"] == generation:
             _cache["data"] = data
             _cache["at"] = time.monotonic()
         _cache["refreshing"] = False
@@ -957,12 +991,12 @@ def page_data():
             return _cache["data"]
         if not _cache["refreshing"]:
             _cache["refreshing"] = True
-            threading.Thread(target=_rebuild, daemon=True).start()
+            threading.Thread(target=_rebuild, args=(_cache["generation"],), daemon=True).start()
         return _cache["data"]
 
 
 # The key the page carries, made fresh each time this server starts. The page sends
-# it with every answer it posts, and an answer without it is refused: another
+# it with every action it posts, and an action without it is refused: another
 # website open in the Mac's browser can reach this loopback address but cannot
 # read the page, so it cannot carry the key or answer for the person. The key is
 # required on every path (authorized), and the name the request arrives under
@@ -1061,7 +1095,7 @@ def at_recorded_tailscale_name(host, recorded_name):
 
 
 def authorized(handler):
-    """Whether a request answering an Ask comes from the person.
+    """Whether a request acting on the page — answering an Ask, changing a priority — comes from the person.
 
     Every answer carries the key the page was served with, with no exception:
     a Tailscale login is an email address, not a secret, and any website open
@@ -1144,7 +1178,7 @@ def answer_ask(payload):
     if not isinstance(words, str) or not words.strip():
         return 400, "the answer needs the person's words"
     words = words.strip()
-    repo = next((each for each in listed_repos() if project_name(each) == project), None)
+    repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
     match = None
@@ -1180,10 +1214,51 @@ def answer_ask(payload):
         return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
     # The answered Ask is gone, so the next poll must rebuild rather than serve
     # the build that still shows it waiting.
-    with _cache_lock:
-        _cache["data"] = None
-        _cache["at"] = 0.0
+    invalidate_cache()
     return 200, result.stdout.strip()
+
+
+def set_priority(payload):
+    """Changes one project's roadmap priority on its root Bead, from the page.
+
+    The payload names the project and the new priority, P0 to P4 as Beads
+    holds it (0 highest). The project's root Bead — the earliest Bead
+    carrying the `project-root` label, the same one the roadmap and this
+    server's own ordering read — is the one record updated, through
+    `bd update` in the project's folder, so every reader of priority sees
+    the same change and the next data build lists the project in its new
+    place. A project with no root Bead has nothing to hold a priority and
+    is refused, as is any priority that is not a whole P0 to P4. Returns
+    (status, message) as answer_ask does.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the change must name a project and its new priority"
+    project = payload.get("project")
+    priority = payload.get("priority")
+    if not isinstance(project, str) or not project:
+        return 400, "the change must name a project and its new priority"
+    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 4:
+        return 400, "a priority is P0 to P4"
+    repo = repo_named(project)
+    if repo is None:
+        return 404, f"no project named {project} is on this Mac's project list"
+    root = root_bead(project_beads(repo))
+    root_id = root.get("id") if root else None
+    if not isinstance(root_id, str) or not root_id:
+        return 404, f"{project} has no root Bead to hold its priority"
+    try:
+        result = subprocess.run(
+            ["bd", "-C", repo, "update", root_id, f"-p={priority}"],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        return 502, f"bd could not be run: {error}"
+    if result.returncode != 0:
+        return 409, (result.stderr or result.stdout).strip() or "bd refused the priority change"
+    # The project stands in a new place now, so the next poll must rebuild
+    # rather than serve the build that still shows the old order.
+    invalidate_cache()
+    return 200, f"{project} is now P{priority}"
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1205,6 +1280,8 @@ details details details { margin-left: 1.5rem; }
 .ask a { overflow-wrap: anywhere; }
 .ask button, .ask input { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
 .ask-message:empty { display: none; }
+.priority-message:empty { display: none; }
+summary select { font-size: 1rem; }
 </style>
 </head>
 <body>
@@ -1212,9 +1289,9 @@ details details details { margin-left: 1.5rem; }
 <p id="counts">Loading…</p>
 <main id="projects"></main>
 <script>
-// The key this page was served with. An answer posts it back, and the server
-// refuses an answer without it, so another website in the browser cannot
-// answer for the person. Made fresh by the server each time it starts.
+// The key this page was served with. An action posts it back, and the server
+// refuses an action without it, so another website in the browser cannot
+// act for the person. Made fresh by the server each time it starts.
 const ACTION_KEY = "__HUB_ACTION_KEY__";
 const sections = new Map();
 function escapeHtml(text) {
@@ -1302,11 +1379,17 @@ function section(key, parent, headerText, position) {
   if (!entry) {
     const element = document.createElement('details');
     const header = document.createElement('summary');
+    // The header's words in their own span, refreshed in place: a project
+    // header carries its priority control beside this span, and resetting
+    // the whole header's text each poll would take that control — and any
+    // choice open in it — out from under the person every few seconds.
+    const title = document.createElement('span');
+    header.appendChild(title);
     element.appendChild(header);
-    entry = { section: element, header };
+    entry = { section: element, header, title };
     sections.set(key, entry);
   }
-  entry.header.textContent = headerText;
+  entry.title.textContent = headerText;
   placeAt(parent, entry.section, position);
   return entry;
 }
@@ -1333,6 +1416,34 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
 function pagePrefix() {
   return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
 }
+// One action sent to the server with the page's key, then the page reloads
+// its data so the action's effect shows. An action that cannot be sent says
+// so in its entry's message span; a refusal shows the server's own message
+// there, where the person is looking. Both actions' senders below differ only
+// in the path they post to, the body they send and those two wordings, so the
+// mechanics live here once.
+async function postAction(entry, path, body, unsent, refused) {
+  let reply;
+  try {
+    reply = await fetch(pagePrefix() + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Key': ACTION_KEY },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    entry.message.textContent = unsent;
+    return;
+  }
+  const ok = reply.ok !== undefined ? reply.ok : reply.status >= 200 && reply.status < 300;
+  if (!ok) {
+    let message = '';
+    try { message = (await reply.json()).message || ''; } catch (error) {}
+    entry.message.textContent = message || refused;
+    return;
+  }
+  entry.message.textContent = '';
+  await load();
+}
 // One answer sent to the server in the person's words, then the page reloads
 // its data so the answered question leaves it. The words are the person's,
 // exactly as typed, or 'yes' from its one-tap button; the server records
@@ -1342,26 +1453,64 @@ function pagePrefix() {
 // refreshes (askBlock below), so neither the words nor the message is wiped
 // by the next poll.
 async function sendAnswer(entry, answer) {
-  let reply;
-  try {
-    reply = await fetch(pagePrefix() + 'answer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Hub-Key': ACTION_KEY },
-      body: JSON.stringify({ project: entry.project, bead: entry.ask.bead, run: entry.ask.run, answer }),
-    });
-  } catch (error) {
-    entry.message.textContent = 'The answer could not be sent. Try again.';
-    return;
+  await postAction(entry, 'answer',
+    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, answer },
+    'The answer could not be sent. Try again.', 'The answer was refused.');
+}
+// One priority change sent to the server, then the page reloads its data so
+// the project takes its new place in roadmap order. A refusal shows the
+// server's own message in the header, where the person is looking.
+async function sendPriority(entry, priority) {
+  await postAction(entry, 'priority', { project: entry.project, priority },
+    'The priority change could not be sent. Try again.', 'The priority change was refused.');
+}
+// One project's priority control, in its header beside its name and counts:
+// a choice of P0 to P4 showing the project's priority now, changed with one
+// tap. The control, the counts after it and any refusal message are kept
+// across refreshes in the header that holds them, the way an Ask block is
+// kept, so a poll neither drops the control nor closes a choice open in it.
+// A project with no root Bead ranks at the roadmap's P2 default but has no
+// Bead to hold a change, so its control stands disabled showing P\u2014 rather
+// than a priority it does not have: there is nothing for a change to update.
+// Opening the control must not toggle the section it sits in, so its click
+// stops there.
+const priorityEntries = new Map();
+function priorityControl(projectName, header, current) {
+  let entry = priorityEntries.get(projectName);
+  if (!entry) {
+    const control = document.createElement('select');
+    const counts = document.createElement('span');
+    const message = document.createElement('span');
+    message.className = 'priority-message';
+    entry = { control, counts, message, project: projectName, header: null };
+    control.onclick = (event) => { if (event) { event.stopPropagation(); } };
+    control.onchange = async () => {
+      if (control.value === '') { return; }
+      const choice = Number(control.value);
+      if (Number.isInteger(choice)) { await sendPriority(entry, choice); }
+    };
+    priorityEntries.set(projectName, entry);
   }
-  const ok = reply.ok !== undefined ? reply.ok : reply.status >= 200 && reply.status < 300;
-  if (!ok) {
-    let message = '';
-    try { message = (await reply.json()).message || ''; } catch (error) {}
-    entry.message.textContent = message || 'The answer was refused.';
-    return;
+  const choices = current === null ? [['', 'P\u2014']] : [0, 1, 2, 3, 4].map((value) => [String(value), 'P' + value]);
+  const shown = Array.from(entry.control.children).map((option) => option.textContent);
+  if (shown.length !== choices.length || shown.some((text, index) => text !== choices[index][1])) {
+    entry.control.textContent = '';
+    for (const [value, text] of choices) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      entry.control.appendChild(option);
+    }
   }
-  entry.message.textContent = '';
-  await load();
+  entry.control.value = current === null ? '' : String(current);
+  entry.control.disabled = current === null;
+  if (entry.header !== header) {
+    header.appendChild(entry.control);
+    header.appendChild(entry.counts);
+    header.appendChild(entry.message);
+    entry.header = header;
+  }
+  return entry;
 }
 // One Ask waiting on the person, in full: its question word for word, its
 // demo link when it has one, and a yes button beside a box for typed words.
@@ -1449,9 +1598,11 @@ function render(data) {
     // Epic Managers, is opened by openForNewAsks below (on first load every
     // Ask is new to it, so the question is seen); a section already on the
     // page keeps the person's own choice until an Ask new to it arrives.
-    const projectEntry = section(project.project, main, project.project + ' · ' +
-      (project.priority === null ? 'P—' : 'P' + project.priority) + ' · ' +
-      counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run'), projectPosition++);
+    // The header's words stop where its priority control stands, and the
+    // project's counts follow the control: name, priority, counts.
+    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
+    const priority = priorityControl(project.project, projectEntry.header, project.priority);
+    priority.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
     // New to the project means new at its own level or under any of its Epic
     // Managers: opening only the Epic Manager section would leave its Ask
     // hidden inside this closed one.
@@ -1535,7 +1686,8 @@ setInterval(load, 5000);
 
 class Hub(BaseHTTPRequestHandler):
     """Answers GET / with the page and GET /data.json with its data, records an
-    answer at POST /answer from the person alone, and refuses the rest."""
+    answer at POST /answer and changes a priority at POST /priority, from the
+    person alone, and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -1550,33 +1702,39 @@ class Hub(BaseHTTPRequestHandler):
             self.answer(404, "text/plain; charset=utf-8", b"not found\n")
 
     def do_POST(self):
-        """Records one Ask's answer, from the person alone, or refuses it whole.
+        """Records one Ask's answer or changes one priority, from the person alone.
 
-        An answer is refused — and changes nothing — unless it carries the key
-        the page was served with and arrives at the loopback address at this
+        Either action is refused — and changes nothing — unless it carries the
+        key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
-        person's recorded login (authorized). The one write this server ever
-        takes is POST /answer; every other POST is refused as before.
+        person's recorded login (authorized). The writes this server ever
+        takes are POST /answer and POST /priority; every other POST is
+        refused as before.
         """
         path = urlsplit(self.path).path
-        if path != "/answer":
+        if path not in ("/answer", "/priority"):
             self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
             return
         if not authorized(self):
-            self.answer(403, "application/json", json.dumps({"message": "only the person can answer from this page"}).encode())
+            refused = (
+                "only the person can answer from this page"
+                if path == "/answer"
+                else "only the person can change a priority from this page"
+            )
+            self.answer(403, "application/json", json.dumps({"message": refused}).encode())
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
         if length < 0 or length > 65536:
-            self.answer(400, "application/json", json.dumps({"message": "the answer is too long to be one reply"}).encode())
+            self.answer(400, "application/json", json.dumps({"message": "the request is too long to be one reply"}).encode())
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
         except (ValueError, UnicodeDecodeError):
             payload = None
-        status, message = answer_ask(payload)
+        status, message = answer_ask(payload) if path == "/answer" else set_priority(payload)
         self.answer(status, "application/json", json.dumps({"message": message}).encode())
 
     def read_only(self):

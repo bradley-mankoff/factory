@@ -10,7 +10,9 @@
  * and one Run's gets, and the files a node's model is read from (a Chains file, an Archon
  * config, a Workflow definition and a pi session). A caller reads /data.json the way the
  * page does every few seconds, and / the way a browser does; nothing here reaches inside
- * bin/hub-serve.
+ * bin/hub-serve, save the one cache-race test near the end, which loads it with a slow
+ * stand-in build (tests/fixtures/hub-cache-race.py) because no caller at the HTTP seam
+ * can hold a build open across a priority change.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
@@ -95,7 +97,9 @@ type PageElement = {
 	focused: boolean;
 	value: string;
 	href: string;
+	disabled: boolean;
 	onclick: (() => Promise<void>) | null;
+	onchange: (() => Promise<void>) | null;
 	parent: PageElement | null;
 	textContent: string;
 	innerHTML: string;
@@ -138,7 +142,9 @@ const pageElement = (tagName = "div"): PageElement => {
 		focused: false,
 		value: "",
 		href: "",
+		disabled: false,
 		onclick: null,
+		onchange: null,
 		parent: null,
 		innerHTML: "",
 		get textContent() {
@@ -188,6 +194,7 @@ type Mac = {
 	panes: string;
 	env: NodeJS.ProcessEnv;
 	repos: { alpha: string; gamma: string };
+	alphaRoot: string;
 	gammaBead: string;
 	alphaEpic: string;
 	archonCalls: string;
@@ -518,6 +525,7 @@ esac
 		standin,
 		panes,
 		repos: { alpha: alpha.repo, gamma: gamma.repo },
+		alphaRoot: alpha.rootId,
 		gammaBead,
 		alphaEpic,
 		archonCalls,
@@ -1001,7 +1009,8 @@ void test("a project section the person opens stays open when the next data arri
 	sectionFor("alpha").open = true;
 	data = dataOf(3);
 	await page.refreshPage();
-	assert.equal(sectionFor("alpha").children[0]?.textContent ?? "", "alpha · P2 · 1 EM · 3 Runs", "the header carries the project's priority and its counts, from the next data");
+	// The header's text, as a browser reads it, carries the priority control's choices (P0 to P4) where its priority stands; the control itself shows the one chosen.
+	assert.equal(sectionFor("alpha").children[0]?.textContent ?? "", "alpha · P0P1P2P3P4 · 1 EM · 3 Runs", "the header carries the project's priority control and its counts, from the next data");
 	assert.equal(sectionFor("alpha").open, true, "the section the person opened stays open across the refresh");
 	assert.equal(sectionFor("beta").open, false, "a section the person never opened stays closed");
 
@@ -1081,7 +1090,7 @@ void test("each count word agrees with its number, one and two included", async 
 	const page = await runPage(answer.body, () => current);
 	assert.equal(page.counts.textContent, "1 project \u00b7 1 Epic Manager \u00b7 1 Run in motion", "one of each reads in the singular at the top of the page");
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
-	assert.equal(projectSection.children[0]?.textContent ?? "", "alpha \u00b7 P2 \u00b7 1 EM \u00b7 1 Run", "and in a project's header");
+	assert.equal(projectSection.children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4 \u00b7 1 EM \u00b7 1 Run", "and in a project's header");
 	const emSection = page.sectionUnder(projectSection, "Mobile page \u00b7");
 	assert.equal(emSection.children[0]?.textContent ?? "", "Mobile page \u00b7 1 Run", "and in an Epic Manager's header, headed by its Epic's title");
 
@@ -1101,7 +1110,7 @@ void test("each count word agrees with its number, one and two included", async 
 		})),
 	};
 	await page.refreshPage();
-	assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P2 \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
+	assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4 \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
 });
 
 void test("an opened Epic Manager and Bead stay open across a refresh", async (t) => {
@@ -1201,6 +1210,20 @@ type Hub = Awaited<ReturnType<typeof start>>;
 /** One answer sent to the hub server the way the page sends it, with the headers given. */
 const answerViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/answer", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
+
+/** One priority change sent to the hub server the way the page sends it, with the headers given. */
+const priorityViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+	hub.ask("/priority", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
+
+/** A root Bead's priority as bd reads it back in a scratch repo. */
+const priorityOfRoot = (repo: string, rootId: string): number => {
+	const listed = spawnSync("bd", ["-C", repo, "list", "--all", "--json", "--limit", "0"], { encoding: "utf8" });
+	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+	const found = (JSON.parse(listed.stdout) as Array<{ id: string; priority: number }>).find((each) => each.id === rootId);
+	assert.ok(found, "the root Bead is in the project's Beads");
+
+	return found.priority;
+};
 
 /** Every element under a root, the root included, in document order. */
 const walkPage = (root: PageElement): Array<PageElement> =>
@@ -1604,4 +1627,137 @@ void test("an answer over Tailscale with the recorded login and the page's key a
 	assert.ok(!openAsksOf(machine, machine.repos.gamma).some((ask) => ask.bead === id), "the Ask is no longer open");
 	assert.ok(commentsOn(machine.repos.gamma, id).some((text) => /: yes$/.test(text)), "the Bead carries the person's yes");
 	assert.match(noticeFor(machine, "pm-gamma"), new RegExp(`The Human answered Ask ${id} in gamma: yes`), "the asking pane gets its Notice");
+});
+
+void test("changing a project's priority on the page updates its root Bead and moves its section in roadmap order", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const reply = await priorityViaHub(hub, { project: "alpha", priority: 0 }, { "X-Hub-Key": pageKey(page.body) });
+	assert.equal(reply.status, 200, reply.body);
+	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 0, "alpha's root Bead, the one record of its priority, now reads P0");
+	// Alpha at P0 with no due date stands behind beta and epsilon (P0 with due
+	// dates) and ahead of every P1 project in the very next data the page polls.
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	assert.deepEqual(
+		data.projects.map((project) => project.project),
+		["beta", "epsilon", "alpha", "gamma", "socratic-dialogue-facilitator", "pi-plain-voice", "pi-prompt-autocorrect"],
+		"alpha's section moved to its new place in roadmap order",
+	);
+	assert.equal(data.projects.find((each) => each.project === "alpha")?.priority, 0, "and its header priority is the new one");
+	// Put the scratch Mac's alpha back where the other tests on it expect it.
+	runOrFail(machine.repos.alpha, "bd", ["update", machine.alphaRoot, "-p=2"]);
+});
+
+void test("a priority change without the page's key or from another Tailscale identity is refused and changes nothing", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	for (const headers of [
+		{},
+		{ "X-Hub-Key": "not-the-page-key" },
+		{ "Tailscale-User-Login": personLogin, Host: `${personTailscaleName}:${hub.port}` },
+		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": "other@example.com", Host: `${personTailscaleName}:${hub.port}` },
+	] as Array<Record<string, string>>) {
+		const reply = await priorityViaHub(hub, { project: "alpha", priority: 0 }, headers);
+		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
+	}
+	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 2, "alpha's root Bead kept its priority, changed by nobody");
+});
+
+void test("a priority that is not P0 to P4, or a project with no place on this Mac, is refused and the root Bead keeps its priority", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const headers = { "X-Hub-Key": pageKey(page.body) };
+	for (const priority of [5, -1, 1.5, "0", true, null]) {
+		const reply = await priorityViaHub(hub, { project: "alpha", priority }, headers);
+		assert.equal(reply.status, 400, `priority ${JSON.stringify(priority)} refused`);
+	}
+	const unknown = await priorityViaHub(hub, { project: "no-such-project", priority: 0 }, headers);
+	assert.equal(unknown.status, 404, "a project not on this Mac's project list is refused");
+	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 2, "alpha's root Bead kept its priority");
+});
+
+void test("in a project header the person changes the priority with the control there, and the page redraws in the new order", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const project = (name: string, priority: number): HubData["projects"][number] => ({
+		project: name, priority, em_count: 0, run_count: 0, asks: [], epic_managers: [],
+	});
+	const before: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [project("alpha", 2), project("beta", 1)] };
+	const after: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [project("beta", 1), project("alpha", 4)] };
+	let sent = false;
+	const page = await runPage(answer.body, () => sent ? after : before);
+	const alphaSection = page.sectionUnder(page.projects, "alpha ·");
+	const control = walkPage(alphaSection.children[0] as PageElement).find((each) => each.tagName === "select");
+	assert.ok(control, "alpha's header carries a priority control");
+	assert.deepEqual(
+		Array.from(control.children).map((option) => option.textContent),
+		["P0", "P1", "P2", "P3", "P4"],
+		"the control offers P0 to P4",
+	);
+	assert.equal(control.value, "2", "showing the priority alpha has now");
+	control.value = "4";
+	sent = true;
+	await control.onchange?.();
+	assert.equal(page.sentToServer.length, 1, "changing the control sent one request");
+	assert.equal(page.sentToServer[0]?.path, "/priority", "to the priority endpoint, at the page's own address");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "alpha", priority: 4 });
+	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
+	assert.deepEqual(
+		Array.from(page.projects.children).map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0]),
+		["beta", "alpha"],
+		"the sections stand in the new order",
+	);
+	const moved = walkPage(page.sectionUnder(page.projects, "alpha ·").children[0] as PageElement).find((each) => each.tagName === "select");
+	assert.equal(moved?.value, "4", "and alpha's control shows its new priority");
+});
+
+void test("a background rebuild that started before a priority change does not write the old priority back over the new one", () => {
+	const output = execFileSync("python3", [join(repoRoot, "tests", "fixtures", "hub-cache-race.py"), hubServe], { encoding: "utf8" });
+	const result = JSON.parse(output.trim().split("\n").at(-1) ?? "") as {
+		first: { priority: number };
+		after_change: { priority: number };
+		later: { priority: number };
+	};
+	assert.equal(result.first.priority, 2, "the build before the change read P2");
+	assert.equal(result.after_change.priority, 0, "the poll after the change built fresh and read P0");
+	assert.equal(result.later.priority, 0, "a later poll still reads P0, not the old rebuild's P2 written back over it");
+});
+
+void test("a project with no root Bead shows a disabled P\u2014 in its header, never a made-up priority", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	let priority: number | null = null;
+	const data = (): HubData => ({
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority, em_count: 0, run_count: 0, asks: [], epic_managers: [] }],
+	});
+	const page = await runPage(answer.body, data);
+	const header = (): PageElement => page.sectionUnder(page.projects, "alpha \u00b7").children[0] as PageElement;
+	const control = (): PageElement => {
+		const found = walkPage(header()).find((each) => each.tagName === "select");
+		assert.ok(found, "alpha's header carries a priority control");
+		return found;
+	};
+	assert.equal(header().textContent ?? "", "alpha \u00b7 P\u2014 \u00b7 0 EMs \u00b7 0 Runs", "the header shows P\u2014 where a priority would stand");
+	assert.deepEqual(Array.from(control().children).map((option) => option.textContent), ["P\u2014"], "the control's only choice is P\u2014");
+	assert.equal(control().disabled, true, "and the control is disabled, there being no root Bead to hold a change");
+	assert.equal(control().value, "", "and no made-up priority is selected");
+
+	priority = 1;
+	await page.refreshPage();
+	assert.equal(control().value, "1", "once the project has a root Bead priority, the control shows it");
+	assert.equal(control().disabled, false, "and the control can be used again");
 });
