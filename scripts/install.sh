@@ -1485,7 +1485,12 @@ setup_project() {
 	if [ ! -d "$src/workflows/factory" ] && [ -d "$release_dir/workflows/factory" ]; then
 		src=$release_dir
 	fi
-	[ -d "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
+	# A linked worktree (fac-uf8d.1) holds a `.git` file naming its main checkout's git
+	# folder, not a folder of its own, and shares that checkout's one Beads database,
+	# so it is set up like any checkout: `-e` takes both spellings or install would
+	# stop at the first linked worktree a Manager's start put on the projects list,
+	# leaving every later project unset up.
+	[ -e "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
 	# bd infers the contributor role in a repo that has an `upstream` remote (a fork), then
 	# reads the empty contributor planning store instead of the repo's own .beads, so bd ready
 	# shows no work (fac-3zx). Set on every setup, so the next install repairs a fork made
@@ -1516,12 +1521,26 @@ setup_project() {
 		git_email=
 	fi
 
+	# A Manager started in a linked worktree links the main checkout's `.env` into it
+	# (project-manager/start), so this folder's `.env` can be that link. Writing this
+	# checkout's pane name through it would overwrite the main checkout's
+	# FACTORY_PM_AGENT with pm-<linked folder>, so a linked `.env` keeps the pane
+	# name its main checkout's setup writes, while the settings every checkout of the
+	# project shares (the check command, the pi folder, the demos folder and the
+	# commit identity) still go to the one shared file. A linked worktree with a
+	# `.env` file of its own is set up as its own checkout, pane name included.
+	if [ -L "$repo/.archon/.env" ]; then
+		pane=
+	fi
 	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
 import os, sys
 path, pi_dir, pane, demos, check, git_name, git_email = sys.argv[1:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 env = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))
-want = {"PI_CODING_AGENT_DIR": pi_dir, "FACTORY_PM_AGENT": pane, "FACTORY_DEMOS": demos}
+want = {"PI_CODING_AGENT_DIR": pi_dir}
+if pane:
+    want["FACTORY_PM_AGENT"] = pane
+want["FACTORY_DEMOS"] = demos
 if check:
     want["FACTORY_CHECK"] = check
 elif "FACTORY_CHECK" not in env:
@@ -1551,8 +1570,10 @@ EOF
 	fi
 	# Kept out of git by the repo's own exclude file, not .gitignore, so setup leaves the
 	# working tree clean: a changed .gitignore and an untracked pack stopped the Project
-	# Manager's git pull --rebase.
-	exclude=$(cd "$repo" && git rev-parse --absolute-git-dir)/info/exclude
+	# Manager's git pull --rebase. The exclude file git reads is the common dir's: a
+	# linked worktree's own git dir is its private folder under the main checkout's
+	# `.git/worktrees/`, whose exclude file git never reads.
+	exclude=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/info/exclude
 	mkdir -p "$(dirname "$exclude")"
 	for p in .archon/.env; do
 		grep -qxF "$p" "$exclude" 2>/dev/null || echo "$p" >> "$exclude"
@@ -1602,7 +1623,7 @@ if [ $# -eq 0 ]; then
 	while IFS= read -r repo; do
 		if [ -z "$repo" ]; then continue; fi
 		if [ ! -d "$repo" ]; then echo "skipped: $repo is in $config/projects but not on this Mac" >&2; continue; fi
-		if [ -d "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
+		if [ -e "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
 			echo "skipped: $repo has no check command; set it up with: scripts/install.sh $repo '<check>'" >&2
 			continue
 		fi

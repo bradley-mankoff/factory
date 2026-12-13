@@ -168,6 +168,99 @@ void test("install writes a launchd job that starts the board at login and regis
 	}
 });
 
+/** A main checkout with a commit and a Beads folder, and a linked worktree of it that has a
+ * Beads folder of its own, as a person's own worktree has once pm ran in it (fac-uf8d.1). */
+const mainWithLinked = (mac: Mac, name: string): { main: string; linked: string } => {
+	const main = join(mac.home, "Developer", name);
+	mkdirSync(join(main, ".beads"), { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", main]);
+	writeFileSync(join(main, "README.md"), "the repo\n");
+	execFileSync("git", ["-C", main, "add", "README.md"]);
+	execFileSync("git", ["-C", main, "-c", "user.name=Factory Test", "-c", "user.email=factory-test@example.com", "commit", "-q", "-m", "first"]);
+	const linked = join(mac.home, "Developer", `${name}-build`);
+	execFileSync("git", ["-C", main, "worktree", "add", "-q", "--detach", linked]);
+	mkdirSync(join(linked, ".beads"), { recursive: true });
+	return { main, linked };
+};
+
+void test("the board registers a linked worktree's shared Beads database once, through its main checkout", () => {
+	// A main checkout and its linked worktree share one Beads database, so the board
+	// starts in and registers the main checkout only: starting in the linked worktree
+	// too would register the same database a second time, under the worktree's folder
+	// (fac-uf8d.1). A list naming only the linked worktree still boots the board there,
+	// it being the one checkout that represents the database.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const { main, linked } = mainWithLinked(mac, "main");
+		mkdirSync(join(main, ".archon"), { recursive: true });
+		writeFileSync(join(main, ".archon", ".env"), "FACTORY_CHECK=true\n");
+		writeFileSync(projectsFile(mac), `${main}\n`);
+		assert.equal(mac.install().status, 0);
+
+		writeFileSync(projectsFile(mac), `${linked}\n${main}\n`);
+		const both = runJobStarts(mac);
+		assert.equal(bootFolder(both), main, "the board boots in the main checkout, not its linked worktree");
+		assert.equal(foldersOf(both).includes(linked), false, "the job never starts the board in the linked worktree");
+		assert.deepEqual(workspaces(mac), [main], "the board knows the shared database once, through the main checkout");
+
+		writeFileSync(projectsFile(mac), `${linked}\n`);
+		const onlyLinked = runJobStarts(mac);
+		assert.equal(bootFolder(onlyLinked), linked, "with only the linked worktree listed the board still boots");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a linked worktree whose main checkout is not listed is registered beside the other listed projects", () => {
+	// pm can run in a linked worktree whose main checkout is not on the projects list, so the
+	// worktree is the one checkout that represents its database. Skipping it as a linked
+	// worktree would drop that database from the board (fac-uf8d.1).
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const { linked } = mainWithLinked(mac, "alpha");
+		const other = makeProject(mac, "beta");
+		writeFileSync(projectsFile(mac), `${other}\n`);
+		assert.equal(mac.install().status, 0);
+
+		writeFileSync(projectsFile(mac), `${linked}\n${other}\n`);
+		const jobStarts = runJobStarts(mac);
+		assert.equal(bootFolder(jobStarts), other, "the board still boots in the listed main checkout");
+		assert.deepEqual(workspaces(mac), [linked, other].sort(), "the board knows both databases, the linked worktree's included");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a git submodule listed beside its superproject is its own database and is registered", () => {
+	// A submodule's `.git` is a file like a linked worktree's, but it names a git folder of
+	// its own under the superproject, so it shares no Beads database with it (fac-uf8d.1).
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const superproject = makeProject(mac, "super");
+		const library = join(mac.home, "Developer", "lib-origin");
+		mkdirSync(join(library, ".beads"), { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", library]);
+		writeFileSync(join(library, "README.md"), "the library\n");
+		execFileSync("git", ["-C", library, "add", "README.md"]);
+		execFileSync("git", ["-C", library, "-c", "user.name=Factory Test", "-c", "user.email=factory-test@example.com", "commit", "-q", "-m", "first"]);
+		execFileSync("git", ["-C", superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib"]);
+		const submodule = join(superproject, "lib");
+		mkdirSync(join(submodule, ".beads"), { recursive: true });
+
+		writeFileSync(projectsFile(mac), `${superproject}\n`);
+		assert.equal(mac.install().status, 0);
+
+		writeFileSync(projectsFile(mac), `${superproject}\n${submodule}\n`);
+		runJobStarts(mac);
+		assert.deepEqual(workspaces(mac), [submodule, superproject].sort(), "the submodule's own database reaches the board");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("the board boots in the first project that has a Beads database, not in a folder without one", () => {
 	const mac = makeMac({ profile: squashProfile });
 
