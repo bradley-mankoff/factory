@@ -31,9 +31,12 @@ reads it from there instead of from a label.
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
 asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
 the answer and removes the label, so an answer whose Notice was lost still shows. --open leaves the
-answered ones out. --project limits the list to one project, and resolves a linked worktree
-to the main checkout the projects file names, so an EM leading its Epic's worktree reads
-the same Asks as its project's Project Manager in the main checkout. A gate is listed while its
+answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
+pm was typed in and the projects file can list linked checkouts beside main checkouts, so
+--project matches either spelling and resolves a linked worktree to its main checkout before
+matching, in the way an EM leading its Epic's worktree reads the same Asks as its project's
+Project Managers; checkouts sharing one Beads database are read once, grouped by
+bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
@@ -513,8 +516,9 @@ def main_checkout(folder):
     """The main checkout of the repo a linked worktree belongs to, or the folder itself.
 
     An EM leads its Epic's linked worktree and names that folder, while
-    ~/.config/factory/projects names the main checkout. So a
-    folder handed to --project resolves to the worktree's main checkout before it is matched,
+    ~/.config/factory/projects can list a linked checkout beside the main
+    checkout itself. So a folder handed to --project resolves to the worktree's
+    main checkout before it is matched,
     as bin/archon-register resolves one: git lists the main checkout first. A folder that is
     no repo, and a git that cannot answer, are their own main checkout, so an ordinary
     project matches as it did.
@@ -534,53 +538,34 @@ def main_checkout(folder):
     return folder
 
 
-def beads_database_key(folder):
-    """What makes two checkouts one Beads database: their shared git common dir.
-
-    A main checkout and its linked worktrees share one git common dir and so one Beads
-    database, which is why pm in a linked worktree lists the same Asks as the main
-    checkout (fac-uf8d.1). A folder git cannot read has no shared dir anyone knows of,
-    so it is its own database, keyed by its own real path.
-    """
-    folder = os.path.expanduser(folder)
-    try:
-        shown = subprocess.run(
-            ["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
-        shown = None
-    if shown is not None and shown.returncode == 0 and shown.stdout.strip():
-        return os.path.realpath(shown.stdout.strip())
-    return os.path.realpath(folder)
-
-
 def repo_groups(repos):
     """Listed repos grouped by the Beads database each one reads, in listed order.
 
     Checkouts sharing one git common dir are one database and form one group, so a
     caller reading Beads reads each database once rather than once per checkout
-    (fac-uf8d.1).
+    (fac-uf8d.1). Which checkouts those are, and which listed checkout of a group
+    its database is read through (the main checkout when listed, else the first
+    listed), is bin/beads-groups' one rule, shared with bin/board (fac-uf8d.3):
+    each group comes back as the reader and its member checkouts in listed order.
+    A helper that cannot be run groups every repo on its own, read through itself,
+    so a broken helper lists Asks twice rather than not at all.
     """
+    try:
+        grouped = subprocess.run(
+            [os.path.join(BIN, "beads-groups"), *repos], capture_output=True, text=True
+        )
+    except OSError:
+        grouped = None
+    if grouped is None or grouped.returncode != 0:
+        return [(repo, [repo]) for repo in repos]
     groups = {}
-    for repo in repos:
-        groups.setdefault(beads_database_key(repo), []).append(repo)
+    for line in grouped.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 4:
+            continue
+        checkout, key, reader, _kind = fields
+        groups.setdefault(key, (reader, []))[1].append(checkout)
     return list(groups.values())
-
-
-def group_reader(group):
-    """The listed checkout a group's one Beads database is read through: its main checkout.
-
-    The main checkout is named in the group when the projects file names it, as a
-    Manager's start adds every checkout it leads; a group naming only a linked
-    worktree reads through that worktree, whose Beads are the same database.
-    """
-    main = main_checkout(group[0])
-    for repo in group:
-        if same_repo(repo, main):
-            return repo
-    return group[0]
 
 
 def checkout_for_pane(repos, pane):
@@ -759,17 +744,17 @@ def asks(argv):
             sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
     repos = listed_repos()
     if wanted is not None:
-        # The projects file names main checkouts, so a worktree an EM leads
-        # resolves to its main checkout before the comparison. Matching either spelling
-        # also suits a projects file that names a worktree itself.
+        # The projects file can list linked checkouts beside main checkouts, so a
+        # worktree an EM leads resolves to its main checkout before the comparison.
+        # Matching either spelling also suits a projects file that names a worktree itself.
         main = main_checkout(wanted)
         repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
     found = []
-    for group in repo_groups(repos):
-        # Checkouts sharing one Beads database are read once, through the group's main
-        # checkout, and each Ask is listed under the checkout whose Manager pane asked
-        # it, falling back to the main checkout (fac-uf8d.1).
-        reader = group_reader(group)
+    for reader, group in repo_groups(repos):
+        # Checkouts sharing one Beads database are read once, through the group's
+        # reader — its main checkout when listed, else its first listed checkout,
+        # by bin/beads-groups' rule — and each Ask is listed under the checkout
+        # whose Manager pane asked it, falling back to the main checkout (fac-uf8d.1).
         fallback = main_checkout(reader)
         # A paused Run comes first: a gate holds work that is ready to land, where a
         # Bead's Ask waits on a question the Project Manager can carry on around.
@@ -1104,11 +1089,10 @@ def roadmap(argv):
             sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{USAGE}")
     repos = listed_repos()
     entries = []
-    for group in repo_groups(repos):
-        # Checkouts sharing one Beads database are read once, through the group's main
-        # checkout (fac-uf8d.1): a linked worktree beside its main checkout would
+    for repo, _group in repo_groups(repos):
+        # Checkouts sharing one Beads database are read once, through the group's
+        # reader (fac-uf8d.1): a linked worktree beside its main checkout would
         # otherwise list the same root Bead a second time, under the worktree's name.
-        repo = group_reader(group)
         if not os.path.isdir(repo):
             entries.append(
                 {"project": project_name(repo), "state": "missing", "note": "listed folder is missing"}
@@ -2793,14 +2777,17 @@ def pane_project(pane):
 
     A Project Manager's pane is named for the checkout it leads, so a pm- label
     belongs to the listed checkout bin/pm-pane names it from, main or linked alike
-    (fac-uf8d.1). Where that checkout is not on the list — a linked worktree with no
+    (fac-uf8d.1), hashed form included: bin/pm-pane hashes a name over herdr's
+    length rather than cutting it, and the exact name it prints is the match
+    (fac-uf8d.2). Where that checkout is not on the list — a linked worktree with no
     Beads of its own is never added — the folder the pane stands in is the checkout
     it leads, and its session lives there, so the folder itself is the project, never
     its main checkout. An Epic Manager stands in its Epic's linked worktree, so its
     folder resolves to the main checkout the same way `--project` does. A pane naming
-    no folder anyone can read falls back to the project on the list whose pane label
-    bin/pm-pane makes from it, through that one rule, so a label truncated or hashed
-    to herdr's length still matches.
+    no folder anyone can read falls back to the listed project whose bin/pm-pane
+    Project Manager name gives the project part of its Epic Manager label, the
+    longest such part winning, so an Epic Manager whose folder herdr cannot name
+    still finds its project.
     """
     label = str(pane.get("label") or "")
     kind = manager_kind(label)
@@ -2822,8 +2809,6 @@ def pane_project(pane):
         project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
         if not project_part:
             continue
-        if kind == "pm" and label == pm_name:
-            return repo
         if kind == "em" and label.startswith(f"em-{project_part}-") and len(project_part) > len(best_part):
             best, best_part = repo, project_part
     return best

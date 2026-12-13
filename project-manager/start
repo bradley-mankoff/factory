@@ -328,20 +328,12 @@ export PI_CODING_AGENT_DIR
 # pi stops at a "Trust project folder?" prompt for a folder the Managers' trust list
 # does not name. Install adds each project's main checkout there, so a Manager typed
 # in a linked worktree — its own project since fac-uf8d.1 — would stop at that prompt
-# on its first start. So a start trusts the checkout it leads in the same file, the
-# way install's merge_json does, keeping what was already trusted; a list that cannot
-# be read or written never stops the Manager, which then meets pi's prompt as it would
-# have anyway.
+# on its first start. So a start trusts the checkout it leads in the same file,
+# through bin/merge-json — the one merge scripts/install.sh uses too (fac-uf8d.3) —
+# keeping what was already trusted; a list that cannot be read or written never
+# stops the Manager, which then meets pi's prompt as it would have anyway.
 if [ -d "$PI_CODING_AGENT_DIR" ]; then
-	python3 - "$PI_CODING_AGENT_DIR/trust.json" "$(pwd -P)" <<'EOF' || true
-import json, os, sys
-live, folder = sys.argv[1], sys.argv[2]
-data = json.load(open(live)) if os.path.exists(live) else {}
-merged = {**data, folder: True}
-if merged != data:
-    json.dump(merged, open(live, "w"), indent=2)
-    open(live, "a").write("\n")
-EOF
+	"$factory/bin/merge-json" "$PI_CODING_AGENT_DIR/trust.json" --key "$(pwd -P)" || true
 fi
 # No session folder override: pi resolves new sessions to this folder's
 # sessions/--<cwd>-- (getDefaultSessionDirPath), which is where every existing

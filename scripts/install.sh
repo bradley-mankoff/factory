@@ -1403,17 +1403,11 @@ install_versions() {
 	install_photon_wasm
 }
 
-# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing.
+# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing. The merge
+# itself is bin/merge-json's, the one implementation a Manager's start trusts its
+# checkout through too (fac-uf8d.3), so install and the launcher cannot drift apart.
 merge_json() {
-	python3 - "$1" "$2" <<'EOF'
-import json, os, sys
-live, new = sys.argv[1], sys.argv[2]
-data = json.load(open(live)) if os.path.exists(live) else {}
-merged = {**data, **(json.load(open(new)) if os.path.exists(new) else json.loads(new))}
-if merged != data:
-    json.dump(merged, open(live, "w"), indent=2)
-    open(live, "a").write("\n")
-EOF
+	"$src/bin/merge-json" "$1" "$2"
 }
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for

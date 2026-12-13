@@ -564,68 +564,41 @@ void test("an Epic Manager pane whose folder herdr names cannot be read is read 
 	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic the label names is closed");
 });
 
-void test("a linked checkout's Project Manager belongs to that checkout, so its space brings it back there", () => {
-	// pm-<linked folder> stands in the linked worktree, which a Manager's start put on
-	// the projects list beside the main checkout: the space's project is the linked
-	// checkout its pane names, so the way back cds there and not to the main checkout
-	// (fac-uf8d.1).
-	const machine = makeMachine();
-	const linked = machine.linkedWorktree("repo-build");
-	machine.listRepo(linked);
-	machine.beads({});
-	machine.archon({});
-	machine.herdr(oneSpace([pmPane(machine, { label: "pm-repo-build", cwd: linked })]));
+// pm-<linked folder> stands in the linked worktree, whether or not the projects list
+// names it — a Manager's start put it there beside the main checkout when the worktree
+// holds Beads, and a worktree with no .beads/ of its own is never added. Either way its
+// project is that checkout: the one its pane names, else the folder it stands in (where
+// its session lives), never that folder's main checkout, so the way back cds there
+// (fac-uf8d.1).
+for (const listed of [true, false]) {
+	void test(`a linked checkout's Project Manager belongs to that checkout, so its space brings it back there, ${listed ? "listed" : "not on the project list"}`, () => {
+		const machine = makeMachine();
+		const linked = machine.linkedWorktree("repo-build");
+		if (listed) {machine.listRepo(linked);}
+		machine.beads({});
+		machine.archon({});
+		machine.herdr(oneSpace([pmPane(machine, { label: "pm-repo-build", cwd: linked })]));
 
-	const result = machine.run(["spaces", "--close"]);
+		const result = machine.run(["spaces", "--close"]);
 
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
-		["workspace close w1"],
-		"the space is closed",
-	);
-	assert.match(
-		result.stdout,
-		new RegExp(`cd ${realpathSync(linked)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
-		"the line brings the Manager back in the linked checkout it leads",
-	);
-	assert.doesNotMatch(
-		result.stdout,
-		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session`),
-		"the way back does not cd to the main checkout",
-	);
-});
-
-void test("a linked checkout's Project Manager that is not on the project list still belongs to that checkout", () => {
-	// pm-<linked folder> stands in the linked worktree, which the projects list does
-	// not name (a worktree with no .beads/ of its own is never added). Its project is
-	// the folder it stands in, not that folder's main checkout, so the way back cds
-	// there, where its session lives (fac-uf8d.1).
-	const machine = makeMachine();
-	const linked = machine.linkedWorktree("repo-build");
-	machine.beads({});
-	machine.archon({});
-	machine.herdr(oneSpace([pmPane(machine, { label: "pm-repo-build", cwd: linked })]));
-
-	const result = machine.run(["spaces", "--close"]);
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
-		["workspace close w1"],
-		"the space is closed",
-	);
-	assert.match(
-		result.stdout,
-		new RegExp(`cd ${realpathSync(linked)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
-		"the line brings the Manager back in the linked checkout it stands in",
-	);
-	assert.doesNotMatch(
-		result.stdout,
-		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session`),
-		"the way back does not cd to the main checkout",
-	);
-});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			machine.herdrCalls().filter((call) => call.startsWith("workspace close")),
+			["workspace close w1"],
+			"the space is closed",
+		);
+		assert.match(
+			result.stdout,
+			new RegExp(`cd ${realpathSync(linked)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
+			"the line brings the Manager back in the linked checkout it leads",
+		);
+		assert.doesNotMatch(
+			result.stdout,
+			new RegExp(`cd ${realpathSync(machine.repo)} && pm --session`),
+			"the way back does not cd to the main checkout",
+		);
+	});
+}
 
 void test("a space holding only a sidebar pane is KEEP, with no Manager to close or keep for", () => {
 	const machine = makeMachine();

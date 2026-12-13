@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Which listed checkouts share one Beads database, in one place (fac-uf8d.3).
+
+A main checkout and its linked worktrees share one git common dir, so they are one Beads
+database, read once through one checkout. A submodule has a common dir of its own, and a
+folder git cannot read has no shared dir anyone knows of, so each is its own database.
+bin/factory (which reads each database once for its Asks and its roadmap) and bin/board
+(which registers each database once) both call this helper, so the rule cannot drift: a
+Run's board and a Manager's Ask list group the same checkouts the same way.
+
+    beads-groups <checkout> [<checkout>...]
+
+One tab-separated line per checkout given, in the order given and spelled as given:
+the checkout, its database key (the shared git common dir, or the checkout's own real
+path when git cannot answer), the listed checkout that database is read through (the
+group's main checkout when it is listed, else the first listed checkout of the group),
+and whether the checkout is its repo's main checkout (`main`) or a linked worktree of it
+(`linked`). A checkout named with a tab or a newline cannot be told apart in this
+output, the same limit the one-path-per-line projects file already has. Given no
+checkout it prints nothing.
+"""
+import os
+import subprocess
+import sys
+
+
+def git_output(folder, *args):
+    """What git prints in folder, or None when git cannot answer there."""
+    try:
+        shown = subprocess.run(
+            ["git", "-C", folder, *args], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if shown.returncode != 0:
+        return None
+    return shown.stdout
+
+
+def database_key(folder):
+    """The Beads database a checkout belongs to: its shared git common dir."""
+    shown = git_output(
+        folder, "rev-parse", "--path-format=absolute", "--git-common-dir"
+    )
+    if shown is not None and shown.strip():
+        return os.path.realpath(shown.strip())
+    return os.path.realpath(folder)
+
+
+def main_checkout(folder):
+    """The main checkout of the repo a checkout belongs to, or the folder itself.
+
+    git lists the main checkout first in `worktree list`, linked worktrees after.
+    A folder that is no repo, and a git that cannot answer, are their own main
+    checkout, so an ordinary project, a submodule and an unreadable folder are
+    each `main` rather than linked to anything.
+    """
+    shown = git_output(folder, "worktree", "list", "--porcelain")
+    if shown is not None:
+        for line in shown.splitlines():
+            if line.startswith("worktree "):
+                return line[len("worktree ") :]
+    return folder
+
+
+def same_folder(one, other):
+    """True when two spellings name the same folder, links and ~ resolved."""
+    return os.path.realpath(os.path.expanduser(one)) == os.path.realpath(
+        os.path.expanduser(other)
+    )
+
+
+def main(argv):
+    checkouts = argv[1:]
+    rows = []
+    groups = {}
+    for checkout in checkouts:
+        folder = os.path.expanduser(checkout)
+        key = database_key(folder)
+        main_of = main_checkout(folder)
+        kind = "main" if same_folder(main_of, folder) else "linked"
+        rows.append([checkout, key, None, kind, main_of])
+        groups.setdefault(key, []).append(len(rows) - 1)
+    for indexes in groups.values():
+        group_main = rows[indexes[0]][4]
+        reader = rows[indexes[0]][0]
+        for index in indexes:
+            if same_folder(rows[index][0], group_main):
+                reader = rows[index][0]
+                break
+        for index in indexes:
+            rows[index][2] = reader
+    for checkout, key, reader, kind, _main_of in rows:
+        print(f"{checkout}\t{key}\t{reader}\t{kind}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

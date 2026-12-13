@@ -240,12 +240,7 @@ void test("a git submodule listed beside its superproject is its own database an
 
 	try {
 		const superproject = makeProject(mac, "super");
-		const library = join(mac.home, "Developer", "lib-origin");
-		mkdirSync(join(library, ".beads"), { recursive: true });
-		execFileSync("git", ["init", "-q", "-b", "main", library]);
-		writeFileSync(join(library, "README.md"), "the library\n");
-		execFileSync("git", ["-C", library, "add", "README.md"]);
-		execFileSync("git", ["-C", library, "-c", "user.name=Factory Test", "-c", "user.email=factory-test@example.com", "commit", "-q", "-m", "first"]);
+		const { main: library } = mainWithLinked(mac, "lib-origin");
 		execFileSync("git", ["-C", superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib"]);
 		const submodule = join(superproject, "lib");
 		mkdirSync(join(submodule, ".beads"), { recursive: true });

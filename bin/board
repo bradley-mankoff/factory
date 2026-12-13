@@ -39,63 +39,65 @@ port=${BOARD_PORT:-3917}
 # that holds a Beads database, before the loop that registers every project; the home
 # folder is only the fallback when no project holds one.
 #
-# A main checkout and its linked worktrees share one Beads database (fac-uf8d.1): git
-# gives each of them the same absolute common dir, so the board boots in and registers a
-# database once. The boot takes the first listed checkout with a Beads database that is
-# not a linked worktree, falling back to the first linked worktree when no main checkout
-# is listed, it being then the one checkout that represents the database. The loop below
-# skips a listed checkout whose database the boot or an earlier listed checkout already
-# covers, whatever the order of the list; a submodule has a database of its own, so it
-# is registered beside its superproject.
-
-# The absolute common git dir of a checkout: a main checkout and each of its linked
-# worktrees print the same one, so checkouts that print the same share one Beads database.
-# Empty for a folder git does not know.
-common_dir_of() {
-	git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true
-}
-
-# A linked worktree reads its own git folder under its main checkout's, so its git dir is
-# not the common dir. A main checkout's git dir is the common dir, and so is a submodule's.
-is_linked() {
-	own_dir=$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
-	[ "$own_dir" != "$(common_dir_of "$1")" ]
-}
+# A main checkout and its linked worktrees share one Beads database (fac-uf8d.1), and
+# bin/beads-groups holds that one rule for this board and bin/factory alike
+# (fac-uf8d.3): given the listed checkouts it prints one line per checkout — the
+# checkout, its shared database, the checkout that database is read through, and
+# whether it is its repo's main checkout or a linked worktree — so the board boots in
+# and registers a database once. The boot takes the first listed main checkout with a
+# Beads database, falling back to the first listed linked worktree when no main
+# checkout with one is listed, it being then the one checkout that represents the
+# database. The loop below skips a listed checkout whose database the boot or an
+# earlier listed checkout already covers, whatever the order of the list; a submodule
+# has a database of its own, so it is registered beside its superproject.
+here=$(cd "$(dirname "$0")" && pwd)
 
 projects=$HOME/.config/factory/projects
+set --
+if [ -f "$projects" ]; then
+	while IFS= read -r repo; do
+		[ -n "$repo" ] || continue
+		set -- "$@" "$repo"
+	done < "$projects"
+fi
+# A helper that cannot run leaves no groups: the board then boots in the home folder
+# and registers nothing, rather than not starting at all.
+groups=$("$here/beads-groups" "$@" || true)
+group_lines=$(mktemp "${TMPDIR:-/tmp}/board-groups.XXXXXX")
+printf '%s\n' "$groups" > "$group_lines"
 boot=
 fallback_boot=
-if [ -f "$projects" ]; then
-	while IFS= read -r repo; do
-		[ -d "$repo/.beads" ] || continue
-		if [ -z "$fallback_boot" ]; then fallback_boot=$repo; fi
-		if is_linked "$repo"; then continue; fi
-		boot=$repo
-		break
-	done < "$projects"
-fi
+boot_key=
+fallback_key=
+while IFS="$(printf '\t')" read -r repo key _reader kind; do
+	[ -n "$repo" ] || continue
+	[ -d "$repo/.beads" ] || continue
+	if [ -z "$fallback_boot" ]; then fallback_boot=$repo; fallback_key=$key; fi
+	[ "$kind" = main ] || continue
+	boot=$repo
+	boot_key=$key
+	break
+done < "$group_lines"
 boot=${boot:-$fallback_boot}
+boot_key=${boot_key:-$fallback_key}
 boot=${boot:-$HOME}
 (cd "$boot" && "$bdui" start --port "$port") || echo "board: could not start the board in $boot" >&2
-# The Beads databases the board has a start for, one common dir a line: the boot's first.
-registered=$(common_dir_of "$boot")
-if [ -f "$projects" ]; then
-	while IFS= read -r repo; do
-		[ -d "$repo" ] || continue
-		db=$(common_dir_of "$repo")
-		if [ -n "$db" ]; then
-			# A checkout whose database is already covered is skipped, so the board shows each
-			# database once. A linked worktree whose main checkout is not listed is not covered,
-			# so it is registered here.
-			if printf '%s\n' "$registered" | grep -qxF "$db"; then continue; fi
-			registered="$registered
-$db"
-		fi
-		# A start in a project starts the server if it is down and registers the project
-		# with the running one, so one loop covers the first login and every later one.
-		(cd "$repo" && "$bdui" start --port "$port") || echo "board: could not register $repo" >&2
-	done < "$projects"
-fi
+# The Beads databases the board has a start for, one database key a line: the boot's first.
+registered=$boot_key
+while IFS="$(printf '\t')" read -r repo key _reader kind; do
+	[ -n "$repo" ] || continue
+	[ -d "$repo" ] || continue
+	# A checkout whose database is already covered is skipped, so the board shows each
+	# database once. A linked worktree whose main checkout is not listed is not covered,
+	# so it is registered here.
+	if printf '%s\n' "$registered" | grep -qxF "$key"; then continue; fi
+	registered="$registered
+$key"
+	# A start in a project starts the server if it is down and registers the project
+	# with the running one, so one loop covers the first login and every later one.
+	(cd "$repo" && "$bdui" start --port "$port") || echo "board: could not register $repo" >&2
+done < "$group_lines"
+rm -f "$group_lines"
 # The board is up even before the first project is in the list, so its first link opens.
 cd "$boot"
 exec "$bdui" start --port "$port"
