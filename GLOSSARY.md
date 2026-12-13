@@ -6,6 +6,8 @@ The one glossary of the Factory. Other files in this repo use these words as def
 - **Human**: the person who owns every project and decides what matters.
 - **Project Manager**: the agent that leads one project. It runs as a pi session in that project's herdr pane.
 - **GM**: the agent over all of a Mac's Project Managers, started by typing `gm` in a pane named `gm`. It shows the Human what waits on them, keeps the roadmap as one root Bead per project, and sets Managers going in that order on the Human's word.
+- **Council**: the GM coordinating two or more Project Managers on one question, so the Human gets one decision and each Project Manager then gets its part. A council lives in files in one folder the GM owns outside every project, holding the brief, one reply file per member, the GM's proposal and its status, because the GM reads state fresh on every prompt.
+- **Member**: a Project Manager taking part in a council. Each member gets the same brief and numbered questions, writes only its own reply file, and gets its part of the approved decision.
 - **EM (Epic Manager)**: the agent that leads one Epic, started by typing `em <epic id>` in a project. It runs as a Manager in its own tab beside the project's PM, in a worktree on the Epic's branch under the Factory's root, and builds that Epic's Beads.
 - **Idea**: a few plain sentences from the Human about what a project should do.
 - **Spec**: the written, domain-modelled version of an Idea, in the project's own words. A Spec is stored as the description of an Epic, not as a file in the project repo, so specs do not pile up as documents.
