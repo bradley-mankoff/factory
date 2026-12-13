@@ -78,13 +78,16 @@ void test("what happens next says how long Homebrew, the install and the guided 
 	assert.match(installSection, /guided setup/i, "it names the short guided setup");
 });
 
-void test("questions reach the Human directly from the EM and the PM that asked, and the GM gathers them without forwarding answers down a chain", () => {
+void test("questions reach the Human directly from the EM and the PM that asked, and the page shows them without forwarding answers down a chain", () => {
 	assert.match(diagram, /EM\s*-->\|"questions to the Human/, "the diagram shows an EM asking the Human directly");
 	assert.match(diagram, /PM\s*-->\|"questions to the Human/, "the diagram shows a PM asking the Human directly");
-	assert.match(diagram, /reads every open question/, "the diagram shows the GM reading every open question");
+	assert.doesNotMatch(diagram, /reads every open question/, "the diagram no longer shows the GM reading every open question; the page shows them");
 	assert.match(diagram, /EM\s*-->\|"Epic ready to land"/, "the diagram shows an EM telling its PM only when its Epic is ready to land");
 	assert.doesNotMatch(diagram, /questions up/, "the diagram draws no questions travelling up a tier");
-	assert.match(readme, /GM gathers every open question/, "the prose says the GM gathers every open question");
+	assert.match(readme, /live page shows every open question/, "the prose says the live page shows every open question");
+	assert.match(readme, /GM keeps only conversation/, "the prose keeps the GM for conversation");
+	assert.doesNotMatch(readme, /GM gathers every open question/i, "the prose no longer says the GM gathers every open question");
+	assert.doesNotMatch(readme, /Talk to the GM to see everything that waits on you/i, "the opening no longer sends the person to the GM for everything that waits");
 	assert.match(readme, /shows it in full in its own pane/, "whoever asks shows the question in full in its own pane");
 	assert.doesNotMatch(readme, /answers come back down/i, "the README does not claim answers pass back down through the GM");
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");
