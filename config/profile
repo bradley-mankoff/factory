@@ -74,8 +74,8 @@ PROJECTS_DIR=$HOME/Projects
 # start the herdr server and the Beads board at login, and `archon-web` writes the launchd
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16). `archon-bar` and `bead-preview` are recorded here for their own
-# installers, which install.sh neither builds nor writes.
+# (fac-mre8.16). `archon-bar` is recorded here for its own installer, which install.sh
+# neither builds nor writes.
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
