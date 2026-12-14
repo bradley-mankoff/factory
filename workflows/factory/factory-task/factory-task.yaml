@@ -55,6 +55,7 @@ nodes:
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
+        if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
         sh -c "$FACTORY_CHECK"
       fi
 
