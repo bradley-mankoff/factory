@@ -498,10 +498,13 @@ install_factory() {
 	sync_release
 	ship_profile
 	read_profile
-	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
-	# package reads <agent dir>/chains.json, which install links to it in both pi folders
+	# The Chains file the Profile names. Install ships no models: a Mac with no file there
+	# gets a blank one, with no roles, and scripts/setup models asks the person for each
+	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
+	# here. The Human edits this copy per Mac, and the pi-chains package reads
+	# <agent dir>/chains.json, which install links to it in both pi folders
 	# (fac-qpv.1.1, fac-qpv.8.1).
-	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
+	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"; }
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
