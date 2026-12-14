@@ -181,6 +181,7 @@ function makeHarness(
 		"GLOSSARY.md",
 		"bin/archon-register",
 		"bin/merge-json",
+		"bin/manager-skills",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
 		"project-manager/em",
@@ -466,6 +467,69 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.match(emFile, /Building the Beads/, "the Epic Manager file carries the building steps");
 	assert.equal(launch.args[sharedAt + 4], fs.realpathSync(path.join(h.factory, "GLOSSARY.md")), "the glossary follows the role file, and nothing else of the Managers' instructions is given");
 	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em-preamble.md")), "the EM is given neither the Project Manager file nor the old preamble");
+});
+
+/** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
+const everyManagerSkill = ["archon-cli", "codebase-design", "gm-council", "grilling", "record-demo", "report-factory-fault", "setup", "tdd", "to-beads", "to-spec", "wayfinder"];
+
+/** The paths pi is started with a --skill for, as the launcher names them. */
+const loadedSkillPaths = (args: Array<string>): Array<string> =>
+	args.flatMap((arg, i) => (arg === "--skill" && args[i + 1] ? [args[i + 1]] : []));
+
+void test("an Epic Manager loads only its own role's skills from the Managers' pi folder, and pi discovers no others", () => {
+	const h = makeHarness();
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => fs.realpathSync(path.join(skillsFolder, name))).sort(),
+		"the Epic Manager's skills are archon-cli, tdd and record-demo, with report-factory-fault, and no grilling, to-spec, to-beads or wayfinder",
+	);
+});
+
+void test("an Epic Manager still loads the project's own skills from its worktree", () => {
+	// The review of the first pass (fac-as77.31.2): --no-skills also turned off the
+	// project's own skill discovery, so the beads skill bd init writes to
+	// .agents/skills in every project stopped loading in an Epic Manager too. The
+	// skill is committed on develop, where em cuts the Epic branch from, so the
+	// worktree the EM starts in holds it.
+	const h = makeHarness();
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+	git(h.repo, "checkout", "-q", "develop");
+	const beadsSkill = path.join(h.repo, ".agents", "skills", "beads");
+	fs.mkdirSync(beadsSkill, { recursive: true });
+	fs.writeFileSync(path.join(beadsSkill, "SKILL.md"), "---\nname: beads\ndescription: the project's beads skill\n---\n");
+	git(h.repo, "add", ".agents/skills/beads/SKILL.md");
+	git(h.repo, "commit", "-q", "-m", "the project's beads skill");
+	git(h.repo, "push", "-q", "origin", "develop");
+	git(h.repo, "checkout", "-q", "main");
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => path.join(skillsFolder, name)),
+			path.join(h.worktree, ".agents", "skills", "beads"),
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the worktree's beads skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
+	);
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {

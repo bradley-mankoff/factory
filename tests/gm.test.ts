@@ -174,7 +174,47 @@ function expectedArgs(model = "test-provider/gm-model"): Array<string> {
     path.join(repoRoot, "project-manager", "gm.md"),
     "--append-system-prompt",
     path.join(repoRoot, "GLOSSARY.md"),
+    "--no-skills",
   ];
+}
+
+/** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
+const everyManagerSkill = [
+  "archon-cli",
+  "codebase-design",
+  "gm-council",
+  "grilling",
+  "record-demo",
+  "report-factory-fault",
+  "setup",
+  "tdd",
+  "to-beads",
+  "to-spec",
+  "wayfinder",
+];
+
+/** The paths pi is started with a --skill for, as the launcher names them. */
+const loadedSkillPaths = (args: Array<string>): Array<string> =>
+  args.flatMap((arg, i) => (arg === "--skill" && args[i + 1] ? [args[i + 1]] : []));
+
+/** A scratch Factory folder holding the files gm reads and a Managers' pi folder whose skills/
+ * holds every skill a Manager can load, so a start runs from the scratch folder and nothing is
+ * written into the real checkout (fac-as77.31.2). */
+function scratchFactory(h: ReturnType<typeof makeHarness>): string {
+  const factory = path.join(h.root, "factory-copy");
+  for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/shared.md"]) {
+    const source = path.join(repoRoot, file);
+    const copy = path.join(factory, file);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(source, copy);
+    fs.chmodSync(copy, fs.statSync(source).mode);
+  }
+  for (const name of everyManagerSkill) {
+    const dir = path.join(factory, "pm-agent", "skills", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+  }
+  return factory;
 }
 
 // The link install makes, so the person types gm on PATH instead of its file.
@@ -260,6 +300,114 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
+});
+
+void test("the GM loads only gm-council, setup and report-factory-fault, and pi discovers no others", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+  const skillsFolder = path.join(factory, "pm-agent", "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    ["gm-council", "report-factory-fault", "setup"].map((name) => fs.realpathSync(path.join(skillsFolder, name))).sort(),
+    "the GM's skills are gm-council and setup, with report-factory-fault, and no other role's skill",
+  );
+});
+
+void test("the GM still loads a Mac's own skill and the person's shared skills, and no other role's Factory skill from either folder", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const ownSkill = path.join(factory, "pm-agent", "skills", "my-skill");
+  fs.mkdirSync(ownSkill, { recursive: true });
+  fs.writeFileSync(path.join(ownSkill, "SKILL.md"), "---\nname: my-skill\n---\n");
+  fs.writeFileSync(path.join(factory, "pm-agent", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+  const sharedFolder = path.join(h.home, ".agents", "skills");
+  for (const name of ["plain-voice", "grilling", "tdd"]) {
+    fs.mkdirSync(path.join(sharedFolder, name), { recursive: true });
+  }
+  fs.writeFileSync(path.join(sharedFolder, "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "my-skill", "report-factory-fault", "setup"].map((name) => path.join(factory, "pm-agent", "skills", name)),
+      path.join(sharedFolder, "plain-voice"),
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "a Mac's own skill and the person's shared plain-voice still load, and the person's own grilling and tdd do not",
+  );
+});
+
+void test("the GM still loads the working folder's own skills, and passes no plain file as a skill", () => {
+  // The review of the first pass (fac-as77.31.2): --no-skills also turned off
+  // skill discovery outside the Managers' folder, and every plain file in a
+  // skills folder was passed to pi, which warns on it. The GM starts in the
+  // projects folder, so it names that folder's .agents/skills (each folder up
+  // to a repo root) and .pi/skills itself, folders only.
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const writeSkill = (folder: string, name: string): string => {
+    const skillFile = path.join(folder, "SKILL.md");
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a working-folder skill\n---\n`);
+    return folder;
+  };
+  const local = writeSkill(path.join(h.projects, ".agents", "skills", "gm-local"), "gm-local");
+  const ancestor = writeSkill(path.join(path.dirname(h.projects), ".agents", "skills", "gm-ancestor"), "gm-ancestor");
+  const piSkill = writeSkill(path.join(h.projects, ".pi", "skills", "gm-pi"), "gm-pi");
+  fs.writeFileSync(path.join(h.projects, ".agents", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+  fs.writeFileSync(path.join(h.projects, ".pi", "skills", "notes.txt"), "a plain file, not a skill\n");
+  const sharedSkill = path.join(h.home, ".agents", "skills", "plain-voice");
+  fs.mkdirSync(sharedSkill, { recursive: true });
+  fs.writeFileSync(path.join(sharedSkill, "SKILL.md"), "---\nname: plain-voice\n---\n");
+  fs.writeFileSync(path.join(h.home, ".agents", "skills", "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const skillsFolder = path.join(factory, "pm-agent", "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "report-factory-fault", "setup"].map((name) => path.join(skillsFolder, name)),
+      local,
+      ancestor,
+      piSkill,
+      sharedSkill,
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "the projects folder's and its parent's skills and its .pi skill load beside the GM's own, and no plain file is passed as a skill",
+  );
+});
+
+void test("the GM still loads the skills a pi package ships", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const pmAgent = path.join(factory, "pm-agent");
+  const pkgRoot = path.join(h.root, "local-pkg");
+  const pkgSkill = path.join(pkgRoot, "skills", "pkg-skill", "SKILL.md");
+  fs.mkdirSync(path.dirname(pkgSkill), { recursive: true });
+  fs.writeFileSync(pkgSkill, "---\nname: pkg-skill\ndescription: a package skill\n---\n");
+  fs.writeFileSync(path.join(pkgRoot, "package.json"), `${JSON.stringify({ name: "local-pkg", pi: { skills: ["./skills"] } })}\n`);
+  fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const skillsFolder = path.join(pmAgent, "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "report-factory-fault", "setup"].map((name) => path.join(skillsFolder, name)),
+      pkgSkill,
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "the package's shipped skill loads beside gm-council, setup and report-factory-fault, and no other role's skill does",
+  );
 });
 
 void test("the GM holds its end-of-turn sound with the same command a Manager carries", () => {

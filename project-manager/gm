@@ -15,8 +15,13 @@
 # It starts the Factory's own pi the way a Project Manager is started
 # (project-manager/start is the model): in the Managers' pi folder and on GM_MODEL,
 # with the shared file, the GM's file and the glossary appended, in place of a
-# Manager's role file. A second start finds that pane and jumps to it, as a second pm
-# does. It loads no Notice reader: it reads state each time it is prompted rather than
+# Manager's role file. Pi is started with --no-skills and a --skill for each skill
+# the GM loads, so it loads only gm-council, setup and report-factory-fault from
+# that folder; names in the person's shared skills folder that no Factory skill
+# owns, the working folder's own skills and the skills a pi package ships still
+# load beside them, named below the way pi's discovery would have found them
+# (fac-as77.31.2). A second start finds that pane and jumps to
+# it, as a second pm does. It loads no Notice reader: it reads state each time it is prompted rather than
 # being told as things happen.
 # readlink -f resolves the ~/.local/bin/gm link install makes, as pm does, so the
 # Factory folder is the checkout's, never the link's folder, when gm is typed on PATH.
@@ -135,6 +140,38 @@ export PI_HERDR_DING_HOLD_COMMAND
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
 fi
+
+# Skills (fac-as77.31.2): pi starts with --no-skills, so it discovers no skill, and
+# with --skill for each skill the GM loads: gm-council, setup and
+# report-factory-fault, from the Managers' shared pi folder, where install links
+# every skill a Manager can load. Folder entries no role owns, a Mac's own skills
+# from PM_SKILLS_DIR, still load. The person's shared skills folder is named the
+# same way, skipping every name a Factory skill or archon-cli owns, so a shared
+# skill such as plain-voice still loads while another role's Factory skill never
+# arrives from there either. Only folders are named: a plain file in a skills folder
+# (a LICENSE) is not a skill, and pi warns on every one passed to it.
+#
+# --no-skills turned off pi's discovery everywhere, including places this role filter
+# was never meant to reach, so the other places pi loads skills from are named here
+# too, in every Manager: the working folder's own skills (each .agents/skills folder
+# up to a repo root, and its .pi/skills), skipping any name a Factory skill or
+# archon-cli owns, and the skills a pi package ships. bin/manager-skills prints
+# every one of those paths, one a line from the lowest precedence to the highest,
+# and the loop below puts each in front of what is already there, so pi meets a
+# nearer skill before a farther one and a shared one before a package's, the order
+# its own discovery used. The alternative passed over, a pi folder per role, would
+# split the Managers' one folder of sessions, login and settings for the same loading.
+# A folder with no such helper (a checkout with no install behind it) simply
+# names none, and a start must go on without them.
+if [ -x "$factory/bin/manager-skills" ]; then
+	while IFS= read -r skill; do
+		[ -n "$skill" ] || continue
+		set -- --skill "$skill" "$@"
+	done <<EOF
+$("$factory/bin/manager-skills" "$PI_CODING_AGENT_DIR" "$PWD" "$HOME" gm 2>/dev/null || true)
+EOF
+fi
+set -- --no-skills "$@"
 
 exec "$pi" \
 	--model "$GM_MODEL" \

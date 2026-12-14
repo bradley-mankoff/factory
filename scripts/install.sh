@@ -651,8 +651,10 @@ WRAPPER
 	# The web search a Manager's agents use (fac-691). It is an npm package from another author,
 	# so it is installed here by its pinned source rather than through pi_packages.
 	pi_install "$pm_dir" "npm:$web_search"
-	# The Factory skills, linked from their one installed copy, so a Manager reads the
-	# planning, engineering and record-demo skills and no second copy exists. A dangling link
+	# The Factory skills, linked from their one installed copy, so each Manager reads its
+	# own role's skills from there (bin/manager-skills prints them for
+	# project-manager/start and project-manager/gm to name with --skill) and no second
+	# copy exists. A dangling link
 	# to a skill the repo no longer ships is removed first, so a dropped skill does not
 	# linger.
 	for link in "$pm_dir/skills"/*; do

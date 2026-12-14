@@ -17,9 +17,12 @@
 # Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
 # and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
-# extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
-# pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's
-# PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
+# extensions and sessions and never the person's ~/.pi/agent. Pi is started with --no-skills
+# and a --skill for each skill this role loads, so a Manager loads only its own role's skills
+# from this folder; names in the person's shared skills folder that no Factory skill owns,
+# the project's own skills and the skills a pi package ships still load beside them, named
+# below the way pi's discovery would have found them (fac-as77.31.2). A package the owner's Mac wants in its Managers comes
+# from the Profile's PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
 # into the folder alone. The login is borrowed, never copied: the folder's
 # auth.json is a link to ~/.pi/agent/auth.json, so one login serves the person's sessions and
 # the Managers, and a Mac with no personal pi logs in once as install says. The sessions stay
@@ -414,6 +417,48 @@ while [ "$unread" -gt 0 ]; do
 	fi
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
+
+# Skills (fac-as77.31.2): pi starts with --no-skills, so it discovers no skill, and with
+# --skill for each skill this role loads. A Project Manager loads grilling, to-spec,
+# to-beads, wayfinder, codebase-design and report-factory-fault, and an Epic Manager
+# loads archon-cli, tdd, record-demo and report-factory-fault, each from the Managers'
+# shared pi folder, where install links every skill a Manager can load. Folder entries
+# no role owns, a Mac's own skills from PM_SKILLS_DIR, still load in every Manager. The
+# person's shared skills folder is named the same way, skipping every name a Factory
+# skill or archon-cli owns, so the shared skills the planning skills use (domain-modeling,
+# prototype and plain-voice) still load while another role's Factory skill never arrives
+# from there either. Only folders are named: a plain file in a skills folder (a LICENSE)
+# is not a skill, and pi warns on every one passed to it.
+#
+# --no-skills turned off pi's discovery everywhere, including places this role filter
+# was never meant to reach, so the other places pi loads skills from are named here
+# too, in every Manager: the project's own skills (each .agents/skills folder from
+# the working folder up to the repo root, the beads skill bd init writes among them,
+# and the checkout's .pi/skills), skipping any name a Factory skill or archon-cli
+# owns, and the skills a pi package ships. bin/manager-skills prints every one of
+# those paths, one a line from the lowest precedence to the highest, and the loop
+# below puts each in front of what is already there, so pi meets a project skill
+# before a shared one and a shared one before a package's, the order its own
+# discovery used. The arguments are named here, before the prompt files below are
+# put in front of them, so they stand after the glossary and before any message.
+# The alternative passed over, a pi folder per role, would split the Managers' one
+# folder of sessions, login and settings for the same loading.
+if [ -n "$em_epic" ]; then
+	skill_role=em
+else
+	skill_role=pm
+fi
+# A folder with no such helper (a checkout with no install behind it) simply
+# names none, and a start must go on without them.
+if [ -x "$factory/bin/manager-skills" ]; then
+	while IFS= read -r skill; do
+		[ -n "$skill" ] || continue
+		set -- --skill "$skill" "$@"
+	done <<EOF
+$("$factory/bin/manager-skills" "$PI_CODING_AGENT_DIR" "$PWD" "$HOME" "$skill_role" 2>/dev/null || true)
+EOF
+fi
+set -- --no-skills "$@"
 
 # Each Manager reads the shared rules file, its own role's file and the glossary, and
 # nothing else of the Managers' instructions (fac-as77.31.1): a Project Manager reads

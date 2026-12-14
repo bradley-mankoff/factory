@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Print every skill path a Manager start names with --skill, one a line.
+
+project-manager/start and project-manager/gm start pi with --no-skills, so
+pi discovers no skill and the launchers name each one themselves. This helper
+prints, from the lowest precedence to the highest, every path they name: the
+skill files the pi packages ship, the person's shared skills, the Managers'
+own skills for this role, the working folder's .agents/skills skills and its
+.pi/skills skills. Each launcher puts its skills in front of the last one it
+read, so pi meets the highest precedence first, the order its own discovery
+used. The alternative passed over, a pi folder per role, would split the
+Managers' one folder of sessions, login and settings for the same loading.
+
+The package half reads the packages from <agent dir>/settings.json and
+<cwd>/.pi/settings.json, finds each package where pi installs it (npm under
+npm/node_modules/, git under git/<host>/<path>/, a local path as written), and
+collects the skill files pi's package discovery would: the files its pi
+manifest names under "skills", or the files in its skills/ folder when the
+manifest names no resources at all. A settings entry that filters a package's
+skills, and a manifest's own exclude patterns, narrow the list the way pi
+narrows it.
+
+    manager-skills <agent dir> <cwd> <home> <pm|em|gm>
+
+A package that is not installed, or a settings file that cannot be read,
+prints nothing for that package: a Manager start must go on, and pi reports
+the unreadable settings itself. Any other use prints a usage line to stderr
+and exits 2.
+"""
+import fnmatch
+import glob
+import json
+import os
+import re
+import sys
+from urllib.parse import urlparse
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# Every skill a Manager can load from the Managers' folder, by the name it is
+# linked under there: the Factory's ten and Archon's archon-cli. A name in
+# this set is never taken from the person's shared folder or a project's own
+# folder, so another role's Factory skill cannot arrive from either place.
+every_manager_skill = {
+    "archon-cli",
+    "codebase-design",
+    "gm-council",
+    "grilling",
+    "record-demo",
+    "report-factory-fault",
+    "setup",
+    "tdd",
+    "to-beads",
+    "to-spec",
+    "wayfinder",
+}
+
+# The skills each role loads from the Managers' folder, report-factory-fault
+# in every role. The names a role does not load are every_manager_skill less
+# its own, so a skill added to the set joins every role's excluded list
+# until its name is added to a role here.
+role_skills = {
+    "pm": {"codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"},
+    "em": {"archon-cli", "record-demo", "report-factory-fault", "tdd"},
+    "gm": {"gm-council", "report-factory-fault", "setup"},
+}
+
+
+def packages_in(settings):
+    if not settings:
+        return []
+    packages = settings.get("packages")
+    return packages if isinstance(packages, list) else []
+
+
+def entry_parts(entry):
+    """One settings package entry as (source, skills filter, autoload).
+
+    The filter is None when the entry names none, so a plain source and an
+    entry object that says nothing about skills read the same, as pi reads
+    them; an empty filter list is kept empty, never read as absent, because
+    pi reads it as "no skills from this package".
+    """
+    if isinstance(entry, str):
+        return entry, None, True
+    if isinstance(entry, dict) and isinstance(entry.get("source"), str):
+        skills = entry.get("skills")
+        return entry["source"], skills if isinstance(skills, list) else None, entry.get("autoload", True)
+    return None, None, True
+
+
+def local_root(source, settings_folder):
+    """A local package source as pi resolves it: ~ and file: as written, any
+    other path against the folder whose settings name it."""
+    path = source[5:] if source.startswith("file:") else source
+    if path.startswith("//"):
+        path = path[2:]
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(settings_folder, path)
+    return os.path.normpath(path)
+
+
+def git_parts(source):
+    """A git package source as (host, path), or None when it is not one.
+
+    Covers the forms pi's own parser accepts and install writes:
+    git:github.com/<owner>/<repo>@<ref>, github:<owner>/<repo>, a full
+    https or ssh URL, and git@<host>:<path>. The ref never reaches the
+    install folder, so it is dropped here.
+    """
+    host = ""
+    path = ""
+    if source.startswith("github:"):
+        host, path = "github.com", source[len("github:"):]
+    elif source.startswith("git:"):
+        rest = source[len("git:"):]
+        scp = re.match(r"^git@([^:]+):(.+)$", rest)
+        if scp:
+            host, path = scp.group(1), scp.group(2)
+        elif "://" in rest:
+            parsed = urlparse(rest)
+            host, path = parsed.hostname or "", parsed.path
+        elif "/" in rest:
+            host, path = rest.split("/", 1)
+        else:
+            return None
+    elif source.startswith("git@"):
+        scp = re.match(r"^git@([^:]+):(.+)$", source)
+        if not scp:
+            return None
+        host, path = scp.group(1), scp.group(2)
+    elif "://" in source:
+        parsed = urlparse(source)
+        host, path = parsed.hostname or "", parsed.path
+    else:
+        return None
+    path = path.split("#", 1)[0].strip("/")
+    if "@" in path:
+        path = path.rsplit("@", 1)[0]
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    if not host or not path or ".." in path.split("/"):
+        return None
+    return host, path
+
+
+def package_root(source, settings_folder):
+    """Where pi installs one package source, and the key that tells the same
+    package named twice (a project's settings over the Managers') apart. The
+    settings folder is also the install root: pi installs a project's
+    packages under its .pi folder and the Managers' packages under the
+    Managers' folder."""
+    source = source.strip()
+    if source.startswith("npm:"):
+        match = re.match(r"^npm:(@?[^@]+(?:/[^@]+)?)(?:@.+)?$", source)
+        if not match:
+            return None, None
+        name = match.group(1)
+        return ("npm:" + name, os.path.join(settings_folder, "npm", "node_modules", name))
+    if source.startswith("builtin:"):
+        return None, None
+    if source.startswith(("git:", "github:", "git@")) or "://" in source:
+        parts = git_parts(source)
+        if not parts:
+            return None, None
+        host, path = parts
+        return ("git:" + host + "/" + path, os.path.join(settings_folder, "git", host, path))
+    root = local_root(source, settings_folder)
+    return ("local:" + root, root)
+
+
+def collect_skills(folder):
+    """The skill files in one skills folder, the way pi collects them: a
+    folder holding SKILL.md is itself a skill and is not searched deeper,
+    loose markdown files count only in the folder itself, and deeper folders
+    contribute their SKILL.md files."""
+    skill_files = []
+    seen = set()
+
+    def walk(current, at_root):
+        real = os.path.realpath(current)
+        if real in seen:
+            return
+        seen.add(real)
+        try:
+            names = sorted(os.listdir(current))
+        except OSError:
+            return
+        if "SKILL.md" in names and os.path.isfile(os.path.join(current, "SKILL.md")):
+            skill_files.append(os.path.join(current, "SKILL.md"))
+            return
+        for name in names:
+            if name.startswith(".") or name == "node_modules":
+                continue
+            path = os.path.join(current, name)
+            if os.path.isdir(path):
+                walk(path, False)
+            elif at_root and name.endswith(".md") and os.path.isfile(path):
+                skill_files.append(path)
+
+    if os.path.isdir(folder):
+        walk(folder, True)
+    return skill_files
+
+
+def normalize_pattern(pattern):
+    if pattern.startswith("./"):
+        pattern = pattern[2:]
+    return pattern.replace(os.sep, "/")
+
+
+def pattern_targets(path, root):
+    """The strings a pattern for one skill file is tried against, pi's way:
+    (its path in the package, its file name, its whole path, its folder's
+    path in the package, its folder's name, its folder's whole path)."""
+    parent = os.path.dirname(path)
+    return (
+        os.path.relpath(path, root).replace(os.sep, "/"),
+        os.path.basename(path),
+        path.replace(os.sep, "/"),
+        os.path.relpath(parent, root).replace(os.sep, "/"),
+        os.path.basename(parent),
+        parent.replace(os.sep, "/"),
+    )
+
+
+def matches_any(path, patterns, root):
+    """Whether a skill file answers to any pattern, against every string in
+    pattern_targets — so a pattern naming the skill's folder matches a
+    SKILL.md under it. fnmatch crosses separators where pi's minimatch does
+    not; the patterns settings files write still read the same under both."""
+    targets = pattern_targets(path, root)
+    if os.path.basename(path) != "SKILL.md":
+        targets = targets[:3]
+    return any(
+        fnmatch.fnmatchcase(target, normalize_pattern(str(raw)))
+        for raw in patterns
+        for target in targets
+    )
+
+
+def matches_exact(path, patterns, root):
+    """Whether a skill file is the very path a pattern names — its path in
+    the package, its whole path, or its folder for a SKILL.md. The + and -
+    patterns pi uses to force one file on or off are exact in this sense, so
+    a bare file name or folder name is not enough."""
+    rel, _name, full, parent_rel, _parent_name, parent_full = pattern_targets(path, root)
+    targets = (rel, full)
+    if _name == "SKILL.md":
+        targets += (parent_rel, parent_full)
+    return any(normalize_pattern(str(raw)) in targets for raw in patterns)
+
+
+def apply_patterns(files, patterns, root):
+    """Pi's pattern arithmetic over a package's skill files: plain patterns
+    keep only what they match (all of them, when there are none), ! drops,
+    + forces back on and - forces off."""
+    patterns = [str(pattern) for pattern in patterns]
+    includes = [p for p in patterns if not p.startswith(("!", "+", "-"))]
+    excludes = [p[1:] for p in patterns if p.startswith("!")]
+    force_in = [p[1:] for p in patterns if p.startswith("+")]
+    force_out = [p[1:] for p in patterns if p.startswith("-")]
+    kept = [f for f in files if not includes or matches_any(f, includes, root)]
+    kept = [f for f in kept if not matches_any(f, excludes, root)]
+    for f in files:
+        if f not in kept and matches_exact(f, force_in, root):
+            kept.append(f)
+    return [f for f in kept if not matches_exact(f, force_out, root)]
+
+
+def narrow_disabled_package(files, patterns, root):
+    """A package entry with autoload off: only the named patterns move a
+    file, each turning what it matches on, or off when it opens with - or !."""
+    state = {}
+    for raw in patterns:
+        pattern = str(raw)
+        target = pattern[1:] if pattern[:1] in ("+", "-", "!") else pattern
+        exact = pattern[:1] in ("+", "-")
+        enabled = not pattern.startswith(("-", "!"))
+        for f in files:
+            hit = matches_exact(f, [target], root) if exact else matches_any(f, [target], root)
+            if hit:
+                state[f] = enabled
+    return [f for f in files if state.get(f)]
+
+
+def manifest_files(root, manifest):
+    """Where a package's skill files come from: the manifest's skills
+    entries when it lists any, no files when it lists other resources but no
+    skills, and otherwise the files in its skills/ folder."""
+    skills = manifest.get("skills")
+    if isinstance(skills, list):
+        files = []
+
+        def add(path):
+            if os.path.isfile(path) and path.endswith(".md"):
+                files.append(path)
+            elif os.path.isdir(path):
+                files.extend(collect_skills(path))
+
+        for entry in skills:
+            if not isinstance(entry, str) or entry.startswith(("!", "+", "-")):
+                continue
+            if any(char in entry for char in "*?"):
+                for match in sorted(glob.glob(os.path.join(root, entry), recursive=True)):
+                    rel = os.path.relpath(match, root)
+                    if any(part.startswith(".") for part in rel.split(os.sep)):
+                        continue
+                    add(match)
+            else:
+                add(os.path.join(root, entry))
+        overrides = [e for e in skills if isinstance(e, str) and e[:1] in ("!", "+", "-")]
+        return apply_patterns(files, overrides, root)
+    if any(key in manifest for key in ("extensions", "skills", "prompts", "themes")):
+        return []
+    return collect_skills(os.path.join(root, "skills"))
+
+
+def shipped_skill_files(root, skills_filter, autoload):
+    if not root or not os.path.isdir(root):
+        return []
+    manifest_data = read_json(os.path.join(root, "package.json")) or {}
+    manifest = manifest_data.get("pi")
+    files = manifest_files(root, manifest if isinstance(manifest, dict) else {})
+    if skills_filter is None:
+        return files
+    if autoload is False:
+        return narrow_disabled_package(files, skills_filter, root)
+    if len(skills_filter) == 0:
+        return []
+    return apply_patterns(files, skills_filter, root)
+
+
+def skills_from_packages(agent_dir, cwd):
+    """The skill files the packages in the Managers' settings and the working
+    folder's .pi/settings.json ship, the project's packages first, so a
+    package both settings name is read once, from the project's side, as pi
+    reads it."""
+    scopes = [
+        (os.path.join(cwd, ".pi", "settings.json"), os.path.join(cwd, ".pi")),
+        (os.path.join(agent_dir, "settings.json"), agent_dir),
+    ]
+    seen_packages = set()
+    skill_files = []
+    for settings_path, settings_folder in scopes:
+        for entry in packages_in(read_json(settings_path)):
+            source, skills_filter, autoload = entry_parts(entry)
+            if source is None:
+                continue
+            package_key, root = package_root(source, settings_folder)
+            if package_key is None or package_key in seen_packages:
+                continue
+            seen_packages.add(package_key)
+            for skill in shipped_skill_files(root, skills_filter, autoload):
+                if skill not in skill_files:
+                    skill_files.append(skill)
+    return skill_files
+
+
+def folder_entries(folder):
+    """The names in one folder, in name order, dot names left out the way a
+    shell glob leaves them out; a folder that cannot be read has none."""
+    try:
+        return [name for name in sorted(os.listdir(folder)) if not name.startswith(".")]
+    except OSError:
+        return []
+
+
+def skills_from_folder(folder, excluded_names):
+    """The skill folders in one skills folder: each entry that is a folder
+    and whose name is not excluded. A plain file is not a skill, and pi
+    warns on every one passed to it, so files are never named."""
+    return [
+        os.path.join(folder, name)
+        for name in folder_entries(folder)
+        if name not in excluded_names and os.path.isdir(os.path.join(folder, name))
+    ]
+
+
+def skills_from_agents_folders(cwd, excluded_names):
+    """The working folder's .agents/skills skills: pi stops at the folder
+    holding .git, and so does this walk, up to the filesystem root when no
+    folder on the way holds one. The folders are read from the root back to
+    the working folder, so the nearest folder's skills come last."""
+    folders = []
+    folder = cwd
+    while True:
+        folders.append(os.path.join(folder, ".agents", "skills"))
+        if os.path.exists(os.path.join(folder, ".git")):
+            break
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    skill_files = []
+    for folder in reversed(folders):
+        skill_files.extend(skills_from_folder(folder, excluded_names))
+    return skill_files
+
+
+def skills_from_pi_folder(cwd, excluded_names):
+    """The working folder's .pi/skills skills: folders, and the loose
+    markdown files pi loads from there, skipping any name a Factory skill
+    or archon-cli owns."""
+    folder = os.path.join(cwd, ".pi", "skills")
+    skill_files = []
+    for name in folder_entries(folder):
+        path = os.path.join(folder, name)
+        if not (os.path.isdir(path) or (name.endswith(".md") and os.path.isfile(path))):
+            continue
+        skill_name = name[: -len(".md")] if name.endswith(".md") else name
+        if skill_name not in excluded_names:
+            skill_files.append(path)
+    return skill_files
+
+
+def manager_skill_files(agent_dir, cwd, home, role):
+    """Every skill path a Manager of this role loads, from the lowest
+    precedence to the highest: a package's shipped skills, the person's
+    shared skills, this role's skills from the Managers' folder, the working
+    folder's .agents/skills skills and its .pi/skills skills."""
+    other_role_skills = every_manager_skill - role_skills[role]
+    shared_home = home if home else os.path.expanduser("~")
+    shared_folder = os.path.join(shared_home, ".agents", "skills")
+    return [
+        *skills_from_packages(agent_dir, cwd),
+        *skills_from_folder(shared_folder, every_manager_skill),
+        *skills_from_folder(os.path.join(agent_dir, "skills"), other_role_skills),
+        *skills_from_agents_folders(cwd, every_manager_skill),
+        *skills_from_pi_folder(cwd, every_manager_skill),
+    ]
+
+
+def main(argv):
+    if len(argv) != 5 or argv[4] not in role_skills:
+        print("usage: manager-skills <agent dir> <cwd> <home> <pm|em|gm>", file=sys.stderr)
+        return 2
+    agent_dir = os.path.abspath(os.path.expanduser(argv[1]))
+    cwd = os.path.abspath(os.path.expanduser(argv[2]))
+    home = os.path.abspath(os.path.expanduser(argv[3])) if argv[3] else ""
+    for skill in manager_skill_files(agent_dir, cwd, home, argv[4]):
+        print(skill)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
