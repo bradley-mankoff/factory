@@ -1937,18 +1937,40 @@ def runs_in_flight():
 
     An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
     start, but the Run's nodes call the live helpers the install replaces, so a check
-    that cannot see the state refuses rather than guess.
+    that cannot see the state refuses rather than guess. A Mac with no registered
+    project still gets an answer: Archon needs a git repository to run from, but
+    with `--all` it lists Runs across every project whatever folder it runs in
+    (verified against Archon 0.19.0 from an unregistered folder), so a throwaway
+    empty repository, removed as soon as Archon has answered, stands in for the
+    missing project instead of blaming Archon for a folder that is not there.
     """
     archon = find_archon()
-    scope = find_run_scope()
-    if not archon or not scope:
+    if not archon:
         return None
+    scope = find_run_scope()
+    throwaway_repo = None
+    if not scope:
+        try:
+            throwaway_repo = tempfile.mkdtemp(prefix="factory-runs-")
+            created = subprocess.run(
+                ["git", "init", "-q", throwaway_repo], capture_output=True, text=True
+            )
+        except OSError:
+            created = None
+        if created is None or created.returncode != 0:
+            if throwaway_repo is not None:
+                shutil.rmtree(throwaway_repo, ignore_errors=True)
+            return None
+        scope = throwaway_repo
     try:
         result = subprocess.run(
             [archon, "workflow", "runs", "--all", "--json"], cwd=scope, capture_output=True, text=True
         )
     except OSError:
         return None
+    finally:
+        if throwaway_repo is not None:
+            shutil.rmtree(throwaway_repo, ignore_errors=True)
     if result.returncode != 0:
         return None
     try:

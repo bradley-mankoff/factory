@@ -58,12 +58,16 @@ em_branch=${FACTORY_PM_BRANCH:-}
 # prints nothing. It exits nonzero when Archon cannot be read, because a check that
 # cannot see the state must leave the Runs alone rather than guess. `workflow runs --all`
 # lists across all projects, whatever folder it runs in; Archon still needs a git repo to
-# run from, so outside any repo it runs from the first project that is one.
+# run from, so outside any repo it runs from the first project that is one. A Mac with
+# no registered project still gets an answer the same way: a throwaway empty repository,
+# removed as soon as Archon has answered, stands in for the missing project instead of
+# blaming Archon for a folder that is not there (bin/factory does the same).
 runs_in_flight() {
 	if command -v archon >/dev/null 2>&1; then archon_bin=archon;
 	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
 	else return 1; fi
 	archon_cwd=$PWD
+	archon_tmp=
 	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
 		archon_cwd=
 		if [ -f "$HOME/.config/factory/projects" ]; then
@@ -71,7 +75,11 @@ runs_in_flight() {
 				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
 			done < "$HOME/.config/factory/projects"
 		fi
-		[ -n "$archon_cwd" ] || return 1
+		if [ -z "$archon_cwd" ]; then
+			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
+			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
+			archon_cwd=$archon_tmp
+		fi
 	fi
 	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
 import json, sys
@@ -85,6 +93,9 @@ for r in runs:
     if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
         print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
 '
+	runs_status=$?
+	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
+	return $runs_status
 }
 
 # A Profile entry that names a local checkout, which `pi update --extensions` cannot
