@@ -30,6 +30,8 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
 
    A Bead whose Project Manager has steps after its Run lands — installing it, a live check, a live config change, starting a dependent Bead — carries the `after-landing` label, so its Run leaves it open for those steps. Every other Bead a build Run lands, the Run closes itself with its Run record as a comment, and what is left for the Project Manager is removing the worktree and taking up the next Bead.
 
+   Each Bead a person judges by looking at it — a screen, a page, or a message or text a person reads — carries the `demo` label, so the person sees that piece before it lands and the Epic Manager starts the gated build for exactly those Beads. The label is never for data, numbers, schemas or internal tools: the checks and reviews judge those, and a video of them gives the person nothing to decide.
+
    **Wide refactors are the exception to vertical slicing.** A wide refactor is one mechanical change, such as renaming a column or retyping a shared symbol, that fans out across the whole codebase, so one edit breaks every call site at once and no vertical slice can pass its tests. Sequence it as expand and contract. First expand: add the new form beside the old, so nothing breaks. Then move the call sites over in batches sized by how far the change spreads (per package, per directory), each batch its own Bead blocked by the expand, with the tests passing after every batch because the old form still exists. Finally contract: delete the old form once no caller remains, in a Bead blocked by every batch. When even the batches cannot pass alone, keep the sequence but let them share an integration branch, and have them all block a final Bead that integrates and checks; only that Bead promises passing tests. The minimum above does not apply to these Beads; each one is still worth building on its own because it moves part of the codebase.
 
 4. Create the Beads without asking the Human to approve the breakdown; the size limits above stand in for that review. Create them in dependency order, blockers first, so each blocking edge points at a Bead that already exists. Each Bead is a child of the Epic, its acceptance criteria go in `--acceptance`, and its description, passed on standard input, follows the template below:
@@ -48,7 +50,7 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
 
    Make every blocking edge a native dependency with `bd dep add`, so `bd ready` leaves out a Bead until its blockers are closed and `bd show` lists them. Do not repeat the blockers in the description.
 
-   A Bead that carries `after-landing`, as step 3 says, gets `--labels=after-landing` on that `bd create` command.
+   A Bead that carries `after-landing`, as step 3 says, gets `--labels=after-landing` on that `bd create` command. A Bead that carries `demo`, as step 3 says, gets `--labels=demo` on that command; a Bead carrying both labels gets `--labels=demo,after-landing`.
 
    Do not close or change the Epic.
 

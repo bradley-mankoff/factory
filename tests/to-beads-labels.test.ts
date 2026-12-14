@@ -1,4 +1,9 @@
 /**
+ * The demo label on the Beads the to-beads skill makes (fac-as77.31.3), the Epic Manager's
+ * gated or ungated build for each, and the Ask labels a Bead made under an Epic must not
+ * inherit (fac-7gu). The guidance checks read the guidance text itself, as
+ * tests/manager-instructions.test.ts does.
+ *
  * A Bead that to-beads makes under an Epic does not copy the Epic's Ask labels (fac-7gu).
  * `bd create --parent` copies the parent's labels onto the child unless the child is made
  * with `--no-inherit-labels`, so an Epic carrying waiting-on-human, answered or
@@ -72,6 +77,44 @@ const labelsOf = (cwd: string, id: string): Array<string> => {
 
 	return first.labels;
 };
+
+/** The guidance text with its whitespace collapsed, so a rule checked here is matched
+ * across the line breaks the file wraps at. */
+const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
+
+/** The to-beads skill with its whitespace collapsed, so each check reads the rule as written. */
+const toBeadsSkill = (): string => flat(readFileSync(join(repoRoot, "skills", "to-beads", "SKILL.md"), "utf8"));
+
+/** The Epic Manager file with its whitespace collapsed, so each check reads the rule as written. */
+const epicManager = (): string => flat(readFileSync(join(repoRoot, "project-manager", "em.md"), "utf8"));
+
+void test("the to-beads skill labels each Bead a person judges by looking at it with demo", () => {
+	assert.match(toBeadsSkill(), /Each Bead a person judges by looking at it[^.]*carries the `demo` label/, "a Bead a person judges by looking at it carries the demo label");
+});
+
+void test("looking at it means a screen, a page, or a message or text a person reads, in the to-beads skill", () => {
+	assert.match(toBeadsSkill(), /a screen, a page, or a message or text a person reads/, "looking at it means a screen, a page, or a message or text a person reads");
+});
+
+void test("the to-beads skill never labels data, numbers, schemas or internal tools with demo", () => {
+	assert.match(toBeadsSkill(), /The label is never for data, numbers, schemas or internal tools/, "the demo label is never for data, numbers, schemas or internal tools");
+});
+
+void test("the to-beads skill gives demo on the bd create command for a Bead a person judges by looking at it", () => {
+	assert.match(toBeadsSkill(), /gets `--labels=demo` on that command/, "such a Bead gets --labels=demo on the bd create command");
+});
+
+void test("a Bead carrying both demo and after-landing gets both labels on the bd create command, in the to-beads skill", () => {
+	assert.match(toBeadsSkill(), /gets `--labels=demo,after-landing`/, "a Bead carrying both labels gets --labels=demo,after-landing");
+});
+
+void test("the Epic Manager file starts the gated build for a Bead labelled demo", () => {
+	assert.match(epicManager(), /gated build \(`factory-build-gated`\) when the Bead carries the `demo` label/, "a Bead carrying the demo label gets the gated build");
+});
+
+void test("the Epic Manager file starts the ungated build for a Bead without the demo label", () => {
+	assert.match(epicManager(), /ungated build \(`factory-build`\) when it does not/, "a Bead without the demo label gets the ungated build");
+});
 
 void test("a Bead to-beads makes under an Epic carrying the Ask labels carries none of them", () => {
 	const root = scratchDir("fac-7gu-");
