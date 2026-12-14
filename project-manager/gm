@@ -42,9 +42,10 @@ unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
 # it changes nothing here either.
 unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
-# The GM's model, chain/gm unless the Profile names another beside PM_MODEL (fac-as77.1.7).
-PM_MODEL=${PM_MODEL:-chain/pm}
-GM_MODEL=${GM_MODEL:-chain/gm}
+# The GM's model, the gm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
+# the Profile names another beside PM_MODEL (fac-as77.1.7).
+PM_MODEL=${PM_MODEL:-$("$factory/bin/archon-roles" --chain pm)}
+GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 
 # A GM reads state when prompted rather than being told as things happen, so the
 # project's settings and the parent shell's Run state never reach it: the projects

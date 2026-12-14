@@ -180,6 +180,7 @@ function makeHarness(
 	for (const file of [
 		"GLOSSARY.md",
 		"bin/archon-register",
+		"bin/archon-roles",
 		"bin/merge-json",
 		"bin/pm-find-manager",
 		"bin/pm-pane",

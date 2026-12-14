@@ -498,7 +498,7 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	// real checkout.
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
-	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
