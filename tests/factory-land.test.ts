@@ -46,6 +46,8 @@ type Mac = {
 	epicWorktree: string;
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null }) => { status: number | null; stdout: string; stderr: string };
+	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic. */
+	addBead: (id: string) => void;
 	approveEpicReview: (head?: string) => void;
 	herdrCalls: () => Array<string>;
 	bead: (id: string) => ShownBead;
@@ -304,6 +306,11 @@ if (args[1] === "create") {
 		assert.equal(rows.length, 1, `bd show ${id} answers one Bead`);
 		return rows[0];
 	};
+	const addBead = (id: string): void => {
+		const state = JSON.parse(readFileSync(stateFile, "utf8")) as { beads: Record<string, BeadState> };
+		state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent: epic, labels: [], comments: [] };
+		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
+	};
 	const herdrCalls = (): Array<string> =>
 		(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean);
 	const ghCalls = (): string => {
@@ -315,7 +322,7 @@ if (args[1] === "create") {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, bead, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, approveEpicReview, herdrCalls, bead, ghCalls, notice };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -339,6 +346,64 @@ void test("factory ask accepts the landing kind for a promotion and labels the r
 		assert.equal(asks.status, 0, asks.stderr);
 		assert.match(asks.stdout, new RegExp(`Ask: landing|${rootBead}.*landing`));
 		assert.match(asks.stdout, /Promote develop onto main\?/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses an Epic with an open Ask on itself, naming the Bead and its Ask kind, and leaves the approval unused", () => {
+	// bar-kit-ssb.2 landed while a decision Ask was open on the Epic, and closing the Epic
+	// took the question off every screen (2026-12-13): the landing refuses first.
+	const mac = makeMac();
+
+	try {
+		assert.equal(mac.run(["ask", epic, "decision", "Which headline?"]).status, 0);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with an open Ask is refused");
+		assert.match(result.stderr, new RegExp(epic), "the refusal names the Epic Bead");
+		assert.match(result.stderr, /decision/, "the refusal names the Ask kind");
+		assert.match(result.stderr, /open Ask/, "the refusal says an Ask is open");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		// The approval was left unused: once the Human answers, the same approval lands it.
+		assert.equal(mac.run(["answer", epic, "the short one"], { pmAgent: null }).status, 0);
+		const landed = mac.run(["land", epic]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the Ask is answered");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses an Epic with an open Ask on a child Bead, naming the child and its Ask kind, and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.addBead("fac-10");
+		assert.equal(mac.run(["ask", "fac-10", "grilling", "Which feed?"]).status, 0);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with an open Ask on a child is refused");
+		assert.match(result.stderr, /fac-10/, "the refusal names the child Bead");
+		assert.match(result.stderr, /grilling/, "the refusal names the Ask kind");
+		assert.match(result.stderr, /open Ask/, "the refusal says an Ask is open");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		assert.equal(mac.run(["answer", "fac-10", "the mirror"], { pmAgent: null }).status, 0);
+		const landed = mac.run(["land", epic]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the Ask is answered");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

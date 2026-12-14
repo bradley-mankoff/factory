@@ -30,8 +30,9 @@ reads it from there instead of from a label.
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
 asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
-the answer and removes the label, so an answer whose Notice was lost still shows. --open leaves the
-answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
+the answer and removes the label, so an answer whose Notice was lost still shows. An Ask is
+listed whatever its Bead's status, closed Beads included, so an open question never vanishes
+when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
 --project matches either spelling and resolves a linked worktree to its main checkout before
 matching, in the way an EM leading its Epic's worktree reads the same Asks as its project's
@@ -92,7 +93,9 @@ Project Manager's status check finds, and reports the Notice it could not leave.
 has no develop, only after the epic review approves the Epic branch's current head: the
 factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
 label on the Epic once both of its reviews approve, and lands nothing without it, saying
-the review has not approved this head. No landing Ask is put to the Human for an Epic:
+the review has not approved this head. It also lands nothing while an open Ask waits on the
+Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
+unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
@@ -599,8 +602,8 @@ def project_asks(repo):
     seen = set()
     skipped = False
     for status, label in (("open", LABEL), ("answered", ANSWERED)):
-        listed = bd_json("-C", repo, "list", "--label", label, "--json", "--limit", "0")
-        if not isinstance(listed, list):
+        listed = labelled_beads(repo, label)
+        if listed is None:
             # Both label queries read the same database, so they fail together: report once.
             if not skipped:
                 print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
@@ -780,6 +783,16 @@ def asks(argv):
         print(f"  How to answer: {ask['how_to_answer']}")
 
 
+def labelled_beads(repo, label):
+    """The project's Beads carrying a label, closed ones included, or None when bd could not answer.
+
+    --all reads closed Beads too, so an Ask stays listed after its Bead closes: an open
+    question must not vanish from every screen because the Bead under it was closed.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--label", label, "--json", "--limit", "0")
+    return listed if isinstance(listed, list) else None
+
+
 def open_ask_beads(repo):
     """The project's Beads still labelled waiting-on-human, or None when bd could not answer.
 
@@ -789,8 +802,7 @@ def open_ask_beads(repo):
     check needs only whether one waits, so it reads the label and no comment, and a Bead
     whose comment can no longer be read still counts as a wait rather than as nothing.
     """
-    listed = bd_json("-C", repo, "list", "--label", LABEL, "--json", "--limit", "0")
-    return listed if isinstance(listed, list) else None
+    return labelled_beads(repo, LABEL)
 
 
 def not_quiet_reason(repo):
@@ -2355,6 +2367,69 @@ def require_epic_review_approved(repo, epic, head):
         )
 
 
+def bead_under_epic(repo, bead_id, epic):
+    """True when a Bead is the Epic itself or sits under it, walked up bd's parent chain.
+
+    The walk names no depth in advance: a child task, a sub-Epic and anything under
+    either all reach the Epic by following `parent` links, and a chain that ends or
+    cycles without reaching it is not under it.
+    """
+    current = bead_id
+    seen = set()
+    while current and current not in seen:
+        if current == epic:
+            return True
+        seen.add(current)
+        record = bead_record(repo, str(current))
+        if record is None:
+            return False
+        current = record.get("parent")
+    return False
+
+
+def open_ask_kind(repo, bead):
+    """The kind of a Bead's latest Ask, read from its comments, or None when none reads."""
+    comments = bd_json("-C", repo, "comments", bead, "--json")
+    if not isinstance(comments, list):
+        return None
+    for comment in reversed(comments):
+        fields = parse_ask(comment_text(comment))
+        if fields:
+            return fields.get("kind")
+    return None
+
+
+def require_no_open_ask(repo, epic):
+    """Ends the command while an open Ask waits on the Epic or any Bead under it.
+
+    The label is the Ask's state, read through open_ask_beads so a closed Bead's Ask still counts:
+    landing closes the Epic, and an Ask it carried or a child carried must not vanish
+    with that close unanswered (bar-kit-ssb.2, 2026-12-13). The refusal names each such
+    Bead and its Ask kind, and lands nothing: it runs before any branch moves and before
+    the epic review's approval is spent, so the same approval lands the Epic once the
+    Manager settles each Ask (fac-as77.34.1). A read that cannot answer refuses too, the
+    way the approval gate refuses rather than guess.
+    """
+    listed = open_ask_beads(repo)
+    if listed is None:
+        sys.exit(f"factory: {epic}'s open Asks could not be read, so nothing was landed.")
+    waiting = []
+    for bead in listed:
+        if not isinstance(bead, dict):
+            continue
+        bead_id = bead.get("id")
+        if not bead_id or not bead_under_epic(repo, str(bead_id), epic):
+            continue
+        kind = open_ask_kind(repo, str(bead_id))
+        waiting.append(f"{bead_id} ({kind} Ask)" if kind else str(bead_id))
+    if waiting:
+        sys.exit(
+            f"factory: {epic} cannot land while an open Ask waits on it or a Bead under it: "
+            f"{', '.join(waiting)}, so nothing was landed. Settle each open Ask first "
+            '(factory answer <Bead> "<your answer>"), then land again on the same approval.'
+        )
+
+
 def git_at(repo, *args):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
     try:
@@ -2506,12 +2581,13 @@ def remove_worktree(main, worktree):
 def land_epic(epic):
     """Lands one Epic's branch on develop, or main where there is none, after approval.
 
-    The gate is read before any branch moves: the epic review must have approved the
-    Epic branch's current head, or the landing refuses with a plain sentence saying
-    the review has not approved this head. No landing Ask is put to the Human for an
-    Epic (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
-    through bin/land, and only a landing that happened closes the Epic Bead with the
-    landing as its reason, closes the Epic Manager's tab and removes its worktree
+    The gates are read before any branch moves: an open Ask on the Epic or a Bead under
+    it refuses first, naming each one and leaving the approval unused, and the epic
+    review must have approved the Epic branch's current head, or the landing refuses
+    with a plain sentence saying the review has not approved this head. No landing Ask
+    is put to the Human for an Epic (fac-mre8.28). With approval the Epic Manager's own
+    worktree lands its branch through bin/land, and only a landing that happened closes
+    the Epic Bead with the landing as its reason, closes the Epic Manager's tab and removes its worktree
     (fac-as77.1.5, fac-as77.1.10).
     """
     main = land_main_checkout()
@@ -2530,6 +2606,10 @@ def land_epic(epic):
             f"factory: {epic} names no Epic branch, so nothing was landed. "
             f"Open its Epic Manager first: em {epic}."
         )
+    # Before any git command moves a branch and before the epic review's approval is
+    # spent: an open Ask on the Epic or a Bead under it refuses the landing, so the
+    # Manager settles the question first (fac-as77.34.1).
+    require_no_open_ask(main, epic)
     git_at(main, "fetch", "-q", "origin")
     target = "develop" if has_branch(main, "develop") else "main"
     # The approval gate reads the branch's head where the repo names it, before the
@@ -2831,14 +2911,14 @@ def space_project_reason(repo, reason_by_project):
     if not os.path.isdir(repo):
         reason = f"could not read {project}'s project folder"
     else:
-        open_asks = bd_json("-C", repo, "list", "--label", LABEL, "--json", "--limit", "0")
-        if not isinstance(open_asks, list):
+        open_asks = labelled_beads(repo, LABEL)
+        if open_asks is None:
             reason = f"could not read {project}'s Asks"
         elif open_asks:
             reason = f"{project} has an open Ask"
         else:
-            answered = bd_json("-C", repo, "list", "--label", ANSWERED, "--json", "--limit", "0")
-            if not isinstance(answered, list):
+            answered = labelled_beads(repo, ANSWERED)
+            if answered is None:
                 reason = f"could not read {project}'s answered Asks"
             elif answered:
                 reason = f"{project} has an answered Ask not yet acted on"
