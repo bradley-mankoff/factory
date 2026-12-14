@@ -613,27 +613,23 @@ def project_asks(repo):
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            comments = bd_json("-C", repo, "comments", bead["id"], "--json")
-            if not isinstance(comments, list):
+            fields, readable = latest_ask_fields(repo, bead["id"])
+            if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
-            # The latest Ask's comment holds the Ask; a later answer's comment is not one.
-            for comment in reversed(comments):
-                fields = parse_ask(comment.get("text", ""))
-                if fields:
-                    found.append(
-                        {
-                            "project": project,
-                            "kind": fields["kind"],
-                            "bead": bead["id"],
-                            "status": status,
-                            "question": fields["question"],
-                            "how_to_answer": fields["how_to_answer"],
-                            "asked": fields["asked"],
-                            "asking_pane": fields.get("asking_pane") or manager_pane,
-                        }
-                    )
-                    break
+            if fields:
+                found.append(
+                    {
+                        "project": project,
+                        "kind": fields["kind"],
+                        "bead": bead["id"],
+                        "status": status,
+                        "question": fields["question"],
+                        "how_to_answer": fields["how_to_answer"],
+                        "asked": fields["asked"],
+                        "asking_pane": fields.get("asking_pane") or manager_pane,
+                    }
+                )
     return found
 
 
@@ -1192,22 +1188,25 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_fields(bead):
-    """The fields of the latest Ask on the Bead, or None when it carries none.
+def latest_ask_fields(repo, bead):
+    """The fields of the latest Ask on the Bead, and whether bd could read its comments.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
-    comment is not one, so the scan runs backwards to the last Ask-shaped comment. A
-    Beads that cannot be read here answers None either way, so a caller falls back to
-    the project's Project Manager rather than losing the answer (fac-as77.1.1).
+    comment is not one, so the scan runs backwards to the last Ask-shaped comment.
+    Readable is False only when bd could not answer; a readable Bead carrying no Ask
+    answers (None, True). The one scan serves every Ask read (fac-as77.34.2): a caller
+    listing Asks reports an unreadable Bead skipped, while a caller that only needs
+    the asking pane falls back to the project's Project Manager rather than losing
+    the answer (fac-as77.1.1).
     """
-    comments = bd_json("comments", bead, "--json")
+    comments = bd_json("-C", repo, "comments", bead, "--json")
     if not isinstance(comments, list):
-        return None
+        return None, False
     for comment in reversed(comments):
         fields = parse_ask(comment_text(comment))
         if fields:
-            return fields
-    return None
+            return fields, True
+    return None, True
 
 
 def pane_named_by_pm_pane(main, *extra):
@@ -1242,6 +1241,16 @@ MANAGER_START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
 
 class ManagerNotStarted(Exception):
     """A Manager that could not be found or started, with the reason in words."""
+
+
+class BeadRecordUnreadable(Exception):
+    """bd could not answer for one Bead record, naming that Bead in its message.
+
+    A parent walk raises it where bd refused or answered other than its JSON, which is
+    not the same as bd answering and naming no Bead: the first ends a walk that must
+    not guess, the second ends it. factory land refuses on it; factory answer reads
+    it as no Epic found and falls back, as it always has (fac-as77.34.2).
+    """
 
 
 class HerdrUnreadable(Exception):
@@ -1323,22 +1332,44 @@ def open_answer_manager(folder, pane, command):
     wait_for_manager_session(pane, opened_at)
 
 
+def ancestor_records(repo, bead):
+    """A Bead's records from the Bead up its parent chain, itself first.
+
+    The walk follows bd's `parent` links and stops at a Bead with no parent, at a Bead
+    bd names none for, or where the chain cycles back on itself. A record bd could not
+    answer for raises BeadRecordUnreadable naming that Bead, so a caller that must not
+    guess refuses where the walk breaks instead of passing the Bead over.
+    """
+    current = str(bead)
+    seen = set()
+    while current and current not in seen:
+        seen.add(current)
+        record, readable = read_bead_record(repo, current)
+        if not readable:
+            raise BeadRecordUnreadable(f"bd could not read {current}")
+        if record is None:
+            return
+        yield record
+        parent = record.get("parent")
+        if not isinstance(parent, str) or not parent:
+            return
+        current = parent
+
+
 def epic_of_bead(repo, bead):
     """The Epic holding a Bead, walked up the parent chain bd records, or None.
 
     The Bead itself when bd calls it an Epic, as bin/tell-pm resolves an Epic id: no part
-    of the Epic is guessed from a pane name, which bin/pm-pane may have shortened.
+    of the Epic is guessed from a pane name, which bin/pm-pane may have shortened. A
+    chain bd could not answer for is no Epic found, so its caller falls back as it did
+    before the walk was shared (fac-as77.34.2).
     """
-    current = bead
-    for _ in range(10):
-        record = bead_record(repo, current)
-        if record is None:
-            return None
-        if record.get("issue_type") == "epic":
-            return record
-        current = record.get("parent")
-        if not current:
-            return None
+    try:
+        for record in ancestor_records(repo, bead):
+            if record.get("issue_type") == "epic":
+                return record
+    except BeadRecordUnreadable:
+        return None
     return None
 
 
@@ -1605,7 +1636,7 @@ def answer(argv):
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
     # The asking pane is read before the answer is written, from the Ask as it was put in.
-    fields = latest_ask_fields(ask_id)
+    fields, _readable = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
@@ -2371,32 +2402,20 @@ def bead_under_epic(repo, bead_id, epic):
     """True when a Bead is the Epic itself or sits under it, walked up bd's parent chain.
 
     The walk names no depth in advance: a child task, a sub-Epic and anything under
-    either all reach the Epic by following `parent` links, and a chain that ends or
-    cycles without reaching it is not under it.
+    either all reach the Epic by following `parent` links, and a chain that ends,
+    cycles or breaks at a Bead bd names none for without reaching it is not under it.
+    A record bd could not answer for raises BeadRecordUnreadable instead, so the
+    caller refuses rather than passing the Bead over (fac-as77.34.2).
     """
-    current = bead_id
-    seen = set()
-    while current and current not in seen:
-        if current == epic:
-            return True
-        seen.add(current)
-        record = bead_record(repo, str(current))
-        if record is None:
-            return False
-        current = record.get("parent")
-    return False
+    if str(bead_id) == epic:
+        return True
+    return any(record.get("id") == epic for record in ancestor_records(repo, bead_id))
 
 
 def open_ask_kind(repo, bead):
-    """The kind of a Bead's latest Ask, read from its comments, or None when none reads."""
-    comments = bd_json("-C", repo, "comments", bead, "--json")
-    if not isinstance(comments, list):
-        return None
-    for comment in reversed(comments):
-        fields = parse_ask(comment_text(comment))
-        if fields:
-            return fields.get("kind")
-    return None
+    """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
+    fields, _readable = latest_ask_fields(repo, bead)
+    return fields.get("kind") if fields else None
 
 
 def require_no_open_ask(repo, epic):
@@ -2407,21 +2426,33 @@ def require_no_open_ask(repo, epic):
     with that close unanswered (bar-kit-ssb.2, 2026-12-13). The refusal names each such
     Bead and its Ask kind, and lands nothing: it runs before any branch moves and before
     the epic review's approval is spent, so the same approval lands the Epic once the
-    Manager settles each Ask (fac-as77.34.1). A read that cannot answer refuses too, the
-    way the approval gate refuses rather than guess.
+    Manager settles each Ask (fac-as77.34.1). A read that cannot answer refuses too (a chain
+    bd cannot read, or a waiting entry naming no Bead), the way the approval gate refuses
+    rather than guess (fac-as77.34.2).
     """
     listed = open_ask_beads(repo)
     if listed is None:
         sys.exit(f"factory: {epic}'s open Asks could not be read, so nothing was landed.")
     waiting = []
     for bead in listed:
-        if not isinstance(bead, dict):
+        bead_id = bead.get("id") if isinstance(bead, dict) else None
+        if not isinstance(bead_id, str) or not bead_id:
+            sys.exit(
+                f"factory: {epic}'s waiting-on-human list holds an entry naming no Bead ({bead!r}), "
+                "so whether an open Ask sits under the Epic could not be read and nothing was landed. "
+                "The epic review's approval is unused."
+            )
+        try:
+            under_epic = bead_under_epic(repo, bead_id, epic)
+        except BeadRecordUnreadable as failure:
+            sys.exit(
+                f"factory: {bead_id} carries an open Ask, but whether it sits under {epic} could not be read "
+                f"({failure}), so nothing was landed. The epic review's approval is unused."
+            )
+        if not under_epic:
             continue
-        bead_id = bead.get("id")
-        if not bead_id or not bead_under_epic(repo, str(bead_id), epic):
-            continue
-        kind = open_ask_kind(repo, str(bead_id))
-        waiting.append(f"{bead_id} ({kind} Ask)" if kind else str(bead_id))
+        kind = open_ask_kind(repo, bead_id)
+        waiting.append(f"{bead_id} ({kind} Ask)" if kind else bead_id)
     if waiting:
         sys.exit(
             f"factory: {epic} cannot land while an open Ask waits on it or a Bead under it: "
@@ -2466,11 +2497,37 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-def bead_record(repo, bead):
-    """One Bead as bd shows it, or None when bd names no such Bead."""
-    shown = bd_json("-C", repo, "show", bead, "--json")
+def read_bead_record(repo, bead):
+    """One Bead as bd shows it, and whether bd could answer for it.
+
+    bd answers an absent Bead plainly: exit 1, its not-found line on stderr and an
+    error object on stdout naming no issues found, and that answer gives (None,
+    True): the Bead is absent, which ends a parent walk. Any other failure (no Beads
+    database, say), or an answer that is not bd's JSON, gives (None, False): the
+    record is unreadable, which refuses a walk that must not guess (fac-as77.34.2).
+    """
+    result = run_bd("-C", repo, "show", bead, "--json")
+    if result.returncode != 0 and result.stderr:
+        sys.stderr.write(result.stderr)
+    parsed = True
+    try:
+        shown = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        shown = None
+        parsed = False
+    error = shown.get("error") if isinstance(shown, dict) else None
+    if isinstance(error, str) and "no issues found" in error:
+        return None, True
+    if result.returncode != 0 or not parsed:
+        return None, False
     row = shown[0] if isinstance(shown, list) and shown else shown
-    return row if isinstance(row, dict) else None
+    return (row if isinstance(row, dict) else None), True
+
+
+def bead_record(repo, bead):
+    """One Bead as bd shows it, or None when bd names no such Bead or could not answer."""
+    record, _readable = read_bead_record(repo, bead)
+    return record
 
 
 def epic_branch_of(bead):
