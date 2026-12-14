@@ -155,6 +155,37 @@ void test("every snippet passes archon workflow test when pasted into a Workflow
 	}
 });
 
+/** The `model:` a Workflow's node names, read from the node's own block. */
+const nodeModel = (workflow: string, id: string): string | undefined => {
+	const lines = readFileSync(workflowFile(workflow), "utf8").split("\n");
+	const start = lines.findIndex((line) => line.trim() === `- id: ${id}`);
+	assert.ok(start >= 0, `${workflow} has a ${id} node`);
+
+	for (let at = start + 1; at < lines.length; at++) {
+		if (/^\s*- id: \S+/.test(lines[at])) {break;}
+		const model = /^\s*model:\s*(.+)$/.exec(lines[at]);
+		if (model) {return model[1];}
+	}
+
+	return undefined;
+};
+
+void test("the demo node names @demo", () => {
+	assert.equal(nodeModel("factory-build-gated", "demo"), '["@demo", medium]');
+});
+
+void test("each research node names @scout", () => {
+	for (const id of ["look-a", "look-b", "combine"]) {
+		assert.equal(nodeModel("factory-research", id), '["@scout", medium]', `factory-research's ${id} node runs on the Scout Chain`);
+	}
+});
+
+void test("each standards review names @standards-review", () => {
+	for (const workflow of ["factory-build", "factory-build-gated", "factory-epic-review"]) {
+		assert.equal(nodeModel(workflow, "standards"), '["@standards-review", large]', `${workflow}'s standards node names its own role`);
+	}
+});
+
 void test("the router and the Project Manager's instructions point to the node library", () => {
 	assert.match(readFileSync(join(coreGroup, "README.md"), "utf8"), /NODES\.md/, "the router names NODES.md");
 	assert.match(

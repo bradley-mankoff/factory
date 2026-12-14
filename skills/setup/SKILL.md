@@ -15,26 +15,37 @@ touches only the key the person asked about.
 ## Models
 
 Models live in the Chains file, `~/.config/factory/chains.json`: each role's ordered models
-and thinking levels, the one place a model is changed. The six roles are the Project
-Manager (`pm`, which plans the project and starts its Runs), the Epic Manager (`em`,
-which builds one Epic, starting its Runs), the GM (`gm`, which looks after the whole
-Mac: admin, the roadmap and questions about the Factory), the spec review, the work
-agent and the Scout.
+and thinking levels, the one place a model is changed. Install ships no models, so a fresh
+Mac's Chains file is blank. The eight roles are the Project Manager (`pm`, which plans the
+project and starts its Runs), the Epic Manager (`em`, which builds one Epic, starting its
+Runs), the GM (`gm`, which looks after the whole Mac: admin, the roadmap and questions
+about the Factory), the work agent, the spec review, the standards review, the demo and
+the Scout.
 
-To show the person what each role runs on, run:
+Setup asks for each role's models, offering only the models the Mac is signed in to, and
+writes each answer through pi-chains-config: ask the person here which models, in order,
+each role should run on, one answer per role naming its models separated by commas (each
+a model name with a thinking level after it when they want one other than the role's
+current first level), and pass their answers to the command below on its standard input,
+or let them run it in a terminal and answer each prompt there, where the step lists the
+signed-in models by number or name, so an answer there can be 1 high, 2 medium. An answer
+replaces that role's whole Chain with the models typed, in order, so the person lists
+every model they want the role to run on, fallbacks included; say that plainly before
+they answer. A blank answer keeps that role's whole Chain as it is, fallbacks included,
+and writes nothing for it. Without a yes the same command only lists the roles:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup models --yes
 ```
 
-It prints one line per role with its model and names the Chains file. To change a role,
-run:
+To change a role's models, run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup models --yes --edit
 ```
 
-It opens that file; the change applies at the next install. In a Manager pane, `/chains`
+It asks each role again, with the same rules as above, and then opens that file; the
+change applies at the next install. In a Manager pane, `/chains`
 edits the pane's own file instead, so the edit reaches only that pane, and `/chains
 --holistic` edits the Mac-wide file, so one edit reaches every Project Manager.
 

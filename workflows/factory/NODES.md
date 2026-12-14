@@ -8,8 +8,8 @@ syntax. An agent's prompt text lives in the Factory's `prompts/` folder,
 Paste a snippet into the `nodes:` list of a Workflow folder, beside its `fixtures/`, then run
 `archon workflow test <name>`. An AI node names a role, never a model: its `model:` is a
 preference list that keeps the role first and ends in a tier, such as `model: ["@work", medium]`,
-`["@spec-review", large]` or `["@standards-review", large]` — the form `archon validate workflows`
-accepts for a global Workflow, where a bare `@alias` is not portable. On a Factory Mac the role
+`["@spec-review", large]`, `["@standards-review", large]`, `["@demo", medium]` or
+`["@scout", medium]` — the form `archon validate workflows` accepts for a global Workflow, where a bare `@alias` is not portable. On a Factory Mac the role
 alias resolves first, so the role's Chain still sets the model and thinking level (the Human,
 2026-11-06); the tier only applies where the alias is missing, and install binds every tier to
 the work Chain (`bin/archon-roles`), so `@work`'s `medium` and the reviews' `large` fall back to
@@ -91,8 +91,8 @@ previous AI node's session, and a review inside the work agent's session is not 
 
 Judges whether the change follows the repo's coding standards and avoids a baseline of code smells,
 fixing inside the diff what it finds and committing; it withholds only for a defect it cannot fix
-there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (the
-`@work` Chain); tools: all of pi's; no Flows file; the same verdict.
+there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (its own
+Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same verdict.
 
 ```yaml
   - id: standards
@@ -113,14 +113,14 @@ there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standar
 ### The demo agent (`demo`)
 
 Records a video of the change working for a Human gate, following the `record-demo` skill, and
-changes nothing in the repo. Role `@work`; tools: read, bash and write; prompt: written into the
-node; no Flows file, because the gate reads the video's file.
+changes nothing in the repo. Role `@demo` (its own Chain, `chain/demo`); tools: read, bash and
+write; prompt: written into the node; no Flows file, because the gate reads the video's file.
 
 ```yaml
   - id: demo
     context: fresh
     depends_on: [land-hold]
-    model: ["@work", medium]
+    model: ["@demo", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |
@@ -132,17 +132,18 @@ node; no Flows file, because the gate reads the video's file.
       $bead.output
 ```
 
-### The research agents (`look-a`, `look-b`)
+### The scout agents (`look-a`, `look-b`)
 
 Two independent looks at one question, in parallel, each writing its findings and evidence to a file
-in the Run's artifacts, so the Project Manager's context stays free. Role `@work`; tools: read and
+in the Run's artifacts, so the Project Manager's context stays free. Role `@scout` (its own
+Chain, `chain/scout`, shared with the Scouts a Manager sends); tools: read and
 bash; prompt: written into the node; Flows `flows/look-a` and `flows/look-b`: `file-exists
 findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 
 ```yaml
   - id: look-a
     depends_on: [prompts]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -162,7 +163,7 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 
   - id: look-b
     depends_on: [prompts]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -184,19 +185,19 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 ### The combined findings node (`combine`)
 
 Reads the two research files and writes one combined account: the answer in at most five sentences,
-then where they agree, where they disagree and what is unknown. Role `@work`; tools: read and write;
+then where they agree, where they disagree and what is unknown. Role `@scout`; tools: read and write;
 prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`, `no-changes`.
 
 ```yaml
   - id: combine
     depends_on: [look-a, look-b]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
       $prompts.output.marker_combine
       The Run's message starts with the Project Manager's pane and " · "; the question follows: $ARGUMENTS
-      Two researchers answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
+      Two scouts answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
       Write one combined account to $ARTIFACTS_DIR/findings.md. Begin it with the answer
       in at most five sentences, then where they agree, where they disagree and which
       evidence is stronger, and what is still unknown.

@@ -97,9 +97,11 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 		const aliases = listAliases(home).map((alias): [string, Role] => [alias.name, alias.effective]);
 		aliases.sort((a, b) => a[0].localeCompare(b[0]));
 		assert.deepEqual(aliases, [
+			["@demo", { provider: "pi", model: "chain/demo" }],
 			["@reviewer", { provider: "pi", model: "chain/work" }],
+			["@scout", { provider: "pi", model: "chain/scout" }],
 			["@spec-review", { provider: "pi", model: "chain/spec-review" }],
-			["@standards-review", { provider: "pi", model: "chain/work" }],
+			["@standards-review", { provider: "pi", model: "chain/standards-review" }],
 			["@work", { provider: "pi", model: "chain/work" }],
 		]);
 
@@ -133,6 +135,28 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	}
 });
 
+const factoryRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+
+void test("--list prints the Factory's eight roles, one per line", () => {
+	const env = { ...process.env };
+	delete env.ARCHON_HOME;
+
+	const listed = spawnSync(helper, ["--list"], { encoding: "utf8", env });
+	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
+	assert.deepEqual(listed.stdout.trim().split("\n"), factoryRoles);
+});
+
+void test("--chain names each Factory role's own Chain", () => {
+	const env = { ...process.env };
+	delete env.ARCHON_HOME;
+
+	for (const role of factoryRoles) {
+		const chain = spawnSync(helper, ["--chain", role], { encoding: "utf8", env });
+		assert.equal(chain.status, 0, chain.stderr || chain.stdout);
+		assert.equal(chain.stdout.trim(), `chain/${role}`, `${role} runs on its own Chain`);
+	}
+});
+
 void test("an install-scope alias the roles do not set is unset", () => {
 	const home = makeArchonHome();
 
@@ -150,7 +174,7 @@ void test("an install-scope alias the roles do not set is unset", () => {
 			.map((alias) => alias.name)
 			.sort((a, b) => a.localeCompare(b));
 
-		assert.deepEqual(install, ["@reviewer", "@spec-review", "@standards-review", "@work"]);
+		assert.deepEqual(install, ["@demo", "@reviewer", "@scout", "@spec-review", "@standards-review", "@work"]);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

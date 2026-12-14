@@ -1,0 +1,39 @@
+#!/bin/sh
+# Missing model roles: which Factory roles have no model in a Chains file (fac-as77.29.3).
+#
+#   bin/missing-model-roles <chains file>
+#
+# It prints each role with no entry in the file, one per line, and exits 1 while any is
+# missing and 0 when every role has at least one model, so a caller reads the answer from
+# the exit code and the lines together; it exits 2, printing nothing on stdout, when the
+# roles themselves cannot be listed. A file that is missing or is not JSON names every
+# role: a Chains file nobody can read sets no role. The roles are the ones
+# bin/archon-roles names once (`--list` here beside this script), so this script cannot
+# disagree with the Factory about which roles there are. It is a script because the
+# check is mechanical, never a model call; project-manager/model-roles.ts runs it at a
+# Manager's start and again on each submitted prompt.
+set -eu
+[ "$#" -eq 1 ] || { echo "usage: missing-model-roles <chains file>" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+python3 - "$1" "$here/archon-roles" <<'PY'
+import json, subprocess, sys
+
+try:
+    roles = subprocess.run([sys.argv[2], "--list"], capture_output=True, text=True, check=True).stdout.split()
+except Exception as exc:
+    print(f"missing-model-roles: cannot list the Factory roles: {exc}", file=sys.stderr)
+    sys.exit(2)
+try:
+    with open(sys.argv[1]) as chains:
+        data = json.load(chains)
+except Exception:
+    data = None
+missing = [
+    role
+    for role in roles
+    if not (isinstance(data, dict) and isinstance(data.get(role), list) and data.get(role))
+]
+for role in missing:
+    print(role)
+sys.exit(1 if missing else 0)
+PY

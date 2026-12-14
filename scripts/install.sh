@@ -498,10 +498,13 @@ install_factory() {
 	sync_release
 	ship_profile
 	read_profile
-	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
-	# package reads <agent dir>/chains.json, which install links to it in both pi folders
+	# The Chains file the Profile names. Install ships no models: a Mac with no file there
+	# gets a blank one, with no roles, and scripts/setup models asks the person for each
+	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
+	# here. The Human edits this copy per Mac, and the pi-chains package reads
+	# <agent dir>/chains.json, which install links to it in both pi folders
 	# (fac-qpv.1.1, fac-qpv.8.1).
-	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
+	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"; }
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
@@ -687,13 +690,14 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The six extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The seven extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
-	# the Scout's lookup gate (fac-60v.20.6)
-	# and the recorder that appends each turn to the session activity store (fac-0r6.5),
+	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
+	# session activity store (fac-0r6.5) and the model-roles block that warns at a Manager's
+	# start and refuses its prompts while a Factory role has no model (fac-as77.29.3),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups model-roles; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds

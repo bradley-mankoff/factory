@@ -33,15 +33,16 @@ PM_MODEL=chain/pm
 # The model an Epic Manager starts on. Default: chain/em, the middle tier between the
 # Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
 # in the Chains file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. A Mac
-# whose Chains file names no em role starts its Epic Managers on PM_MODEL instead, with
-# one line saying so when an EM starts.
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Manager still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
-# the same way PM_MODEL does, and is changed the same way. A Mac whose Chains file names
-# no gm role starts its GM on PM_MODEL instead, with one line saying so.
+# the same way PM_MODEL does, and is changed the same way. While any role has no model
+# the GM still starts on this Chain and is blocked, with a warning naming the missing
+# roles (fac-as77.29.3).
 GM_MODEL=chain/gm
 
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
@@ -50,10 +51,12 @@ GM_MODEL=chain/gm
 BOARD_PORT=3917
 
 # The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. Default: ~/.config/factory/chains.json. install.sh copies config/chains.json
-# here when it is missing and never overwrites it. Pointed at with scripts/setup models
-# --yes, changed with scripts/setup models --yes --edit or by hand in any pane with the
-# setup skill.
+# is changed. Default: ~/.config/factory/chains.json. Install ships no models: install.sh
+# writes a blank Chains file (no roles) here when it is missing and never overwrites it.
+# Asked for with scripts/setup models --yes, which offers only models this Mac is signed
+# in to; an answer there names a role's models in order, separated by commas, and replaces
+# its whole Chain, a blank keeps it, and scripts/setup models --yes --edit opens this file
+# afterwards, or a person changes it by hand in any pane with the setup skill.
 CHAINS=$HOME/.config/factory/chains.json
 
 # The folder new projects go in. Default: ~/Projects. Set it with
