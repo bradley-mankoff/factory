@@ -32,9 +32,9 @@
 # land, the Archon home and the Workflow library, and the Chains file. install reads it
 # and follows it, ships config/profile when no Profile exists, and never overwrites one
 # (fac-qpv.6.3). Its CLAUDE key, written by an install given --claude, says whether this Mac
-# uses Claude through the bridge: a plain install ships no bridge and no Claude model, while
-# a Mac that already holds the bridge in a Factory pi folder counts as having chosen Claude
-# and gains CLAUDE=yes on its next install (fac-as77.19.1).
+# uses Claude through the bridge: a plain install ships no bridge, and install ships no
+# models, writing a blank Chains file; a Mac that already holds the bridge in a Factory pi
+# folder counts as having chosen Claude and gains CLAUDE=yes on its next install (fac-as77.19.1).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
 #
@@ -952,7 +952,7 @@ WRAPPER
 	# stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
-	# A Mac with no Claude Code found loads no bridge, so the shipped lists' bridge entry goes.
+	# A Mac with no Claude Code found loads no bridge, so the shipped settings' bridge entry goes.
 	if [ -z "$claude_code_path" ]; then remove_bridge_from_settings "$pm_dir/settings.json"; fi
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
@@ -1059,7 +1059,7 @@ WRAPPER
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	# A Mac with no Claude Code found loads no bridge, so the shipped list's bridge entry goes.
+	# A Mac with no Claude Code found loads no bridge, so the shipped settings' bridge entry goes.
 	if [ -z "$claude_code_path" ]; then remove_bridge_from_settings "$pi_dir/settings.json"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.

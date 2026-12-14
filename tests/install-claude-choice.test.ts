@@ -100,7 +100,7 @@ void test("install with --claude records the choice in the Profile, installs the
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list names the bridge`);
 			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder holds the bridge`);
 		}
-		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "install ships no models, so the Chains file it writes is blank")
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "install ships no models, so the Chains file it writes is blank");
 	} finally {
 		removeMac(mac);
 	}
