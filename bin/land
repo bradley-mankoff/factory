@@ -87,6 +87,11 @@ refuse() {
 	exit 1
 }
 
+# An empty check command passes every check without running anything: `sh -c ""` exits 0,
+# and the squash re-check below once defaulted an empty FACTORY_CHECK to true. Refuse here,
+# before any branch moves and whichever landing this is, naming the cause (fac-as77.27.1).
+[ -n "${FACTORY_CHECK:-}" ] || refuse "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command, so nothing was landed"
+
 # The branch to land on. bin/base carries an adopting Run's base forward from the Run its
 # chain started from, because Archon refuses --base on --adopt and so records the project's
 # default for the adopting Run (fac-02k). A run that adopts nothing lands on $BASE_BRANCH.
@@ -383,7 +388,7 @@ squash)
 	# as the change failing a check it never faced (fac-mre8.40). The command is read out of
 	# the shell's own `command not found` line; when no line names one, the note says a
 	# command the check needs, which is still that the check could not run.
-	out=$(cd "$tmp/tree" && sh -c "${FACTORY_CHECK:-true}" 2>&1) && check_status=0 || check_status=$?
+	out=$(cd "$tmp/tree" && sh -c "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
 	if [ "$check_status" -ne 0 ]; then
 		if [ "$check_status" -eq 127 ]; then
 			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a

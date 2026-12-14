@@ -249,14 +249,20 @@ Bead and `bin/finish` names them in the Notice — the only place a task Run, wh
 
 ### The checks (`checks`)
 
-Runs the project's check command, `FACTORY_CHECK` from the project's `.archon/.env`, and prints its
-last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. The work agent was held to the same check
-by its Flows file while it worked; this runs it in a shell node after the agent has finished and the shared git config has been restored (`git-config` above).
+Runs the project's check command, `FACTORY_CHECK` from the project's `.archon/.env` (or the Run's
+`check_command` input, which every node that runs the check or hands it to the landing puts ahead of
+it), and prints its last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. An empty check command
+fails a node that runs the check, naming the missing `FACTORY_CHECK`, rather than passing a check
+that never ran: `sh -c ""` exits 0. The work agent was held to the same check by its Flows file while
+it worked; this runs it in a shell node after the agent has finished and the shared git config has
+been restored (`git-config` above).
 
 ```yaml
   - id: checks
     depends_on: [git-config]
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 ```
@@ -269,9 +275,11 @@ research answer from a change.
   - id: checks
     depends_on: [git-config]
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
+        if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
         sh -c "$FACTORY_CHECK"
       fi
 ```
@@ -292,6 +300,8 @@ files, and fails the node, and so stops the landing, when they fail.
     depends_on: [standards]
     when: "$standards.output.approved == true"
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status

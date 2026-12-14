@@ -189,11 +189,12 @@ const makeRun = (): Run => {
 	};
 };
 
-/** Every core Workflow's shell nodes that run the check: the checks node, and the builds' recheck. */
+/** Every core Workflow's shell nodes that run the check: the checks node, and the recheck after the reviews. */
 const checkNodes = {
 	"factory-task": ["checks"],
 	"factory-build": ["checks", "recheck"],
 	"factory-build-gated": ["checks", "recheck"],
+	"factory-epic-review": ["checks", "recheck"],
 } satisfies Record<string, Array<string>>;
 
 /**
@@ -216,6 +217,31 @@ const assertScopedCheckRuns = (workflow: string, node: string) => {
 
 void test("every core Workflow's check nodes run the command --input check_command gives it, not FACTORY_CHECK", () => {
 	for (const [workflow, nodes] of Object.entries(checkNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
+});
+
+/**
+ * An empty check must fail, not pass: `sh -c ""` exits 0, so a project with no
+ * `FACTORY_CHECK` in `.archon/.env` and a Run given no `check_command` would
+ * otherwise print a pass for a check that never ran. Every node that runs the
+ * check exits nonzero and names the missing `FACTORY_CHECK` (fac-as77.27.1).
+ */
+/** One check site of one core Workflow, run with FACTORY_CHECK and check_command both empty: it must fail, naming each missing one. */
+const assertEmptyCheckFails = (workflow: string, node: string) => {
+	const run = makeRun();
+
+	try {
+		const result = run.node(workflow, node, { FACTORY_CHECK: "", INPUTS_CHECK_COMMAND: "" });
+		const output = result.stdout + result.stderr;
+		assert.notEqual(result.status, 0, `${workflow}'s ${node} fails when the check command is empty`);
+		assert.match(output, /no FACTORY_CHECK in \.archon\/\.env/, `${workflow}'s ${node} names the missing FACTORY_CHECK`);
+		assert.match(output, /check_command/, `${workflow}'s ${node} names the missing check_command input`);
+	} finally {
+		run.remove();
+	}
+};
+
+void test("every core Workflow's check nodes fail on an empty check, naming the missing FACTORY_CHECK", () => {
+	for (const [workflow, nodes] of Object.entries(checkNodes)) {for (const node of nodes) {assertEmptyCheckFails(workflow, node);}}
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
