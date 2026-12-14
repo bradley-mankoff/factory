@@ -246,6 +246,7 @@
 
 ## State
 > What the tools write as they run, outside the folders they install into.
+~/.local/state/factory/gm/  — The GM's state folder, beside its councils/ folder: grants holds the kinds of decision the person has granted the GM, one a line, which the GM changes only on the person's word — install makes it empty on a new install and the GM launcher makes it stand at each start, either way never overwriting a granted list — and decided beside it holds one line for every decision the GM makes under a grant (what, when, why, the undo), written by factory answer --gm, so the person can check and reverse each one (fac-as77.31.7)  [runtime]
 ~/.local/state/pi-chains  — pi-chains' own folder, created on first use: accounts.json marks each account used up and when it resets, which every agent on the Mac reads, and pi-chains writes it only when an account is marked used up, so its absence is expected (fac-qpv.1.2, fac-qpv.8.1)  [runtime]
 ~/.local/share/soft-delete/  — pi-soft-delete's archives, one folder per destructive command named for its date, time and rule id, holding the copies under files/ or the commits as a git bundle under bundles/ and a note.md with the command, the folder it ran in, the session file and the restore steps; a folder older than the keep-days, a week unless a Mac sets another, is purged on the next write and at session start; pi-soft-delete is the Human's own package, which the Factory core does not install and a Profile's RUN_PACKAGES can give a Run (fac-iaw.1, fac-iaw.3)  [runtime]
 

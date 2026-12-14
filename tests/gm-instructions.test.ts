@@ -275,3 +275,34 @@ void test("the toy cases read only the board the GM reads, so the answer key mat
   assert.doesNotMatch(words, /other Beads/, "no case has the GM settle routing by reading a project's other Beads");
   assert.match(caseText(8), /settles it itself by reading READMEs and open Epics' titles/i, "Case 8 settles with READMEs and Epic titles alone");
 });
+
+void test("the GM answers a question for the person only under a grant, and never otherwise", () => {
+  const words = text();
+  assert.match(words, /never answer a question for the person[^.]*except under a grant/is, "answering for the person happens only under a grant");
+  assert.doesNotMatch(words, /never answer a question for the person, even when the answer looks obvious\./, "the old absolute rule, with no grant in it, is gone");
+  assert.match(mayDoText(), /answer a question yourself only under a standing grant/i, "the may-do list carries the grant rule");
+  assert.match(mayDoText(), /decide no kind it does not name/, "the GM decides no kind its grants list does not name");
+});
+
+void test("the GM's grants list is one kind of decision per line in its state folder, changed only on the person's word", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /~\/\.local\/state\/factory\/gm\/grants/, "the grants list sits in the GM's state folder");
+  assert.match(mayDo, /one kind of decision per line/, "one kind of decision stands on each line");
+  assert.match(mayDo, /change it only on the person's word/, "the GM changes the list only on the person's word");
+  assert.match(mayDo, /show the change/, "a change to the list is shown");
+});
+
+void test("a GM decision is answered with factory answer --gm and listed in the Decided list with its reason and undo", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /`factory answer --gm --reason "<why>" <ask> "<words>"`/, "the GM answers under a grant with the GM-marked form");
+  assert.match(mayDo, /records the answer as the GM's on the standing grant/, "the answer is recorded as the GM's on the standing grant");
+  assert.match(mayDo, /never use the `--gm` form for the person's own answer/i, "the person's own answer is never GM-marked");
+  assert.match(mayDo, /~\/\.local\/state\/factory\/gm\/decided/, "the Decided list sits beside the grants");
+  assert.match(mayDo, /with what, when, why and the undo/, "the Decided line carries what, when, why and the undo");
+  assert.match(mayDo, /the command refuses when the kind stands on no grant/, "the command itself refuses a decision on no grant");
+});
+
+void test("when the person reverses a GM decision, the GM narrows that grant with the person's words", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /reverses a decision you made under a grant[^.]*narrow that grant with the person's words/s, "a reversal narrows the grant in the person's words");
+});

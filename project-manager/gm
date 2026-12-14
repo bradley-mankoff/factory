@@ -142,6 +142,14 @@ FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
 # Notices extension hands its lines to the turn the person's next message starts, emptying it
 # as it does, so neither kind wakes the GM (fac-as77.31.5).
 FACTORY_ACCUMULATED_FILE=$HOME/.local/share/factory/notices/$pane.accumulated
+# The GM's grants list, in its state folder beside its councils (fac-as77.31.7): the
+# kinds of decision the person has granted it, one a line, which it changes only on
+# the person's word. Install makes the file empty on a new install; starting the GM
+# makes it stand here too, so a Mac whose install predates the list, or whose file
+# was taken away, starts with no grants rather than deciding on an unwritten word.
+# Touch never overwrites: a list the person granted stands as it was.
+mkdir -p "$HOME/.local/state/factory/gm" 2>/dev/null || true
+touch "$HOME/.local/state/factory/gm/grants" 2>/dev/null || true
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export FACTORY_NOTICES_FILE FACTORY_ACCUMULATED_FILE BEADS_BOARD_PORT
 

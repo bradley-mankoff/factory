@@ -95,6 +95,21 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
+`factory answer --gm [--reason <why>] <ask> <words>` is the GM's form of the same
+command, for a decision the person has granted it: the grants are one kind of
+decision per line in `grants` in the GM's state folder
+(`~/.local/state/factory/gm/`), which the GM changes only on the person's word, and
+a new install's list is empty. The GM-marked form is accepted only on a standing
+grant for the Ask's kind — today spec approval, for a spec-review Ask — and
+refuses, writing nothing, when the list names none. It records the answer as the
+GM's, on the standing grant, in the Bead comment and in the Notice to the pane
+that asked, and `factory asks` shows such an answered Ask as the GM's, so a
+Manager or a screen tells it from the person's own answer. Every GM decision is
+also appended to `decided` beside the grants: one line with what was decided,
+when, why — the reason given, or the standing grant itself — and the undo where
+one exists, reopening the Ask. A GM-marked answer is a Bead Ask's answer only:
+the GM answers no Human gate under a grant (fac-as77.31.7).
+
 `factory land <epic id>` lands a finished Epic on develop, or on main where the project
 has no develop, only after the epic review approves the Epic branch's current head: the
 factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
@@ -276,8 +291,27 @@ SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
 # sends once per run-out and a check that finds work again clears the project's line
 # (fac-as77.31.6).
 GM_OUT_OF_WORK = os.path.join(FACTORY_ROOT, "notices", "gm.out-of-work")
+# The GM's own state folder, beside its councils: `grants` is the one short list
+# of the kinds of decision the person has granted the GM, one kind a line, which
+# the GM changes only on the person's word, and `decided` beside it holds one
+# receipt line for every decision the GM makes under a grant (fac-as77.31.7).
+# A new install's grants list is empty: install creates the file empty, and a
+# missing file reads as no grants at all.
+GM_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "factory", "gm")
+GM_GRANTS = os.path.join(GM_STATE_DIR, "grants")
+GM_DECIDED = os.path.join(GM_STATE_DIR, "decided")
+# The one standing grant there is today, spec approval, and the standing grant each
+# kind of Ask can be answered under, by the kind's name on the grants list: a
+# spec-review Ask is answered under spec approval, and an Ask of any other kind has
+# no grant to stand on (fac-as77.31.7).
+SPEC_APPROVAL_GRANT = "spec approval"
+GM_GRANTS_BY_KIND = {"spec-review": SPEC_APPROVAL_GRANT}
+# How a GM-marked answer opens on the Bead, as "The Human's answer" opens the
+# person's: `factory asks` reads a GM answer back by this opening and the grant
+# it names, so an answered Ask shows as the GM's rather than the person's.
+GM_ANSWER_PREFIX = "The GM's answer, "
 USAGE = (
-    "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
+    "usage: factory ask <bead id> <kind> <question> | factory answer [--gm [--reason <why>]] <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory out-of-work --project <repo> | factory stuck <words> "
@@ -715,21 +749,27 @@ def project_asks(repo):
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
             # The latest Ask's comment holds the Ask; a later answer's comment is not one.
-            for comment in reversed(comments):
-                fields = parse_ask(comment.get("text", ""))
+            for index in range(len(comments) - 1, -1, -1):
+                fields = parse_ask(comment_text(comments[index]))
                 if fields:
-                    found.append(
-                        {
-                            "project": project,
-                            "kind": fields["kind"],
-                            "bead": bead["id"],
-                            "status": status,
-                            "question": fields["question"],
-                            "how_to_answer": fields["how_to_answer"],
-                            "asked": fields["asked"],
-                            "asking_pane": fields.get("asking_pane") or manager_pane,
-                        }
-                    )
+                    entry = {
+                        "project": project,
+                        "kind": fields["kind"],
+                        "bead": bead["id"],
+                        "status": status,
+                        "question": fields["question"],
+                        "how_to_answer": fields["how_to_answer"],
+                        "asked": fields["asked"],
+                        "asking_pane": fields.get("asking_pane") or manager_pane,
+                    }
+                    # A GM-marked answer after the Ask shows the Ask as the GM's,
+                    # on its standing grant, in both forms of the list; the
+                    # person's own answer carries neither field (fac-as77.31.7).
+                    grant = gm_grant_of_answers(comments[index + 1 :])
+                    if grant:
+                        entry["answered_by"] = "gm"
+                        entry["grant"] = grant
+                    found.append(entry)
                     break
     return found
 
@@ -872,6 +912,8 @@ def asks(argv):
         heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
         if ask.get("asking_pane"):
             heading += f"  asked by {ask['asking_pane']}"
+        if ask.get("answered_by") == "gm":
+            heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
         print(heading)
         for line in ask["question"].split("\n"):
             print(f"  {line}")
@@ -1382,18 +1424,92 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
-def answer_comment(text):
-    """The Human's answer as the Bead records it, dated, for every kind of Ask."""
-    return f"The Human's answer, {datetime.now().strftime('%Y-%m-%d %H:%M')}: {text}"
+def gm_grants():
+    """The kinds of decision the person has granted the GM, one a line in `grants`.
+
+    A grants list no one can read — a new install's before install made it, say —
+    grants nothing: the GM has no standing to decide, and a GM-marked answer is
+    refused rather than taken on trust (fac-as77.31.7).
+    """
+    try:
+        with open(GM_GRANTS) as handle:
+            return [line.strip() for line in handle.read().splitlines() if line.strip()]
+    except OSError:
+        return []
 
 
-def record_answer(bead, words):
-    """Writes the Human's answer into state: the dated comment, then the label swap.
+def on_the_standing_grant(grant):
+    """How an answer names the standing grant it stood on, in the Bead, the Decided
+    list and the Notice to the asking pane (fac-as77.31.7)."""
+    return f'on the standing grant "{grant}"'
+
+
+def answer_comment(text, grant=None):
+    """An answer as the Bead records it, dated, for every kind of Ask.
+
+    The person's answer opens "The Human's answer"; a GM-marked answer opens
+    "The GM's answer" and names the standing grant it stood on, so the Bead
+    itself tells the two from each other (fac-as77.31.7).
+    """
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if grant:
+        return f"{GM_ANSWER_PREFIX}{stamp}, {on_the_standing_grant(grant)}: {text}"
+    return f"The Human's answer, {stamp}: {text}"
+
+
+def record_gm_decision(bead, kind, words, grant, reason):
+    """Appends one GM decision to the Decided list beside the grants.
+
+    One line carries what was decided, when, why — the reason the GM gave, or the
+    standing grant itself when it gave none — and the undo where one exists:
+    reopening the Ask, which for a Spec approval puts the spec-review Ask back
+    to the person. The answer is already on the Bead when this runs, so a list
+    that cannot be written warns and changes nothing else (fac-as77.31.7).
+    """
+    def one_line(text):
+        return " ".join(str(text).split())
+
+    why = f"{one_line(reason)} ({on_the_standing_grant(grant)})" if reason else on_the_standing_grant(grant)
+    line = (
+        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}; "
+        f"what: GM answered {kind} Ask {bead} in {project_name(os.getcwd())}: {one_line(words)}; "
+        f"why: {why}; undo: reopen the {kind} Ask on {bead}\n"
+    )
+    try:
+        os.makedirs(GM_STATE_DIR, exist_ok=True)
+        with open(GM_DECIDED, "a") as handle:
+            handle.write(line)
+    except OSError as failure:
+        sys.stderr.write(
+            f"factory: warning: recorded the GM's answer on {bead}, but the Decided list "
+            f"at {GM_DECIDED} could not be written: {failure}\n"
+        )
+
+
+def gm_grant_of_answers(comments):
+    """The standing grant words of a GM-marked answer among later comments, or None.
+
+    `factory asks` reads an answered Ask's showing from the answer comment that
+    follows its Ask: a GM-marked one opens with GM_ANSWER_PREFIX and names its
+    grant, and that grant is what the list shows; one naming none reads as spec
+    approval, the only grant there is today (fac-as77.31.7).
+    """
+    for comment in comments:
+        text = comment_text(comment)
+        if text.startswith(GM_ANSWER_PREFIX):
+            named = re.search(r'on the standing grant "([^"]+)"', text)
+            return named.group(1) if named else SPEC_APPROVAL_GRANT
+    return None
+
+
+def record_answer(bead, words, grant=None):
+    """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises.
+    carries the words its status promises. A grant names a GM-marked answer, recorded
+    as the GM's on that standing grant rather than as the person's.
     """
-    bd_write(bead, "comments", "add", bead, answer_comment(words))
+    bd_write(bead, "comments", "add", bead, answer_comment(words, grant))
     bd_write(bead, "label", "remove", bead, LABEL)
     bd_write(bead, "label", "add", bead, ANSWERED)
 
@@ -1598,7 +1714,7 @@ def answer_manager(bead, asking_pane, repo):
     return pane, main, MANAGER_START
 
 
-def tell_asking_pane(bead, words, asking_pane):
+def tell_asking_pane(bead, words, asking_pane, grant=None):
     """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
@@ -1619,6 +1735,8 @@ def tell_asking_pane(bead, words, asking_pane):
     the Bead — state first, as it was written — and the command ends well saying no
     Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
     started) is reported as that failure, non-zero, never as no Manager running.
+    A grant names a GM-marked answer: the Notice and this command's lines then
+    say the GM answered on that standing grant, never the Human (fac-as77.31.7).
     """
     repo = os.getcwd()
     project = project_name(repo)
@@ -1627,11 +1745,14 @@ def tell_asking_pane(bead, words, asking_pane):
     # as every answer was; only a pane with no running Manager needs one started, and
     # answer_manager says which one that is.
     pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    # How the record is named in this command's own lines: the person's answer as
+    # ever, or the GM's on its standing grant, so no line here calls a GM decision
+    # the Human's (fac-as77.31.7).
+    recorded = f"recorded the GM's answer on {bead}" if grant else f"recorded the Human's answer on {bead}"
+    if grant:
+        recorded += f" {on_the_standing_grant(grant)}"
     if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
-        print(
-            f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
-            "itself, so no Notice was left."
-        )
+        print(f"factory: {recorded}; {pane} is the asking pane itself, so no Notice was left.")
         return
     started = False
     no_manager = False
@@ -1653,21 +1774,25 @@ def tell_asking_pane(bead, words, asking_pane):
     except ManagerNotStarted:
         no_manager = True
     if no_manager:
-        print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
+        print(f"factory: {recorded}, but no Manager is running to act on it.")
         return
     # --known: the pane above came from the Ask's record or the project's .env, recorded
     # state rather than a name typed at send time, so tell-pm leaves the Notice without
     # its hand-typed-name check (fac-mre8.26).
     tell_pm = os.path.join(BIN, "tell-pm")
-    notice = f"The Human answered Ask {bead} in {project}: {words}"
+    notice = (
+        f"The GM answered Ask {bead} in {project} {on_the_standing_grant(grant)}: {words}"
+        if grant
+        else f"The Human answered Ask {bead} in {project}: {words}"
+    )
     told = subprocess.run([tell_pm, "--known", pane, notice], capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
-        sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
+        sys.exit(f"factory: {recorded}, but bin/tell-pm could not tell {pane}")
     if started:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}; started {pane}.")
+        print(f"factory: {recorded} and told {pane}; started {pane}.")
     else:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+        print(f"factory: {recorded} and told {pane}.")
 
 
 def login_shell_path():
@@ -1786,7 +1911,27 @@ def answer(argv):
     is refused and nothing is written, so a late relay or a second tap changes nothing.
     A gate's answer goes to Archon, whose queue is its state; a Bead id names no Run, so an
     answer to a Bead that begins with "approve" or "reject" still goes to the Bead.
+
+    The GM-marked form (--gm, with its --reason when the GM gives one) answers
+    only an open Bead Ask on a standing grant for its kind, records the answer
+    as the GM's on that grant, and appends the decision to the Decided list;
+    see the module docstring (fac-as77.31.7).
     """
+    # The GM's flags stand before the Ask, so the words themselves stay untouched:
+    # --gm marks the answer as the GM's, --reason gives the why its Decided line
+    # carries, and either flag makes the answer GM-marked.
+    gm = False
+    gm_reason = None
+    while argv and argv[0] in ("--gm", "--reason"):
+        if argv[0] == "--gm":
+            gm = True
+            argv = argv[1:]
+        else:
+            if len(argv) < 2:
+                sys.exit(f"factory: --reason needs the why after it\n{USAGE}")
+            gm = True
+            gm_reason = argv[1].strip() or None
+            argv = argv[2:]
     if len(argv) < 2:
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
     ask_id, *words = argv
@@ -1804,6 +1949,8 @@ def answer(argv):
         if isinstance(item, dict):
             if not is_human_gate(item):
                 sys.exit(f"factory: Run {ask_id} waits on something other than a Human gate, so nothing was answered")
+            if gm:
+                sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask_id}")
             answer_gate(ask_id, words)
             return
         if isinstance(waiting, dict) and waiting.get("ok"):
@@ -1819,6 +1966,24 @@ def answer(argv):
     # The asking pane is read before the answer is written, from the Ask as it was put in.
     fields = latest_ask_fields(ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
+    # A GM-marked answer stands only on a standing grant for this Ask's kind, read
+    # from the grants list the person keeps: without one the command refuses
+    # before anything is written, so no Manager can mistake an ungranted GM
+    # decision for the person's answer (fac-as77.31.7).
+    grant = None
+    if gm:
+        kind = fields.get("kind") if fields else None
+        grant = GM_GRANTS_BY_KIND.get(kind)
+        if not grant:
+            sys.exit(
+                f"factory: the GM has no standing grant to answer a {kind or 'unknown kind'} Ask, "
+                f"so nothing was recorded for {ask_id}"
+            )
+        if grant not in gm_grants():
+            sys.exit(
+                f'factory: the GM cannot answer {ask_id}: the grants list names no "{grant}" '
+                "standing grant, so nothing was recorded"
+            )
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
     # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
@@ -1836,8 +2001,10 @@ def answer(argv):
         is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
     if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
-    record_answer(ask_id, joined)
-    tell_asking_pane(ask_id, joined, asking_pane)
+    record_answer(ask_id, joined, grant)
+    if grant:
+        record_gm_decision(ask_id, fields.get("kind"), joined, grant, gm_reason)
+    tell_asking_pane(ask_id, joined, asking_pane, grant)
 
 
 def run_command(args, cwd):

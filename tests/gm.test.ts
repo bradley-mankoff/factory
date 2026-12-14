@@ -942,3 +942,47 @@ void test("install leaves a person's own ~/.local/bin/foreman link alone", () =>
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
   }
 });
+
+void test("starting the GM makes its grants list stand empty when missing and leaves a granted list as it was", () => {
+  // The grants list is the person's word on what the GM may decide: a start that
+  // finds none makes it empty — no grants, as on a new install — and a start that
+  // finds the person's list leaves every line untouched (fac-as77.31.7).
+  const h = makeHarness();
+  const grants = path.join(h.home, ".local", "state", "factory", "gm", "grants");
+
+  const first = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(fs.readFileSync(grants, "utf8"), "", "a missing grants list is made empty");
+
+  fs.writeFileSync(grants, "spec approval\n");
+  const second = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(fs.readFileSync(grants, "utf8"), "spec approval\n", "a list the person granted stands as it was");
+});
+
+void test("install makes a new Mac's GM grants list empty and leaves a granted list as it was", () => {
+  // A new install grants the GM nothing: install makes the grants file empty, and
+  // a later install over a Mac whose person already granted a kind leaves that
+  // line standing (fac-as77.31.7).
+  const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
+
+  const fresh = makeMac();
+  try {
+    const result = fresh.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.readFileSync(grantsIn(fresh.home), "utf8"), "", "a new install's grants list is empty");
+  } finally {
+    fs.rmSync(path.dirname(fresh.home), { recursive: true, force: true });
+  }
+
+  const granted = makeMac();
+  try {
+    fs.mkdirSync(path.dirname(grantsIn(granted.home)), { recursive: true });
+    fs.writeFileSync(grantsIn(granted.home), "spec approval\n");
+    const result = granted.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.readFileSync(grantsIn(granted.home), "utf8"), "spec approval\n", "install never overwrites a granted list");
+  } finally {
+    fs.rmSync(path.dirname(granted.home), { recursive: true, force: true });
+  }
+});

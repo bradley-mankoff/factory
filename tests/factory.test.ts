@@ -162,6 +162,10 @@ type Mac = {
 	notice: (pane: string) => string;
 	/** The Notice files the Mac holds, by Project Manager. */
 	notices: () => Array<string>;
+	/** Writes the GM's grants list in its state folder, one kind of decision per line; a missing file is a Mac with no grants. */
+	gmGrants: (lines: Array<string>) => void;
+	/** The GM's Decided list, beside its grants, or "" when no GM decision stands there yet. */
+	gmDecided: () => string;
 };
 
 /** The calls that write to Beads, as opposed to the calls that read them. */
@@ -494,6 +498,19 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 
 	const notices = () => (existsSync(noticesDir) ? readdirSync(noticesDir) : []);
 
+	const gmStateDir = join(home, ".local", "state", "factory", "gm");
+
+	const gmGrants = (lines: Array<string>) => {
+		mkdirSync(gmStateDir, { recursive: true });
+		writeFileSync(join(gmStateDir, "grants"), lines.length ? `${lines.join("\n")}\n` : "");
+	};
+
+	const gmDecided = () => {
+		const file = join(gmStateDir, "decided");
+
+		return existsSync(file) ? readFileSync(file, "utf8") : "";
+	};
+
 	return {
 		dir,
 		project,
@@ -510,6 +527,8 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		herdrCalls,
 		notice,
 		notices,
+		gmGrants,
+		gmDecided,
 	};
 };
 
@@ -2222,6 +2241,165 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 			"the Ask is one comment and one label, and no outside program is started",
 		);
 		assert.match(result.stdout, /show the question in full in the pane/, "the line says the pane must carry the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer records the person's answer as the person's and a GM-marked answer on a standing grant as the GM's", () => {
+	// Both forms at the one seam: the person's own words read "The Human's answer" and
+	// the Notice says the Human answered, while a GM-marked answer on the standing
+	// grant names the GM and the grant in the Bead comment and the Notice, so a
+	// Manager tells the two from each other (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants(["spec approval"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-12-14 09:00", "pm-calc") }],
+					"fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		assert.equal(mac.run(["answer", "fac-1", "Yes, round up."], repo).status, 0);
+		assert.equal(mac.run(["answer", "--gm", "fac-3", "Approved."], repo).status, 0);
+
+		const comments = bdWrites(mac)
+			.filter((call) => call[0] === "comments")
+			.map((call) => call[3]);
+		assert.match(comments[0], /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes, round up\.$/, "the person's answer reads as the person's");
+		assert.match(
+			comments[1],
+			/^The GM's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}, on the standing grant "spec approval": Approved\.$/,
+			"the GM's answer reads as the GM's, on its standing grant",
+		);
+		const lines = mac.notice("pm-calc").split("\n").filter(Boolean);
+		assert.match(lines[0], /The Human answered Ask fac-1 in calc: Yes, round up\.$/, "the person's Notice says the Human answered");
+		assert.match(
+			lines[1],
+			/The GM answered Ask fac-3 in calc on the standing grant "spec approval": Approved\.$/,
+			"the GM's Notice says the GM answered, on the grant",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer refuses a GM-marked answer with no standing grant for its kind, and writes nothing", () => {
+	// A GM-marked answer stands only on a grant the person gave: with no grant for
+	// spec approval on the list, the command refuses before any write, so neither
+	// the Bead, the Decided list nor the asking pane hears of it (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants([]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }] },
+				labels: { "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["answer", "--gm", "fac-3", "Approved."], repo);
+
+		assert.notEqual(result.status, 0, "a GM answer on no grant is refused");
+		assert.match(result.stderr, /spec approval/, "the refusal names the grant that is missing");
+		assert.deepEqual(bdWrites(mac), [], "nothing is written to the Bead");
+		assert.equal(mac.gmDecided(), "", "no decision is listed");
+		assert.deepEqual(mac.notices(), [], "the asking pane is told nothing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a GM-marked answer adds its line to the Decided list beside the grants, with what, when, why and the undo", () => {
+	// Every GM decision leaves its receipt beside the grants: one line naming what
+	// was decided, when, why — the reason given and the standing grant it stood
+	// on — and the undo where one exists, reopening the spec-review Ask here
+	// (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants(["spec approval"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }] },
+				labels: { "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(
+			["answer", "--gm", "--reason", "the fresh helper passed", "fac-3", "Approved."],
+			repo,
+		);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.gmDecided().split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the decision is one line beside the grants");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}; /, "the line opens with when it was decided");
+		assert.ok(lines[0].includes("spec-review Ask fac-3 in calc"), `the line says what was decided: ${lines[0]}`);
+		assert.ok(lines[0].includes("Approved."), `the line carries the answer: ${lines[0]}`);
+		assert.match(lines[0], /why: the fresh helper passed/, "the line says why");
+		assert.ok(lines[0].includes('"spec approval"'), `the line names the standing grant: ${lines[0]}`);
+		assert.match(lines[0], /undo: reopen the spec-review Ask on fac-3/, "the line names the undo");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks shows a GM-marked answered Ask as the GM's and a person's answered Ask as the person's", () => {
+	// An answered Ask whose answer was the GM's carries who answered and on what
+	// grant, in text and in JSON, so a screen telling the two apart needs no second
+	// read of the Bead; the person's own answered Ask carries neither (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projects([repo]);
+		mac.beads({
+			[repo]: {
+				list: [{ id: "fac-1" }, { id: "fac-3" }],
+				comments: {
+					"fac-1": [
+						{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-12-14 09:00") },
+						{ text: "The Human's answer, 2026-12-14 10:00: Yes, round up." },
+					],
+					"fac-3": [
+						{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05") },
+						{ text: 'The GM\'s answer, 2026-12-14 10:05, on the standing grant "spec approval": Approved.' },
+					],
+				},
+				labels: { "fac-1": ["answered"], "fac-3": ["answered"] },
+			},
+		});
+
+		const json = mac.run(["asks", "--json"]);
+		assert.equal(json.status, 0, json.stderr);
+		const listed: Array<Record<string, unknown>> = JSON.parse(json.stdout);
+		const gm = listed.find((ask) => ask.bead === "fac-3");
+		const person = listed.find((ask) => ask.bead === "fac-1");
+		assert.ok(gm, "the GM-answered Ask is listed");
+		assert.ok(person, "the person's answered Ask is listed");
+		assert.equal(gm.answered_by, "gm", "the JSON says the GM answered it");
+		assert.equal(gm.grant, "spec approval", "the JSON names the standing grant");
+		assert.equal(person.answered_by, undefined, "the person's answered Ask is not marked as anyone else's");
+
+		const text = mac.run(["asks"]);
+		assert.equal(text.status, 0, text.stderr);
+		assert.match(text.stdout, /answered by the GM on the standing grant spec approval/, "the text list shows the GM's answer as the GM's");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

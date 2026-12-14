@@ -505,6 +505,13 @@ install_factory() {
 	# (fac-qpv.1.1, fac-qpv.8.1).
 	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
 	touch "$config/projects"
+	# The GM's grants list (fac-as77.31.7): the kinds of decision the person has granted
+	# the GM, one a line in its state folder beside its councils. A new install's list
+	# is empty, so touch makes the file when it is missing and leaves a list the person
+	# already granted byte for byte as it was; the Decided list beside it is made by
+	# the first GM decision itself.
+	mkdir -p "$HOME/.local/state/factory/gm"
+	touch "$HOME/.local/state/factory/gm/grants"
 	install_versions
 	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
