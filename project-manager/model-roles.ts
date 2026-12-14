@@ -51,7 +51,8 @@
  * `pi.sendMessage(..., {triggerTurn: true})`, which starts a run without firing the
  * input event, so a blocked Manager took a model turn from every Notice that arrived
  * while a role was missing (fac-as77.29.4). The Notices reader therefore holds delivery
- * while this block stands, asking the query published below on each read that has a
+ * while this block stands, asking the query this extension publishes (through
+ * `project-manager/missing-roles-query.ts`, fac-as77.29.7) on each read that has a
  * batch to send: the Notice stays pending in its file, is never marked delivered or
  * acted on early, and the next read after the roles are set delivers it. Holding beats
  * stopping the turn in a before-agent-start hook, which pi does not let a handler
@@ -78,23 +79,11 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { publishMissingRolesQuery } from "./missing-roles-query.ts";
 
 /** The Factory root this file lives in, through its install link: `project-manager/` sits
  * in it, so the script and the instructions are beside this file by their real paths. */
 const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
-
-/**
- * The key this extension publishes its missing-roles query under, on the process rather
- * than this load, so the Notices reader finds the query a reload published the way it
- * finds its Notice file (fac-as77.29.4). The query returns the roles with no model just
- * now and an empty list when none is missing, when this session is no Manager's, or when
- * the check cannot run -- the same answers the prompt refusal acts on, read fresh on
- * each call, so setting the roles clears the hold with no restart and no message.
- */
-const missingRolesKey = Symbol.for("factory.model-roles.missing");
-
-/** The missing-roles query the Notices reader asks before it sends a batch. */
-type MissingRolesQuery = () => Array<string>;
 
 /** A guard that checks a spawned command's stdout before the warning reads it as lines. */
 function isString(value: unknown): value is string {
@@ -184,9 +173,7 @@ export default function modelRoles(pi: ExtensionAPI): void {
 	// Published for the Notices reader, which holds delivery while a role is missing:
 	// the session_start and input handlers below cannot reach a Notice's turn, which
 	// starts without either event (fac-as77.29.4).
-	// SAFETY: missingRolesKey is the Symbol.for name this extension shares with project-manager/notices.ts, and no other Factory extension writes to this slot, so it holds only the query below; branding the shared global never claims another field.
-	const processWide = globalThis as typeof globalThis & { [missingRolesKey]?: MissingRolesQuery };
-	processWide[missingRolesKey] = (): Array<string> => (isManager() ? (missingRoles() ?? []) : []);
+	publishMissingRolesQuery((): Array<string> => (isManager() ? (missingRoles() ?? []) : []));
 
 	pi.on("session_start", async (_event, ctx) => {
 		if (!isManager()) {return;}
@@ -244,9 +231,9 @@ export default function modelRoles(pi: ExtensionAPI): void {
 		// registered now), or -- before any capture -- the very object selected, registered
 		// as a placeholder for this role.
 		const placeholderStillRegistered = placeholder !== undefined && registered === placeholder;
-		const placeholderRegistrationRemoved = registered === undefined;
+		const noChainModelRegistered = registered === undefined;
 		const placeholderNotYetCaptured = placeholder === undefined && placeholderRoles.has(current.id) && registered === current;
-		const onPlaceholder = placeholderStillRegistered || placeholderRegistrationRemoved || placeholderNotYetCaptured;
+		const onPlaceholder = placeholderStillRegistered || noChainModelRegistered || placeholderNotYetCaptured;
 
 		if (!onPlaceholder) {return;}
 

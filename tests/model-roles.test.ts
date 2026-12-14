@@ -34,19 +34,29 @@ const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
 const missingEveryRole = "Missing: pm, em, gm, work, spec-review, standards-review, demo, scout";
 
-/** The installed pi-chains extension file on this Mac, wherever install or the person's own
- * pi put the package, or undefined while no installed copy is there to start pi with: the
- * tests that start a Manager on its own Chain need the real Chains routing at pi's edge. */
-const chainsExtensionPath = (): string | undefined => {
+/** Every place an installed pi-chains extension file is looked for on this Mac, wherever
+ * install or the person's own pi put the package: the tests that start a Manager on its
+ * own Chain need the real Chains routing at pi's edge. */
+const chainsExtensionCandidates = (): Array<string> => {
 	const home = process.env.HOME ?? "";
 
-	const candidates = [
+	return [
 		path.join(home, ".local", "share", "factory", "pm-agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
 		path.join(home, ".pi", "agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
 		path.join(repoRoot, "pm-agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
 	];
+};
 
-	return candidates.find((candidate) => fs.existsSync(candidate));
+/** The installed pi-chains extension file a test starts pi with, failing the test naming
+ * every place it was looked for while none is there: these tests are the seam for a
+ * Manager on its own Chain, so a Mac with no pi-chains must not pass with them unrun
+ * (fac-as77.29.7). */
+const requireChainsExtensionFile = (): string => {
+	const candidates = chainsExtensionCandidates();
+	const file = candidates.find((candidate) => fs.existsSync(candidate));
+	assert.ok(file, `no installed pi-chains package to start pi with; looked for extensions/chains.ts at ${candidates.join(", ")}`);
+
+	return file;
 };
 
 /** The pi-chains package folder holding the extension file given, its `lib/` beside `extensions/`. */
@@ -521,9 +531,7 @@ void test("a Notice held while a Manager's own role is missing reaches a provide
 	// route throws: the person sees a false error and no model takes the Notice (fac-as77.29.6).
 	// This session loads the real pi-chains and the real Notices reader beside the block, as a
 	// Manager's session loads all three, and the Notice arrives through its file.
-	const chainsExtensionFile = chainsExtensionPath();
-
-	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+	const chainsExtensionFile = requireChainsExtensionFile();
 
 	const machine = makeMachine(allRoles);
 	const pi = startSession(machine, "pm-calc", t, {}, { chainsExtension: chainsExtensionFile, model: "chain/pm", withNotices: true });
@@ -599,24 +607,31 @@ void test("a Manager whose Chains file names every role shows no warning and tak
 	}
 });
 
-void test("the GM and an Epic Manager are refused the same way while a role has no model", async (t) => {
+/** Starts the Manager named in the pane given on a Chains file missing the work role and
+ * checks its submitted prompt is refused with the warning and reaches no model, as a
+ * Project Manager's is. */
+async function assertRefusedWhileRoleMissing(t: TestContext, pane: string, manager: string): Promise<void> {
 	const machine = makeMachine(["work"]);
+	const pi = startSession(machine, pane, t);
 
-	for (const pane of ["gm", "em-calc-fac-1"]) {
-		const pi = startSession(machine, pane, t);
-
-		try {
-			await pi.ready();
-			await pi.waitForWarning("work");
-			await pi.request({ type: "prompt", message: "what is next?" });
-			await pi.idle();
-			assert.deepEqual(readRequests(machine.log), [], `${pane}: the refused prompt reached no model`);
-			assert.equal(pi.warnings().length, 2, `${pane}: the prompt is refused with the warning`);
-		} finally {
-			await pi.stop();
-			fs.rmSync(machine.log, { force: true });
-		}
+	try {
+		await pi.ready();
+		await pi.waitForWarning("work");
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], `${manager}'s refused prompt reached no model`);
+		assert.equal(pi.warnings().length, 2, `${manager}'s prompt is refused with the warning`);
+	} finally {
+		await pi.stop();
 	}
+}
+
+void test("the GM is refused the same way while a role has no model", async (t) => {
+	await assertRefusedWhileRoleMissing(t, "gm", "the GM");
+});
+
+void test("an Epic Manager is refused the same way while a role has no model", async (t) => {
+	await assertRefusedWhileRoleMissing(t, "em-calc-fac-1", "the Epic Manager");
 });
 
 void test("a Manager whose pane Chains file does not exist yet is checked against the agent folder's Chains file", async (t) => {
@@ -720,7 +735,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/model-roles.ts", "project-manager/start", "project-manager/status-check.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/start", "project-manager/status-check.md"]) {
 		copyInto(path.join(repoRoot, file), path.join(factory, file));
 	}
 
@@ -761,9 +776,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 }
 
 void test("a Project Manager started through project-manager/start on chain/pm opens blocked on a blank Chains file and runs on its Chain once the roles are set", async (t) => {
-	const chainsExtensionFile = chainsExtensionPath();
-
-	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+	const chainsExtensionFile = requireChainsExtensionFile();
 
 	const { machine, factory, repo, stubBin } = makeLauncherMachine("{}\n", chainsExtensionFile);
 	const pi = startSession(machine, "pm-repo", t, {}, { launch: { file: path.join(factory, "project-manager", "start"), args: ["--mode", "rpc"], cwd: repo, env: { PATH: `${stubBin}:${process.env.PATH ?? ""}` } } });
@@ -791,9 +804,7 @@ void test("a Project Manager started through project-manager/start on chain/pm o
 });
 
 void test("a Project Manager on chain/pm opens blocked when every role's list in the Chains file is empty", async (t) => {
-	const chainsExtensionFile = chainsExtensionPath();
-
-	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+	const chainsExtensionFile = requireChainsExtensionFile();
 
 	const machine = makeMachine([]);
 	const empty: Record<string, Array<never>> = {};
@@ -817,36 +828,37 @@ void test("a Project Manager on chain/pm opens blocked when every role's list in
 	}
 });
 
-void test("the GM and an Epic Manager on their own Chains open blocked on a blank Chains file", async (t) => {
-	const chainsExtensionFile = chainsExtensionPath();
-
-	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
-
+/** Starts the Manager named on its own Chain given, on a blank Chains file, and checks it
+ * opens blocked on that Chain model instead of exiting and refuses its prompt. */
+async function assertOpensBlockedOnBlankChainsFile(t: TestContext, pane: string, model: string, manager: string): Promise<void> {
+	const chainsExtensionFile = requireChainsExtensionFile();
 	const machine = makeMachine(allRoles);
+	const pi = startSession(machine, pane, t, {}, { chainsExtension: chainsExtensionFile, model });
 
-	for (const [pane, model] of [["gm", "chain/gm"], ["em-calc-fac-1", "chain/em"]] as const) {
-		const pi = startSession(machine, pane, t, {}, { chainsExtension: chainsExtensionFile, model });
-
-		try {
-			await pi.ready();
-			assert.equal(pi.exited(), false, `${pane}: pi stays open on a blank Chains file instead of exiting on the missing ${model} model`);
-			assert.equal(await pi.selectedModel(), model, `${pane}: the Manager opens on its own Chain model`);
-			await pi.waitForWarning(missingEveryRole);
-			await pi.request({ type: "prompt", message: "what is next?" });
-			await pi.idle();
-			assert.deepEqual(readRequests(machine.log), [], `${pane}: the refused prompt reached no provider`);
-			assert.equal(pi.warnings().length, 2, `${pane}: the prompt is refused with the warning naming every role`);
-		} finally {
-			await pi.stop();
-			fs.rmSync(machine.log, { force: true });
-		}
+	try {
+		await pi.ready();
+		assert.equal(pi.exited(), false, `${manager} stays open on a blank Chains file instead of exiting on the missing ${model} model`);
+		assert.equal(await pi.selectedModel(), model, `${manager} opens on its own Chain model`);
+		await pi.waitForWarning(missingEveryRole);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], `${manager}'s refused prompt reached no provider`);
+		assert.equal(pi.warnings().length, 2, `${manager}'s prompt is refused with the warning naming every role`);
+	} finally {
+		await pi.stop();
 	}
+}
+
+void test("the GM on chain/gm opens blocked on a blank Chains file", async (t) => {
+	await assertOpensBlockedOnBlankChainsFile(t, "gm", "chain/gm", "the GM");
+});
+
+void test("an Epic Manager on chain/em opens blocked on a blank Chains file", async (t) => {
+	await assertOpensBlockedOnBlankChainsFile(t, "em-calc-fac-1", "chain/em", "the Epic Manager");
 });
 
 void test("a Project Manager on chain/pm with every role set takes its prompt through its Chain and shows no warning", async (t) => {
-	const chainsExtensionFile = chainsExtensionPath();
-
-	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+	const chainsExtensionFile = requireChainsExtensionFile();
 
 	const machine = makeMachine([]);
 	const pi = startSession(machine, "pm-calc", t, {}, { chainsExtension: chainsExtensionFile, model: "chain/pm" });
