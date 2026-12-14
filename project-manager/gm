@@ -44,9 +44,13 @@ unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
 # The GM's model, the gm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
 # the Profile names another (fac-as77.1.7). While any role has no model the GM still
-# starts on it -- pi opens on no Chain model when its own role is missing -- and the
-# model-roles block in its session warns and refuses prompts (fac-as77.29.3): there is
-# no fallback to another role's model.
+# starts on it and the model-roles block in its session warns and refuses prompts
+# (fac-as77.29.3): there is no fallback to another role's model. When the gm role itself
+# has no model, pi-chains registers no chain/gm model for it -- and no chain provider
+# at all while no role has one, a blank file or all empty lists -- so the model-roles
+# extension registers a placeholder chain/gm model that routes nowhere for pi to open
+# on; once the roles are set pi-chains' re-read registers the real model in its place
+# and the next prompt runs on it, with no restart (fac-as77.29.5).
 GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 
 # A GM reads state when prompted rather than being told as things happen, so the

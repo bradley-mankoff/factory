@@ -11,11 +11,27 @@
  * custom message would do both -- shown a second time in the pane and sent to the model
  * -- and could not stand in for a blocked start anyway: pi writes a session file only
  * once it holds a user or assistant message, which the block refuses, so
- * `project-manager/em` decides a blocked start from the Chains file itself.) While any
+ * `project-manager/em` decides a blocked start from the Chains file and from pi
+ * running in the pane.) While any
  * role is missing it refuses each submitted prompt with the same warning and the prompt
  * reaches no model, so no work starts on a Factory that cannot finish it. The Chains
  * file is read again on each prompt, through bin/missing-model-roles, so setting the
  * missing roles clears the block with no restart.
+ *
+ * A Manager whose own role is missing opens on a placeholder Chain model this extension
+ * registers at load (fac-as77.29.5). pi-chains registers a model for a role only while
+ * the role has an entry, and registers no chain provider at all while no role has one
+ * -- a fresh install's blank Chains file, or one whose roles are all empty lists -- so
+ * pi started on `chain/pm` (or `chain/em`, `chain/gm`), as the launchers start it,
+ * exited on the unknown model before this warning could show. For each Manager role
+ * with no model when the extension loads, it therefore registers a virtual model under
+ * the same `chain/<role>` name whose route throws, naming the missing role. The block
+ * itself refuses every prompt while a role is missing, so no request reaches that
+ * route; it stands only so pi opens on the Manager's own Chain and stays open showing
+ * the warning. A role with a model gets no placeholder, so a real model pi-chains
+ * registered stands in either load order. Once the file gains the role, pi-chains'
+ * re-read registers the real model in the placeholder's place (registering the same
+ * provider and id replaces it), and the next prompt runs on the Chain with no restart.
  *
  * A Notice never reaches that refusal: `project-manager/notices.ts` delivers one with
  * `pi.sendMessage(..., {triggerTurn: true})`, which starts a run without firing the
@@ -96,16 +112,47 @@ const missingRoles = (): Array<string> | undefined => {
 	return lines;
 };
 
+/** The Managers' instructions file, which the warning and a placeholder's error both
+ * name as the place that says how to set each missing role. */
+const instructionsPath = join(factoryRoot, "project-manager", "instructions.md");
+
 /** The one warning a missing role earns, at start and at each refused prompt: the roles
  * missing, and where the instructions for setting them are. */
 const warningFor = (missing: Array<string>): string =>
-	`Every Factory role needs at least one model before a Manager can work. Missing: ${missing.join(", ")}. Set each one as "Setting the model roles" in ${join(factoryRoot, "project-manager", "instructions.md")} says, then send the prompt again.`;
+	`Every Factory role needs at least one model before a Manager can work. Missing: ${missing.join(", ")}. Set each one as "Setting the model roles" in ${instructionsPath} says, then send the prompt again.`;
 
 /** Whether this session is a Manager's: a Run node inherits the Manager's name but carries
  * `WORKFLOW_ID`, and a plain pi session has no Manager name at all. */
 const isManager = (): boolean => !process.env.WORKFLOW_ID && Boolean(process.env.FACTORY_PM_AGENT);
 
+/** The roles a Manager starts on its own Chain by, the only ones a placeholder can stand
+ * in for: a Manager session opens on one of these, never on a build or review role's. */
+const managerRoles = new Set(["pm", "em", "gm"]);
+
 export default function modelRoles(pi: ExtensionAPI): void {
+	// Placeholder Chain models for the Manager roles with no model just now, so pi opens on
+	// the Manager's own Chain where pi-chains registered none (see the header, fac-as77.29.5).
+	// Only a missing role gets one, so a real model pi-chains registered is never overwritten
+	// in either load order; the block below refuses every prompt while a role is missing, so
+	// the placeholder's route never runs and stands only to throw if a request somehow
+	// reaches it. The file is read once here, at load, the one moment pi's model lookup
+	// needs the placeholder in place.
+	if (isManager()) {
+		for (const role of missingRoles() ?? []) {
+			if (!managerRoles.has(role)) {continue;}
+
+			pi.registerVirtualModel({
+				provider: "chain",
+				id: role,
+				name: `Chain: ${role}`,
+				thinkingLevels: ["off"],
+				route: () => {
+					throw new Error(`chain/${role} has no model in the Chains file, so this Manager cannot work on it yet. Set each missing role as "Setting the model roles" in ${instructionsPath} says.`);
+				},
+			});
+		}
+	}
+
 	// Published for the Notices reader, which holds delivery while a role is missing:
 	// the session_start and input handlers below cannot reach a Notice's turn, which
 	// starts without either event (fac-as77.29.4).

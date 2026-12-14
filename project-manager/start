@@ -282,9 +282,14 @@ fi
 # An EM leads its worktree and its Epic's branch, which the checks below and the archon
 # wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
 # the variable start execs pi with. While any role has no model the EM still starts on
-# it -- pi opens on no Chain model when its own role is missing -- and the model-roles
-# block in its session warns and refuses prompts (fac-as77.29.3): there is no fallback
-# to the Project Manager's model.
+# it and the model-roles block in its session warns and refuses prompts (fac-as77.29.3):
+# there is no fallback to the Project Manager's model. When the em role itself has no
+# model, pi-chains registers no chain/em model for it -- and no chain provider at all
+# while no role has one, a blank file or all empty lists -- so the model-roles extension
+# registers a placeholder chain/em model that routes nowhere for pi to open on; once
+# the roles are set pi-chains' re-read registers the real model in its place and the
+# next prompt runs on it, with no restart (fac-as77.29.5). A Project Manager starts on
+# chain/pm the same way.
 if [ -n "$em_epic" ]; then
 	PM_MODEL=$EM_MODEL
 	export FACTORY_EM_EPIC=$em_epic PM_MODEL

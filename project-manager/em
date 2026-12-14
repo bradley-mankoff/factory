@@ -29,8 +29,9 @@
 # about a minute, until the new EM's session records its first message, and only then
 # prints the pane name and exits 0 -- unless a Factory role has no model, in which
 # case the model-roles block refuses that first message, pi writes no session file
-# for the blocked start, and em prints the pane without waiting, deciding the blocked
-# start from the Chains file itself (fac-as77.29.3); a start that stalls (a question
+# for the blocked start, and em prints the pane once herdr shows pi running in the
+# pane, deciding the blocked start from the Chains file and that running pi together
+# (fac-as77.29.3, fac-as77.29.5); a start that stalls (a question
 # pi stops at, say) exits nonzero with one sentence naming the pane and what it last shows, read with
 # herdr pane read, so the stall is visible at once instead of an idle pane (fac-mre8.34).
 # FACTORY_EM_START_TIMEOUT names that wait in seconds, for a caller that must not wait a minute.
@@ -393,17 +394,61 @@ herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $fac
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }
-# A blocked start is decided here, from the Chains file, before any wait: while a
-# Factory role has no model the model-roles block refuses the first message, and pi
-# writes a session file only once it holds a user or assistant message, so a blocked
-# Epic Manager leaves no file and no entry for session_started to find -- waiting
-# would time out on a Manager that has begun (fac-as77.29.3). The file read is the
-# one the EM routes on, by the rule pi-chains and project-manager/model-roles.ts
-# share: this pane's own Chains file when it exists, else the Managers' folder's
-# chains.json (install links it to the Mac-wide file). bin/missing-model-roles
-# exits 1 exactly while a role is missing; any other exit is a check that did not
-# run, which blocks nothing, as the extension treats it. The pane has already been
-# typed into above, so the blocked EM stands in it showing its warning.
+# How long either wait below may take, in seconds: FACTORY_EM_START_TIMEOUT names it,
+# for a caller that must not wait a minute, and anything that is not a count of
+# seconds is the minute.
+start_timeout=${FACTORY_EM_START_TIMEOUT:-60}
+case "$start_timeout" in
+*[!0-9]* | '')
+	start_timeout=60
+	;;
+esac
+# A start that never began, said in one sentence naming the pane and what it last
+# shows: pi's own last line is its footer even when it has stopped at a question
+# above it, so a line ending in ? among the last few shown names the stall; without
+# one, the last shown lines are what there is to quote (fac-mre8.34). The caller
+# names what did not happen in the words before that tail.
+fail_start() {
+	pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
+	shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+	last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
+	if [ -z "$last_shown" ]; then
+		last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
+	fi
+	if [ -n "$last_shown" ]; then
+		echo "em: $pane $1, and its pane last shows: $last_shown" >&2
+	else
+		echo "em: $pane $1, and its pane last shows nothing" >&2
+	fi
+	exit 1
+}
+# Waits until the command named by the remaining arguments succeeds, at most
+# start_timeout seconds, one check a second: the caller names what has not
+# happened in $1, in the words fail_start says before its tail, and the command
+# is the test that would show it has happened -- a running pi in the pane for a
+# blocked start, a recorded first message for any other.
+wait_for_start() {
+	did_not_happen=$1
+	shift
+	elapsed=0
+	while ! "$@" >/dev/null 2>&1; do
+		if [ "$elapsed" -ge "$start_timeout" ]; then
+			fail_start "$did_not_happen"
+		fi
+		sleep 1
+		elapsed=$((elapsed + 1))
+	done
+}
+# A blocked start is decided here, from the Chains file, before the wait for a first
+# message: while a Factory role has no model the model-roles block refuses that
+# message, and pi writes a session file only once it holds a user or assistant
+# message, so a blocked Epic Manager leaves no file and no entry for session_started
+# to find -- waiting for one would time out on a Manager that has begun
+# (fac-as77.29.3). The file read is the one the EM routes on, by the rule pi-chains
+# and project-manager/model-roles.ts share: this pane's own Chains file when it
+# exists, else the Managers' folder's chains.json (install links it to the Mac-wide
+# file). bin/missing-model-roles exits 1 exactly while a role is missing; any other
+# exit is a check that did not run, which blocks nothing, as the extension treats it.
 blocked_chains_file="$factory/pm-agent/chains.json"
 if [ -f "$factory/pm-agent/chains/$pane.json" ]; then
 	blocked_chains_file="$factory/pm-agent/chains/$pane.json"
@@ -411,6 +456,14 @@ fi
 "$factory/bin/missing-model-roles" "$blocked_chains_file" >/dev/null 2>&1
 blocked_status=$?
 if [ "$blocked_status" -eq 1 ]; then
+	# Blocked is not started: pi may have exited in the pane without ever running
+	# (on a blank Chains file it once did, before the warning could show), and the
+	# Chains file alone cannot tell a blocked Manager standing open from that exit.
+	# So em waits until herdr shows pi running in the pane, through
+	# bin/pm-find-manager, the one test the launchers make for a running Manager,
+	# and only then prints the pane; while no pi runs there it fails as a stalled
+	# start does, naming the pane and what it last shows (fac-as77.29.5).
+	wait_for_start "is not running blocked after pi was started in it within $start_timeout seconds" "$factory/bin/pm-find-manager" "$pane" "$own_pane"
 	printf '%s\n' "$pane"
 	exit 0
 fi
@@ -418,33 +471,5 @@ fi
 # its first message, with herdr showing the pane idle and nothing saying so. Wait a
 # bounded time for the session to record that message, and fail plainly, naming the
 # pane and what it last shows, when it has not (fac-mre8.34).
-start_timeout=${FACTORY_EM_START_TIMEOUT:-60}
-case "$start_timeout" in
-*[!0-9]* | '')
-	start_timeout=60
-	;;
-esac
-elapsed=0
-while ! session_started; do
-	if [ "$elapsed" -ge "$start_timeout" ]; then
-		# What the pane shows, in one line: pi's own last line is its footer
-		# even when it has stopped at a question above it, so a line ending
-		# in ? among the last few shown names the stall; without one, the
-		# last shown lines are what there is to quote.
-		pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
-		shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-		last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
-		if [ -z "$last_shown" ]; then
-			last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
-		fi
-		if [ -n "$last_shown" ]; then
-			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows: $last_shown" >&2
-		else
-			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows nothing" >&2
-		fi
-		exit 1
-	fi
-	sleep 1
-	elapsed=$((elapsed + 1))
-done
+wait_for_start "did not record its first message within $start_timeout seconds" session_started
 printf '%s\n' "$pane"

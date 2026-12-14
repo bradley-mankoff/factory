@@ -13,7 +13,7 @@
  * by construction.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -30,6 +30,27 @@ const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
 /** Every role the Factory uses, from the Epic fac-as77.29's Spec, in its order. */
 const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+
+/** The warning's own naming of every role, as one text a blank Chains file earns. */
+const missingEveryRole = "Missing: pm, em, gm, work, spec-review, standards-review, demo, scout";
+
+/** The installed pi-chains extension file on this Mac, wherever install or the person's own
+ * pi put the package, or undefined while no installed copy is there to start pi with: the
+ * tests that start a Manager on its own Chain need the real Chains routing at pi's edge. */
+const chainsExtensionPath = (): string | undefined => {
+	const home = process.env.HOME ?? "";
+
+	const candidates = [
+		path.join(home, ".local", "share", "factory", "pm-agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
+		path.join(home, ".pi", "agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
+		path.join(repoRoot, "pm-agent", "git", "github.com", "bradley-mankoff", "pi-chains", "extensions", "chains.ts"),
+	];
+
+	return candidates.find((candidate) => fs.existsSync(candidate));
+};
+
+/** The pi-chains package folder holding the extension file given, its `lib/` beside `extensions/`. */
+const chainsPackageOf = (extensionFile: string): string => path.dirname(path.dirname(extensionFile));
 
 /** The JSON values a parsed RPC record can hold. */
 type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
@@ -174,8 +195,8 @@ const readRequests = (log: string): Array<Request> => {
  * nothing else loaded: a Manager's session as `project-manager/start` and
  * `project-manager/gm` start it, in a scratch agent folder, naming its pane through
  * `FACTORY_PM_AGENT` as both launchers do. */
-function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, options: { withChainsTemplate?: boolean; withNotices?: boolean } = {}) {
-	const { withChainsTemplate = false, withNotices = false } = options;
+function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, options: { withChainsTemplate?: boolean; withNotices?: boolean; chainsExtension?: string; model?: string; launch?: { file: string; args: Array<string>; cwd: string; env: Record<string, string> } } = {}) {
+	const { withChainsTemplate = false, withNotices = false, chainsExtension, model, launch } = options;
 
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
@@ -201,17 +222,32 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// sends it, with `triggerTurn`, which never fires the input event the block listens to.
 	if (withNotices) {env.FACTORY_NOTICES_FILE = machine.noticeFile;}
 
-	const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-nc", "--no-mcp", "-e", extension, ...(withNotices ? ["-e", noticesExtension] : []), "-e", testProvider, "--model", "reply-test/reply"];
+	// A start through a launcher (`project-manager/start` or `project-manager/gm`) is given
+	// the launcher's own file and arguments instead of pi's: the launcher chooses the model
+	// and the Managers' folder, and pi inherits the pipes this session drives over RPC. The
+	// Run and pane settings this test process inherited never reach the launcher, whose own
+	// files (the scratch Profile) choose instead.
+	if (launch) {
+		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "FACTORY_EM_EPIC", "FACTORY_PM_BRANCH", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
 
-	if (withChainsTemplate) {
+		Object.assign(env, launch.env);
+	}
+
+	// The real Chains extension loads before the block, the order in which a placeholder the
+	// block registers for a missing role must not overwrite a real Chain model (fac-as77.29.5).
+	const args = launch ? launch.args : ["--mode", "rpc", ...(chainsExtension ? ["-e", chainsExtension] : []), "-e", extension, ...(withNotices ? ["-e", noticesExtension] : []), "-e", testProvider, "--model", model ?? "reply-test/reply"];
+
+	if (withChainsTemplate && !launch) {
 		args.push("--prompt-template", chainsTemplate);
 	}
 
-	const child: ChildProcess = spawn(
-		"pi",
-		args,
-		{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
-	);
+	const child: ChildProcess = launch
+		? spawn(launch.file, args, { cwd: launch.cwd, stdio: ["pipe", "pipe", "pipe"], env })
+		: spawn(
+			"pi",
+			args,
+			{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
+		);
 
 	child.stdin?.on("error", () => {});
 
@@ -369,7 +405,22 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 		}
 	};
 
-	return { ready, request, stop, warnings, recordedWarnings, waitForWarning, waitForRequests, idle };
+	/** Whether pi has exited: a start that leaves pi closed earns no answer to get_state. */
+	const exited = (): boolean => child.exitCode !== null || child.signalCode !== null;
+
+	/** The session's selected model as `provider/id`, the model pi opened on. */
+	const selectedModel = async (): Promise<string> => {
+		const response = await request({ type: "get_state" });
+		const data: unknown = response.data;
+
+		if (!isRecord(data) || !isRecord(data.model) || !isString(data.model.provider) || !isString(data.model.id)) {
+			throw new Error("pi did not report a selected model");
+		}
+
+		return `${data.model.provider}/${data.model.id}`;
+	};
+
+	return { ready, request, stop, warnings, recordedWarnings, waitForWarning, waitForRequests, idle, exited, selectedModel };
 }
 
 void test("a Manager whose Chains file lacks roles shows a warning at start naming each missing role and the instructions section on setting the model roles", async (t) => {
@@ -593,5 +644,171 @@ void test("the Managers' instructions say how to set each model role", () => {
 		assert.ok(!named.includes("`scripts/setup"), `${name} never give a bare scripts/setup a person cannot run as written`);
 		assert.ok(named.includes("pi-chains-config` is for scripts"), `${name} say plainly that pi-chains-config is for scripts`);
 		assert.ok(fs.existsSync(path.join(repoRoot, installedSetupFile)), `${name}: the installed ${installedSetupFile} the section names is this repo's file, which install syncs into the release tree`);
+	}
+});
+
+/** Copies one Factory file into the scratch Factory folder, keeping the mode the
+ * source file carries, so a copied executable stays executable. */
+function copyInto(source: string, target: string): void {
+	fs.mkdirSync(path.dirname(target), { recursive: true });
+	fs.copyFileSync(source, target);
+	fs.chmodSync(target, fs.statSync(source).mode);
+}
+
+/** A scratch Factory folder and Mac for starting a Manager through `project-manager/start`
+ * with the real pi (fac-as77.29.5): copies of the files start and the Manager extensions read,
+ * a stand-in herdr that finds no running Manager, and the real pi-chains extension beside the
+ * block and the reply test provider in the Managers' folder, as install puts them there. The
+ * Chains file is the scratch Mac's own, linked into the Managers' folder as install links it. */
+function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
+	const dir = scratchDir("factory-model-roles-launcher-");
+	const home = path.join(dir, "home");
+	const factory = path.join(dir, "factory");
+	const repo = path.join(dir, "repo");
+	const stubBin = path.join(dir, "bin");
+	const pmAgent = path.join(factory, "pm-agent");
+	const homeChains = path.join(home, ".config", "factory", "chains.json");
+
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/model-roles.ts", "project-manager/start", "project-manager/status-check.md"]) {
+		copyInto(path.join(repoRoot, file), path.join(factory, file));
+	}
+
+	// Install links the block into the Managers' folder from `project-manager/`, and the
+	// extension finds the Factory root (and bin/missing-model-roles beside it) through that
+	// link's real path: mirror the link, never a copy, or it looks beside the wrong folder.
+	fs.mkdirSync(path.join(pmAgent, "extensions"), { recursive: true });
+	fs.symlinkSync(path.join(factory, "project-manager", "model-roles.ts"), path.join(pmAgent, "extensions", "model-roles.ts"));
+	copyInto(testProvider, path.join(pmAgent, "extensions", "reply-test-provider.ts"));
+	copyInto(chainsExtensionFile, path.join(pmAgent, "extensions", "chains.ts"));
+	copyInto(path.join(chainsPackageOf(chainsExtensionFile), "lib", "chains-rules.mjs"), path.join(pmAgent, "lib", "chains-rules.mjs"));
+	fs.mkdirSync(pmAgent, { recursive: true });
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), "{}\n");
+	fs.mkdirSync(path.dirname(homeChains), { recursive: true });
+	fs.writeFileSync(homeChains, chainsText);
+	fs.symlinkSync(homeChains, path.join(pmAgent, "chains.json"));
+	fs.writeFileSync(
+		path.join(home, ".config", "factory", "profile"),
+		["PM_MODEL=chain/pm", "LIBRARY=$HOME/.local/share/factory/archon/workflows", "ARCHON_HOME=$HOME/.local/share/factory/archon", "CHAINS=$HOME/.config/factory/chains.json"].join("\n") + "\n",
+	);
+	const herdr = path.join(stubBin, "herdr");
+	fs.mkdirSync(stubBin, { recursive: true });
+	fs.writeFileSync(herdr, "#!/bin/sh\ncase \"$1 $2\" in\n\t\"pane list\") printf '{\"result\":{\"panes\":[]}}\\n' ;;\nesac\nexit 0\n");
+	fs.chmodSync(herdr, 0o755);
+	fs.mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+
+	const machine: Machine = {
+		dir,
+		home,
+		agentDir: pmAgent,
+		chainsFile: homeChains,
+		log: path.join(dir, "requests.jsonl"),
+		noticeFile: path.join(dir, "notices", "pm-repo.md"),
+	};
+
+	return { machine, factory, repo, stubBin };
+}
+
+void test("a Project Manager started through project-manager/start on chain/pm opens blocked on a blank Chains file and runs on its Chain once the roles are set", async (t) => {
+	const chainsExtensionFile = chainsExtensionPath();
+
+	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+
+	const { machine, factory, repo, stubBin } = makeLauncherMachine("{}\n", chainsExtensionFile);
+	const pi = startSession(machine, "pm-repo", t, {}, { launch: { file: path.join(factory, "project-manager", "start"), args: ["--mode", "rpc"], cwd: repo, env: { PATH: `${stubBin}:${process.env.PATH ?? ""}` } } });
+
+	try {
+		await pi.ready();
+		assert.equal(pi.exited(), false, "pi stays open on a blank Chains file instead of exiting on the missing chain/pm model");
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on its own Chain model, not on pi's default model");
+		const shown = await pi.waitForWarning(missingEveryRole);
+		assert.equal(shown.length, 1, "the warning naming every role is shown once at start");
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], "the refused prompt reached no provider");
+		assert.equal(pi.warnings().length, 2, "the prompt is refused with the same warning");
+		assert.equal(pi.exited(), false, "pi stays open after the refused prompt");
+		writeChains(machine, []);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [answered] = await pi.waitForRequests(1);
+		assert.ok(answered.messages.join("\n").includes("what is next?"), "once the roles are set the next prompt reaches a provider through the Chain");
+		await pi.idle();
+		assert.equal(await pi.selectedModel(), "chain/pm", "the prompt after the roles are set runs on the Manager's own Chain, with no restart");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Project Manager on chain/pm opens blocked when every role's list in the Chains file is empty", async (t) => {
+	const chainsExtensionFile = chainsExtensionPath();
+
+	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+
+	const machine = makeMachine([]);
+	const empty: Record<string, Array<never>> = {};
+
+	for (const role of allRoles) {empty[role] = [];}
+
+	fs.writeFileSync(machine.chainsFile, `${JSON.stringify(empty, null, 2)}\n`);
+	const pi = startSession(machine, "pm-calc", t, {}, { chainsExtension: chainsExtensionFile, model: "chain/pm" });
+
+	try {
+		await pi.ready();
+		assert.equal(pi.exited(), false, "pi stays open when every role's list is empty instead of exiting on the missing chain/pm model");
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on its own Chain model");
+		await pi.waitForWarning(missingEveryRole);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], "the refused prompt reached no provider");
+		assert.equal(pi.warnings().length, 2, "the prompt is refused with the warning naming every role");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the GM and an Epic Manager on their own Chains open blocked on a blank Chains file", async (t) => {
+	const chainsExtensionFile = chainsExtensionPath();
+
+	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+
+	const machine = makeMachine(allRoles);
+
+	for (const [pane, model] of [["gm", "chain/gm"], ["em-calc-fac-1", "chain/em"]] as const) {
+		const pi = startSession(machine, pane, t, {}, { chainsExtension: chainsExtensionFile, model });
+
+		try {
+			await pi.ready();
+			assert.equal(pi.exited(), false, `${pane}: pi stays open on a blank Chains file instead of exiting on the missing ${model} model`);
+			assert.equal(await pi.selectedModel(), model, `${pane}: the Manager opens on its own Chain model`);
+			await pi.waitForWarning(missingEveryRole);
+			await pi.request({ type: "prompt", message: "what is next?" });
+			await pi.idle();
+			assert.deepEqual(readRequests(machine.log), [], `${pane}: the refused prompt reached no provider`);
+			assert.equal(pi.warnings().length, 2, `${pane}: the prompt is refused with the warning naming every role`);
+		} finally {
+			await pi.stop();
+			fs.rmSync(machine.log, { force: true });
+		}
+	}
+});
+
+void test("a Project Manager on chain/pm with every role set takes its prompt through its Chain and shows no warning", async (t) => {
+	const chainsExtensionFile = chainsExtensionPath();
+
+	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+
+	const machine = makeMachine([]);
+	const pi = startSession(machine, "pm-calc", t, {}, { chainsExtension: chainsExtensionFile, model: "chain/pm" });
+
+	try {
+		await pi.ready();
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on its own Chain model");
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [answered] = await pi.waitForRequests(1);
+		assert.ok(answered.messages.join("\n").includes("what is next?"), "the prompt reaches a provider through the Chain");
+		await pi.idle();
+		assert.deepEqual(pi.warnings(), [], "no warning is shown when every role has a model");
+	} finally {
+		await pi.stop();
 	}
 });
