@@ -513,6 +513,57 @@ void test("a Notice that arrives while a role has no model reaches no model, sta
 	}
 });
 
+void test("a Notice held while a Manager's own role is missing reaches a provider on the real Chain once the roles are set, and is recorded acted on only then", async (t) => {
+	// The Manager opens on chain/pm while every role is missing, so pi-chains has registered no
+	// Chain model for pm and model-roles' placeholder stands in its place (fac-as77.29.5). A Notice
+	// held then is released with a triggerTurn custom message, which fires no input event, so
+	// pi-chains never re-reads the Chains file and the turn would run on the placeholder, whose
+	// route throws: the person sees a false error and no model takes the Notice (fac-as77.29.6).
+	// This session loads the real pi-chains and the real Notices reader beside the block, as a
+	// Manager's session loads all three, and the Notice arrives through its file.
+	const chainsExtensionFile = chainsExtensionPath();
+
+	if (!chainsExtensionFile) {return t.skip("this Mac has no installed pi-chains package to start pi with");}
+
+	const machine = makeMachine(allRoles);
+	const pi = startSession(machine, "pm-calc", t, {}, { chainsExtension: chainsExtensionFile, model: "chain/pm", withNotices: true });
+
+	try {
+		await pi.ready();
+		assert.equal(await pi.selectedModel(), "chain/pm", "the Manager opens on its own Chain model, held by the placeholder while every role is missing");
+		await pi.waitForWarning(missingEveryRole);
+		const line = "2026-12-14 10:00 Run 50ae54e5 (factory-build) for Bead fac-1 ended merged.";
+		writeNotice(machine, line);
+		// Several of the Notices reader's one-second reads pass while every role is missing.
+		await sleep(2500);
+		assert.deepEqual(readRequests(machine.log), [], "the Notice reached no provider while a role has no model");
+		assert.equal(noticeStatus(machine, line), undefined, "the Notice held while blocked is still pending: no status is recorded for it, neither delivered nor acted on");
+		writeChains(machine, []);
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes(line), "once every role has a model the held Notice reaches a provider through the real Chain, so it is not lost");
+		await pi.idle();
+
+		// The Notices reader records acted on once the settled run has taken the Notice,
+		// after this session goes idle, so read its status until it lands: fifty reads a
+		// hundred milliseconds apart, five seconds at most, and then the assertion below
+		// names the failure if it never landed.
+		let recordedStatus = noticeStatus(machine, line);
+
+		for (let attempt = 0; recordedStatus !== "acted on" && attempt < 50; attempt++) {
+			await sleep(100);
+			recordedStatus = noticeStatus(machine, line);
+		}
+
+		assert.equal(recordedStatus, "acted on", "the held Notice is recorded acted on only after a model has taken it in a settled run");
+		assert.equal(readRequests(machine.log).length, 1, "the held Notice reaches a provider once");
+		const messages = await pi.request({ type: "get_messages" });
+		assert.ok(!JSON.stringify(messages).includes("chain/pm has no model in the Chains file"), "no false placeholder error is shown for the held Notice once the roles are set");
+		assert.equal(pi.warnings().length, 1, "only the start warning is shown; delivering the held Notice earns no error");
+	} finally {
+		await pi.stop();
+	}
+});
+
 void test("writing the missing roles into the Chains file lets the next prompt through with no restart", async (t) => {
 	const machine = makeMachine(["demo", "scout"]);
 	const pi = startSession(machine, "pm-calc", t);

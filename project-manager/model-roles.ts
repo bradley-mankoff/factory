@@ -33,6 +33,20 @@
  * re-read registers the real model in the placeholder's place (registering the same
  * provider and id replaces it), and the next prompt runs on the Chain with no restart.
  *
+ * A re-read needs an event pi-chains refreshes on: session start, a model selection or
+ * a submitted prompt's input event. A typed prompt supplies the input event, but a
+ * Notice's `triggerTurn` turn (below) supplies none of the three, and selecting the
+ * same `chain/<role>` model again emits no model selection at all -- pi suppresses a
+ * selection equal to the current one -- so a held Notice released once the roles were
+ * set routed on the placeholder and threw, while roles were in fact set
+ * (fac-as77.29.6). Before the first run that would start on a placeholder whose role
+ * now has a model, this extension therefore steps the selection to another model and
+ * back: the second selection emits the model_select pi-chains re-reads on, registering
+ * the real Chain model in the placeholder's place, and routing resolves `chain/<role>`
+ * only after that, at the run's first request. The step happens in a
+ * before-agent-start handler, which does not stop the run (no handler can): it only
+ * changes which registered model the run's first request routes on.
+ *
  * A Notice never reaches that refusal: `project-manager/notices.ts` delivers one with
  * `pi.sendMessage(..., {triggerTurn: true})`, which starts a run without firing the
  * input event, so a blocked Manager took a model turn from every Notice that arrived
@@ -42,7 +56,9 @@
  * acted on early, and the next read after the roles are set delivers it. Holding beats
  * stopping the turn in a before-agent-start hook, which pi does not let a handler
  * cancel: the run still invokes the provider's stream function, abort signal or not,
- * so the model is reached all the same.
+ * so the model is reached all the same. The before-agent-start step above does not
+ * stop a turn either: it only swaps the placeholder for the real Chain model before
+ * the released Notice's first request routes, so the model is reached on its Chain.
  *
  * The file read is the one pi-chains routes a Manager on: `PI_CHAINS_FILE` when it names an
  * existing file (a pane's own copy after a scoped edit), else `chains.json` in the agent
@@ -130,6 +146,17 @@ const isManager = (): boolean => !process.env.WORKFLOW_ID && Boolean(process.env
 const managerRoles = new Set(["pm", "em", "gm"]);
 
 export default function modelRoles(pi: ExtensionAPI): void {
+	/** The Manager roles this load registered a placeholder for, kept for the load's life so a
+	 * run starting on one can be told from a run on a real Chain model (fac-as77.29.6). */
+	const placeholderRoles = new Set<string>();
+	/** The placeholder model object registered for each such role, captured at session start,
+	 * when the registry holds the very object this extension registered. Kept after the real
+	 * model replaces it, so the placeholder stays recognisable for this load's life: a real
+	 * registration is a different object, and a registration pi-chains removed while its role
+	 * was missing leaves nothing registered for the role at all. Only identity is read, never
+	 * a field, so the object is kept untyped. */
+	const placeholderModels = new Map<string, object>();
+
 	// Placeholder Chain models for the Manager roles with no model just now, so pi opens on
 	// the Manager's own Chain where pi-chains registered none (see the header, fac-as77.29.5).
 	// Only a missing role gets one, so a real model pi-chains registered is never overwritten
@@ -141,6 +168,7 @@ export default function modelRoles(pi: ExtensionAPI): void {
 		for (const role of missingRoles() ?? []) {
 			if (!managerRoles.has(role)) {continue;}
 
+			placeholderRoles.add(role);
 			pi.registerVirtualModel({
 				provider: "chain",
 				id: role,
@@ -167,6 +195,17 @@ export default function modelRoles(pi: ExtensionAPI): void {
 
 		if (missing && missing.length > 0) {
 			ctx.ui.notify(warningFor(missing), "warning");
+
+			// Capture each placeholder still standing, the registry's own object for the role,
+			// so the before-agent-start handler below can tell it from the real Chain model
+			// pi-chains registers in its place once the role gains a model (fac-as77.29.6).
+			for (const role of missing) {
+				if (!managerRoles.has(role)) {continue;}
+
+				const registered = ctx.modelRegistry.find("chain", role);
+
+				if (registered) {placeholderModels.set(role, registered);}
+			}
 		}
 	});
 
@@ -180,5 +219,90 @@ export default function modelRoles(pi: ExtensionAPI): void {
 		ctx.ui.notify(warningFor(missing), "error");
 
 		return { action: "handled" };
+	});
+
+	// Before a run's first request, swap a placeholder the run would route on for the real
+	// Chain model, once its role has gained a model (fac-as77.29.6; see the header). A run
+	// reaches this handler for every starting message, typed or custom, and routing resolves
+	// `chain/<role>` only after it, so a Notice's triggerTurn turn -- which fires no input
+	// event for pi-chains to re-read on, and no model selection, pi suppressing a selection
+	// equal to the current one -- takes the real Chain here instead of throwing on the
+	// placeholder. While the role is still missing nothing changes: the Notices reader
+	// holds its batch, typed prompts were refused above, and any other run still meets the
+	// placeholder's own error.
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (!isManager()) {return;}
+
+		const current = ctx.model;
+
+		if (!current || current.provider !== "chain") {return;}
+
+		const registered = ctx.modelRegistry.find("chain", current.id);
+		const placeholder = placeholderModels.get(current.id);
+		// The three ways the run stands on this load's placeholder: the placeholder itself
+		// still registered, a registration removed while its role was missing (nothing
+		// registered now), or -- before any capture -- the very object selected, registered
+		// as a placeholder for this role.
+		const placeholderStillRegistered = placeholder !== undefined && registered === placeholder;
+		const placeholderRegistrationRemoved = registered === undefined;
+		const placeholderNotYetCaptured = placeholder === undefined && placeholderRoles.has(current.id) && registered === current;
+		const onPlaceholder = placeholderStillRegistered || placeholderRegistrationRemoved || placeholderNotYetCaptured;
+
+		if (!onPlaceholder) {return;}
+
+		const missing = missingRoles();
+
+		if (!missing || missing.includes(current.id)) {return;}
+
+		// Step the selection away and back, because pi emits model_select only when the
+		// selected model actually changes, and pi-chains re-reads the Chains file on that
+		// event: the return selection registers the real Chain model in the placeholder's
+		// place before this run's first request routes (see the header). Another Chain
+		// model is stepped to first when one is listed -- its own selection already re-reads,
+		// and a virtual Chain model's only thinking level is off, the level this session
+		// already runs on, so the step changes no thinking level -- and any other listed
+		// model with credentials serves when no other Chain model is listed. A step that
+		// cannot be taken leaves the placeholder to throw as before, rather than leaving
+		// the session selected on the stepped-to model.
+		const availableModels = ctx.modelRegistry.getAvailable();
+		const stepAwayTargets = [...availableModels, ...ctx.modelRegistry.getAll().filter((model) => model.provider === "chain")];
+		const seenModelKeys = new Set<string>([`${current.provider}/${current.id}`]);
+		const distinctStepAwayTargets = stepAwayTargets.filter((model) => {
+			const modelKey = `${model.provider}/${model.id}`;
+
+			if (seenModelKeys.has(modelKey)) {return false;}
+
+			seenModelKeys.add(modelKey);
+
+			return true;
+		});
+		const chainTargetsFirst = [
+			...distinctStepAwayTargets.filter((model) => model.provider === "chain"),
+			...distinctStepAwayTargets.filter((model) => model.provider !== "chain"),
+		];
+		let steppedAway = false;
+
+		for (const stepAwayTarget of chainTargetsFirst) {
+			try {
+				await pi.setModel(stepAwayTarget);
+				steppedAway = true;
+				break;
+			} catch {
+				// The next listed model is tried; a selection that fails changed nothing.
+			}
+		}
+
+		if (!steppedAway) {return;}
+
+		try {
+			await pi.setModel(ctx.modelRegistry.find("chain", current.id) ?? current);
+		} catch {
+			try {
+				await pi.setModel(current);
+			} catch {
+				// The session stays on the stepped-to model; the run routes there rather
+				// than on the placeholder, and the next selection of the Chain re-reads.
+			}
+		}
 	});
 }
