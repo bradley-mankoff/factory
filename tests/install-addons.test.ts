@@ -4,7 +4,8 @@
  * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
  * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
  * server and the Beads board at login. A neutral Profile names neither, so its install
- * writes nothing outside the Factory's folders. The seam is installation:
+ * writes nothing outside the Factory's folders but the GM's login job, which every Mac
+ * gets with no setting naming it (fac-as77.31.4). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
@@ -34,7 +35,7 @@ const commandLinks = (mac: Mac): Array<[string, string]> => {
 const loginJobs = (mac: Mac): Array<string> =>
 	["factory.herdr.plist", "factory.bdui.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
 
-void test("a neutral Profile writes nothing outside the Factory's folders", () => {
+void test("a neutral Profile writes nothing outside the Factory's folders but the GM's login job", () => {
 	const mac = makeMac();
 
 	try {
@@ -51,10 +52,15 @@ void test("a neutral Profile writes nothing outside the Factory's folders", () =
 		for (const job of [...loginJobs(mac), join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")]) {
 			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
 		}
+		assert.ok(
+			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.gm.plist")),
+			"the GM's login job is written with no setting naming it",
+		);
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
 		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "install writes no OpenClaw file");
-		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's login job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui|demos)\.plist/, "no other login job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
 		assert.equal(logOf(mac.logs.openclaw), "", "no OpenClaw command is called");
 	} finally {
@@ -62,7 +68,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders", () =
 	}
 });
 
-void test("naming only commands links the Factory's commands and drops its retired link, with no login job", () => {
+void test("naming only commands links the Factory's commands and drops its retired link, with no login-jobs job", () => {
 	const mac = makeMac({ profile: addonsProfile("commands") });
 
 	try {
@@ -79,9 +85,10 @@ void test("naming only commands links the Factory's commands and drops its retir
 		}
 		assert.equal(existsSync(stale), false, "the retired link the earlier install left is dropped");
 		for (const job of loginJobs(mac)) {
-			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
+			assert.equal(existsSync(job), false, `no login-jobs job is written at ${job}`);
 		}
-		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's login job is loaded");
+		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui)\.plist/, "no login-jobs job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

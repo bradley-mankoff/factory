@@ -21,8 +21,10 @@
 # owns, the working folder's own skills and the skills a pi package ships still
 # load beside them, named below the way pi's discovery would have found them
 # (fac-as77.31.2). A second start finds that pane and jumps to
-# it, as a second pm does. It loads no Notice reader: it reads state each time it is prompted rather than
-# being told as things happen.
+# it, as a second pm does. It loads the Managers' Notice reader on its own Notice file
+# (~/.local/share/factory/notices/gm.md), so a real-time project event reaches it between
+# the person's messages, never inside a turn the person is in; it still reads the board
+# fresh each time it answers, rather than acting on the Notice line alone (fac-as77.31.4).
 # readlink -f resolves the ~/.local/bin/gm link install makes, as pm does, so the
 # Factory folder is the checkout's, never the link's folder, when gm is typed on PATH.
 here=$(dirname "$(readlink -f "$0")")
@@ -51,10 +53,10 @@ PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
 PM_MODEL=${PM_MODEL:-chain/pm}
 GM_MODEL=${GM_MODEL:-chain/gm}
 
-# A GM reads state when prompted rather than being told as things happen, so the
-# project's settings and the parent shell's Run state never reach it: the projects
+# The project's settings and the parent shell's Run state never reach a GM: the projects
 # folder carries no .archon/.env to read, and an inherited Notices file, branch, check
-# or demos folder would point it at one project's inbox.
+# or demos folder would point it at one project's inbox. Its own Notice file is named
+# below, after this clearing, so only that file reaches it.
 unset FACTORY_NOTICES_FILE FACTORY_PM_BRANCH FACTORY_CHECK FACTORY_DEMOS
 
 mkdir -p "$PROJECTS_DIR" || exit 2
@@ -125,11 +127,14 @@ export FACTORY_PM_AGENT="$pane"
 # pane starts on the shared routing and diverges alone after its first scoped save.
 PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
 export PI_CHAINS_FILE
-# No Notice reader: the GM reads state each time it is prompted, so
-# FACTORY_NOTICES_FILE stays unset and the Notices extension delivers nothing. pi-links
-# still makes each Bead id a link to the board on the port the Profile names.
+# The GM's own Notice file, the one factory ask and the other real-time senders write
+# with bin/tell-pm --known gm: the Notices extension the Managers' folder loads delivers
+# each line as a follow-up message, so it waits until the person's current turn with the
+# GM ends and never lands inside it. pi-links still makes each Bead id a link to the board
+# on the port the Profile names.
+FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
 BEADS_BOARD_PORT=${BOARD_PORT:-3917}
-export BEADS_BOARD_PORT
+export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
 # Like every Manager start, the GM names pi-herdr-ding's hold command from its own
 # folder, unless the environment already names one, so a person's own choice wins

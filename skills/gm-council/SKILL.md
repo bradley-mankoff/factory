@@ -5,7 +5,7 @@ description: Use when the GM must coordinate two or more Project Managers on one
 
 # GM council
 
-A **council** is the GM coordinating two or more Project Managers on one question, bringing the person one decision and handing each Project Manager its part, as GLOSSARY.md defines it. Each Project Manager in a council is a member of it, as the glossary defines a member. The GM loads no Notice reader and reads state fresh on every prompt, so a council lives in files: one folder the GM owns, holding the brief, one reply file per Project Manager, the GM's proposal and its status. Every later prompt starts by reading that folder. The folder sits outside every project, under `~/.local/state/factory/gm/councils/`, so the GM writes nothing in a project.
+A **council** is the GM coordinating two or more Project Managers on one question, bringing the person one decision and handing each Project Manager its part, as GLOSSARY.md defines it. Each Project Manager in a council is a member of it, as the glossary defines a member. The GM reads state fresh on every prompt — its Notices are prompts to look, not state — so a council lives in files: one folder the GM owns, holding the brief, one reply file per Project Manager, the GM's proposal and its status. Every later prompt starts by reading that folder. The folder sits outside every project, under `~/.local/state/factory/gm/councils/`, so the GM writes nothing in a project.
 
 Tested on 2026-12-13 with four Project Managers (usage-bar, archon-bar, memory_bar, factory): every Notice was delivered within a second, and all four replies were in their files within 3 minutes, 6 to 12 KB each.
 

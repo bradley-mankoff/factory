@@ -281,7 +281,7 @@ void test("a second gm through a link jumps to the running pane and starts no se
   ]);
 });
 
-void test("the pane is named gm, with the shared file, the GM's file and the glossary, in the Managers' pi folder, and no Notice file", () => {
+void test("the pane is named gm, with the shared file, the GM's file and the glossary, in the Managers' pi folder, and the GM's Notice file", () => {
   const h = makeHarness();
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
@@ -296,7 +296,11 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     "the GM loads the Managers' pi folder, never the person's ~/.pi/agent",
   );
   assert.equal(launch.env.FACTORY_PM_AGENT, "gm");
-  assert.equal(launch.env.FACTORY_NOTICES_FILE, "<unset>", "no Notice reader is loaded");
+  assert.equal(
+    launch.env.FACTORY_NOTICES_FILE,
+    path.join(h.home, ".local", "share", "factory", "notices", "gm.md"),
+    "the Notice reader the Managers' folder loads reads the GM's Notice file",
+  );
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
@@ -531,6 +535,222 @@ void test("gm restarts in its own pane as today when the name is on its own pane
     "pane list",
     "pane rename w1:p1 gm",
   ]);
+});
+
+/** A herdr stand-in, logging every call the way the harness's own stand-in does, whose
+ * server state lives in the folder the test names: `pane list` fails while no `up` file
+ * stands there, which bin/pm-find-manager reads as exit 2, and a `herdr server` call
+ * writes that file, the way a started default server begins to answer. That is the down
+ * server on a Mac whose Profile names no login-jobs add-on: no factory.herdr job starts
+ * it there, so a helper that only waits for herdr to answer waits for ever and the GM
+ * never starts at login. A test that wants a server already running writes `up` itself
+ * before running gm-login. It also opens a workspace and runs a command in its pane.
+ * With GM_LOGIN_HERDR_DOWN_POLLS set to a number, the stand-in keeps failing that many
+ * pane lists after the server call, the way a server still starting answers nothing
+ * usable for a few polls. The test reads the calls at the herdr seam and nothing else. */
+function herdrWithServerState(bin: string, state: string): void {
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(
+    path.join(bin, "herdr"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+  "pane list")
+    [ -f "$GM_LOGIN_HERDR_STATE/up" ] || exit 1
+    polls=0
+    [ -f "$GM_LOGIN_HERDR_STATE/polls" ] && polls=$(cat "$GM_LOGIN_HERDR_STATE/polls")
+    if [ "$polls" -lt "\${GM_LOGIN_HERDR_DOWN_POLLS:-0}" ]; then
+      printf '%s' "$((polls + 1))" > "$GM_LOGIN_HERDR_STATE/polls"
+      exit 1
+    fi
+    printf '{"result":{"panes":%s}}\\n' "\${HERDR_PANES:-[]}"
+    ;;
+  "server"|"server ")
+    touch "$GM_LOGIN_HERDR_STATE/up"
+    printf '0' > "$GM_LOGIN_HERDR_STATE/polls"
+    ;;
+  "workspace create")
+    printf '{"result":{"root_pane":{"pane_id":"w9:p1"}}}\n'
+    ;;
+esac
+exit 0
+`,
+  );
+  fs.chmodSync(path.join(bin, "herdr"), 0o755);
+}
+
+void test("at login the GM helper opens the GM's pane in the projects folder when no GM runs", () => {
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  fs.writeFileSync(path.join(state, "up"), "");
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login, when no herdr server runs, the GM helper starts the server itself and then opens the GM's pane", () => {
+  // On a neutral Profile the login-jobs add-on is off, so install writes no factory.herdr
+  // job and nothing starts the herdr server at login. The helper must start the default
+  // server itself (herdr server, in the background, as factory.herdr runs it) and then
+  // open the pane, or the GM silently never starts there: launchd swallows its one line.
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "server",
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login, the GM helper waits for the herdr server it started to answer, starting it only once", () => {
+  // A server that has just been started answers nothing usable for a few polls. The
+  // helper waits for it to answer that no GM runs before opening the workspace, and it
+  // starts the server once, not once per poll: a second start beside a starting server
+  // would race the first for the same socket.
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state, GM_LOGIN_HERDR_DOWN_POLLS: "2" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "server",
+    "pane list",
+    "pane list",
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login the GM helper opens nothing when a GM already runs", () => {
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  fs.writeFileSync(path.join(state, "up"), "");
+  const panes = JSON.stringify([
+    { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+  ]);
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state, HERDR_PANES: panes },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean),
+    ["pane list"],
+    "no second GM pane is opened beside the running one",
+  );
+});
+
+/** A guard that checks a string before the install test reads it as text. */
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+/** A guard that checks the launchd job before the install test reads its program. */
+function isJob(value: unknown): value is {
+  Label: string;
+  RunAtLoad: boolean;
+  AbandonProcessGroup: boolean;
+  ProgramArguments: Array<string>;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  if (!("Label" in value) || !("RunAtLoad" in value) || !("AbandonProcessGroup" in value) || !("ProgramArguments" in value)) {
+    return false;
+  }
+  if (!isString(value.Label) || typeof value.RunAtLoad !== "boolean" || typeof value.AbandonProcessGroup !== "boolean") {
+    return false;
+  }
+  return Array.isArray(value.ProgramArguments) && value.ProgramArguments.every(isString);
+}
+
+void test("install writes the GM login job on a neutral Profile, with no setting naming it", () => {
+  const mac = makeMac();
+
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const jobPath = path.join(mac.home, "Library", "LaunchAgents", "factory.gm.plist");
+    const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath], { encoding: "utf8" }));
+    assert.ok(isJob(parsed), "plutil read the GM login job");
+    assert.equal(parsed.Label, "factory.gm");
+    assert.equal(parsed.RunAtLoad, true, "the GM's pane starts at login");
+    // bin/gm-login starts the herdr server in the background when none runs, in its own
+    // process group. When the job dies launchd kills every process left in that group,
+    // so without AbandonProcessGroup the server gm-login just started — and the GM's
+    // pane hanging off it — dies the moment gm-login exits (fac-as77.31.4, third pass).
+    assert.equal(parsed.AbandonProcessGroup, true, "the herdr server gm-login starts survives the job exiting");
+    assert.deepEqual(parsed.ProgramArguments, [
+      path.join(mac.home, ".local", "share", "factory", "bin", "gm-login"),
+    ]);
+    assert.equal(
+      fs.existsSync(path.join(mac.home, "Library", "LaunchAgents", "factory.herdr.plist")),
+      false,
+      "no herdr login job is written on a neutral Profile, so nothing else starts the server at login",
+    );
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+  }
+});
+
+void test("on a neutral Profile the job's installed gm-login starts the GM when no herdr server runs", () => {
+  const mac = makeMac();
+
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+
+    // A neutral Profile names no login-jobs add-on, so no factory.herdr job starts the
+    // herdr server at login there. The plist alone would pass while the GM never starts:
+    // run the installed gm-login the job runs, against a herdr stand-in whose server is
+    // down, and read the calls it makes. It must start the server itself and then open
+    // the GM's pane in the shipped Profile's projects folder.
+    assert.equal(
+      fs.existsSync(path.join(mac.home, "Library", "LaunchAgents", "factory.herdr.plist")),
+      false,
+      "no herdr login job is written on a neutral Profile, so nothing else starts the server at login",
+    );
+    const state = path.join(path.dirname(mac.home), "gm-login-herdr-state");
+    herdrWithServerState(path.join(path.dirname(mac.home), "bin"), state);
+    const herdrLog = path.join(path.dirname(mac.home), "gm-login-herdr.log");
+    const login = spawnSync(path.join(mac.home, ".local", "share", "factory", "bin", "gm-login"), [], {
+      cwd: mac.home,
+      encoding: "utf8",
+      env: { ...mac.env, HERDR_LOG: herdrLog, GM_LOGIN_HERDR_STATE: state },
+    });
+    assert.equal(login.status, 0, login.stderr || login.stdout);
+    assert.deepEqual(fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean), [
+      "pane list",
+      "server",
+      "pane list",
+      `workspace create --cwd ${path.join(mac.home, "Projects")} --label gm --no-focus`,
+      `pane run w9:p1 ${path.join(mac.home, ".local", "share", "factory", "project-manager", "gm")}`,
+    ]);
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+  }
 });
 
 const addonsProfile = (addons: string): string =>

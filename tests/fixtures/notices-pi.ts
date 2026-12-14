@@ -91,7 +91,19 @@ after(async () => {
  * machine's, and a test that runs two sessions gives each its own. Two fac-1qi tests also
  * read the status file the extension keeps beside the Notice file: one checks that only the
  * first batch is recorded delivered while its run is still open, and the other that a Notice
- * reaped past its retry window is written back as acted on. */
+ * reaped past its retry window is written back as acted on.
+ *
+ * A start through a Manager launcher (`gmFactory`, a scratch Factory folder) starts the
+ * session with that folder's `project-manager/gm`, so the launcher names pi's folder and
+ * the Notice file itself and the Notices extension arrives by discovery from that
+ * folder's `pm-agent/extensions/`, the link install makes, never by an explicit `-e`: a
+ * broken link between the GM's start and its reader fails such a test, which a direct pi
+ * start cannot see. The caller writes the scratch Factory's Profile (the reply-test model
+ * named directly, its projects folder) and puts a stand-in herdr first on PATH
+ * (`pathPrefix`, honoured in either kind of start), so the launcher finds no running
+ * GM; no inherited herdr state reaches it either. `machine.agentDir` and
+ * `machine.noticeFile` then name nothing the session reads: the launcher's own
+ * Notice file under `machine.home` is the one to write. */
 export function startPi(
 	machine: PiMachine,
 	options: {
@@ -100,6 +112,8 @@ export function startPi(
 		replyFail?: string;
 		noticesMax?: number;
 		noticesTtlMs?: number;
+		gmFactory?: string;
+		pathPrefix?: string;
 	} = {},
 	t: TestContext,
 ) {
@@ -124,25 +138,49 @@ export function startPi(
 
 	if (options.deadChangeNotification) {env.NODE_OPTIONS = `--import ${deadChangeNotification}`;}
 
-	const child: ChildProcess = spawn(
-		"pi",
-		[
-			"--mode",
-			"rpc",
-			"-ne",
-			"-ns",
-			"-np",
-			"-nc",
-			"--no-mcp",
-			"-e",
-			noticesExtension,
-			"-e",
-			testProvider,
-			"--model",
-			"reply-test/reply",
-		],
-		{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
-	);
+	// `pathPrefix` puts its folder first on PATH in either kind of start, so a caller
+	// naming a stand-in folder is never silently ignored.
+	if (options.pathPrefix) {env.PATH = `${options.pathPrefix}:${process.env.PATH ?? ""}`;}
+
+	let command = "pi";
+	let args: Array<string> = [
+		"--mode",
+		"rpc",
+		"-ne",
+		"-ns",
+		"-np",
+		"-nc",
+		"--no-mcp",
+		"-e",
+		noticesExtension,
+		"-e",
+		testProvider,
+		"--model",
+		"reply-test/reply",
+	];
+
+	const gmFactory = options.gmFactory;
+
+	if (gmFactory !== undefined) {
+		// The launcher names pi's folder and the Notice file itself, after clearing any
+		// inherited values, so neither reaches the session from here: what the session
+		// reads is what project-manager/gm exports. Its own herdr state is cleared too,
+		// so the start is no pane's own start against the real herdr.
+		delete env.PI_CODING_AGENT_DIR;
+		delete env.FACTORY_NOTICES_FILE;
+
+		for (const key of Object.keys(env)) {
+			if (key.startsWith("HERDR_")) {delete env[key];}
+		}
+
+		// Through the launcher: discovery stays on, so the Notices extension arrives
+		// from the Managers' folder the launcher exports, and the launcher names the
+		// model from the Profile. Only the test provider is named explicitly.
+		command = path.join(gmFactory, "project-manager", "gm");
+		args = ["--mode", "rpc", "-ns", "-np", "-nc", "--no-mcp", "-e", testProvider];
+	}
+
+	const child: ChildProcess = spawn(command, args, { cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env });
 
 	// A write to a session that has already died reports EPIPE on stdin; nobody is listening
 	// for that answer, so it must not take the test process down with it.

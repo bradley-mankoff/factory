@@ -75,7 +75,9 @@ PROJECTS_DIR=$HOME/Projects
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
 # (fac-mre8.16). `archon-bar` is recorded here for its own installer, which install.sh
-# neither builds nor writes.
+# neither builds nor writes. One login job needs no tick here: install.sh always
+# writes factory.gm, which starts the GM's pane at login on every Mac, because the GM
+# runs whenever the Mac is on (fac-as77.31.4).
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=

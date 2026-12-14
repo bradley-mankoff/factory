@@ -52,6 +52,15 @@ void test("the instructions say what the GM may do, naming each writer", () => {
   assert.match(words, /keep them going/i, "it keeps dispatching after keep them going until stopped");
 });
 
+void test("the GM reads its Notices between the person's messages and answers against a fresh read of the board", () => {
+  const words = text();
+  assert.match(mayDoText(), /read the Notices that arrive between the person's messages/i, "the GM reads the Notices delivered between the person's messages");
+  assert.match(words, /after the person's current turn with you ends/i, "a Notice arrives only after the person's current turn with the GM ends");
+  assert.match(words, /never inside a turn the person is in/i, "a Notice never lands inside a turn the person is in");
+  assert.match(words, /fresh read of the board/i, "the GM answers against a fresh read of the board");
+  assert.match(words, /a Notice line never stands in for|never .*Notice line.*alone|rather than acting on the Notice line alone/i, "a Notice line alone is never the state the GM answers from");
+});
+
 void test("the instructions say what the GM never does", () => {
   const words = text();
   assert.match(words, /never answer/i, "it never answers a question for the person");

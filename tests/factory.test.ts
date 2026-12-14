@@ -2,8 +2,9 @@
  * The factory command (fac-3mz.1 to fac-3mz.4). An Ask is one thing waiting on the Human,
  * held on the Bead or Epic it concerns as a comment plus the `waiting-on-human` label,
  * turned into `answered` by `factory answer`, and `factory asks` is the Mac's one list of
- * them. factory ask records the Ask and prints that the question must be shown in full in
- * its pane whatever the Profile holds, running no other program. The seam is the command:
+ * them. factory ask records the Ask, prints that the question must be shown in full in
+ * its pane whatever the Profile holds, and leaves the GM its one-line real-time event.
+ * The seam is the command:
  * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
  * `comments` and `label list` from fixtures and writes down every call, and that a test
@@ -524,6 +525,53 @@ void test("factory ask puts a dated Ask on the Bead and labels it waiting on the
 		assert.match(lines[1], /^Asked: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the comment is dated");
 		assert.equal(lines[2], 'How to answer: factory answer fac-1 "<your answer>"');
 		assert.equal(lines[3], "Question: Should the total round up?");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask writes one line to the GM's Notice file naming the project and the new question", () => {
+	// A new Ask is a real-time project event: factory ask leaves one dated line in the
+	// GM's Notice file, through the real bin/tell-pm, naming its project and question,
+	// so the GM's Notice reader delivers it between the person's messages to the GM
+	// (fac-as77.31.4). The Ask itself is still the pane's to show in full.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.notice("gm").split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the GM event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the GM line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
+		assert.ok(lines[0].includes("Should the total round up?"), `the GM line names the new question: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask warns and ends well when the GM's Notice cannot be left, the Ask being recorded already", () => {
+	// The Ask is already on the Bead when the GM event is attempted, so a failure to
+	// leave that one line must not end the command in failure: a Manager seeing a
+	// failure may retry factory ask and record a duplicate Ask, or may skip showing
+	// the question. The command warns, still prints that the question must be shown
+	// in full in the pane, and ends well (fac-as77.31.4, third pass). The GM's Notice
+	// file standing as a folder is where the real bin/tell-pm cannot write its line.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.md"), { recursive: true });
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.match(result.stderr, /could not tell gm/, "the command warns that the GM was not told");
+		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the GM event is attempted");
+		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1979,7 +2027,9 @@ void test("factory ask records a gate's question on the Bead without the waiting
 void test("factory ask records the Ask and shows it in the pane whatever the Profile holds", () => {
 	// The connector hook is gone: factory ask records the Ask with its waiting label and
 	// prints that the question must be shown in full in the pane, reading no connector
-	// list and starting no other program, even when the Profile still names one (fac-38p.1).
+	// list and starting no outside program, even when the Profile still names one
+	// (fac-38p.1); the GM's one-line event goes through the Factory's own bin/tell-pm,
+	// which writes no Bead and is not among the bd calls below (fac-as77.31.4).
 	const mac = makeMac();
 
 	try {
@@ -1994,7 +2044,7 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 		assert.deepEqual(
 			mac.calls().map((call) => call.slice(0, 2)),
 			[["comments", "add"], ["label", "add"]],
-			"the Ask is one comment and one label, and no other program is started",
+			"the Ask is one comment and one label, and no outside program is started",
 		);
 		assert.match(result.stdout, /show the question in full in the pane/, "the line says the pane must carry the question");
 	} finally {

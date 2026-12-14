@@ -19,7 +19,9 @@
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, and `archon-web` writes the launchd
 # job that starts Archon's web page at login, so a neutral Profile's install
-# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2, fac-mre8.16). Project Managers
+# writes nothing outside the Factory's folders but one job since fac-as77.31.4: factory.gm,
+# which starts the GM's pane at login on every Mac with no setting naming it, because
+# the GM runs whenever the Mac is on (fac-amz.5, fac-0r6.2, fac-mre8.16). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
@@ -869,6 +871,9 @@ WRAPPER
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
+	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
+	# the Mac is on, so unlike the jobs above this one is no add-on's to tick (fac-as77.31.4).
+	gm_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -1042,6 +1047,38 @@ board_job() {
 PLIST
 )
 	login_job factory.bdui "$new"
+}
+
+# The GM's pane, as its own launchd job started at login on every Mac, with no setting
+# naming it (fac-as77.31.4). The job runs bin/gm-login, which opens the GM's herdr pane
+# in the Profile's projects folder and starts project-manager/gm in it, opening nothing
+# when a GM already runs; running the GM launcher under launchd itself would exec pi
+# with no pane. Loading the job runs bin/gm-login today, so the GM is up from this
+# install, and login_job reloading only when the plist text changes leaves a running
+# GM alone at a later install. AbandonProcessGroup is load-bearing: when a job dies,
+# launchd kills every process still in the job's process group, and bin/gm-login
+# starts the herdr server itself in the background on a Mac with no factory.herdr job.
+# Without the key that server — and the GM's pane with it — dies the moment gm-login
+# exits, which is exactly the neutral-Profile Mac this job exists for. A Mac running
+# factory.herdr is unaffected either way: that job owns its server.
+gm_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.gm</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/gm-login</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.gm "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at

@@ -299,6 +299,89 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
 	}
 });
 
+void test("a GM Notice written while the person is talking to the GM waits for that turn to end", async (t) => {
+	// The GM gains the Managers' Notice reader on its own file, gm.md
+	// (project-manager/gm exports it as FACTORY_NOTICES_FILE), so a real-time project
+	// event reaches it between the person's messages and never inside the turn the
+	// person is in (fac-as77.31.4). This drives that reader in a real pi session started
+	// through project-manager/gm itself, in a scratch Factory whose Managers' folder
+	// holds the Notices extension linked the way install links it: a broken link between
+	// the GM's start and its reader — the wrong folder exported, or the Notice file not
+	// named — fails here, where a session started by naming the extension directly could
+	// not see it. The scratch Profile names the reply-test model directly and the
+	// projects folder the launcher starts pi in, and a stand-in herdr first on PATH
+	// reports no running GM, so the launcher starts fresh.
+	const machine = makeMachine();
+	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
+	const repoRoot = path.join(import.meta.dirname, "..");
+	const factory = path.join(machine.dir, "factory-copy");
+
+	for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/notices.ts", "project-manager/shared.md"]) {
+		const source = path.join(repoRoot, file);
+		const copy = path.join(factory, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+
+	// The Managers' folder as install sets it up: the Notices extension linked into
+	// pm-agent/extensions/, where pi's discovery in that folder loads it, and the GM's
+	// three skills the launcher names with --skill.
+	fs.mkdirSync(path.join(factory, "pm-agent", "extensions"), { recursive: true });
+	fs.symlinkSync(path.join(factory, "project-manager", "notices.ts"), path.join(factory, "pm-agent", "extensions", "notices.ts"));
+
+	for (const name of ["gm-council", "setup", "report-factory-fault"]) {
+		const skill = path.join(factory, "pm-agent", "skills", name);
+		fs.mkdirSync(skill, { recursive: true });
+		fs.writeFileSync(path.join(skill, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	const projects = path.join(machine.dir, "projects");
+	fs.mkdirSync(projects, { recursive: true });
+	const profileDir = path.join(machine.home, ".config", "factory");
+	fs.mkdirSync(profileDir, { recursive: true });
+	fs.writeFileSync(
+		path.join(profileDir, "profile"),
+		[`GM_MODEL=reply-test/reply`, `PROJECTS_DIR=${projects}`, "BOARD_PORT=3917"].join("\n") + "\n",
+	);
+	const stubBin = path.join(machine.dir, "bin");
+	fs.mkdirSync(stubBin, { recursive: true });
+	fs.writeFileSync(
+		path.join(stubBin, "herdr"),
+		`#!/bin/sh
+case "$1 $2" in
+	"pane list")
+		printf '{"result":{"panes":[]}}\\n'
+		;;
+esac
+exit 0
+`,
+	);
+	fs.chmodSync(path.join(stubBin, "herdr"), 0o755);
+	// The reply waits for this file to go, the way a turn with the person stays open.
+	fs.writeFileSync(machine.replyHold, "");
+	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "what needs me?" });
+		const [running] = await waitForRequests(machine.log, 1);
+
+		const line = "2026-12-14 09:00 calc: a new decision Ask waits on the person: Should the total round up?";
+		writeNotice(machine, line);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "the turn with the person never saw the GM Notice");
+
+		fs.rmSync(machine.replyHold);
+		const [, after] = await waitForRequests(machine.log, 2);
+
+		assert.ok(!conversation(running).includes(line), "the turn already running was not sent the GM Notice");
+		assert.ok(conversation(after).includes(line), `the turn after it was sent the GM Notice: ${conversation(after)}`);
+	} finally {
+		await pi.stop();
+	}
+});
+
 void test("Notices already in the file when the Factory first takes a pane are not delivered", async (t) => {
 	// An install finds a pane's file holding Notices from Runs handled long ago. The status
 	// file has just been made, so its absence is no sign that those are pending: the first
