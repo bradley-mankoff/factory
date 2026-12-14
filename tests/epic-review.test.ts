@@ -52,8 +52,10 @@ type Run = {
 	artifacts: string;
 	/** The Epic branch's head in the repo, read back through git. */
 	head: () => string;
-	/** Run one shell node of factory-epic-review the way Archon does, in this repo. */
-	node: (id: string) => { status: number | null; stdout: string; stderr: string };
+	/** Run one shell node of factory-epic-review the way Archon does, in this repo, with extra environment variables layered over the Run's own. */
+	node: (id: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
+	/** Where a stand-in for a Factory helper the Workflow calls by its installed path goes. */
+	factoryBin: string;
 	/** The labels the stand-in bd holds for the Epic. */
 	labels: () => Array<string>;
 	/** The comments the stand-in bd holds for the Epic. */
@@ -128,6 +130,8 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		BD_STATE: stateFile,
 	};
 	delete env.ADOPTED_RUN_DIR;
+	delete env.FACTORY_CHECK;
+	delete env.INPUTS_CHECK_COMMAND;
 
 	const readState = (): { labels: Array<string>; comments: Array<string> } =>
 		JSON.parse(readFileSync(stateFile, "utf8")) as { labels: Array<string>; comments: Array<string> };
@@ -136,9 +140,10 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		dir,
 		repo,
 		artifacts,
+		factoryBin,
 		head: () => git(repo, ["rev-parse", `refs/heads/${epicBranch}`]).trim(),
-		node: (id) => {
-			const result = spawnSync("bash", ["-c", nodeBash(id)], { cwd: repo, encoding: "utf8", env });
+		node: (id, extraEnv = {}) => {
+			const result = spawnSync("bash", ["-c", nodeBash(id)], { cwd: repo, encoding: "utf8", env: { ...env, ...extraEnv } });
 
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 		},
@@ -215,6 +220,24 @@ void test("approve-epic refuses when the Epic branch moved after the reviews jud
 		assert.match(result.stderr, new RegExp(reviewed), "the refusal names the reviewed head");
 		assert.equal(run.labels().some((label) => label.startsWith("epic-review-approved:")), false, "no approval label is written");
 		assert.equal(run.comments().length, 0, "no approval comment is written");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("land-epic passes the check --input check_command gives it to factory land, ahead of FACTORY_CHECK", () => {
+	const run = makeRun();
+
+	try {
+		// `factory land` at the edge: it prints the check its environment carries, so the
+		// test reads back what land-epic passed on without landing anything.
+		writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf 'factory: landed with check %s\\n' \"${FACTORY_CHECK-<unset>}\"\n", { mode: 0o755 });
+
+		const result = run.node("land-epic", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "printf scoped" });
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /landed with check printf scoped/, "factory land received the scoped check");
+		assert.doesNotMatch(result.stdout, /ambient/, "factory land did not receive the ambient FACTORY_CHECK");
 	} finally {
 		run.remove();
 	}

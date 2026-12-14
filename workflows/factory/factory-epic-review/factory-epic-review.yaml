@@ -12,6 +12,12 @@ description: >-
   No landing Ask is put to the Human for an Epic: each piece's demo approval approved
   that piece, and this review is the whole Epic's validation.
 provider: pi
+# An Epic review whose honest check is narrower than the project's passes it with
+# --input check_command='<command>'; every check and the landing then use it, as the builds do.
+inputs:
+  check_command:
+    default: ""
+    description: The check for this Run in place of the project's FACTORY_CHECK.
 nodes:
   # The shared git config, recorded before any agent node runs (fac-as77.3), as in the
   # build Workflows: a reviewer that changed a guarded key would be caught by the
@@ -22,7 +28,7 @@ nodes:
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
-    bash: '"$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
+    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
 
   # The Epic branch its `epic-branch:` label names, the branch it lands on (develop where
   # the project has one, else main: the same choice `factory land` makes) and that
@@ -51,6 +57,8 @@ nodes:
   - id: checks
     depends_on: [epic-target]
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
@@ -150,6 +158,8 @@ nodes:
     depends_on: [git-config]
     when: "$standards.output.approved == true"
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status
@@ -184,6 +194,7 @@ nodes:
   - id: land-epic
     depends_on: [approve-epic]
     bash: |
+      export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
