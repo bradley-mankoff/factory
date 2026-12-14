@@ -34,8 +34,12 @@ state in plain words ("in progress", never Beads' "in_progress"), with its
 Run's node tree and its own text, which the page renders as Markdown. The page
 keeps one section element per project, Epic Manager and Bead across its
 refreshes, so a section the person opens does not snap shut when the next data
-arrives. Every open Ask rides along in full, word for word as factory asks
-reads it — its question, its demo link when it has one, and the pane that asked
+arrives. Every open Ask rides along in full —
+its question word for word as factory asks reads it, its demo video playable on
+the page under the question when it has one — at its published address, or
+through this server's own read-only /demos/ route from the demos folder alone
+when it has none, with a plain line saying the video is gone when the file is
+not there — and the pane that asked
 it — at the project level, or under the Epic Manager that asked it when that
 pane is up, as a plain block the page never collapses. Its project and Epic
 Manager sections start open whenever they hold an Ask, open again when an Ask
@@ -86,6 +90,7 @@ change a priority.
 import importlib.machinery
 import importlib.util
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -97,7 +102,7 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 IN_MOTION = ("running", "paused")
@@ -179,7 +184,7 @@ def open_asks(repo):
         bead = text_or_none(ask.get("bead"))
         if bead is None:
             continue
-        found.append({
+        entry = {
             "bead": bead,
             "run": text_or_none(ask.get("run")),
             "kind": ask.get("kind") if isinstance(ask.get("kind"), str) else "",
@@ -187,8 +192,72 @@ def open_asks(repo):
             "video": text_or_none(ask.get("video")),
             "asking_pane": text_or_none(ask.get("asking_pane")),
             "asked": text_or_none(ask.get("asked")),
-        })
+        }
+        entry["video"], entry["video_gone"] = ask_video_address(entry)
+        found.append(entry)
     return found
+
+
+def video_file_present(path):
+    """Whether path is a video file with bytes in it: an empty file plays nothing."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def named_video_in(question):
+    """The demo video an Ask's question names, as written, or None.
+
+    A Manager naming a landing or gate video in the question it puts writes the
+    video's private link or its file path there, so the first address or path in
+    the text ending in .mp4 is the video the Ask belongs to.
+    """
+    match = re.search(r"https?://[^\s\"'<>]+\.mp4|/[^\s\"'<>]+\.mp4", question or "")
+    return match.group(0) if match else None
+
+
+def ask_video_address(ask):
+    """An Ask's playable video address and whether its video is gone: (address, gone).
+
+    A published address rides along as `factory asks` gives it, and the page plays
+    it directly. A video in the demos folder with no published address — the
+    Profile names no DEMOS_URL, so no link was made — is addressed through this
+    server's own /demos/ route instead, by the Run's file for a gate or by the
+    path the question names for a landing Ask. A named video that is not in the
+    folder, and a gate whose Run's file is not there, is gone: the page says so
+    in a plain line rather than offering a player for nothing. A video with no
+    address and nothing gone is an Ask with no video at all.
+    """
+    if ask["video"]:
+        return ask["video"], False
+    # FACTORY.FACTORY_DEMOS, loaded from bin/factory rather than named again here,
+    # is the one folder both halves of this server read: the page data that
+    # addresses a video and the /demos/ route that serves it. Reading it from a
+    # project could let the two halves name different folders, so neither does.
+    folder = os.path.realpath(FACTORY.FACTORY_DEMOS)
+    named = named_video_in(ask["question"])
+    if named is not None and named.startswith(("http://", "https://")):
+        return named, False
+    if named is not None:
+        try:
+            resolved = os.path.realpath(named)
+        except ValueError:
+            return None, True
+        if os.path.commonpath([folder, resolved]) == folder:
+            if video_file_present(resolved):
+                return "demos/" + os.path.relpath(resolved, folder).replace(os.sep, "/"), False
+            return None, True
+    run = ask["run"]
+    if run:
+        name = os.path.basename(run)
+        if not name.endswith(".mp4"):
+            name += ".mp4"
+        if video_file_present(os.path.join(folder, name)):
+            return "demos/" + name, False
+        if ask["kind"] == "gate":
+            return None, True
+    return None, False
 
 
 def project_beads(repo):
@@ -1283,6 +1352,8 @@ details details details { margin-left: 1.5rem; }
 .ask { border-top: 1px solid #ddd; padding: 0.5rem 0; margin-top: 0.5rem; }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; }
 .ask a { overflow-wrap: anywhere; }
+.ask video { max-width: 100%; }
+.demo-video-gone { font-style: italic; }
 .ask button, .ask input { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: 600; }
@@ -1694,7 +1765,9 @@ function grillingRoundView(entry, round) {
   return { container, cards };
 }
 // One Ask waiting on the person, in full: its question word for word, its
-// demo link when it has one, and a yes button beside a box for typed words.
+// demo video playing under the question when it has one (with its link under
+// the player, kept for a screen that cannot play it, and a plain line when the
+// video is gone), and a yes button beside a box for typed words.
 // A plain block, never a collapsible section: what waits on the person is
 // never shut away, at the project or Epic Manager level it belongs to.
 //
@@ -1734,7 +1807,7 @@ function showAskBody(entry, ask) {
     // The plain box is gone with the plain body, so no stale typed words of
     // an earlier plain Ask survive into a later one through entry.typed.
     entry.typed = null;
-    entry.block.insertBefore(view.container, entry.message);
+    entry.block.insertBefore(view.container, entry.videoBox || entry.message);
   } else {
     entry.grilling = null;
     const question = document.createElement('p');
@@ -1755,7 +1828,7 @@ function showAskBody(entry, ask) {
     controls.appendChild(yes);
     controls.appendChild(typed);
     controls.appendChild(send);
-    entry.block.insertBefore(question, entry.message);
+    entry.block.insertBefore(question, entry.videoBox || entry.message);
     entry.block.insertBefore(controls, entry.message);
     entry.question = question;
     entry.controls = controls;
@@ -1772,19 +1845,70 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.appendChild(message);
-    entry = { block, question: null, controls: null, grilling: null, link: null, typed: null, message, project: projectName, ask, shownSignature: null };
+    entry = { block, question: null, controls: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownSignature: null };
     askEntries.set(key, entry);
   }
   entry.project = projectName;
   entry.ask = ask;
   if (entry.shownSignature !== askBodySignature(ask)) { showAskBody(entry, ask); }
-  if (ask.video) {
-    if (!entry.link) {
-      entry.link = document.createElement('a');
-      entry.block.insertBefore(entry.link, entry.block.children[1] || null);
+  if (ask.video || ask.video_gone) {
+    if (!entry.videoBox) {
+      const box = document.createElement('div');
+      box.className = 'demo-video';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.playsInline = true;
+      if (video.setAttribute) { video.setAttribute('playsinline', ''); video.setAttribute('controls', ''); }
+      video.preload = 'metadata';
+      video.autoplay = false;
+      const link = document.createElement('a');
+      const gone = document.createElement('p');
+      gone.className = 'demo-video-gone';
+      gone.textContent = 'This demo video is gone.';
+      gone.hidden = true;
+      // A video that cannot be played — its file is gone by the time the player
+      // asks for it — shows the plain line instead of an error.
+      video.onerror = () => { gone.hidden = false; };
+      box.appendChild(video);
+      box.appendChild(link);
+      box.appendChild(gone);
+      entry.videoBox = box;
+      entry.video = video;
+      entry.videoAddress = null;
+      entry.link = link;
+      entry.videoGone = gone;
+      // Ahead of the answer controls, so the player stands directly under the
+      // question on the first showing exactly as showAskBody's anchors put it
+      // on every later one.
+      entry.block.insertBefore(box, entry.controls || entry.message);
     }
-    if (entry.link.href !== ask.video) { entry.link.href = ask.video; }
-    if (entry.link.textContent !== ask.video) { entry.link.textContent = ask.video; }
+    if (ask.video) {
+      entry.video.hidden = false;
+      entry.link.hidden = false;
+      // Compare with the address the page stored itself, never with video.src:
+      // a browser reads src back resolved against the page, so this server's own
+      // relative demos/<file> address would never match, and setting src again
+      // on every refresh would restart the video and hide the gone line again.
+      if (entry.videoAddress !== ask.video) {
+        entry.videoAddress = ask.video;
+        entry.video.src = ask.video;
+        entry.link.href = ask.video;
+        entry.videoGone.hidden = true;
+      }
+      if (entry.link.textContent !== ask.video) { entry.link.textContent = ask.video; }
+    } else {
+      entry.videoAddress = null;
+      entry.video.hidden = true;
+      entry.link.hidden = true;
+      entry.videoGone.hidden = false;
+    }
+  } else if (entry.videoBox) {
+    entry.videoBox.remove();
+    entry.videoBox = null;
+    entry.video = null;
+    entry.videoAddress = null;
+    entry.link = null;
+    entry.videoGone = null;
   }
   // Asks sit under the summary, ahead of the sections inside this one.
   placeAt(parent, entry.block, 1 + position);
@@ -1902,10 +2026,19 @@ setInterval(load, 5000);
 """
 
 
+# A Range request's bytes, in the three forms a player uses: a span (bytes=2-5), everything
+# from one byte (bytes=0-) and a number of bytes at the end (bytes=-4). Anything else, such
+# as several spans in one request, is answered as the whole file, which HTTP allows.
+# bin/demos-serve answers its published demos the same way, because Safari on iPhone plays
+# an mp4 only from a server that does.
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
 class Hub(BaseHTTPRequestHandler):
-    """Answers GET / with the page and GET /data.json with its data, records an
-    answer at POST /answer and changes a priority at POST /priority, from the
-    person alone, and refuses the rest."""
+    """Answers GET / with the page, GET /data.json with its data and GET /demos/<file>
+    with a demo video this server itself serves, records an answer at
+    POST /answer and changes a priority at POST /priority, from the person alone,
+    and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -1916,8 +2049,65 @@ class Hub(BaseHTTPRequestHandler):
             self.answer(200, "text/html; charset=utf-8", PAGE.replace("__HUB_ACTION_KEY__", ACTION_KEY).encode())
         elif path == "/data.json":
             self.answer(200, "application/json", json.dumps(page_data()).encode())
+        elif path.startswith("/demos/"):
+            self.serve_demo(path)
         else:
             self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+
+    def serve_demo(self, path):
+        """Answers one GET or HEAD for a file in the demos folder, read only.
+
+        The route exists for a video with no published address: the folder is the
+        whole of what it publishes, so a name resolving outside the folder — by
+        .., an encoded climb or a link — and a missing file are both answered
+        404, never with anything outside the folder. A Range request is answered
+        with only the bytes it names and status 206, as a player that seeks asks.
+        """
+        name = unquote(path[len("/demos/"):])
+        folder = os.path.realpath(FACTORY.FACTORY_DEMOS)
+        try:
+            target = os.path.realpath(os.path.join(folder, name)) if name else folder
+        except ValueError:
+            target = None
+        inside = target is not None and os.path.commonpath([folder, target]) == folder
+        if "\x00" in name or not name or not inside or not os.path.isfile(target):
+            self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+            return
+        size = os.path.getsize(target)
+        start, end, status = 0, size - 1, 200
+        match = RANGE.match(self.headers.get("Range", "").strip())
+        if match and size > 0:
+            begin, last = match.groups()
+            start = int(begin) if begin else max(size - int(last or 0), 0)
+            end = min(int(last), size - 1) if begin and last else size - 1
+            if start >= size or start > end:
+                self.answer(416, "text/plain; charset=utf-8", b"", headers=(("Content-Range", f"bytes */{size}"),))
+                return
+            status = 206
+        length = max(0, end - start + 1)
+        headers = [("Accept-Ranges", "bytes")]
+        if status == 206:
+            headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
+        self.send_response(status)
+        self.send_header("Content-Type", mimetypes.guess_type(target)[0] or "video/mp4")
+        self.send_header("Content-Length", str(length))
+        for header_name, header_value in headers:
+            self.send_header(header_name, header_value)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with open(target, "rb") as video:
+                video.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = video.read(min(remaining, 64 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_POST(self):
         """Records one Ask's answer or changes one priority, from the person alone.

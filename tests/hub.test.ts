@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
@@ -47,6 +47,7 @@ type HubAsk = {
 	kind: string;
 	question: string;
 	video: string | null;
+	video_gone?: boolean;
 	asking_pane: string | null;
 };
 type HubData = {
@@ -70,6 +71,8 @@ const alphaAskQuestion = "Should the alpha Epic start its second Bead today?";
 const gateQuestion1 = "Does the gated demo look and feel right? Reply yes to approve, or no with what to change.";
 const gateQuestion2 = "Does the second gated demo look right? Reply yes to approve, or no with what to change.";
 const gateVideo = (run: string): string => `https://hub-test.example/demos/${run}.mp4`;
+/** The address a browser reads back for a source set on the page: a relative address such as the hub server's own demos/<file> resolves against the page's address, exactly as HTMLMediaElement.src and an anchor's href read back absolute in a real browser. */
+const pageAddress = (address: string): string => new URL(address, "http://hub.test/").href;
 /** A grilling round in the format the grilling skill writes (fac-ook.11): a bold round heading, each question opening with ❓ **Qn** - **title**, its context and question, and a ➡️ recommended answer, separated by ---, and For your information last. */
 const grillingRound = [
 	"**Round 2**",
@@ -134,7 +137,7 @@ const shownText = (root: PageElement): string =>
 /** The rendered markup a part of the page carries, as the stand-in browser holds it. */
 const shownHtml = (root: PageElement): string => walkPage(root).map((each) => each.innerHTML).join("\n");
 /** The Ask block in this page for the question-or-round text it carries. */
-const grillingBlockOf = (page: Awaited<ReturnType<typeof runPage>>, text: string): PageElement => {
+const askBlockOf = (page: Awaited<ReturnType<typeof runPage>>, text: string): PageElement => {
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
 	const found = Array.from(projectSection.children).find((child) => child.tagName === "div" && shownText(child).includes(text));
 	assert.ok(found, "the Ask block sits directly in its project section");
@@ -163,7 +166,7 @@ const grillingPage = async (hub: Awaited<ReturnType<typeof start>>, ask: HubAsk 
 	const answer = await hub.ask("/");
 	const page = await runPage(answer.body, () => grillingData(ask));
 
-	return { page, block: grillingBlockOf(page, "Which feed ships first?") };
+	return { page, block: askBlockOf(page, "Which feed ships first?") };
 };
 /** The person's Tailscale login the scratch Mac's Profile records, the way install records the real one. */
 const personLogin = "person@example.com";
@@ -189,6 +192,17 @@ type PageElement = {
 	tagName: string;
 	className: string;
 	open: boolean;
+	/** A video element's source and player switches, as the page sets them. src reads back resolved against the page's address, as a browser resolves it, and srcLoads counts how many times setting it started a load. */
+	src: string;
+	srcLoads: number;
+	controls: boolean;
+	playsInline: boolean;
+	autoplay: boolean;
+	preload: string;
+	hidden: boolean;
+	onerror: (() => void) | null;
+	attrs: Record<string, string>;
+	setAttribute: (name: string, value: string) => void;
 	/** The stand-in browser's focus marker: set by a test as a browser would focus this element, and dropped by remove() from the page, the way a browser moves focus away from a node taken out (or moved within) the document. */
 	focused: boolean;
 	value: string;
@@ -209,6 +223,10 @@ const backingKids = new WeakMap<PageElement, Array<PageElement>>();
 
 const pageElement = (tagName = "div"): PageElement => {
 	let ownText = "";
+	let rawSrc = "";
+	let rawHref = "";
+	let loads = 0;
+	const resolved = (raw: string): string => (raw ? new URL(raw, "http://hub.test/").href : "");
 	const kids: Array<PageElement> = [];
 	/** Focus dropped in this subtree, as a browser drops it when the subtree is taken out of the document — appendChild moving an element within the page takes it out first, so moving a section carrying the focused box loses focus exactly here. */
 	const clearFocusIn = (target: PageElement): void => {
@@ -236,9 +254,41 @@ const pageElement = (tagName = "div"): PageElement => {
 		tagName,
 		className: "",
 		open: false,
+		get src() {
+			return resolved(rawSrc);
+		},
+		set src(value: string) {
+			rawSrc = value;
+			loads++;
+			element.attrs["src"] = value;
+		},
+		get srcLoads() {
+			return loads;
+		},
+		controls: false,
+		playsInline: false,
+		autoplay: false,
+		preload: "",
+		hidden: false,
+		onerror: null,
+		attrs: {},
+		setAttribute(name: string, value: string) {
+			element.attrs[name] = value;
+			if (name === "src") {
+				rawSrc = value;
+				loads++;
+			}
+			if (name === "href") {rawHref = value;}
+		},
 		focused: false,
 		value: "",
-		href: "",
+		get href() {
+			return resolved(rawHref);
+		},
+		set href(value: string) {
+			rawHref = value;
+			element.attrs["href"] = value;
+		},
 		disabled: false,
 		onclick: null,
 		onchange: null,
@@ -1356,6 +1406,112 @@ void test("every open Ask shows in full in the data, at the project or Epic Mana
 	);
 });
 
+void test("the hub server serves a demo video from the demos folder, with the range a player asks for, and refuses a path that leaves the folder", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const served = await hub.ask("/demos/run-gate-1.mp4");
+	assert.equal(served.status, 200, "the demo in the demos folder is fetched through the hub server");
+	assert.equal(served.body, "video\n", "with the file's own bytes");
+	assert.match(String(served.headers["content-type"]), /video\/mp4/, "as a video, so a player can take it");
+
+	// Safari on iPhone plays an mp4 only from a server answering Range with 206,
+	// the rule bin/demos-serve already follows for the published demos.
+	const ranged = await hub.ask("/demos/run-gate-1.mp4", "GET", undefined, { Range: "bytes=0-4" });
+	assert.equal(ranged.status, 206, "a Range request is answered with that part of the file");
+	assert.equal(ranged.headers["content-range"], "bytes 0-4/6", "naming the bytes served");
+	assert.equal(ranged.body, "video", "and only those bytes");
+
+	// The demos folder is the whole of what this route publishes: a path climbing
+	// out of it, written plainly or encoded, reaches nothing outside it.
+	for (const escape of ["/demos/../profile", "/demos/%2e%2e/%2e%2e/config/factory/profile", "/demos/..%2f..%2fconfig%2ffactory%2fprofile", "/demos//etc/passwd", "/demos/a%00.mp4"]) {
+		const refused = await hub.ask(escape);
+		assert.equal(refused.status, 404, `${escape} is refused`);
+		assert.doesNotMatch(refused.body, /DEMOS_URL|root:/, "and answers with nothing from outside the demos folder");
+	}
+	const missing = await hub.ask("/demos/no-such-run.mp4");
+	assert.equal(missing.status, 404, "a video that is not in the folder is not found, never an error page");
+});
+
+void test("a gate whose video has no published address is served by the hub server itself, a landing Ask naming a video in a subfolder of the demos folder plays it from that subfolder, and a landing Ask naming a missing video shows its video gone", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+	const profilePath = join(machine.home, ".config", "factory", "profile");
+	const profileAsInstalled = readFileSync(profilePath, "utf8");
+	const gammaEnvPath = join(machine.repos.gamma, ".archon", ".env");
+	const gammaEnvAsInstalled = readFileSync(gammaEnvPath, "utf8");
+	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
+	const askedBeads: Array<string> = [];
+	const answerCleanup = (): void => {
+		for (const id of askedBeads) {
+			spawnSync(factoryCommand, ["answer", id, "yes"], { cwd: machine.repos.gamma, encoding: "utf8", env: machine.env });
+		}
+	};
+	t.after(() => {
+		writeFileSync(profilePath, profileAsInstalled);
+		writeFileSync(gammaEnvPath, gammaEnvAsInstalled);
+		rmSync(join(demosDir, "sub"), { recursive: true, force: true });
+		answerCleanup();
+	});
+
+	// A landing Ask whose question names a video in the demos folder: the page
+	// must be able to play it even though the Ask carries no published address.
+	const landingOn = (name: string): string => {
+		const id = bead(machine.repos.gamma, ["--type=task", `--title=${name}`]);
+		askedBeads.push(id);
+		const asked = spawnSync(factoryCommand, ["ask", id, "landing", `Land it? Watch the demo at ${join(demosDir, name)} first.`], {
+			cwd: machine.repos.gamma,
+			encoding: "utf8",
+			env: machine.env,
+		});
+		assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+
+		return id;
+	};
+	mkdirSync(join(demosDir, "sub"), { recursive: true });
+	writeFileSync(join(demosDir, "sub", "run-sub.mp4"), "video\n");
+	const presentLanding = landingOn("run-gate-1.mp4");
+	const subLanding = landingOn("sub/run-sub.mp4");
+	const missingLanding = landingOn("run-gone.mp4");
+	// No published address on this Mac: the Profile names no DEMOS_URL, so
+	// `factory asks` gives a gate no video link, and the hub server must serve
+	// the file itself for the gate's player.
+	writeFileSync(profilePath, profileAsInstalled.replace(/^DEMOS_URL=.*\n/m, ""));
+	assert.doesNotMatch(readFileSync(profilePath, "utf8"), /^DEMOS_URL=/m, "the Profile names no published address for the demos");
+	// One demos folder serves both halves of the page: the folder the page data
+	// looks in and the folder the hub server serves must be the same folder, so
+	// a project naming another folder in its .env must not move either half away
+	// from the Factory's demos folder both halves share.
+	writeFileSync(gammaEnvPath, `${gammaEnvAsInstalled}FACTORY_DEMOS=${join(demosDir, "elsewhere")}\n`);
+
+	const dataOf = async (): Promise<HubData> => JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const deadline = Date.now() + 30000;
+	let gammaAsks: Array<HubAsk> = [];
+	while (Date.now() < deadline) {
+		gammaAsks = (await dataOf()).projects.find((each) => each.project === "gamma")?.asks ?? [];
+		const gateReady = gammaAsks.some((ask) => ask.run === "run-gate-1" && ask.video === "demos/run-gate-1.mp4");
+		const presentReady = gammaAsks.some((ask) => ask.bead === presentLanding && ask.video === "demos/run-gate-1.mp4");
+		const subReady = gammaAsks.some((ask) => ask.bead === subLanding && ask.video === "demos/sub/run-sub.mp4");
+		const missingReady = gammaAsks.some((ask) => ask.bead === missingLanding && ask.video === null && ask.video_gone === true);
+		if (gateReady && presentReady && subReady && missingReady) {break;}
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+	const gate = gammaAsks.find((ask) => ask.run === "run-gate-1");
+	assert.equal(gate?.video, "demos/run-gate-1.mp4", "the gate's unpublished video is addressed through the hub server");
+	assert.equal(gate?.video_gone, false, "and it is there, not gone");
+	assert.equal(gammaAsks.find((ask) => ask.bead === presentLanding)?.video, "demos/run-gate-1.mp4", "a landing Ask naming a video in the folder plays it the same way, from the one demos folder even though gamma's .env names another");
+	assert.equal(gammaAsks.find((ask) => ask.bead === subLanding)?.video, "demos/sub/run-sub.mp4", "a landing Ask naming a video in a subfolder keeps that subfolder in its address");
+	const servedSub = await hub.ask("/demos/sub/run-sub.mp4");
+	assert.equal(servedSub.status, 200, "and the hub server serves that subfolder video at the address the page offers");
+	assert.equal(servedSub.body, "video\n");
+	const servedGate = await hub.ask("/demos/run-gate-1.mp4");
+	assert.equal(servedGate.status, 200, "and the gate video the data offers is fetched from that same folder");
+	const gone = gammaAsks.find((ask) => ask.bead === missingLanding);
+	assert.equal(gone?.video, null, "a landing Ask naming a video that is not in the folder carries no player source");
+	assert.equal(gone?.video_gone, true, "and is marked gone, so the page says so plainly");
+});
+
 void test("on the page an Ask shows in full and never collapsed, at its project or Epic Manager, and its controls send the answer the person gave", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
@@ -1416,6 +1572,103 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	await buttonIn(emAskBlock, "Answer").onclick?.();
 	assert.equal(page.sentToServer.length, 2, "answering in the box sent a second answer");
 	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { project: "alpha", bead: "fac-99", run: null, answer: "Start it Tuesday." });
+});
+
+void test("a gate and a landing Ask each play their demo video on the page, with the link kept under the player", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const landingQuestion = "Land the Epic? The demo shows the new page.";
+	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
+	const landingAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: landingQuestion, video: "demos/epic-demo.mp4", asking_pane: "pm-alpha" };
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [gateAsk, landingAsk], epic_managers: [] }],
+	};
+	const page = await runPage(answer.body, () => data);
+	for (const [ask, question] of [[gateAsk, gateQuestion1], [landingAsk, landingQuestion]] as const) {
+		const block = askBlockOf(page, question);
+		const player = walkPage(block).find((each) => each.tagName === "video");
+		assert.ok(player, `the ${ask.kind} Ask carries a video player under its question`);
+		assert.ok(ask.video, `the ${ask.kind} Ask carries a video address`);
+		assert.equal(player.src, pageAddress(ask.video), "whose source is the Ask's video address, read back resolved as a browser reads it");
+		assert.equal(player.controls, true, "with controls the person can tap");
+		assert.equal(player.playsInline, true, "playing inline on iPhone Safari rather than taking the whole screen");
+		assert.equal(player.attrs["playsinline"], "", "and the playsinline attribute Safari reads");
+		assert.notEqual(player.autoplay, true, "with no autoplay");
+		assert.equal(player.attrs["autoplay"], undefined, "and no autoplay attribute either");
+		const link = walkPage(block).find((each) => each.tagName === "a");
+		assert.ok(link, `the ${ask.kind} Ask keeps its link beside the player`);
+		assert.equal(link.href, pageAddress(ask.video), "pointing at the same video, for a screen that cannot play it");
+		const elements = walkPage(block);
+		const questionAt = elements.findIndex((each) => each.tagName === "p" && each.textContent === question);
+		assert.ok(questionAt >= 0 && questionAt < elements.indexOf(player), "the player stands under the question");
+		assert.ok(elements.indexOf(player) < elements.indexOf(link), "and the link stands under the player");
+		assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "input"), "and the player stands under the question, before the box for typed words");
+	}
+});
+
+void test("a missing demo video shows a plain line saying it is gone, never an error", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const goneLine = "This demo video is gone.";
+	const dataWith = (ask: HubAsk): HubData => ({
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
+	});
+	// The data already knows the file is gone: the page says so plainly and
+	// offers no player pointing at nothing.
+	const goneAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: "Land it?", video: null, video_gone: true, asking_pane: "pm-alpha" };
+	const gonePage = await runPage(answer.body, () => dataWith(goneAsk));
+	const goneBlock = askBlockOf(gonePage, "Land it?");
+	assert.ok(walkPage(goneBlock).some((each) => each.textContent === goneLine && each.hidden === false), "the plain line shows where the video would play");
+	assert.equal(walkPage(goneBlock).some((each) => each.tagName === "video" && !each.hidden), false, "and no player is offered for a missing file");
+
+	// The file was there when the data was built and is gone by the time the
+	// player asks for it: the failed load shows the same plain line.
+	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
+	const page = await runPage(answer.body, () => dataWith(gateAsk));
+	const block = askBlockOf(page, gateQuestion1);
+	const player = walkPage(block).find((each) => each.tagName === "video");
+	assert.ok(player, "the gate Ask carries a player");
+	const line = walkPage(block).find((each) => each.textContent === goneLine);
+	assert.ok(line, "and carries the plain line for a video that cannot be played");
+	assert.equal(line.hidden, true, "hidden while the video can play");
+	assert.ok(player.onerror, "the player reports a failed load");
+	player.onerror();
+	assert.equal(line.hidden, false, "so the failed load shows the plain line, never an error");
+});
+
+void test("a refresh does not restart a demo video the page is already showing, and does not hide its gone line", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	// The hub server's own address is relative, and a browser reads a video's
+	// src back resolved against the page: comparing the resolved src with the
+	// relative address would reload the video on every refresh.
+	const landingAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: "Land it?", video: "demos/epic-demo.mp4", asking_pane: "pm-alpha" };
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [landingAsk], epic_managers: [] }],
+	};
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Land it?");
+	const player = walkPage(block).find((each) => each.tagName === "video");
+	assert.ok(player, "the landing Ask carries a player");
+	const line = walkPage(block).find((each) => each.textContent === "This demo video is gone.");
+	assert.ok(line, "and carries the plain line for a video that cannot be played");
+	assert.equal(player.src, "http://hub.test/demos/epic-demo.mp4", "its source reads back resolved, as a browser resolves a relative address");
+	assert.equal(player.srcLoads, 1, "loaded once when it first shows");
+	assert.ok(player.onerror, "the player reports a failed load");
+	player.onerror();
+	assert.equal(line.hidden, false, "the failed load shows the plain line");
+	await page.refreshPage();
+	assert.equal(player.srcLoads, 1, "the refresh does not load the same video again, which would restart it");
+	assert.equal(line.hidden, false, "and the refresh does not hide the gone line again");
 });
 
 void test("a grilling round shows one card per question with its recommended answer, and no For your information part anywhere on the page", async (t) => {
@@ -1488,7 +1741,7 @@ void test("typed words that already open with yes or no in a grilling round are 
 	];
 	for (const [typedWords, expected] of cases) {
 		const page = await runPage(answer.body, () => grillingData(grillingAsk));
-		const block = grillingBlockOf(page, "Which feed ships first?");
+		const block = askBlockOf(page, "Which feed ships first?");
 		const card = withClass(block, "grilling-question")[1] as PageElement;
 		const box = boxIn(card, "the second card carries its box");
 		box.value = typedWords;
@@ -1580,12 +1833,12 @@ void test("a plain Ask keeps its half-typed answer when its question text change
 	const answer = await hub.ask("/");
 	let current = grillingData({ ...grillingAsk, question: "Which feed ships first?" });
 	const page = await runPage(answer.body, () => current);
-	const block = grillingBlockOf(page, "Which feed ships first?");
+	const block = askBlockOf(page, "Which feed ships first?");
 	const typed = boxIn(block, "the plain Ask carries its box");
 	typed.value = "half-typed answer";
 	current = grillingData({ ...grillingAsk, question: "Which feed ships tomorrow instead?" });
 	await page.refreshPage();
-	const changedBlock = grillingBlockOf(page, "Which feed ships tomorrow instead?");
+	const changedBlock = askBlockOf(page, "Which feed ships tomorrow instead?");
 	assert.equal(changedBlock, block, "the same Ask block is kept when its text changes");
 	const typedAfterChange = boxIn(changedBlock, "and its box is rebuilt for the new text");
 	assert.equal(typedAfterChange.value, "half-typed answer", "with the half-typed words still there");
