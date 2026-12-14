@@ -165,6 +165,11 @@ void test("install with --claude on a Mac that already has model lists leaves th
 			/left them unchanged[^\n]*put Claude in them/,
 			"install says in one sentence how to put Claude in the existing lists",
 		);
+		assert.match(
+			`${result.stdout}\n${result.stderr}`,
+			/scripts\/setup models --yes --edit/,
+			"install names the setup step scripts/setup models --yes --edit as the way to put Claude in the existing lists",
+		);
 	} finally {
 		removeMac(mac);
 	}

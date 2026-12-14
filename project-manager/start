@@ -14,8 +14,8 @@
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
 # five Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
-# Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
-# and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
+# Beads context and Bead links), pi-claude-bridge only on a Mac that chose Claude, the Factory skills,
+# the subagent extension and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
 # extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
 # pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's

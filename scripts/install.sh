@@ -717,7 +717,7 @@ install_factory() {
 	# overwritten; adding --claude to such a Mac says how to put Claude in them instead.
 	if [ -f "$CHAINS" ]; then
 		if [ -n "$claude_new" ]; then
-			echo "Your model lists already exist, so install left them unchanged; add a claude-bridge model entry to a Chain in $CHAINS to put Claude in them."
+			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
 		fi
 	elif [ -n "$claude_chosen" ]; then
 		mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"
