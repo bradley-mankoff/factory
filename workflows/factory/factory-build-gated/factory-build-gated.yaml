@@ -178,7 +178,7 @@ nodes:
   - id: demo
     depends_on: [land-hold]
     context: fresh
-    model: ["@work", medium]
+    model: ["@demo", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |
