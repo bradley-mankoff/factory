@@ -27,7 +27,20 @@
  * that Notice arrives again; the Project Manager's reading of its Bead and Run is what keeps
  * it from acting on the same ending twice (fac-c94). A session delivers every Notice that is
  * not `acted on` as it starts, so one that was written while the pane was closed is not
- * lost, and it never sends the same id twice itself (fac-618). A Notice delivered by a
+ * lost, and it never sends the same id twice itself (fac-618).
+ *
+ * While the model-roles block stands -- a Factory role with no model, which refuses
+ * every prompt submitted to a Manager (fac-as77.29.3) -- delivery is held: a read with
+ * a batch to send sends nothing, so the Notices stay pending in the file and the next
+ * read after the roles are set delivers them (fac-as77.29.4). A Notice sent here starts
+ * its turn with `triggerTurn`, which never fires the input event the block refuses
+ * prompts on, so holding delivery is what keeps a blocked Manager from taking a model
+ * turn; nothing held is marked delivered or acted on. The block's own check stays in
+ * `project-manager/model-roles.ts`: this reader asks the missing-roles query it
+ * publishes (below) only when it has a batch to send, and delivers as before when no
+ * such query is loaded or it reports no missing role.
+ *
+ * A Notice delivered by a
  * session that then crashed stays short of `acted on`, so the session after it delivers that
  * Notice again: at worst the Project Manager reads one twice, which its instructions already
  * allow for, and never none (fac-618, fac-c94).
@@ -82,6 +95,26 @@ const readEveryMs = 1000;
  * and `/reload` reload the extensions (fac-64n).
  */
 const noticeFileKey = Symbol.for("factory.notices.file");
+
+/**
+ * The key `project-manager/model-roles.ts` publishes its missing-roles query under, on
+ * the process rather than either load, so this reader finds the query a reload
+ * published the way it finds its Notice file above (fac-as77.29.4). The query returns
+ * the roles with no model just now and an empty list when none is missing.
+ */
+const missingRolesKey = Symbol.for("factory.model-roles.missing");
+
+/** The missing-roles query the model-roles block publishes for this reader. */
+type MissingRolesQuery = () => Array<string>;
+
+/** The roles with no model just now, as the block reports them: an empty list when no
+ * block is loaded in this session or no role is missing, so delivery goes on as before. */
+const missingRoles = (): Array<string> => {
+	// SAFETY: missingRolesKey is the Symbol.for name this reader shares with project-manager/model-roles.ts, whose published query is the only value written to this slot in this process; branding the shared global never claims another field.
+	const query = (globalThis as typeof globalThis & { [missingRolesKey]?: MissingRolesQuery })[missingRolesKey];
+
+	return query ? query() : [];
+};
 
 /** A guard that checks a value is an object with readable fields before the Notices reader reads them. */
 function isObject(value: unknown): value is object {
@@ -500,7 +533,9 @@ export default function notices(pi: ExtensionAPI): void {
 		 * not yet `acted on`: the file is append-only, so file order is oldest first. One batch
 		 * per run: while the run carrying the last batch has not settled, later reads deliver
 		 * nothing, so a backlog paces itself one batch per turn instead of filling the queue
-		 * with a turn for every stranded line at once (fac-1qi). */
+		 * with a turn for every stranded line at once (fac-1qi). A batch picked while the
+		 * model-roles block stands is sent nowhere and recorded nowhere: it waits pending in
+		 * the file until the roles are set, then a later read sends it (fac-as77.29.4). */
 		const deliver = (): void => {
 			// Kept reports move into the file before the batch is picked, whatever the
 			// batch's state: they are pending Notices from here on, delivered under the
@@ -543,6 +578,12 @@ export default function notices(pi: ExtensionAPI): void {
 					{continue;}
 				batch.push({ id, text });
 			}
+
+			if (batch.length === 0) {return;}
+
+			// Held while a role has no model: the batch stays pending in the file, unmarked,
+			// until the read after the roles are set sends it (fac-as77.29.4).
+			if (missingRoles().length > 0) {return;}
 
 			for (const { id, text } of batch) {
 				try {

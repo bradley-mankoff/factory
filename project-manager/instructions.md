@@ -35,7 +35,7 @@ The roles, and what each runs:
 - `demo`: the step that records a demo video of the change working.
 - `scout`: a Scout answering one question, whether a Manager sends it or a research Run runs it.
 
-Set them from a terminal while the block stands: `scripts/setup models --yes` asks for each role's models, and the pi-chains settings program `pi-chains-config` writes the Chains file. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
+Set them from a terminal while the block stands: `~/.local/share/factory/release/scripts/setup models --yes` asks for each role's models and writes the Chains file. The pi-chains settings program `pi-chains-config` is for scripts: that setup command runs it, so no person needs to run it by hand. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
 
 ## Reaching the Human
 

@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -23,6 +24,7 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const extension = path.join(repoRoot, "project-manager", "model-roles.ts");
+const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
@@ -80,6 +82,9 @@ type Machine = {
 	agentDir: string;
 	chainsFile: string;
 	log: string;
+	/** The Notice file `bin/tell-pm` writes and `project-manager/notices.ts` reads, for a
+	 * session that loads the Notices extension (fac-as77.29.4). */
+	noticeFile: string;
 };
 
 /** A fresh scratch folder with an agent folder whose Chains file names every role except
@@ -97,6 +102,7 @@ function makeMachine(missing: Array<string>): Machine {
 		agentDir,
 		chainsFile: path.join(agentDir, "chains.json"),
 		log: path.join(dir, "requests.jsonl"),
+		noticeFile: path.join(dir, "notices", "pm-calc.md"),
 	};
 
 	writeChains(machine, missing);
@@ -119,6 +125,36 @@ function writeChains(machine: Machine, missing: Array<string>, file: string = ma
 	fs.writeFileSync(file, `${JSON.stringify(chains, null, 2)}\n`);
 }
 
+/** Appends one line to the machine's Notice file, the line `bin/tell-pm` writes for a
+ * Run's ending. */
+const writeNotice = (machine: Machine, line: string): void => {
+	fs.mkdirSync(path.dirname(machine.noticeFile), { recursive: true });
+	fs.appendFileSync(machine.noticeFile, `${line}\n`);
+};
+
+/** The last status the Notices extension recorded beside the Notice file for one line, or
+ * undefined while it has no record: its id is the hash of the line, as the extension names
+ * it, and a Notice with no record is pending. */
+const noticeStatus = (machine: Machine, line: string): string | undefined => {
+	const { dir, name } = path.parse(machine.noticeFile);
+	const statusFile = path.join(dir, `${name}.status`);
+
+	if (!fs.existsSync(statusFile)) {return undefined;}
+
+	const id = createHash("sha256").update(line).digest("hex").slice(0, 16);
+	let status: string | undefined;
+
+	for (const record of fs.readFileSync(statusFile, "utf8").split("\n")) {
+		if (!record.trim()) {continue;}
+
+		const parsed: unknown = JSON.parse(record);
+
+		if (isRecord(parsed) && parsed.id === id && isString(parsed.status)) {status = parsed.status;}
+	}
+
+	return status;
+};
+
 /** The requests the test provider has answered so far, oldest first. */
 const readRequests = (log: string): Array<Request> => {
 	if (!fs.existsSync(log)) {return [];}
@@ -138,7 +174,9 @@ const readRequests = (log: string): Array<Request> => {
  * nothing else loaded: a Manager's session as `project-manager/start` and
  * `project-manager/gm` start it, in a scratch agent folder, naming its pane through
  * `FACTORY_PM_AGENT` as both launchers do. */
-function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, withChainsTemplate: boolean = false) {
+function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, options: { withChainsTemplate?: boolean; withNotices?: boolean } = {}) {
+	const { withChainsTemplate = false, withNotices = false } = options;
+
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: machine.home,
@@ -155,9 +193,15 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	delete env.WORKFLOW_ID;
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
+	delete env.FACTORY_NOTICES_FILE;
 	Object.assign(env, extraEnv);
 
-	const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-nc", "--no-mcp", "-e", extension, "-e", testProvider, "--model", "reply-test/reply"];
+	// A session with the Notices extension reads the machine's Notice file, as a Manager's
+	// session reads its pane's (fac-as77.29.4): the Notice then arrives the way notices.ts
+	// sends it, with `triggerTurn`, which never fires the input event the block listens to.
+	if (withNotices) {env.FACTORY_NOTICES_FILE = machine.noticeFile;}
+
+	const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-nc", "--no-mcp", "-e", extension, ...(withNotices ? ["-e", noticesExtension] : []), "-e", testProvider, "--model", "reply-test/reply"];
 
 	if (withChainsTemplate) {
 		args.push("--prompt-template", chainsTemplate);
@@ -373,7 +417,7 @@ void test("/chains is refused while a role has no model, because it is a prompt 
 	// (or the chains-gate step in them) while a role is missing. Once every role
 	// has a model the same submission expands and reaches the model.
 	const machine = makeMachine(["demo"]);
-	const pi = startSession(machine, "pm-calc", t, {}, true);
+	const pi = startSession(machine, "pm-calc", t, {}, { withChainsTemplate: true });
 
 	try {
 		await pi.ready();
@@ -386,6 +430,32 @@ void test("/chains is refused while a role has no model, because it is a prompt 
 		await pi.request({ type: "prompt", message: "/chains" });
 		const [request] = await pi.waitForRequests(1);
 		assert.ok(request.messages.join("\n").includes("Edit the chains file with the Human"), "once every role has a model /chains expands to its template prompt for the model");
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Notice that arrives while a role has no model reaches no model, stays pending with no status recorded, and is delivered once the roles are set", async (t) => {
+	// A Notice is delivered with pi.sendMessage(..., {triggerTurn: true}), which starts a
+	// run without firing the input event, so the prompt refusal alone let it through while
+	// blocked (fac-as77.29.4). This session loads the real Notices extension beside the
+	// block, as a Manager's session loads both, and the Notice arrives through its file.
+	const machine = makeMachine(["demo"]);
+	const pi = startSession(machine, "pm-calc", t, {}, { withNotices: true });
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("Missing: demo");
+		const line = "2026-12-14 10:00 Run 50ae54e5 (factory-build) for Bead fac-1 ended merged.";
+		writeNotice(machine, line);
+		// Several of the Notices reader's one-second reads pass while the role is missing.
+		await sleep(2500);
+		assert.deepEqual(readRequests(machine.log), [], "the Notice reached no model while a role has no model");
+		assert.equal(noticeStatus(machine, line), undefined, "the Notice held while blocked is still pending: no status is recorded for it, neither delivered nor acted on");
+		writeChains(machine, []);
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes(line), "once every role has a model the held Notice is delivered to the model, so it is not lost");
 		await pi.idle();
 	} finally {
 		await pi.stop();
@@ -499,7 +569,10 @@ void test("the Managers' instructions say how to set each model role", () => {
 		assert.ok(section.includes(`\`${role}\``), `the section names the ${role} role`);
 	}
 
-	for (const way of ["scripts/setup models", "pi-chains-config", "/chains"]) {
+	const installedSetupFile = "scripts/setup";
+	const installedSetup = `~/.local/share/factory/release/${installedSetupFile} models --yes`;
+
+	for (const way of [installedSetup, "pi-chains-config", "/chains"]) {
 		assert.ok(section.includes(way), `the section names setting the roles with ${way}`);
 	}
 
@@ -509,4 +582,16 @@ void test("the Managers' instructions say how to set each model role", () => {
 	assert.ok(gmHeading >= 0, "the GM's instructions have a section on setting the model roles");
 	const gmSection = gm.slice(gmHeading);
 	assert.ok(gmSection.includes("`/chains` does not work while the block stands"), "the GM's section says the same of /chains while the block stands");
+
+	// The commands the warning points to must run from a terminal as written (fac-as77.29.4):
+	// the guided setup by its installed path, as skills/setup/SKILL.md names it, never a bare
+	// `scripts/setup` from whatever folder the person stands in, and pi-chains-config stated
+	// plainly as for scripts, since it is not on PATH and reads a document on stdin. Each named
+	// installed path is checked against the repo file install syncs into the release tree.
+	for (const [name, named] of [["the Managers' instructions", section], ["the GM's instructions", gmSection]] as const) {
+		assert.ok(named.includes(`\`${installedSetup}\``), `${name} give scripts/setup by its installed path`);
+		assert.ok(!named.includes("`scripts/setup"), `${name} never give a bare scripts/setup a person cannot run as written`);
+		assert.ok(named.includes("pi-chains-config` is for scripts"), `${name} say plainly that pi-chains-config is for scripts`);
+		assert.ok(fs.existsSync(path.join(repoRoot, installedSetupFile)), `${name}: the installed ${installedSetupFile} the section names is this repo's file, which install syncs into the release tree`);
+	}
 });

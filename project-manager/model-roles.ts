@@ -17,6 +17,17 @@
  * file is read again on each prompt, through bin/missing-model-roles, so setting the
  * missing roles clears the block with no restart.
  *
+ * A Notice never reaches that refusal: `project-manager/notices.ts` delivers one with
+ * `pi.sendMessage(..., {triggerTurn: true})`, which starts a run without firing the
+ * input event, so a blocked Manager took a model turn from every Notice that arrived
+ * while a role was missing (fac-as77.29.4). The Notices reader therefore holds delivery
+ * while this block stands, asking the query published below on each read that has a
+ * batch to send: the Notice stays pending in its file, is never marked delivered or
+ * acted on early, and the next read after the roles are set delivers it. Holding beats
+ * stopping the turn in a before-agent-start hook, which pi does not let a handler
+ * cancel: the run still invokes the provider's stream function, abort signal or not,
+ * so the model is reached all the same.
+ *
  * The file read is the one pi-chains routes a Manager on: `PI_CHAINS_FILE` when it names an
  * existing file (a pane's own copy after a scoped edit), else `chains.json` in the agent
  * folder the launcher names, which install links to the Mac-wide file the Profile names.
@@ -39,6 +50,19 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 /** The Factory root this file lives in, through its install link: `project-manager/` sits
  * in it, so the script and the instructions are beside this file by their real paths. */
 const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
+
+/**
+ * The key this extension publishes its missing-roles query under, on the process rather
+ * than this load, so the Notices reader finds the query a reload published the way it
+ * finds its Notice file (fac-as77.29.4). The query returns the roles with no model just
+ * now and an empty list when none is missing, when this session is no Manager's, or when
+ * the check cannot run -- the same answers the prompt refusal acts on, read fresh on
+ * each call, so setting the roles clears the hold with no restart and no message.
+ */
+const missingRolesKey = Symbol.for("factory.model-roles.missing");
+
+/** The missing-roles query the Notices reader asks before it sends a batch. */
+type MissingRolesQuery = () => Array<string>;
 
 /** A guard that checks a spawned command's stdout before the warning reads it as lines. */
 function isString(value: unknown): value is string {
@@ -82,6 +106,13 @@ const warningFor = (missing: Array<string>): string =>
 const isManager = (): boolean => !process.env.WORKFLOW_ID && Boolean(process.env.FACTORY_PM_AGENT);
 
 export default function modelRoles(pi: ExtensionAPI): void {
+	// Published for the Notices reader, which holds delivery while a role is missing:
+	// the session_start and input handlers below cannot reach a Notice's turn, which
+	// starts without either event (fac-as77.29.4).
+	// SAFETY: missingRolesKey is the Symbol.for name this extension shares with project-manager/notices.ts, and no other Factory extension writes to this slot, so it holds only the query below; branding the shared global never claims another field.
+	const processWide = globalThis as typeof globalThis & { [missingRolesKey]?: MissingRolesQuery };
+	processWide[missingRolesKey] = (): Array<string> => (isManager() ? (missingRoles() ?? []) : []);
+
 	pi.on("session_start", async (_event, ctx) => {
 		if (!isManager()) {return;}
 
