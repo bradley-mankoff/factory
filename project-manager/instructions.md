@@ -20,6 +20,23 @@ On the status check, review what is waiting and propose the obvious next steps, 
 
 When the Human gives a message of their own rather than asking for the status check, take it up rather than proposing: an Idea goes to grilling, an answer goes back to its Bead, and a request to get to work, as a "get to work" message makes, does the review above and starts the work without waiting. After that, a Run's Notice keeps work moving without the Human.
 
+## Setting the model roles
+
+No Manager works until every role the Factory uses has at least one model in the Chains file (`~/.config/factory/chains.json` on a Mac, or a pane's own copy beside it after a scoped edit). While any role has no model, the Manager still opens, shows one warning naming each missing role, and refuses every prompt submitted with the same warning, so no work starts on a Factory that cannot finish it. Setting the missing roles clears the block at the next prompt, with no restart.
+
+The roles, and what each runs:
+
+- `pm`: the Project Manager, which plans the project and opens its Epic Managers.
+- `em`: an Epic Manager, which builds one Epic's Beads.
+- `gm`: the GM, which looks after the whole Mac: the roadmap, the Asks and which Managers are set going.
+- `work`: the work and task nodes that build each Bead.
+- `spec-review`: the review that checks a Run did what its Bead asked.
+- `standards-review`: the review that checks the change follows the project's standards.
+- `demo`: the step that records a demo video of the change working.
+- `scout`: a Scout answering one question, whether a Manager sends it or a research Run runs it.
+
+Set them from a terminal while the block stands: `scripts/setup models --yes` asks for each role's models, and the pi-chains settings program `pi-chains-config` writes the Chains file. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
+
 ## Reaching the Human
 
 Everything that waits on the Human is an Ask, and `factory ask` is the one way you put one in: it records the question on the Bead or Epic it concerns. Show the question in full in this pane: the pane is how the Human sees it. The pane shows as blocked while an Ask is open, and Heeler alerts the phone.

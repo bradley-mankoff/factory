@@ -1,0 +1,512 @@
+/**
+ * Model roles: no Manager works until every Factory role has at least one model in the
+ * Chains file (fac-as77.29.3, the Epic's Spec, "The block").
+ *
+ * The seam is a real pi session in a scratch agent folder, as the Notices tests start pi:
+ * pi in RPC mode with `project-manager/model-roles.ts` and the reply test provider at the
+ * edge, which records every request it answers. The Chains file is the scratch folder's own
+ * `chains.json`, the file pi-chains reads from an agent folder, so a test writes the missing
+ * roles into it between prompts and reads what the session does: the warning it shows at
+ * start, the prompt it refuses (and the provider log staying empty, so no model was
+ * reached), and the next prompt going through once the roles are set. The roles checked are
+ * the Spec's list, written out here as a literal, so the test does not agree with the code
+ * by construction.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const extension = path.join(repoRoot, "project-manager", "model-roles.ts");
+const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
+const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
+
+/** Every role the Factory uses, from the Epic fac-as77.29's Spec, in its order. */
+const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+
+/** The JSON values a parsed RPC record can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed RPC record, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed value before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** Wait the given number of milliseconds, for polling a session or a file. */
+const sleep = (ms: number): Promise<void> =>
+	new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+
+/** One model request the test provider answered: the text of each message it was sent. */
+type Request = { messages: Array<string> };
+
+/** A guard that checks a line the test provider recorded before the test reads its messages. */
+function isRequest(value: unknown): value is Request {
+	if (!isRecord(value) || !Array.isArray(value.messages)) {
+		return false;
+	}
+
+	return value.messages.every(isString);
+}
+
+/** A guard that checks a session state before the test reads whether it settled. */
+function isActivityState(value: unknown): value is { isStreaming: boolean; pendingMessageCount: number } {
+	if (!isRecord(value)) {
+		return false;
+	}
+
+	return typeof value.isStreaming === "boolean" && typeof value.pendingMessageCount === "number";
+}
+
+/** One scratch agent folder: a home, the agent folder holding the Chains file, and the
+ * test provider's log of every request it answered. */
+type Machine = {
+	dir: string;
+	home: string;
+	agentDir: string;
+	chainsFile: string;
+	log: string;
+};
+
+/** A fresh scratch folder with an agent folder whose Chains file names every role except
+ * the ones given: one entry each, as a Mac's Chains file holds them. */
+function makeMachine(missing: Array<string>): Machine {
+	const dir = scratchDir("factory-model-roles-");
+	const home = path.join(dir, "home");
+	const agentDir = path.join(dir, "pi-agent");
+	fs.mkdirSync(home, { recursive: true });
+	fs.mkdirSync(agentDir, { recursive: true });
+
+	const machine: Machine = {
+		dir,
+		home,
+		agentDir,
+		chainsFile: path.join(agentDir, "chains.json"),
+		log: path.join(dir, "requests.jsonl"),
+	};
+
+	writeChains(machine, missing);
+
+	return machine;
+}
+
+/** Writes a Chains file naming every role except the ones given, each with one model:
+ * the agent folder's by default, or the file given (a pane's own copy). */
+function writeChains(machine: Machine, missing: Array<string>, file: string = machine.chainsFile): void {
+	const chains: Record<string, Array<{ model: string; thinking: string }>> = {};
+
+	for (const role of allRoles) {
+		if (!missing.includes(role)) {
+			chains[role] = [{ model: "reply-test/reply", thinking: "medium" }];
+		}
+	}
+
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, `${JSON.stringify(chains, null, 2)}\n`);
+}
+
+/** The requests the test provider has answered so far, oldest first. */
+const readRequests = (log: string): Array<Request> => {
+	if (!fs.existsSync(log)) {return [];}
+
+	return fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => {
+		const parsed: unknown = JSON.parse(line);
+
+		if (!isRequest(parsed)) {
+			throw new Error("the provider did not record a request");
+		}
+
+		return parsed;
+	});
+};
+
+/** A pi session in RPC mode with the model-roles extension and the test provider, and
+ * nothing else loaded: a Manager's session as `project-manager/start` and
+ * `project-manager/gm` start it, in a scratch agent folder, naming its pane through
+ * `FACTORY_PM_AGENT` as both launchers do. */
+function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: Record<string, string> = {}, withChainsTemplate: boolean = false) {
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: machine.home,
+		PI_CODING_AGENT_DIR: machine.agentDir,
+		PI_SKIP_VERSION_CHECK: "1",
+		PI_OFFLINE: "1",
+		PI_TELEMETRY: "0",
+		FACTORY_PM_AGENT: pane,
+		REPLY_TEST_LOG: machine.log,
+	};
+
+	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
+	// Chains file is the scratch folder's: whatever this test process inherited goes.
+	delete env.WORKFLOW_ID;
+	delete env.PI_CHAINS_FILE;
+	delete env.NODE_OPTIONS;
+	Object.assign(env, extraEnv);
+
+	const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-nc", "--no-mcp", "-e", extension, "-e", testProvider, "--model", "reply-test/reply"];
+
+	if (withChainsTemplate) {
+		args.push("--prompt-template", chainsTemplate);
+	}
+
+	const child: ChildProcess = spawn(
+		"pi",
+		args,
+		{ cwd: machine.dir, stdio: ["pipe", "pipe", "pipe"], env },
+	);
+
+	child.stdin?.on("error", () => {});
+
+	const pending = new Map<string, (response: JsonRecord) => void>();
+	const records: Array<JsonRecord> = [];
+	let buffer = "";
+	let stderr = "";
+	let nextId = 0;
+
+	child.stdout!.setEncoding("utf8");
+	child.stdout!.on("data", (chunk: string) => {
+		buffer += chunk;
+		let newline = buffer.indexOf("\n");
+
+		while (newline >= 0) {
+			const line = buffer.slice(0, newline).replace(/\r$/, "");
+			buffer = buffer.slice(newline + 1);
+			newline = buffer.indexOf("\n");
+
+			if (!line) {continue;}
+
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRecord(parsed)) {continue;}
+
+			records.push(parsed);
+			const idValue: unknown = parsed.id;
+			const id = isString(idValue) ? idValue : undefined;
+
+			if (parsed.type === "response" && id && pending.has(id)) {
+				const resolve = pending.get(id)!;
+				pending.delete(id);
+				resolve(parsed);
+			}
+		}
+	});
+	child.stderr!.setEncoding("utf8");
+	child.stderr!.on("data", (chunk: string) => {
+		stderr += chunk;
+	});
+
+	const request = (command: JsonRecord): Promise<JsonRecord> =>
+		new Promise((resolve, reject) => {
+			const id = `req-${++nextId}`;
+
+			const timer = setTimeout(() => {
+				pending.delete(id);
+				reject(new Error(`pi did not answer ${String(command.type)}\n${stderr}`));
+			}, 15_000);
+
+			pending.set(id, (response) => {
+				clearTimeout(timer);
+				resolve(response);
+			});
+			child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
+		});
+
+	let stopPromise: Promise<void> | undefined;
+
+	const stop = (): Promise<void> => {
+		stopPromise ??= (async (): Promise<void> => {
+			if (child.exitCode !== null || child.signalCode !== null) {return;}
+
+			try {
+				child.stdin!.end();
+			} catch {
+				// The pipe is already gone with the process; the kill below ends the session.
+			}
+
+			const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+			await new Promise<void>((resolve) => {
+				child.once("exit", () => resolve());
+				child.once("close", () => resolve());
+			});
+			clearTimeout(killer);
+		})();
+
+		return stopPromise;
+	};
+
+	t.after(async () => {
+		await stop();
+	});
+
+	/** The warning texts the session has shown so far, in the order it showed them. */
+	const warnings = (): Array<string> =>
+		records.flatMap((record) => {
+			const message: unknown = record.message;
+
+			return record.type === "extension_ui_request" && record.method === "notify" && isString(message) ? [message] : [];
+		});
+
+	/** The model-roles warning messages the session has recorded so far: custom
+	 * messages in the transcript. The start warning must never be one of these, or
+	 * it would stay in the model's context after the roles are set (fac-as77.29.3). */
+	const recordedWarnings = (): Array<string> =>
+		records.flatMap((record) => {
+			const message: unknown = record.message;
+
+			return record.type === "message_start" && isRecord(message) && message.role === "custom" && message.customType === "model-roles-blocked" && isString(message.content) ? [message.content] : [];
+		});
+
+	/** Waits until the session starts: the extension has loaded at its start. */
+	const ready = async (): Promise<void> => {
+		await request({ type: "get_state" });
+	};
+
+	/** Waits until the session has shown a warning naming every text given, then returns them. */
+	const waitForWarning = async (...texts: Array<string>): Promise<Array<string>> => {
+		const start = Date.now();
+
+		for (;;) {
+			const shown = warnings();
+
+			if (shown.some((text) => texts.every((part) => text.includes(part)))) {return shown;}
+
+			if (Date.now() - start > 15_000) {throw new Error(`the session showed no warning naming ${texts.join(", ")}; it showed ${JSON.stringify(shown)}\n${stderr}`);}
+
+			await sleep(20);
+		}
+	};
+
+	/** Waits until the test provider has answered `count` requests, then returns them all. */
+	const waitForRequests = async (count: number): Promise<Array<Request>> => {
+		const start = Date.now();
+
+		for (;;) {
+			const requests = readRequests(machine.log);
+
+			if (requests.length >= count) {return requests;}
+
+			if (Date.now() - start > 15_000) {throw new Error(`the provider saw ${requests.length} requests, not ${count}\n${stderr}`);}
+
+			await sleep(20);
+		}
+	};
+
+	/** Waits until the session has run its turns: nothing streaming and nothing queued. */
+	const idle = async (): Promise<void> => {
+		const start = Date.now();
+
+		for (;;) {
+			const response = await request({ type: "get_state" });
+			const data: unknown = response.data;
+
+			if (!isActivityState(data)) {
+				throw new Error("pi did not report a session state");
+			}
+
+			if (!data.isStreaming && data.pendingMessageCount === 0) {return;}
+
+			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turns\n${stderr}`);}
+
+			await sleep(20);
+		}
+	};
+
+	return { ready, request, stop, warnings, recordedWarnings, waitForWarning, waitForRequests, idle };
+}
+
+void test("a Manager whose Chains file lacks roles shows a warning at start naming each missing role and the instructions section on setting the model roles", async (t) => {
+	const machine = makeMachine(["demo", "scout"]);
+	const pi = startSession(machine, "pm-calc", t);
+
+	try {
+		await pi.ready();
+		const shown = await pi.waitForWarning("demo", "scout");
+		const warning = shown.find((text) => text.includes("demo") && text.includes("scout"));
+		assert.ok(warning, "one warning names the missing roles at start");
+		assert.match(warning, /Missing: demo, scout/, "the warning names each missing role and no role that has a model");
+		assert.ok(warning.includes("Setting the model roles"), "the warning names the instructions section on setting the model roles");
+		assert.ok(warning.includes("project-manager/instructions.md"), "the warning names the Managers' instructions file holding that section");
+		assert.equal(shown.length, 1, "the warning is shown once at start");
+		assert.deepEqual(pi.recordedWarnings(), [], "the warning is not recorded as a session message, so it cannot reach the model after the roles are set");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a submitted prompt is refused with the warning while a role has no model, and reaches no model", async (t) => {
+	const machine = makeMachine(["demo", "scout"]);
+	const pi = startSession(machine, "pm-calc", t);
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("demo", "scout");
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], "the refused prompt reached no model");
+		const shown = pi.warnings();
+		assert.equal(shown.length, 2, "the prompt is refused with the same warning shown at start");
+		assert.equal(shown[1], shown[0], "the refusal is the start warning's own text");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("/chains is refused while a role has no model, because it is a prompt template the Manager's model follows", async (t) => {
+	// /chains is a prompt template (project-manager/chains.md, linked into the
+	// Managers' folder's prompts/), not an extension command: pi expands a
+	// template into a prompt for the model only after the input event, so the
+	// block refuses it like any other prompt and no model runs its instructions
+	// (or the chains-gate step in them) while a role is missing. Once every role
+	// has a model the same submission expands and reaches the model.
+	const machine = makeMachine(["demo"]);
+	const pi = startSession(machine, "pm-calc", t, {}, true);
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("Missing: demo");
+		await pi.request({ type: "prompt", message: "/chains" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], "while a role has no model /chains reaches no model, so its template instructions never run");
+		assert.equal(pi.warnings().length, 2, "/chains is refused with the warning, like any submitted prompt");
+		writeChains(machine, []);
+		await pi.request({ type: "prompt", message: "/chains" });
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes("Edit the chains file with the Human"), "once every role has a model /chains expands to its template prompt for the model");
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("writing the missing roles into the Chains file lets the next prompt through with no restart", async (t) => {
+	const machine = makeMachine(["demo", "scout"]);
+	const pi = startSession(machine, "pm-calc", t);
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("demo", "scout");
+		writeChains(machine, []);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes("what is next?"), "the prompt after the roles are set reaches the model");
+		assert.ok(!request.messages.join("\n").includes("Every Factory role needs"), "the start warning is not in the model's context once the roles are set, so no stale claim says roles are missing");
+		assert.ok(!request.messages.join("\n").includes("Missing: demo, scout"), "the missing roles are not named to the model once they are set");
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager whose Chains file names every role shows no warning and takes its prompt", async (t) => {
+	const machine = makeMachine([]);
+	const pi = startSession(machine, "pm-calc", t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes("what is next?"), "the prompt reaches the model");
+		await pi.idle();
+		assert.deepEqual(pi.warnings(), [], "no warning is shown when every role has a model");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the GM and an Epic Manager are refused the same way while a role has no model", async (t) => {
+	const machine = makeMachine(["work"]);
+
+	for (const pane of ["gm", "em-calc-fac-1"]) {
+		const pi = startSession(machine, pane, t);
+
+		try {
+			await pi.ready();
+			await pi.waitForWarning("work");
+			await pi.request({ type: "prompt", message: "what is next?" });
+			await pi.idle();
+			assert.deepEqual(readRequests(machine.log), [], `${pane}: the refused prompt reached no model`);
+			assert.equal(pi.warnings().length, 2, `${pane}: the prompt is refused with the warning`);
+		} finally {
+			await pi.stop();
+			fs.rmSync(machine.log, { force: true });
+		}
+	}
+});
+
+void test("a Manager whose pane Chains file does not exist yet is checked against the agent folder's Chains file", async (t) => {
+	const machine = makeMachine(["demo"]);
+	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
+	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: paneFile });
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("Missing: demo");
+		writeChains(machine, []);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes("what is next?"), "setting the role in the agent folder's file lets the prompt through, as pi-chains falls through to it");
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager with a pane Chains file of its own is checked against that file", async (t) => {
+	const machine = makeMachine([]);
+	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
+	writeChains(machine, ["scout"], paneFile);
+	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: paneFile });
+
+	try {
+		await pi.ready();
+		await pi.waitForWarning("Missing: scout");
+		await pi.request({ type: "prompt", message: "what is next?" });
+		await pi.idle();
+		assert.deepEqual(readRequests(machine.log), [], "the pane file's missing role refuses the prompt even though the agent folder's file is complete");
+		writeChains(machine, [], paneFile);
+		await pi.request({ type: "prompt", message: "what is next?" });
+		const [request] = await pi.waitForRequests(1);
+		assert.ok(request.messages.join("\n").includes("what is next?"), "writing the role into the pane file lets the next prompt through");
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the Managers' instructions say how to set each model role", () => {
+	const instructions = fs.readFileSync(path.join(repoRoot, "project-manager", "instructions.md"), "utf8");
+	const heading = instructions.indexOf("## Setting the model roles");
+	assert.ok(heading >= 0, "the Managers' instructions have a section on setting the model roles");
+	const after = instructions.slice(heading + 1);
+	const nextHeading = after.indexOf("\n## ");
+	const section = nextHeading >= 0 ? after.slice(0, nextHeading) : after;
+
+	for (const role of allRoles) {
+		assert.ok(section.includes(`\`${role}\``), `the section names the ${role} role`);
+	}
+
+	for (const way of ["scripts/setup models", "pi-chains-config", "/chains"]) {
+		assert.ok(section.includes(way), `the section names setting the roles with ${way}`);
+	}
+
+	assert.ok(section.includes("`/chains` does not work while the block stands"), "the section says /chains does not work while the block stands, because it is a prompt the Manager's model follows and the block refuses it");
+	const gm = fs.readFileSync(path.join(repoRoot, "project-manager", "gm.md"), "utf8");
+	const gmHeading = gm.indexOf("## Setting the model roles");
+	assert.ok(gmHeading >= 0, "the GM's instructions have a section on setting the model roles");
+	const gmSection = gm.slice(gmHeading);
+	assert.ok(gmSection.includes("`/chains` does not work while the block stands"), "the GM's section says the same of /chains while the block stands");
+});

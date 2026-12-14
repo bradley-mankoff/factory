@@ -56,10 +56,13 @@ function makeHarness(
 		issueType?: string;
 		labels?: Array<string>;
 		// How the stand-in pi's session starts: "started" records its first message at
-		// once (the default), "delayed" records it about two seconds later, and
-		// "header-only" writes the session header and never a first message, which is
-		// the stalled start fac-mre8.34 exists to name.
-		sessionMode?: "started" | "delayed" | "header-only";
+		// once (the default), "delayed" records it about two seconds later,
+		// "blocked" writes no session file at all, as a real pi does while the
+		// model-roles block refuses its first message (pi writes a session file only
+		// once it holds a user or assistant message, fac-as77.29.3), and "header-only"
+		// writes the session header and never a first message, which is the stalled
+		// start fac-mre8.34 exists to name.
+		sessionMode?: "started" | "delayed" | "blocked" | "header-only";
 	} = {},
 ) {
 	const root = scratchDir("factory-em-");
@@ -127,9 +130,18 @@ function makeHarness(
 			"ARCHON_HOME=$HOME/.local/share/factory/archon",
 		].join("\n") + "\n",
 	);
+	// The Chains file names every Factory role by default, so a start is not blocked
+	// unless the test says which roles are missing (options.chains): install's blank
+	// or partial file is the blocked case, exercised by the blocked test below.
+	const completeChains: Record<string, Array<{ model: string; thinking: string }>> = {};
+
+	for (const role of ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"]) {
+		completeChains[role] = [{ model: "test-provider/em-chain-model", thinking: "medium" }];
+	}
+
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "chains.json"),
-		`${JSON.stringify(options.chains ?? { em: [{ model: "test-provider/em-chain-model", thinking: "medium" }] }, null, 2)}\n`,
+		`${JSON.stringify(options.chains ?? completeChains, null, 2)}\n`,
 	);
 	const archon = path.join(home, ".local", "share", "factory", "archon", "bin", "archon");
 	fs.mkdirSync(path.dirname(archon), { recursive: true });
@@ -157,14 +169,17 @@ function makeHarness(
 			"real = os.path.realpath(cwd)",
 			"safe = '--' + re.sub(r'[/\\\\:]', '-', re.sub(r'^[/\\\\]', '', real)) + '--'",
 			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
-			"os.makedirs(session_dir, exist_ok=True)",
 			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
 			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
 			"user = {'type': 'message', 'id': 'stub-first-message', 'parentId': None, 'timestamp': '2026-01-01T00:00:01.000Z', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': '*Epic fac-123: get to work.'}], 'timestamp': 1767225601000}}",
-			"with open(path, 'w', encoding='utf8') as f:",
-			"    f.write(json.dumps(header) + '\\n')",
-			"    if mode == 'started':",
-			"        f.write(json.dumps(user) + '\\n')",
+			"# A blocked start writes no session file, as real pi does: its first message is",
+			"# refused, so it holds no user or assistant message to persist (fac-as77.29.3).",
+			"if mode != 'blocked':",
+			"    os.makedirs(session_dir, exist_ok=True)",
+			"    with open(path, 'w', encoding='utf8') as f:",
+			"        f.write(json.dumps(header) + '\\n')",
+			"        if mode == 'started':",
+			"            f.write(json.dumps(user) + '\\n')",
 			"if mode == 'delayed':",
 			"    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], \"a\", encoding=\"utf8\").write(sys.argv[2] + \"\\\\n\")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
 			"print(path)",
@@ -182,6 +197,7 @@ function makeHarness(
 		"bin/archon-register",
 		"bin/archon-roles",
 		"bin/merge-json",
+		"bin/missing-model-roles",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
 		"project-manager/em",
@@ -197,6 +213,11 @@ function makeHarness(
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
 	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+	// Install links the Managers' folder's chains.json to the Mac-wide Chains file
+	// the Profile names (scripts/install.sh), and start's EM routes on that file
+	// until a pane file of its own exists: mirror the link, so em's blocked-start
+	// check reads the same file the harness wrote above (fac-as77.29.3).
+	fs.symlinkSync(path.join(home, ".config", "factory", "chains.json"), path.join(factory, "pm-agent", "chains.json"));
 	const em = path.join(factory, "project-manager", "em");
 
 	const pi = path.join(bin, "pi");
@@ -476,17 +497,16 @@ void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/em-model"]);
 });
 
-void test("the EM starts on PM_MODEL and prints one line naming the missing em role when the Chains file names no em", () => {
+void test("the EM starts on chain/em with no fallback when the Chains file names no em", () => {
 	const h = makeHarness({ chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = readLaunch(result.capture);
-	assert.equal(launch.env.PM_MODEL, "test-provider/pm-model", "the EM starts on PM_MODEL");
-	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/pm-model"]);
+	assert.equal(launch.env.PM_MODEL, "chain/em", "the EM starts on its own Chain, with no fallback to the Project Manager's model");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
 	const lines = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.includes("em role"));
-	assert.equal(lines.length, 1, "exactly one line names the missing em role");
-	assert.match(lines[0], /names no em role/);
+	assert.equal(lines.length, 0, "no fallback line: the model-roles block warns in the session instead");
 });
 
 void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
@@ -633,6 +653,20 @@ void test("em waits until the new Epic Manager's session records its first messa
 	assert.equal(result.status, 0, result.stderr);
 	assert.ok(Date.now() - startedAt >= 2000, "em waited for the first message after typing the start command instead of returning at once");
 	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), "em prints the pane once the first message is recorded");
+});
+
+void test("em prints the pane without waiting when the new Epic Manager opens blocked, no session file being written because its first message is refused", () => {
+	// The Chains file names only pm, so every other role has no model and the EM
+	// opens blocked; the stand-in pi writes no session file, as a real pi does
+	// while its first message is refused (fac-as77.29.3). em decides the blocked
+	// start from the Chains file itself, so it prints the pane at once instead of
+	// waiting out the timeout for a first message that can never be recorded.
+	const h = makeHarness({ sessionMode: "blocked", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "5" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), "em prints the pane for a blocked EM without waiting out the timeout");
+	assert.ok(!fs.existsSync(path.join(h.factory, "pm-agent", "sessions")), "no session file was written, so the pane came from the Chains file check, not a recorded message");
 });
 
 void test("em fails naming the pane and what it last shows when the new Epic Manager's session never records its first message", () => {

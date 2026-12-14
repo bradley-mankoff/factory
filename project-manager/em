@@ -27,8 +27,11 @@
 # telling the EM to get to work on it, so the EM starts working instead of sitting
 # idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
 # about a minute, until the new EM's session records its first message, and only then
-# prints the pane name and exits 0; a start that stalls (a question pi stops at, say)
-# exits nonzero with one sentence naming the pane and what it last shows, read with
+# prints the pane name and exits 0 -- unless a Factory role has no model, in which
+# case the model-roles block refuses that first message, pi writes no session file
+# for the blocked start, and em prints the pane without waiting, deciding the blocked
+# start from the Chains file itself (fac-as77.29.3); a start that stalls (a question
+# pi stops at, say) exits nonzero with one sentence naming the pane and what it last shows, read with
 # herdr pane read, so the stall is visible at once instead of an idle pane (fac-mre8.34).
 # FACTORY_EM_START_TIMEOUT names that wait in seconds, for a caller that must not wait a minute.
 #
@@ -349,8 +352,10 @@ worktree_real=$(cd "$worktree" && pwd -P) || worktree_real=$worktree
 encoded_worktree=$(printf '%s' "$worktree_real" | sed 's|^/||' | tr '/\\:' '---')
 session_dir="$factory/pm-agent/sessions/--$encoded_worktree--"
 existing_sessions=$(ls "$session_dir"/*.jsonl 2>/dev/null || true)
-# Whether a session this start created has recorded a user message, pi's first
-# message being the entry whose message role is user in the session's JSONL.
+# Whether a session this start created has begun: it recorded a user message, pi's
+# first message being the entry whose message role is user in the session's JSONL.
+# A blocked start records no such entry and no session file at all (below), so this
+# test alone never sees the blocked Epic Manager begin.
 session_started() {
 	[ -d "$session_dir" ] || return 1
 	EXISTING_SESSIONS=$existing_sessions SESSION_DIR=$session_dir python3 -c '
@@ -388,6 +393,27 @@ herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $fac
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }
+# A blocked start is decided here, from the Chains file, before any wait: while a
+# Factory role has no model the model-roles block refuses the first message, and pi
+# writes a session file only once it holds a user or assistant message, so a blocked
+# Epic Manager leaves no file and no entry for session_started to find -- waiting
+# would time out on a Manager that has begun (fac-as77.29.3). The file read is the
+# one the EM routes on, by the rule pi-chains and project-manager/model-roles.ts
+# share: this pane's own Chains file when it exists, else the Managers' folder's
+# chains.json (install links it to the Mac-wide file). bin/missing-model-roles
+# exits 1 exactly while a role is missing; any other exit is a check that did not
+# run, which blocks nothing, as the extension treats it. The pane has already been
+# typed into above, so the blocked EM stands in it showing its warning.
+blocked_chains_file="$factory/pm-agent/chains.json"
+if [ -f "$factory/pm-agent/chains/$pane.json" ]; then
+	blocked_chains_file="$factory/pm-agent/chains/$pane.json"
+fi
+"$factory/bin/missing-model-roles" "$blocked_chains_file" >/dev/null 2>&1
+blocked_status=$?
+if [ "$blocked_status" -eq 1 ]; then
+	printf '%s\n' "$pane"
+	exit 0
+fi
 # Typing the start command is not the EM starting: pi may stop at a question before
 # its first message, with herdr showing the pane idle and nothing saying so. Wait a
 # bounded time for the session to record that message, and fail plainly, naming the
