@@ -163,11 +163,13 @@ exit 0
 }
 
 // The pi invocation every fresh start makes: the GM's model (GM_MODEL in this harness)
-// with the GM's instructions and the glossary appended, in the Bead's words.
+// with the shared file, the GM's file and the glossary appended, in the Bead's words.
 function expectedArgs(model = "test-provider/gm-model"): Array<string> {
   return [
     "--model",
     model,
+    "--append-system-prompt",
+    path.join(repoRoot, "project-manager", "shared.md"),
     "--append-system-prompt",
     path.join(repoRoot, "project-manager", "gm.md"),
     "--append-system-prompt",
@@ -239,7 +241,7 @@ void test("a second gm through a link jumps to the running pane and starts no se
   ]);
 });
 
-void test("the pane is named gm, with the GM's instructions and the glossary, in the Managers' pi folder, and no Notice file", () => {
+void test("the pane is named gm, with the shared file, the GM's file and the glossary, in the Managers' pi folder, and no Notice file", () => {
   const h = makeHarness();
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,

@@ -299,7 +299,7 @@ install_manager_archon_skill() {
 	rmdir "$pm_dir/.claude" 2>/dev/null || true
 	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
 	# answered only with factory answer, never with archon approve, respond or answer,
-	# with one line why. The Project Manager's instructions keep the authoritative rule;
+	# with one line why. The Epic Manager's file, em.md, keeps the authoritative rule;
 	# the stamp sits after the frontmatter block, never before it: pi's parseFrontmatter
 	# reads frontmatter only at the top of the file, so a stamp on top loads the skill
 	# with no name (fac-2oty). The stamp is the reminder where the wrong verb would

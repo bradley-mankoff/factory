@@ -184,8 +184,8 @@ function makeHarness(
 		"bin/pm-find-manager",
 		"bin/pm-pane",
 		"project-manager/em",
-		"project-manager/em-preamble.md",
-		"project-manager/instructions.md",
+		"project-manager/em.md",
+		"project-manager/shared.md",
 		"project-manager/start",
 		"project-manager/status-check.md",
 	]) {
@@ -455,14 +455,17 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
-	const instructions = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "instructions.md")));
-	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
-	const preamble = launch.args[instructions + 2] ?? "";
-	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
-	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
-	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
-	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
-	assert.match(preamble, /exactly two cases/, "the preamble the EM actually starts with names its two Notice cases");
+	const sharedAt = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "shared.md")));
+	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
+	const emFile = launch.args[sharedAt + 2] ?? "";
+	assert.match(emFile, /Epic Manager for Epic fac-123/, "the Epic Manager file naming the Epic follows the shared file");
+	assert.match(emFile, /on its branch, fac-123-build-the-epic-manager/, "the Epic Manager file names the branch the EM leads, filled in for its <branch> placeholder");
+	assert.doesNotMatch(emFile, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
+	assert.match(emFile, /You only build/, "the Epic Manager file the EM actually starts with limits it to building");
+	assert.match(emFile, /exactly two cases/, "the Epic Manager file the EM actually starts with names its two Notice cases");
+	assert.match(emFile, /Building the Beads/, "the Epic Manager file carries the building steps");
+	assert.equal(launch.args[sharedAt + 4], fs.realpathSync(path.join(h.factory, "GLOSSARY.md")), "the glossary follows the role file, and nothing else of the Managers' instructions is given");
+	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em-preamble.md")), "the EM is given neither the Project Manager file nor the old preamble");
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {

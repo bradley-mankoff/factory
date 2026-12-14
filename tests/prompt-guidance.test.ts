@@ -133,7 +133,7 @@ void test("every Run node prompt carries the same put-work-down conventions", ()
 
 void test("the Run node prompts carry the same conditional pi-soft-delete paragraph as the instructions", () => {
 	const copies = [buildPrompts.work, buildPrompts.review_spec, buildPrompts.review_standards, taskPrompts.task].map(softDelete);
-	assert.equal(new Set([...copies, softDelete(part("## Putting work down"))]).size, 1, `one paragraph everywhere:\n${copies.join("\n\n")}`);
+	assert.equal(new Set([...copies, softDelete(part("## Putting work down", sharedInstructions))]).size, 1, `one paragraph everywhere:\n${copies.join("\n\n")}`);
 });
 
 /** The conventions a put-work-down paragraph states, whichever document carries the copy. */
@@ -572,63 +572,80 @@ void test("both build Workflows gate the standards review on the spec review's a
 });
 
 /**
- * The Project Manager's instructions as its session loads them (fac-3mz.6). The seam is the
- * file project-manager/start appends to pi's system prompt, which tests/pm.test.ts holds to
- * that path: every question the Project Manager puts to the Human is an Ask, and every answer
- * is recorded, whether the Human typed it into the pane or a connector carried it.
+ * The Managers' instructions as each session loads them (fac-3mz.6, fac-as77.31.1): the
+ * shared file and the role file project-manager/start appends to pi's system prompt, which
+ * the start tests hold to those paths. Every question a Manager puts to the Human is an Ask,
+ * and every answer is recorded, whether the Human typed it into the pane or a connector
+ * carried it.
  */
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const sharedInstructions = readFileSync(join(root, "project-manager", "shared.md"), "utf8");
+const emInstructions = readFileSync(join(root, "project-manager", "em.md"), "utf8");
 
-/** One part of the instructions, from the line it starts on to the next heading or bold
- * paragraph, so a rule is checked where the Project Manager reads it and no further. */
-const part = (start: string): string => {
-	const lines = instructions.split("\n");
+/** One part of a Manager file, from the line it starts on to the next heading or bold
+ * paragraph, so a rule is checked where the Manager reads it and no further. */
+const part = (start: string, text: string = instructions): string => {
+	const lines = text.split("\n");
 	const at = lines.findIndex((line) => line.startsWith(start));
-	assert.ok(at >= 0, `the instructions hold ${start}`);
+	assert.ok(at >= 0, `a Manager file holds ${start}`);
 	const end = lines.findIndex((line, index) => index > at && /^(?:#|\*\*)/.test(line));
 
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
-/** The EM preamble `project-manager/start` appends after the Project Manager's instructions when it starts as an EM (fac-as77.1.4). Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
-const emPreamble = readFileSync(join(root, "project-manager", "em-preamble.md"), "utf8");
-
-void test("the EM preamble names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+/** The Epic Manager file `project-manager/start` appends after the shared file when it starts as an EM (fac-as77.31.1); the old em-preamble.md is folded into it. Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
+void test("the Epic Manager file names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You are the Epic Manager for Epic <epic id>/);
 	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <branch>/);
 	assert.match(flat, /The Project Manager leads the project/);
 });
 
-void test("the EM preamble limits the EM to building its own Epic's Beads", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file limits the EM to building its own Epic's Beads", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You only build/);
 	assert.match(flat, /For the Beads of your Epic you choose Workflows, start and read Runs, record each Run on its Bead, follow up when a Run ends, and clean up each Run's worktree/);
-	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
+	assert.match(flat, /The building steps in this file are yours, for your Epic's Beads only/);
 });
 
-void test("the EM preamble says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file says the EM writes the Workflows its Beads need, in its opening", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You write the Workflows your Epic's Beads need/, "writing Workflows is the Epic Manager's work, said in its opening");
+});
+
+void test("the Writing Workflows section names the archon-cli skill, the Managers' Archon skill, as the home of the full syntax", () => {
+	const flat = part("## Writing Workflows", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(flat, /The `archon-cli` skill has the full syntax/);
+	assert.doesNotMatch(flat, /The `archon` skill has the full syntax/, "the archon skill was retired in favour of archon-cli");
+});
+
+void test("the Epic Manager file says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You start Runs only for Beads of your Epic/);
 	assert.match(flat, /the archon wrapper refuses a Run for a Bead outside it/);
 	assert.match(flat, /the Project Manager plans other work/);
 });
 
-void test("the EM preamble forbids the EM to grill, write Specs or split Epics", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file forbids the EM to grill, write Specs or split Epics", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You never plan/);
 	assert.match(flat, /never grill the Human, write Specs, or split Epics into Beads/);
 });
 
-void test("the EM preamble puts the EM's questions to the Human on its Epic's Beads, shown in full in its own tab", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /Ask the Human yourself about your Epic's Beads/);
-	assert.match(flat, /put each question on the Bead it concerns with `factory ask`/);
-	assert.match(flat, /show the question in full in your own tab/);
+void test("the Epic Manager file puts the EM's questions to the Human on its Epic's Beads, asked from its own tab", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You ask the Human about your Epic's own Beads yourself, from your own tab/);
+	assert.match(flat, /taste, a Decision inside your Epic, and a gate on one of its Beads/);
 });
 
-void test("the EM preamble sends its Project Manager a Notice in exactly two cases, by who owns what an answer would change", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the shared rules carry factory ask and showing each question in full", () => {
+	const shared = sharedInstructions.replaceAll(/\s+/g, " ");
+	assert.match(shared, /Put an Ask in with `factory ask <bead id> <kind>/);
+	assert.match(shared, /Show the question in full in this pane/);
+});
+
+void test("the Epic Manager file sends its Project Manager a Notice in exactly two cases, by who owns what an answer would change", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You send your Project Manager a Notice in exactly two cases, and in no others/);
 	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(develop, or main where the project has no develop\) so your Project Manager can start the epic review on it/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
@@ -639,14 +656,15 @@ void test("the EM preamble sends its Project Manager a Notice in exactly two cas
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
-void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run and factory-epic-review", () => {
-	const flat = instructions.replaceAll(/\s+/g, " ");
-	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
-	assert.match(flat, /never start a building Run yourself, on any Mac/);
-	assert.match(flat, /the exceptions are a background research Run \(`factory-research`\), which only reads/);
-	assert.match(flat, /`factory-epic-review`, which reviews a finished Epic as one change and lands it on two approvals and builds nothing/);
-	assert.doesNotMatch(flat, /never start a Run yourself, on any Mac\. A lone fix/);
-	assert.match(flat, /A lone fix is an Epic of one Bead/);
+void test("the Project Manager's opening says it opens an EM per Epic, the Epic Manager starts its Runs, and it writes Specs, Beads, the glossary and ADRs — without Workflows, the never-start rule or its exceptions, which Opening an Epic Manager states once", () => {
+	const opening = instructions.split("## When a session starts")[0].replaceAll(/\s+/g, " ");
+	assert.match(opening, /open an EM per Epic with `em <epic id>`/);
+	assert.match(opening, /The Epic Manager starts and reads the Runs that build its Epic's Beads/);
+	assert.match(opening, /You write Specs, Beads, the project's `GLOSSARY\.md` and its ADRs\./);
+	assert.doesNotMatch(opening, /Workflows, the project's `GLOSSARY\.md`/, "writing Workflows is the Epic Manager's work, not the Project Manager's");
+	assert.doesNotMatch(opening, /never start a building Run yourself/, "the never-start rule is stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(opening, /exceptions are/, "the rule's two exceptions are stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(opening, /A lone fix is an Epic of one Bead/, "a lone fix is stated once, in Opening an Epic Manager");
 });
 
 void test("the Opening an Epic Manager section agrees that a PM never starts a building Run, the research Run and the epic review aside", () => {
@@ -658,11 +676,11 @@ void test("the Opening an Epic Manager section agrees that a PM never starts a b
 	assert.match(flat, /building an Epic is the Epic Manager's work from the first Bead to the last/);
 });
 
-void test("the Research Workflows section names factory-research as one of the two exceptions, because it only reads and lands nothing", () => {
+void test("the Research Workflows section starts factory-research by its one command, without restating the never-start rule or its exceptions", () => {
 	const flat = part("## Research Workflows").replaceAll(/\s+/g, " ");
-	assert.match(flat, /one of the two exceptions to the rule that you never start a building Run yourself \(`factory-epic-review` is the other, for a finished Epic\)/);
-	assert.match(flat, /`factory-research` only reads and writes a findings note, never changes code and lands nothing/);
-	assert.match(flat, /research feeds your planning/);
+	assert.doesNotMatch(flat, /one of the two exceptions/, "the exceptions are stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(flat, /never start a building Run yourself/, "the never-start rule is stated once, in Opening an Epic Manager");
+	assert.match(flat, /start a research Workflow in the background/);
 	assert.match(flat, /`archon workflow run factory-research --detach/);
 });
 
@@ -699,20 +717,15 @@ void test("the Project Manager's instructions say promoting develop onto main ta
 	assert.match(flat, /The landing Ask kind is for promotions of this kind only/);
 });
 
-void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research and factory-epic-review exceptions", () => {
-	// The building section is the Epic Manager's work, so a `run` there instructs the EM, not the PM.
-	// Outside it, the Runs a PM may start are factory-research and factory-epic-review; the one other
-	// `run` line is a `--dry-run` fixture command, which starts no Run (fac-as77.1.4 review).
-	const lines = instructions.split("\n");
-	const buildingStart = lines.findIndex((line) => line.startsWith("## Building the Beads"));
-	assert.ok(buildingStart >= 0, "the instructions hold the building section");
-	const buildingEnd = lines.findIndex((line, index) => index > buildingStart && line.startsWith("## "));
-	const outside = lines.filter((line, index) => index < buildingStart || (buildingEnd >= 0 && index >= buildingEnd));
-	const starts = outside.filter((line) => line.includes("archon workflow run "));
-	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
-	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
+void test("the PM file gives no archon workflow run apart from the factory-research and factory-epic-review exceptions", () => {
+	// The building steps are the Epic Manager's file, so every `run` in the PM file must be
+	// one of the two exceptions; the one other `run` line is a `--dry-run` fixture command,
+	// which starts no Run.
+	const starts = instructions.split("\n").filter((line) => line.includes("archon workflow run "));
+	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands in the PM file");
+	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands in the PM file");
 	for (const line of starts) {
-		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
+		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start apart from the two exceptions: ${line}`);
 	}
 });
 
@@ -723,73 +736,74 @@ void test("the status check's step 7 has a PM propose Epics it would open an EM 
 });
 
 void test("the status check's step 7 has an EM propose its own Epic's ready Beads it would start", () => {
-	const check = part("## When a session starts").replaceAll(/\s+/g, " ");
-	assert.match(check, /an Epic Manager proposes its own Epic's Beads that are ready and that it would start/);
-	assert.match(check, /any claimed Bead of its Epic whose Run ended and how it will finish it/);
+	const check = part("## When a session starts", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(check, /propose your own Epic's Beads that are ready and that you would start/);
+	assert.match(check, /any claimed Bead of your Epic whose Run ended and how you will finish it/);
 });
 
-void test("the Project Manager's instructions leave the building steps to the Epic Manager", () => {
-	const building = part("## Building the Beads");
-	const flat = building.replaceAll(/\s+/g, " ");
-	assert.match(flat, /the Epic Manager's building work/);
-	assert.match(flat, /A Project Manager does not follow these steps/);
-	assert.match(flat, /An Epic Manager reading these instructions follows them for its own Epic's Beads/);
+void test("the Project Manager's file leaves the building steps to the Epic Manager file", () => {
+	assert.doesNotMatch(instructions, /## Building the Beads/, "the PM file carries no building steps");
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /## Building the Beads/, "the EM file carries the building steps");
+	assert.match(part("## Building the Beads", emInstructions), /Take ready Beads with/);
 });
 
-void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
-	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
-	assert.ok(lines.length > 0, "the instructions hold the started comment");
+void test("the Epic Manager file's started comment carries the Run's Archon web UI address after the Run id", () => {
+	const lines = linesMatching(emInstructions, '"Run <run id> <address> started with <name>');
+	assert.ok(lines.length > 0, "the Epic Manager file holds the started comment");
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
 	}
 });
 
-void test("the Project Manager's own Run record carries the Run's Archon web UI address after the Run id", () => {
-	const line = lineMatching(instructions, "Run <run id> <address>, Workflow <name>");
+void test("the Epic Manager file's own Run record carries the Run's Archon web UI address after the Run id", () => {
+	const line = lineMatching(emInstructions, "Run <run id> <address>, Workflow <name>");
 	assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 	assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
 });
 
 void test("the Project Manager reaches the Human with factory ask", () => {
-	const line = lineMatching(part("## Reaching the Human"), /factory ask <bead id> <kind>/);
+	const line = lineMatching(part("## Reaching the Human", sharedInstructions), /factory ask <bead id> <kind>/);
 	assert.match(line, /"<the question>"/);
 });
 
 void test("the Project Manager's instructions carry no connector's own command", () => {
-	assert.doesNotMatch(instructions, /openclaw agent/);
+	assert.doesNotMatch(instructions + sharedInstructions + emInstructions, /openclaw agent/);
 });
 
 void test("the instructions record an answer typed into the pane with factory answer before acting on it", () => {
-	const line = lineMatching(part("## Reaching the Human"), "factory answer");
+	const line = lineMatching(part("## Reaching the Human", sharedInstructions), "factory answer");
 	assert.match(line, /typed into this pane/);
 	assert.match(line, /before you act/);
 });
 
 void test("the instructions remove the answered label once the Project Manager has acted", () => {
-	const line = lineMatching(instructions, "bd label remove <bead id> answered");
+	const line = lineMatching(sharedInstructions, "bd label remove <bead id> answered");
 	assert.match(line, /acted/i);
 });
 
-void test("the Decisions section puts a Decision in with factory ask", () => {
-	const line = lineMatching(part("## Decisions"), "factory ask");
-	assert.match(line, /factory ask <bead id> decision "<the question>"/);
+void test("the Decisions section makes a Decision an Ask of kind decision on its Bead, which stays claimed", () => {
+	const flat = part("## Decisions").replaceAll(/\s+/g, " ");
+	assert.match(flat, /put it in as an Ask of kind `decision` on that Bead/);
+	assert.match(flat, /stays claimed, so `bd ready` leaves it out until you go on/);
 });
 
-void test("the Decisions section records the Human's answer with factory answer", () => {
-	const line = lineMatching(part("## Decisions"), "factory answer");
-	assert.match(line, /factory answer <bead id> "<the Human's answer>"/);
+void test("the shared rules record a Decision's answer with factory answer before the Project Manager acts on it", () => {
+	const line = lineMatching(sharedInstructions, "factory answer <bead id>");
+	assert.match(line, /before you act on the answer/);
 });
 
-void test("the Human gates paragraph records the gate's question with factory ask", () => {
-	const line = lineMatching(part("**Human gates.**"), "factory ask");
+void test("the Human gates section records the gate's question with factory ask", () => {
+	const line = lineMatching(part("## Human gates", emInstructions), "factory ask");
 	assert.match(line, /factory ask <bead id> gate "<the question>"/);
 });
 
-void test("the Human gates paragraph answers the gate with factory answer alone", () => {
-	const gates = part("**Human gates.**");
-	assert.match(lineMatching(gates, "factory answer"), /factory answer <run id> approve/);
+void test("the Human gates section answers no gate with archon's own verbs, and the shared rules record a gate's answer with factory answer", () => {
+	const gates = part("## Human gates", emInstructions);
+	assert.match(gates.replaceAll(/\s+/g, " "), /Never answer a gate with `archon approve`, `respond` or `answer`/);
 	assert.doesNotMatch(gates, /archon workflow (?:approve|reject)/);
+	assert.match(lineMatching(sharedInstructions, "factory answer <run id>"), /factory answer <run id> approve/);
 });
 
 void test("the instructions' status check lists the project's answered Asks not yet acted on", () => {
@@ -814,31 +828,31 @@ void test("the Project Manager's instructions say what FACTORY_SPEC_REVIEW=ask a
 });
 
 void test("the Project Manager's instructions name FACTORY_SPEC_REVIEW among the settings start exports", () => {
-	const section = part("## Putting work down");
+	const section = part("## When a session starts");
 	const settings = lineMatching(section, "`start` has already exported");
 	assert.match(settings, /`FACTORY_SPEC_REVIEW`/);
 });
 
-void test("the Project Manager's instructions say where scratch and throwaway repos go, who cleans up branches, and where a setting comes from", () => {
+void test("the shared rules say where scratch and throwaway repos go, who cleans up branches, and where a setting comes from", () => {
 	// Every archive is a copy an agent can lose nothing to, and scratch work that needs no
 	// copy keeps the archives small (fac-iaw.1). The same conventions as the node prompts,
 	// plus the exported values the instructions name so the Project Manager never opens the
 	// project's .env file.
-	const section = part("## Putting work down");
+	const section = part("## Putting work down", sharedInstructions);
 	assertPutWorkDownConventions(section);
-	const settings = lineMatching(section, "`start` has already exported");
+	const settings = lineMatching(part("## When a session starts"), "`start` has already exported");
 	assert.match(settings, /`FACTORY_CHECK`/);
 });
 
-void test("the Project Manager's instructions say where soft delete's archives go when this Mac's pi loads it", () => {
-	const archives = softDelete(part("## Putting work down"));
+void test("the shared rules say where soft delete's archives go when this Mac's pi loads it", () => {
+	const archives = softDelete(part("## Putting work down", sharedInstructions));
 	assert.match(archives, /its archives are in `~\/\.local\/share\/soft-delete\/`/i);
 	assert.match(archives, /Nothing is refused/);
 	assert.match(archives, /one folder per command/);
 });
 
-void test("the Project Manager restores an archive by reading its note.md and following its restore steps", () => {
-	const restores = softDelete(part("## Putting work down"));
+void test("the shared rules say to restore an archive by reading its note.md and following its restore steps", () => {
+	const restores = softDelete(part("## Putting work down", sharedInstructions));
 	assert.match(restores, /read that `note\.md`/);
 	assert.match(restores, /follow its restore steps/);
 });
@@ -851,15 +865,15 @@ void test("the Manager instructions say to send an Epic Manager a Notice by its 
 });
 
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
-	const report = lineMatching(instructions, "When something is wrong with another project");
+	const report = lineMatching(sharedInstructions, "When something is wrong with another project");
 	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);
 	assert.match(
 		report,
 		/below the Mac's priority floor.*waits until the project is next woken/,
 		"the paragraph says a report to a project below the priority floor waits for that project's next start instead of opening its Manager (fac-as77.22.2)",
 	);
-	assert.doesNotMatch(instructions, /herdr workspace create/, "the instructions do not list the herdr steps");
-	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
+	assert.doesNotMatch(sharedInstructions, /herdr workspace create/, "the instructions do not list the herdr steps");
+	assert.doesNotMatch(sharedInstructions, /herdr pane wait-output/, "the instructions do not list the wait");
 	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");
 });
 

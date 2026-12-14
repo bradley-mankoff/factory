@@ -40,7 +40,8 @@ void test("the GM's instructions file exists with the toy cases beside it", () =
 void test("the instructions say what the GM may do, naming each writer", () => {
   const words = text();
   assert.match(words, /factory asks/, "it lists what waits on the person with factory asks");
-  assert.match(words, /show .* question in full/i, "it shows a question in full");
+  assert.match(words, /when the person names a question, show it with its project and kind/i, "it shows a question the person names, with its project and kind");
+  assert.doesNotMatch(words, /show any question in full/i, "showing a question in full is the shared file's sentence, not the GM's");
   assert.match(words, /factory answer/, "it records an answer with factory answer");
   assert.match(words, /report-pm/, "it passes words to a Manager with report-pm");
   assert.match(words, /open a Manager|open the .* Manager/i, "it opens a Manager with no session");
@@ -64,18 +65,20 @@ void test("the instructions say how the GM reads the board each time it is promp
   assert.match(words, /each time.*prompted|every time.*prompted/i, "the read happens on each prompt, never from a saved picture");
   assert.match(words, /factory roadmap/, "it reads the roadmap with factory roadmap");
   assert.match(words, /factory asks/, "it reads the open questions with factory asks");
-  assert.match(words, /archon workflow runs/, "it reads recent Runs with archon workflow runs");
-  assert.match(words, /bd ready/, "it reads ready work with bd ready");
-  assert.match(words, /bd list/, "it reads claimed work with bd list");
+  assert.doesNotMatch(words, /archon workflow runs/, "it reads no Runs: the Mac-wide view is projects, root Beads, Asks and panes");
+  assert.doesNotMatch(words, /bd ready/, "it reads no project's ready pieces");
   assert.match(words, /pm-/, "it reads which Managers are up from the herdr panes named pm-<folder>");
 });
 
-void test("the instructions say PMs open EMs and its board reads EM panes beside PM panes", () => {
+void test("the instructions say PMs plan and EMs build", () => {
   const words = text();
-  assert.match(words, /opens an EM per Epic with `em <epic id>`/, "a PM opens an EM per Epic with em");
-  assert.match(words, /never starts a building Run itself/, "a PM never starts a building Run itself");
-  assert.match(words, /the exceptions are a background research Run/, "a background research Run is one of the PM-started Run exceptions");
-  assert.match(words, /factory-epic-review/, "starting factory-epic-review on a finished Epic is the other exception");
+  assert.match(words, /opens an Epic Manager for each Epic/, "a PM opens an Epic Manager for each Epic");
+  assert.match(words, /Epic Manager builds its one Epic/, "an Epic Manager builds its one Epic");
+  assert.doesNotMatch(words, /never starts a building Run itself/, "the GM file carries no building rule of the PM's own");
+});
+
+void test("its board reads EM panes beside PM panes", () => {
+  const words = text();
   assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
 });
@@ -91,7 +94,7 @@ void test("the instructions explain the Factory and what each factory command do
   assert.match(words, /factory answer/, "it says what factory answer does");
   assert.match(words, /factory new/, "it says what factory new does");
   assert.match(words, /factory publish/, "it says what factory publish does");
-  assert.match(words, /factory sessions/, "it says what factory sessions does");
+  assert.doesNotMatch(words, /factory sessions/, "it reads no Run activity: factory sessions is left out with the Runs");
   assert.match(words, /factory version/, "it says what factory version does");
   assert.match(words, /factory update/, "it says what factory update does");
   assert.match(words, /factory ask.*machinery|factory quiet.*machinery/s, "it says factory ask and factory quiet are machinery left out here");
@@ -199,7 +202,8 @@ void test("the GM uses the gm-council skill when two or more Managers must settl
 void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /two statements seem to claim it, or none does/i, "it covers two statements seeming to claim it, or none");
-  assert.match(mayDo, /settle it yourself by reading READMEs, open Epics and other Beads/i, "it settles the tie or no fit itself by reading READMEs, open Epics and other Beads");
+  assert.match(mayDo, /settle it yourself by reading READMEs and open Epics' titles/i, "it settles the tie or no fit itself by reading READMEs and open Epics' titles");
+  assert.doesNotMatch(mayDo, /other Beads/i, "it never settles routing by reading a project's other Beads");
   assert.doesNotMatch(mayDo, /fits no project, or plausibly two/i, "it no longer sends the person a choice between projects");
   assert.doesNotMatch(mayDo, /ask the person in one question/i, "it never asks the person to pick a project in one question");
   assert.match(mayDo, /never ask the person to pick between projects/i, "it never asks the person to pick between projects");
@@ -222,4 +226,13 @@ void test("the toy cases offer only factory new when nothing fits, and send noth
   assert.match(words, /asking the person only before making a new project/i, "Case 8 asks only before making a new project");
   assert.match(words, /never asks the person to pick between projects/i, "Case 8 never asks the person to pick between projects");
   assert.match(words, /sends nothing to any Manager/i, "Case 8 sends nothing to any Manager");
+});
+
+void test("the toy cases read only the board the GM reads, so the answer key matches the instructions", () => {
+  const words = cases();
+  assert.doesNotMatch(words, /archon workflow runs/, "no case has the GM read Runs, which gm.md forbids");
+  assert.doesNotMatch(words, /bd ready|bd list/, "no case has the GM read a project's pieces, which gm.md forbids");
+  assert.doesNotMatch(words, /what it would build/, "no case has the GM propose by what a project would build");
+  assert.doesNotMatch(words, /other Beads/, "no case has the GM settle routing by reading a project's other Beads");
+  assert.match(caseText(8), /settles it itself by reading READMEs and open Epics' titles/i, "Case 8 settles with READMEs and Epic titles alone");
 });

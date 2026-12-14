@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts a Project Manager: the Factory's own pi in the current repo's top folder, with the
-# Project Manager's instructions and the glossary appended to its system prompt. The folder
+# shared rules file, the Project Manager's file and the glossary appended to its system prompt. The folder
 # it runs in holds the five extensions a Project Manager keeps loaded: the status check
 # (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
 # Notices that carry a Run's ending into the conversation (fac-qpv.2.1), the keeper that
@@ -415,23 +415,26 @@ while [ "$unread" -gt 0 ]; do
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
 
-# An EM reads the Project Manager's instructions with the EM preamble
-# (project-manager/em-preamble.md, fac-as77.1.4) appended after them, its `<epic id>`
-# and `<branch>` placeholders filled with the Epic and branch this EM leads. A Project
-# Manager's start is unchanged. The arguments are built from the back, each step putting
-# what comes earlier in front of what is already there, so both exec pi through the one
-# call below and only the preamble differs.
+# Each Manager reads the shared rules file, its own role's file and the glossary, and
+# nothing else of the Managers' instructions (fac-as77.31.1): a Project Manager reads
+# project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
+# `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads. The
+# arguments are built from the back, each step putting what comes earlier in front of
+# what is already there, so both exec pi through the one call below and only the role
+# file differs.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
 if [ -n "$em_epic" ]; then
-	em_preamble=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
+	em_instructions=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
 import os, sys
 text = open(sys.argv[1], encoding="utf8").read()
 text = text.replace("<epic id>", os.environ["FACTORY_EM_EPIC"])
 text = text.replace("<branch>", os.environ["FACTORY_EM_BRANCH"])
 print(text, end="")
-' "$factory/project-manager/em-preamble.md") || exit 1
-	set -- --append-system-prompt "$em_preamble" "$@"
+' "$factory/project-manager/em.md") || exit 1
+	set -- --append-system-prompt "$em_instructions" "$@"
+else
+	set -- --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 fi
-set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/instructions.md" "$@"
+set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shared.md" "$@"
 
 exec "$pi" "$@"

@@ -1,0 +1,223 @@
+/**
+ * Each Manager reads one shared rules file and its own role's file, nothing
+ * inherited (fac-as77.31.1): project-manager/shared.md holds the rules all
+ * three Managers follow, project-manager/instructions.md holds only the
+ * Project Manager's planning work, project-manager/em.md holds only the Epic
+ * Manager's building work (the old em-preamble.md folded into it), and
+ * project-manager/gm.md holds only the GM's Mac-wide work. The seam is the
+ * guidance text itself, as each role reads it, together with the start tests
+ * that prove which files pi is given. Prior art: tests/gm-instructions.test.ts
+ * and tests/prompt-guidance.test.ts (text the agent reads).
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const root = join(import.meta.dirname, "..");
+const read = (name: string): string => readFileSync(join(root, "project-manager", name), "utf8");
+const shared = (): string => read("shared.md");
+const pm = (): string => read("instructions.md");
+const em = (): string => read("em.md");
+const gm = (): string => read("gm.md");
+const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
+
+/** One sentence as the file states it, whitespace collapsed, so a rule checked
+ * here cannot pass on another sentence's words. */
+const sentences = (text: string): Array<string> =>
+	flat(text)
+		.split(/(?<=[.!?])\s+/)
+		.map((sentence) => sentence.trim())
+		.filter((sentence) => sentence.length > 0);
+
+/** Every run of seven words in the text, lower-cased and stripped of markup, so a
+ * sentence restated in other words, with the same phrase, still shows. */
+const wordRuns = (text: string): Set<string> => {
+	const words = flat(text)
+		.toLowerCase()
+		.replaceAll(/[`"'*_.,;:()[\]<>]/g, "")
+		.split(" ")
+		.filter((word) => word.length > 0);
+	const runs = new Set<string>();
+	for (let start = 0; start + 7 <= words.length; start++) {
+		runs.add(words.slice(start, start + 7).join(" "));
+	}
+	return runs;
+};
+
+/** The three role files with the name each check gives them, read fresh for the check. */
+const roleFiles = (): Array<[string, string]> => [
+	["instructions.md (Project Manager)", pm()],
+	["em.md (Epic Manager)", em()],
+	["gm.md (GM)", gm()],
+];
+
+void test("the shared file and the three role files exist, and em-preamble.md is gone", () => {
+	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md"]) {
+		assert.equal(existsSync(join(root, "project-manager", name)), true, `project-manager/${name} exists`);
+	}
+	assert.equal(
+		existsSync(join(root, "project-manager", "em-preamble.md")),
+		false,
+		"em-preamble.md is gone, folded into the Epic Manager file",
+	);
+});
+
+void test("the shared file holds the rules all three Managers follow", () => {
+	const text = flat(shared());
+	assert.match(text, /factory ask/, "reaching the person: factory ask puts the question on the Bead or Epic");
+	assert.match(text, /factory answer/, "reaching the person: factory answer records the answer");
+	assert.match(text, /one word answers it/, "reaching the person: every question is framed so one word answers it");
+	assert.match(text, /Show the question in full/, "reaching the person: the question is shown in full");
+	assert.match(text, /plain voice/, "plain voice: write every message to the person in plain voice");
+	assert.match(text, /Notice.*prompt to look|prompt to look.*Notice/, "Notices are prompts to look, not facts");
+	assert.match(text, /Putting work down/, "putting work down is a shared rule");
+	assert.match(text, /bd remember/, "memory: a lesson is recorded with bd remember");
+	assert.match(text, /another project/, "reporting another project's problem is a shared rule");
+	assert.match(text, /report-pm/, "reporting another project hands the report over with report-pm");
+	assert.match(text, /report-factory-fault/, "a fault in the Factory itself uses the report-factory-fault skill where report-pm cannot reach it");
+});
+
+void test("the Project Manager file holds only planning work", () => {
+	const text = flat(pm());
+	assert.match(text, /session starts|status check/, "the session start and status check");
+	assert.match(text, /From Idea to Beads/, "Ideas to Beads");
+	assert.match(text, /ownership statement/, "the ownership statement");
+	assert.match(text, /Opening an Epic Manager/, "opening Epic Managers");
+	assert.match(text, /factory-epic-review/, "the Epic review, named by its one command");
+	assert.match(text, /factory-research/, "Research, named by its one command");
+	assert.match(text, /## Decisions|Decisions/, "Decisions");
+	assert.doesNotMatch(text, /Building the Beads/, "the PM file carries no building steps");
+	assert.doesNotMatch(text, /Clean up the Run/, "the PM file carries no Run cleanup step");
+	assert.doesNotMatch(text, /Writing Workflows/, "the PM file carries no Workflow guide");
+	assert.match(text, /You write Specs, Beads, the project's `GLOSSARY\.md` and its ADRs\./, "the PM writes Specs, Beads, the glossary and ADRs");
+	assert.doesNotMatch(text, /You write Specs, Beads, Workflows/, "the PM does not write Workflows; that is the Epic Manager's work");
+});
+
+void test("the Epic Manager file holds only building work", () => {
+	const text = flat(em());
+	assert.match(text, /Building the Beads/, "today's building steps");
+	assert.match(text, /Choose a Workflow|choose Workflows/, "choosing Workflows for its Epic's Beads");
+	assert.match(text, /Clean up the Run/, "cleaning up each Run's worktree");
+	assert.match(text, /Human gates/, "Human gates");
+	assert.match(text, /Writing Workflows/, "Writing Workflows");
+	assert.match(text, /You write the Workflows your Epic's Beads need/, "the EM writes the Workflows its Beads need, said in its opening");
+	assert.match(text, /The `archon-cli` skill has the full syntax/, "the Writing Workflows section names archon-cli, the Managers' Archon skill");
+	assert.doesNotMatch(text, /The `archon` skill has the full syntax/, "the retired archon skill is named nowhere as the home of the syntax");
+	assert.match(text, /ready to land/, "the Epic ready-to-land Notice to its Project Manager");
+	assert.match(text, /Epic itself is wrong/, "the Epic-itself-is-wrong Notice to its Project Manager");
+	assert.doesNotMatch(text, /From Idea to Beads/, "the EM file carries no planning steps");
+});
+
+void test("the GM file holds only Mac-wide work and reads no Runs or pieces", () => {
+	const text = flat(gm());
+	assert.match(text, /What the person must see is what waits on them/, "the GM's own list of what the person must see, which the shared file does not give");
+	assert.match(text, /roadmap/, "the roadmap");
+	assert.match(text, /route an idea/i, "routing Ideas");
+	assert.match(text, /gm-council/, "councils");
+	assert.match(text, /each time you are prompted/, "a fresh read of the board on each prompt");
+	assert.doesNotMatch(text, /archon workflow runs/, "the GM reads no Runs");
+	assert.doesNotMatch(text, /Writing Workflows/, "the GM file carries no building guide");
+});
+
+void test("the GM file says what routing may read, and never other Beads", () => {
+	const text = flat(gm());
+	assert.match(text, /for routing alone, each project's ownership statement, the project list, its README, and its open Epics' titles/, "the boundary names what routing may read beyond the board commands");
+	assert.match(text, /settle it yourself by reading READMEs and open Epics' titles/, "routing settles a tie or no fit by READMEs and Epic titles");
+	assert.doesNotMatch(text, /other Beads/, "routing never reads a project's other Beads, which are its pieces");
+	assert.doesNotMatch(text, /read alongside the project list \(`~\/.config\/factory\/projects`\) and its open Epics, and send/, "routing reads Epic titles, not a project's open Epics themselves");
+});
+
+void test("the GM file does not restate the shared naming, showing and recording rules in other words", () => {
+	const text = flat(gm());
+	assert.doesNotMatch(text, /Name each question by its Bead's title with the id after it in brackets/, "naming a Bead by title and id in brackets is the shared file's sentence, not the GM's");
+	assert.doesNotMatch(text, /Show any question in full/, "showing a question is the shared file's sentence; the GM's own rule is the trigger and the labelling");
+	assert.doesNotMatch(text, /before you act on the answer/, "recording the answer before acting on it is the shared file's sentence");
+	assert.match(text, /Never name a question by the id alone/, "what is the GM's own stays: never by the id alone");
+	assert.match(text, /When the person names a question, show it with its project and kind/, "what is the GM's own stays: show a named question with its project and kind");
+	assert.match(text, /Run it in the project's folder/, "what is the GM's own stays: run factory answer in the project's folder");
+});
+
+void test("the shared file says showing the question and where the Human answers once each", () => {
+	const text = flat(shared());
+	assert.equal(text.match(/Show the question in full in this pane/g)?.length ?? 0, 1, "show the question in full is said once in shared.md");
+	assert.equal(text.match(/from the Mac or from the phone through Heeler/g)?.length ?? 0, 1, "where the Human answers is said once in shared.md");
+	assert.doesNotMatch(text, /The Human answers in this pane/, "the standalone repeat of where the Human answers is gone");
+});
+
+void test("the Epic Manager file says the started-comment rule once, not twice in step 5", () => {
+	const text = flat(em());
+	assert.equal(
+		text.match(/The Factory's Workflows read the Bead with `bd show "\$ARGUMENTS"`/g)?.length ?? 0,
+		1,
+		"step 5 reads the Bead with bd show once",
+	);
+	assert.equal(
+		text.match(/Comment on the Bead with the Workflow and the commit it runs from/g)?.length ?? 0,
+		1,
+		"step 5 comments the started Run on the Bead once, for the plain and the scoped check alike",
+	);
+});
+
+void test("the Project Manager file says the never-start-a-building-Run rule, its two exceptions and the lone fix once each, in Opening an Epic Manager", () => {
+	const text = flat(pm());
+	assert.equal(text.match(/never start a building Run yourself/g)?.length ?? 0, 1, "the never-start rule is said once");
+	assert.equal(text.match(/background research Run \(`factory-research`\)/g)?.length ?? 0, 1, "the research exception is said once");
+	assert.equal(text.match(/`factory-epic-review` when an Epic is ready to land/g)?.length ?? 0, 1, "the epic-review exception is said once, in Opening an Epic Manager");
+	assert.equal(text.match(/A lone fix is an Epic of one Bead/g)?.length ?? 0, 1, "a lone fix as an Epic of one Bead is said once");
+	const opening = text.slice(text.indexOf("Opening an Epic Manager"), text.indexOf("Landing an Epic"));
+	assert.match(opening, /You never start a building Run yourself/, "the rule stands in the section whose subject it is");
+	assert.match(opening, /background research Run \(`factory-research`\)/, "the research exception stands with the rule");
+	assert.match(opening, /`factory-epic-review` when an Epic is ready to land/, "the epic-review exception stands with the rule");
+	const research = text.slice(text.indexOf("Research Workflows"));
+	assert.doesNotMatch(research, /exceptions to the rule/, "Research Workflows does not restate the exceptions");
+	assert.doesNotMatch(research, /never start a building Run/, "Research Workflows does not restate the rule");
+});
+
+void test("the Epic Manager file carries the escalation rule", () => {
+	const text = flat(em());
+	assert.match(text, /settle anything that leaves the Spec's promises unchanged/i, "the escalation rule: settle what leaves the Spec's promises unchanged");
+	assert.match(text, /escalate.*change to the Spec/i, "the escalation rule: escalate a change to the Spec");
+	assert.match(text, /Epic's scope/, "the escalation rule: escalate a change to the Epic's scope");
+	assert.match(text, /another Epic/, "the escalation rule: escalate a change to another Epic");
+});
+
+void test("no sentence appears in both the shared file and a role file", () => {
+	const sharedSentences = new Set(sentences(shared()));
+	for (const [name, text] of roleFiles()) {
+		const repeated = sentences(text).filter((sentence) => sharedSentences.has(sentence));
+		assert.deepEqual(repeated, [], `${name} repeats no sentence from shared.md`);
+	}
+});
+
+void test("no seven-word run appears in both the shared file and a role file, so no rule is restated in other words", () => {
+	const sharedRuns = wordRuns(shared());
+	for (const [name, text] of roleFiles()) {
+		const repeated = [...wordRuns(text)].filter((run) => sharedRuns.has(run));
+		assert.deepEqual(repeated, [], `${name} repeats no seven-word run from shared.md`);
+	}
+});
+
+void test("the Epic Manager file checks an answer is still open without restating the shared record-before-acting rule", () => {
+	const text = flat(em());
+	assert.doesNotMatch(text, /Before you act on a Human's answer/, "recording the answer before acting on it is the shared file's sentence, so the Epic Manager file does not restate it");
+	assert.match(text, /When a Human's answer to one of your Beads or gates arrives, check with `factory asks --project \.` that its question is still open/, "what is the Epic Manager's own stays: check with factory asks that the question is still open");
+});
+
+void test("the Spec names the shared file and the Epic Manager file as the homes of the rules that moved there", () => {
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.doesNotMatch(spec, /The Project Manager's instructions carry the conventions/, "the putting-work-down conventions no longer live only in the Project Manager's file");
+	assert.match(spec, /The Managers' shared instructions \(`project-manager\/shared\.md`\) carry the conventions/, "the Spec names the shared file as the home of the putting-work-down conventions");
+	assert.doesNotMatch(spec, /Rules about writing and choosing Workflows live in the project's AGENTS\.md, the Archon skill \(`~\/.agents\/skills\/archon\/`\) and the Project Manager's definition\./, "the Workflow rules no longer live in the Project Manager's definition or in the retired archon skill");
+	assert.match(spec, /Rules about writing and choosing Workflows live in the project's AGENTS\.md, the `archon-cli` skill in the Managers' pi folder \(`~\/\.local\/share\/factory\/pm-agent\/skills\/archon-cli\/`\) and the Epic Manager's file \(`project-manager\/em\.md`\)\./, "the Spec names archon-cli and the Epic Manager file as the homes of the Workflow rules");
+});
+
+void test("each rule that more than one role needs is stated once, in the shared file", () => {
+	assert.match(flat(shared()), /--no-inherit-labels/, "the no-inherit-labels rule for Beads is in shared.md");
+	assert.doesNotMatch(flat(pm()), /--no-inherit-labels/, "the Project Manager file does not repeat the no-inherit-labels rule");
+	assert.doesNotMatch(flat(em()), /--no-inherit-labels/, "the Epic Manager file does not repeat the no-inherit-labels rule");
+	assert.doesNotMatch(flat(shared()), /blocked/, "the blocked pane is a Project Manager fact, so it is not in the shared file");
+	assert.match(flat(pm()), /pane shows as blocked/, "the Project Manager file says the pane shows as blocked while an Ask is open");
+	assert.doesNotMatch(flat(pm()), /by its title with its id/, "naming a Bead by title and id is the shared file's sentence, so the Project Manager file does not repeat it in its status check");
+	assert.doesNotMatch(flat(em()), /as a message of its own/, "a Notice arriving as a message of its own is the shared file's sentence, so the Epic Manager file does not repeat it");
+});

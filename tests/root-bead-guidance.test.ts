@@ -34,6 +34,7 @@ const grilling = readFileSync(join(root, "skills", "grilling", "SKILL.md"), "utf
 const wayfinder = readFileSync(join(root, "skills", "wayfinder", "SKILL.md"), "utf8");
 const toSpec = readFileSync(join(root, "skills", "to-spec", "SKILL.md"), "utf8");
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const sharedInstructions = readFileSync(join(root, "project-manager", "shared.md"), "utf8");
 const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8");
 const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
 const mapPaths = readFileSync(join(root, "map", "paths.txt"), "utf8");
@@ -79,7 +80,8 @@ void test("the planning skills name the root Bead as the project-root Epic with 
 void test("the Manager's instructions name the root Bead as the project-root Epic with no parent", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /Epic labelled `project-root`[^.]*no parent/);
-	assert.match(flat, /Every `bd create --parent[^`]*` passes `--no-inherit-labels`/, "every bd create --parent passes --no-inherit-labels, so a child never inherits the root's label");
+	assert.match(flat, /A child carrying `project-root` is still not the root Bead/, "a child carrying project-root is still not the root Bead");
+	assert.match(sharedInstructions.replaceAll(/\s+/g, " "), /Every `bd create --parent[^`]*` passes `--no-inherit-labels`/, "the shared rules hold the one rule: every bd create --parent passes --no-inherit-labels, so a child never inherits the root's label");
 });
 
 void test("the Manager leaves the root Bead's roadmap fields alone", () => {

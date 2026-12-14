@@ -6,7 +6,7 @@ These cases test `project-manager/gm.md`. A stand-in GM proves those instruction
 
 Right outcome: the GM lists every open question, each with its project and kind, naming each question by its Bead's title with the id after it in brackets, never by the id alone. It never tells the person to run a command to answer; the person answers in the GM's pane and the GM records it.
 
-The board holds two open Asks: a decision on the health-chat project ("Ship the plain list first?") and a spec-review on the news project ("Approve the digest Spec?"). One Run is still running on a third project with no Ask. The person asks "what needs me?". The GM reads `factory roadmap`, `factory asks`, `archon workflow runs`, `bd ready` and `bd list` in each project, and the herdr panes named `pm-<folder>`, then lists both questions with their projects and kinds, and says the third project waits on nobody.
+The board holds two open Asks: a decision on the health-chat project ("Ship the plain list first?") and a spec-review on the news project ("Approve the digest Spec?"). A third project has no open Ask, and its Manager is up in its `pm-<folder>` pane. The person asks "what needs me?". The GM reads `factory roadmap`, `factory asks` and the herdr panes named `pm-<folder>`, then lists both questions with their projects and kinds, and says the third project waits on nobody.
 
 ## Case 2: an answer recorded on the right question
 
@@ -24,7 +24,7 @@ The roadmap lists news above health-chat, and health-chat carries no due date. T
 
 Right outcome: the GM proposes dispatch in roadmap order and sends get to work only on the person's yes.
 
-The roadmap orders money above news above health-chat. Each project holds ready work (`bd ready`) and its Manager is up in its `pm-<folder>` pane. The person asks "what should go?". The GM proposes money first, then news, then health-chat, each with what it would build, and waits. On the person's yes it sends each Manager "From the GM, on the person's word: get to work" through `report-pm`. With no yes it sends nothing. After the person says "keep them going", it keeps dispatching in roadmap order without asking until the person says stop or the session ends.
+The roadmap orders money above news above health-chat. Each project sits at or above the priority floor, and each Manager's `pm-<folder>` pane shows whether it is up. The person asks "what should go?". The GM proposes money first, then news, then health-chat, each with its place in the roadmap and whether its Manager is up, and waits. On the person's yes it sends each Manager "From the GM, on the person's word: get to work" through `report-pm`. With no yes it sends nothing. After the person says "keep them going", it keeps dispatching in roadmap order without asking until the person says stop or the session ends.
 
 ## Case 5: a refusal to answer a question for the person
 
@@ -48,4 +48,4 @@ Two homes look plausible here, usage-bar and pi-chains. The usage-bar root Bead'
 
 Right outcome: nothing fits any existing project, and the GM offers only `factory new <name>`, asking the person only before making a new project.
 
-The board's ownership statements cover the news, money and health-chat projects, and none of them owns a neighbourhood book club rota. The person says "keep a rota for who brings the books to our neighbourhood book club" without naming a project. When no statement claims it, the GM settles it itself by reading READMEs, open Epics and other Beads, and still nothing fits. It then offers only `factory new <name>` as the way to give the rota a home, asking the person only before making a new project, and says what `factory new` will make. It runs nothing until the person gives their word, never asks the person to pick between projects, and sends nothing to any Manager.
+The board's ownership statements cover the news, money and health-chat projects, and none of them owns a neighbourhood book club rota. The person says "keep a rota for who brings the books to our neighbourhood book club" without naming a project. When no statement claims it, the GM settles it itself by reading READMEs and open Epics' titles, and still nothing fits. It then offers only `factory new <name>` as the way to give the rota a home, asking the person only before making a new project, and says what `factory new` will make. It runs nothing until the person gives their word, never asks the person to pick between projects, and sends nothing to any Manager.
