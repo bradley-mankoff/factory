@@ -104,8 +104,11 @@ each piece's demo approval already approved that piece. An approval lands once: 
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
-the way the project lands, so protected targets still apply;
-afterwards a landing that happened closes the Epic Bead with the landing as its
+the way the project lands, so protected targets still apply; where that target is main, the
+landing also leaves a one-line accumulated event for the GM through bin/tell-pm
+--accumulated, so the GM meets it with the person's next message rather than being woken
+for it, and a landing on develop leaves none until a promotion moves the work onto main
+(fac-as77.31.5); afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
 removes its worktree, and
@@ -115,8 +118,9 @@ leaves the Epic open, as it left everything else standing.
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
-with no develop, and one approval promotes once, the way an Epic approval lands once.
-A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+with no develop, and one approval promotes once, the way an Epic approval lands once. A
+promotion that happened leaves the same one-line accumulated event for the GM, naming the
+Epics it carried (fac-as77.31.5). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
 words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -461,17 +465,21 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
-def tell_gm(line):
-    """Leaves one dated line in the GM's Notice file through bin/tell-pm, or says why not.
+def tell_gm(line, accumulated=False):
+    """Leaves one dated line for the GM through bin/tell-pm, or says why not.
 
     The line goes with --known, the pane name its caller derived rather than typed by
     hand, like every other Notice this command leaves: tell-pm dates it and flattens
-    it to the one line the Notice reader delivers. True when the line is left; on
-    failure tell-pm's own words are passed on and False comes back, so each caller
-    decides what the failure means for the work it already did (fac-as77.31.6).
+    it to the one line the Notice reader delivers. With accumulated, the line goes to
+    the GM's second file instead (gm.accumulated, fac-as77.31.5), never to its Notice
+    file, so no Notice reader delivers it and the GM is handed it when the person next
+    sends it a message. True when the line is left; on failure tell-pm's own words are
+    passed on and False comes back, so each caller decides what the failure means for
+    the work it already did (fac-as77.31.6).
     """
+    flags = ["--known", "--accumulated"] if accumulated else ["--known"]
     told = subprocess.run(
-        [os.path.join(BIN, "tell-pm"), "--known", "gm", line], capture_output=True, text=True
+        [os.path.join(BIN, "tell-pm"), *flags, "gm", line], capture_output=True, text=True
     )
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
@@ -499,6 +507,23 @@ def tell_gm_of_new_ask(record):
         sys.stderr.write(
             f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
             "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
+        )
+
+
+def tell_gm_of_work_reaching_main(line):
+    """Leaves one accumulated line for the GM saying work reached main in a project.
+
+    The line goes through bin/tell-pm with --known and --accumulated, so it is dated and
+    kept in the GM's second file beside its Notice file (gm.accumulated), never in the
+    Notice file itself: no Notice reader delivers it, and the GM is handed it when the
+    person next sends it a message (fac-as77.31.5). It runs only after the landing
+    happened, so a failure here is a warning, never the landing command's failure: the
+    work is already on main, and failing would invite a retry on an approval already spent.
+    """
+    if not tell_gm(line, accumulated=True):
+        sys.stderr.write(
+            f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
+            "so the GM has not heard of it yet\n"
         )
 
 
@@ -2772,6 +2797,8 @@ def land_epic(epic):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
         )
+    if target == "main":
+        tell_gm_of_work_reaching_main(f"Work reached main in {project}: {epic} landed on main ({reason})")
     print(f"factory: landed {epic} on {target} ({reason}), closed the Epic Bead, and removed its worktree at {worktree}.")
 
 
@@ -2856,7 +2883,7 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed, _landing_note = run_bin_land(
+        landed, landing_note = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
     finally:
@@ -2870,6 +2897,10 @@ def land_promote():
     label_bead(main, root_id, LANDING_USED)
     for epic_id, _title in carried:
         label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
+    carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
+    tell_gm_of_work_reaching_main(
+        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing_note or 'promoted by factory land --promote'})"
+    )
     print(f"factory: promoted develop onto main for {project}.")
 
 

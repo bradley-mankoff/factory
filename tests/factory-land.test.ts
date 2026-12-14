@@ -51,6 +51,7 @@ type Mac = {
 	bead: (id: string) => ShownBead;
 	ghCalls: () => string;
 	notice: (pane: string) => string;
+	accumulated: () => string;
 };
 
 const git = (repo: string, ...args: Array<string>): string =>
@@ -310,12 +311,14 @@ if (args[1] === "create") {
 		const file = join(dir, "gh.log");
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
-	const notice = (pane: string): string => {
-		const file = join(home, ".local", "share", "factory", "notices", `${pane}.md`);
+	const noticesFileText = (name: string): string => {
+		const file = join(home, ".local", "share", "factory", "notices", name);
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+	const notice = (pane: string): string => noticesFileText(`${pane}.md`);
+	const accumulated = (): string => noticesFileText("gm.accumulated");
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, bead, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, bead, ghCalls, notice, accumulated };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -778,6 +781,68 @@ void test("factory land --promote takes its approval from the root Bead when a c
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto main writes one dated work-reached-main line to the GM's accumulated file, and no Notice", () => {
+	const mac = makeMac({ develop: false });
+
+	try {
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: fac-9 landed on main \(squashed onto main and pushed it\)\n$/, "one accumulated line names the project, the Epic and the landing");
+		assert.doesNotMatch(mac.notice("gm"), /Work reached main/, "the event is not left as a Notice for the GM");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto develop writes nothing to the GM's accumulated file, because the work has not reached main", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the work reached develop");
+		assert.equal(mac.accumulated(), "", "no event waits for the GM until the work reaches main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote writes one dated work-reached-main line to the GM's accumulated file", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*\n$/, "one accumulated line names the project, the promotion and the Epic it carried");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a refused factory land writes nothing to the GM's accumulated file", () => {
+	const mac = makeMac({ develop: false });
+
+	try {
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with no epic-review approval is refused");
+		assert.equal(mac.accumulated(), "", "no work reached main, so no event waits for the GM");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

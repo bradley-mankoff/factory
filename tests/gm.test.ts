@@ -81,6 +81,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
+  printf 'env.FACTORY_ACCUMULATED_FILE=%s\\n' "\${FACTORY_ACCUMULATED_FILE-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
   printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
   for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -117,6 +118,7 @@ exit 0
   delete baseEnv.WORKSPACE;
   delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
+  delete baseEnv.FACTORY_ACCUMULATED_FILE;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;
   delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
@@ -131,6 +133,7 @@ exit 0
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
+      FACTORY_ACCUMULATED_FILE: "/inherited/accumulated",
       GM_MODEL: "/inherited/gm-model",
       ...extraEnv,
     };
@@ -300,6 +303,11 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     launch.env.FACTORY_NOTICES_FILE,
     path.join(h.home, ".local", "share", "factory", "notices", "gm.md"),
     "the Notice reader the Managers' folder loads reads the GM's Notice file",
+  );
+  assert.equal(
+    launch.env.FACTORY_ACCUMULATED_FILE,
+    path.join(h.home, ".local", "share", "factory", "notices", "gm.accumulated"),
+    "the GM's second, accumulated file reaches its session, and an inherited one does not",
   );
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));

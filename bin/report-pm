@@ -20,6 +20,17 @@ The line is one line, as bin/tell-pm takes it: a longer report goes in a file wh
 line names. bin/factory's open_manager makes the same herdr calls for a new project; it
 stays there because `factory new` reports its own failure in its own words.
 
+A request one Project Manager sends another also saves a copy for the GM, in its second
+file beside its Notice file (bin/tell-pm --known --accumulated gm), once the report itself
+is left or kept, so the GM meets it with the person's next message rather than being woken
+for it (fac-as77.31.5). A report the GM itself sends saves no copy: the GM passed the
+person's words on in the turn the person spoke, and a copy would only repeat its own errand
+back to it. A report that was not left saves no copy either, so the GM never reads of a
+request that never reached its Manager. The copy names the sending pane
+(FACTORY_PM_AGENT) and the project asked, so the GM can weigh the request between those two
+projects when it orders a new question. When the copy cannot be saved the report still
+stands, and the command warns on stderr rather than failing over a copy it could not keep.
+
 A project below this Mac's priority floor whose Manager is not running is not woken for a
 report: the report is kept beside the pane's Notice file instead (bin/tell-pm --held), and
 the command says it waits until that project is next woken. The Manager's next session moves
@@ -214,6 +225,34 @@ def open_manager(folder, pane):
     wait_for_session(pane, opened_at)
 
 
+def keep_copy_for_gm(folder, report):
+    """Saves the GM's copy of a request between Project Managers in its accumulated file.
+
+    The line names the sending pane when the caller names one (FACTORY_PM_AGENT, exported by
+    every Manager start) and the project asked, taken from the folder's own name the way
+    factory land names a project, so the GM reads which two projects the request stands
+    between. The GM's own errands save no copy (see the module docstring). A copy that
+    cannot be saved warns on stderr: the report itself was already left or kept, so failing
+    would invite a retry that delivers it twice.
+    """
+    sender = os.environ.get("FACTORY_PM_AGENT") or ""
+    if sender == "gm":
+        return
+    who_asked = f"{sender} asked" if sender else "A Project Manager asked"
+    project = os.path.basename(folder)
+    event = f"{who_asked} {project}: {report}"
+    kept = subprocess.run(
+        [os.path.join(BIN, "tell-pm"), "--known", "--accumulated", "gm", event],
+        capture_output=True,
+        text=True,
+    )
+    if kept.returncode != 0:
+        sys.stderr.write(
+            f"report-pm: the report to {project} stands, but its copy for the GM could not be kept: "
+            f"{(kept.stderr or kept.stdout).strip()}\n"
+        )
+
+
 def keep_report_below_floor(pane, report, floor):
     """Keeps a report for a Manager below the priority floor's next start, in tell-pm's held
     file beside its Notice file, and says it waits until the project is next woken. Exits
@@ -256,6 +295,7 @@ def main(argv):
             floor = below_priority_floor(folder)
             if floor is not None:
                 keep_report_below_floor(pane, argv[1], floor)
+                keep_copy_for_gm(folder, argv[1])
                 return
             open_manager(folder, pane)
     except NotStarted as failure:
@@ -268,6 +308,7 @@ def main(argv):
     told = subprocess.run([os.path.join(BIN, "tell-pm"), "--known", pane, argv[1]], capture_output=True, text=True)
     if told.returncode != 0:
         sys.exit(f"report-pm: {pane} is ready, but bin/tell-pm did not leave the report: {(told.stderr or told.stdout).strip()}")
+    keep_copy_for_gm(folder, argv[1])
 
 
 if __name__ == "__main__":

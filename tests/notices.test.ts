@@ -299,20 +299,12 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
 	}
 });
 
-void test("a GM Notice written while the person is talking to the GM waits for that turn to end", async (t) => {
-	// The GM gains the Managers' Notice reader on its own file, gm.md
-	// (project-manager/gm exports it as FACTORY_NOTICES_FILE), so a real-time project
-	// event reaches it between the person's messages and never inside the turn the
-	// person is in (fac-as77.31.4). This drives that reader in a real pi session started
-	// through project-manager/gm itself, in a scratch Factory whose Managers' folder
-	// holds the Notices extension linked the way install links it: a broken link between
-	// the GM's start and its reader — the wrong folder exported, or the Notice file not
-	// named — fails here, where a session started by naming the extension directly could
-	// not see it. The scratch Profile names the reply-test model directly and the
-	// projects folder the launcher starts pi in, and a stand-in herdr first on PATH
-	// reports no running GM, so the launcher starts fresh.
-	const machine = makeMachine();
-	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
+/** A scratch Factory a real GM session starts through, as install lays it out: the files
+ * project-manager/gm reads, the Managers' folder holding the Notices extension linked into
+ * extensions/ and the GM's three skills, a Profile naming the reply-test model and a projects
+ * folder, and a stand-in herdr first on PATH reporting no running GM. Returns the Factory
+ * folder and the stand-in bin folder. */
+function makeGmFactory(machine: Machine): { factory: string; stubBin: string } {
 	const repoRoot = path.join(import.meta.dirname, "..");
 	const factory = path.join(machine.dir, "factory-copy");
 
@@ -324,9 +316,6 @@ void test("a GM Notice written while the person is talking to the GM waits for t
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
 
-	// The Managers' folder as install sets it up: the Notices extension linked into
-	// pm-agent/extensions/, where pi's discovery in that folder loads it, and the GM's
-	// three skills the launcher names with --skill.
 	fs.mkdirSync(path.join(factory, "pm-agent", "extensions"), { recursive: true });
 	fs.symlinkSync(path.join(factory, "project-manager", "notices.ts"), path.join(factory, "pm-agent", "extensions", "notices.ts"));
 
@@ -358,6 +347,24 @@ exit 0
 `,
 	);
 	fs.chmodSync(path.join(stubBin, "herdr"), 0o755);
+	return { factory, stubBin };
+}
+
+void test("a GM Notice written while the person is talking to the GM waits for that turn to end", async (t) => {
+	// The GM gains the Managers' Notice reader on its own file, gm.md
+	// (project-manager/gm exports it as FACTORY_NOTICES_FILE), so a real-time project
+	// event reaches it between the person's messages and never inside the turn the
+	// person is in (fac-as77.31.4). This drives that reader in a real pi session started
+	// through project-manager/gm itself, in a scratch Factory whose Managers' folder
+	// holds the Notices extension linked the way install links it: a broken link between
+	// the GM's start and its reader — the wrong folder exported, or the Notice file not
+	// named — fails here, where a session started by naming the extension directly could
+	// not see it. The scratch Profile names the reply-test model directly and the
+	// projects folder the launcher starts pi in, and a stand-in herdr first on PATH
+	// reports no running GM, so the launcher starts fresh.
+	const machine = makeMachine();
+	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
+	const { factory, stubBin } = makeGmFactory(machine);
 	// The reply waits for this file to go, the way a turn with the person stays open.
 	fs.writeFileSync(machine.replyHold, "");
 	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
@@ -377,6 +384,53 @@ exit 0
 
 		assert.ok(!conversation(running).includes(line), "the turn already running was not sent the GM Notice");
 		assert.ok(conversation(after).includes(line), `the turn after it was sent the GM Notice: ${conversation(after)}`);
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("accumulated GM events wake no turn and ride no Notice turn, but reach the GM emptied with the person's next message", async (t) => {
+	// Work reaching main and requests between Project Managers wait in the GM's second file
+	// (gm.accumulated, the file project-manager/gm exports as FACTORY_ACCUMULATED_FILE)
+	// until the person next sends the GM a message: they are not Notices, so no Notice
+	// turn carries them and they start no turn of their own, and the turn the person's
+	// message starts is handed them and empties the file (fac-as77.31.5). This drives a
+	// real pi GM started through project-manager/gm in a scratch Factory, so a broken link
+	// between the GM's start and the file it is handed fails here.
+	const machine = makeMachine();
+	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
+	const { factory, stubBin } = makeGmFactory(machine);
+	const accumulatedFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.accumulated");
+	const workLine = "2026-12-14 09:00 Work reached main in calc: fac-9 landed on main (squashed onto main and pushed it).";
+	const requestLine = "2026-12-14 09:05 pm-calc asked radio-silence: The board export is broken in radio-silence.";
+	fs.mkdirSync(path.dirname(accumulatedFile), { recursive: true });
+	fs.writeFileSync(accumulatedFile, `${workLine}\n${requestLine}\n`);
+	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
+
+	try {
+		await pi.ready();
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 0, "the accumulated lines alone start no turn");
+
+		// A real-time Notice still wakes the GM between the person's messages, but its turn
+		// is no message from the person, so the accumulated lines stay waiting.
+		const noticeLine = "2026-12-14 09:10 New question waiting on the person in calc (fac-10, decision): Should the total round up?";
+		writeNotice(machine, noticeLine);
+		const [noticeTurn] = await waitForRequests(machine.log, 1);
+		assert.ok(conversation(noticeTurn).includes(noticeLine), `the Notice turn was sent the Notice: ${conversation(noticeTurn)}`);
+		assert.ok(!conversation(noticeTurn).includes(workLine), "the Notice turn was not handed the accumulated work line");
+		assert.ok(!conversation(noticeTurn).includes(requestLine), "the Notice turn was not handed the accumulated request line");
+		assert.equal(fs.readFileSync(accumulatedFile, "utf8"), `${workLine}\n${requestLine}\n`, "the file still waits after a Notice turn");
+		await pi.idle();
+
+		// The person's next message starts a turn handed both lines, and the file is emptied.
+		await pi.request({ type: "prompt", message: "what needs me?" });
+		const [, personTurn] = await waitForRequests(machine.log, 2);
+		assert.ok(conversation(personTurn).includes(workLine), `the person's turn was handed the work line: ${conversation(personTurn)}`);
+		assert.ok(conversation(personTurn).includes(requestLine), `the person's turn was handed the request line: ${conversation(personTurn)}`);
+
+		// The person's turn reaching the provider proves the handler ran, so the file it emptied while handing its lines over is already gone or empty.
+		assert.ok(!fs.existsSync(accumulatedFile) || fs.readFileSync(accumulatedFile, "utf8").trim() === "", "the accumulated file was emptied as its lines were handed over");
 	} finally {
 		await pi.stop();
 	}

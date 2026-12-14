@@ -61,6 +61,17 @@ void test("the GM reads its Notices between the person's messages and answers ag
   assert.match(words, /a Notice line never stands in for|never .*Notice line.*alone|rather than acting on the Notice line alone/i, "a Notice line alone is never the state the GM answers from");
 });
 
+void test("the GM uses accumulated requests between projects when ordering a new question, handed with the person's message and never as Notices", () => {
+  const words = text();
+  const mayDo = mayDoText();
+  assert.match(mayDo, /accumulated events handed to you with the person's message/i, "the accumulated events arrive with the person's message");
+  assert.match(words, /never delivered as Notices/i, "accumulated events are not delivered as Notices between the person's messages");
+  assert.match(words, /file they waited in emptied/i, "the file the events waited in is emptied as they are handed over");
+  assert.match(mayDo, /when you order a new question[^.]*accumulated requests between projects/is, "it uses accumulated requests between projects when ordering a new question");
+  assert.match(mayDo, /request one Manager sent another[^.]*question turns on/s, "it weighs a cross-project request the question may turn on");
+  assert.match(words, /accumulated events[^.]*background[^.]*not as current state|background since you last heard from the person, not as current state/s, "accumulated events are background, not the current state the GM answers from");
+});
+
 void test("on an out-of-work Notice the GM sets the next project going in roadmap order", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /out of work/, "a Notice saying a project is out of work has its own answer");
