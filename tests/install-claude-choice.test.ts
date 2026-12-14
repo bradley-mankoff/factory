@@ -1,8 +1,8 @@
 /**
  * Claude only on request at install (fac-as77.19.1): a plain install ships no Claude bridge
- * in either Factory pi folder and writes model lists naming no claude-bridge model; `--claude`
- * records CLAUDE=yes in the Mac's Profile, installs the bridge into both folders as today and,
- * on a Mac with no model lists yet, writes the Claude-first lists install ships today. A Mac
+ * in either Factory pi folder and writes a blank Chains file naming no model; `--claude`
+ * records CLAUDE=yes in the Mac's Profile and installs the bridge into both folders, while
+ * install still ships no models and writes the same blank Chains file (fac-as77.29.2). A Mac
  * whose Factory pi folders already hold the bridge counts as having chosen Claude: install
  * writes the choice into its Profile the first time it sees the bridge and changes nothing else
  * about its model lists. Adding `--claude` to a Mac that already has model lists leaves them
@@ -65,7 +65,7 @@ const seedBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
 	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [bridge] }, null, 2)}\n`);
 };
 
-void test("a plain install on a blank Mac leaves no Claude bridge in either Factory pi folder and names no Claude model", () => {
+void test("a plain install on a blank Mac leaves no Claude bridge in either Factory pi folder and writes a blank Chains file naming no Claude model", () => {
 	const mac = makeMac({ bare: true });
 
 	try {
@@ -78,6 +78,7 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 			);
 			assert.equal(existsSync(bridgeGitFolder(mac.home, agent)), false, `the ${agent} git folder holds no bridge`);
 		}
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
 		assert.ok(
 			!modelsOf(chainsFile(mac)).some((model) => model.startsWith("claude-bridge/")),
 			"the model lists a plain install writes name no claude-bridge model",
@@ -88,7 +89,7 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 	}
 });
 
-void test("install with --claude records the choice in the Profile, installs the bridge in both folders and writes the Claude-first lists", () => {
+void test("install with --claude records the choice in the Profile, installs the bridge in both folders and writes a blank Chains file", () => {
 	const mac = makeMac({ bare: true });
 
 	try {
@@ -99,11 +100,7 @@ void test("install with --claude records the choice in the Profile, installs the
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list names the bridge`);
 			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder holds the bridge`);
 		}
-		assert.equal(
-			readFileSync(chainsFile(mac), "utf8"),
-			readFileSync(join(repoRoot, "config", "chains.json"), "utf8"),
-			"a Mac with no model lists yet gets the Claude-first lists install ships today",
-		);
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "install ships no models, so the Chains file it writes is blank")
 	} finally {
 		removeMac(mac);
 	}

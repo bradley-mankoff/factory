@@ -95,18 +95,17 @@ void test("install copies the one example Profile when none exists and never ove
 	}
 });
 
-void test("install copies the example Chains when a Mac has none and never overwrites the Chains it has", () => {
-	const mac = makeMac();
+void test("install ships no models: a fresh Mac gets a blank Chains file at the Profile's CHAINS path and an existing one is left unchanged", () => {
+	// The Profile names a Chains file outside the default folder, so the blank file
+	// landing there proves install writes it where the Profile's CHAINS names, not
+	// at a path of its own.
+	const mac = makeMac({ profile: squashProfile.replace("CHAINS=$HOME/.config/factory/chains.json", "CHAINS=$HOME/my-chains/chains.json") });
 
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
-		const chains = join(mac.home, ".config", "factory", "chains.json");
-		assert.equal(
-			readFileSync(chains, "utf8"),
-			readFileSync(join(root, "config", "chains.json"), "utf8"),
-			"install ships the example Chains",
-		);
+		const chains = join(mac.home, "my-chains", "chains.json");
+		assert.deepEqual(JSON.parse(readFileSync(chains, "utf8")), {}, "a fresh Mac's Chains file is blank, with no roles");
 
 		// A Mac's Chains name accounts that exist on that Mac, so the copy is the Mac's own.
 		const mine = `${JSON.stringify({ work: [{ model: "test/local-model", thinking: "max" }] }, null, 2)}\n`;

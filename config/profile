@@ -33,15 +33,16 @@ PM_MODEL=chain/pm
 # The model an Epic Manager starts on. Default: chain/em, the middle tier between the
 # Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
 # in the Chains file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. A Mac
-# whose Chains file names no em role starts its Epic Managers on PM_MODEL instead, with
-# one line saying so when an EM starts.
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Manager still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
-# the same way PM_MODEL does, and is changed the same way. A Mac whose Chains file names
-# no gm role starts its GM on PM_MODEL instead, with one line saying so.
+# the same way PM_MODEL does, and is changed the same way. While any role has no model
+# the GM still starts on this Chain and is blocked, with a warning naming the missing
+# roles (fac-as77.29.3).
 GM_MODEL=chain/gm
 
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
@@ -50,15 +51,17 @@ GM_MODEL=chain/gm
 BOARD_PORT=3917
 
 # The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. Default: ~/.config/factory/chains.json. install.sh copies config/chains.json
-# here when it is missing and never overwrites it. Pointed at with scripts/setup models
-# --yes, changed with scripts/setup models --yes --edit or by hand in any pane with the
-# setup skill.
+# is changed. Default: ~/.config/factory/chains.json. Install ships no models: install.sh
+# writes a blank Chains file (no roles) here when it is missing and never overwrites it.
+# Asked for with scripts/setup models --yes, which offers only models this Mac is signed
+# in to; an answer there names a role's models in order, separated by commas, and replaces
+# its whole Chain, a blank keeps it, and scripts/setup models --yes --edit opens this file
+# afterwards, or a person changes it by hand in any pane with the setup skill.
 CHAINS=$HOME/.config/factory/chains.json
 
 # Whether Claude is used on this Mac, through the Claude bridge. Default: none, so a plain
-# install ships no Claude bridge in either Factory pi folder and the starting Chains name no
-# Claude model. Set it by installing with scripts/install.sh --claude (or the one-command
+# install ships no Claude bridge in either Factory pi folder and writes a blank Chains file
+# naming no model. Set it by installing with scripts/install.sh --claude (or the one-command
 # installer with --claude), which writes CLAUDE=yes here; later installs and updates keep the
 # bridge without the flag. A Mac whose Factory pi folders already hold the bridge gains
 # CLAUDE=yes on its next install. Remove CLAUDE=yes by hand only for a Mac whose bridge you
@@ -83,8 +86,8 @@ PROJECTS_DIR=$HOME/Projects
 # start the herdr server and the Beads board at login, and `archon-web` writes the launchd
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16). `archon-bar` and `bead-preview` are recorded here for their own
-# installers, which install.sh neither builds nor writes.
+# (fac-mre8.16). `archon-bar` is recorded here for its own installer, which install.sh
+# neither builds nor writes.
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=

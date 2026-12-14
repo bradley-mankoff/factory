@@ -49,8 +49,8 @@ AREAS = (
     ),
     (
         "The Profile's defaults",
-        "config/profile is shipped when a Mac has none, and config/chains.json or "
-        "config/chains-without-claude.json when the Profile's Chains file is missing",
+        "config/profile is shipped when a Mac has none; install ships no models, so no "
+        "Chains file ships from here",
         ("config/",),
     ),
     (
@@ -205,6 +205,11 @@ def core_files(root):
     """The core grouped into AREAS: each area's (path, lines), in git's order."""
     grouped = [[] for _ in AREAS]
     for path in repo_files(root):
+        # A tracked file deleted in the working tree but not yet committed is still in
+        # git's list but not on disk; there is nothing to count in it, so skip it rather
+        # than fail (it leaves the list with its commit, as config/chains.json did).
+        if not os.path.isfile(os.path.join(root, path)):
+            continue
         area = area_of(path)
         if area is not None:
             grouped[area].append((path, count_file(root, path)))

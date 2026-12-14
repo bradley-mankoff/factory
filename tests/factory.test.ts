@@ -665,6 +665,36 @@ void test("factory asks --json lists each open Ask with its eight fields", () =>
 	}
 });
 
+void test("factory asks lists an Ask whose Bead is closed as open", () => {
+	// A Bead closed while its Ask still waits (bar-kit-ssb.2, 2026-12-13) must not take the
+	// question off every screen with it: the Ask is open whatever its Bead's status.
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-12-13 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				closed: ["fac-1"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const asks = JSON.parse(result.stdout) as Array<{ bead: string; kind: string; status: string }>;
+		assert.equal(asks.length, 1, "the closed Bead's Ask is still listed");
+		assert.equal(asks[0].bead, "fac-1");
+		assert.equal(asks[0].kind, "decision");
+		assert.equal(asks[0].status, "open", "the Ask on a closed Bead reads as open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory asks prints each open Ask's project, Bead, kind, status, question, answer and date", () => {
 	const mac = makeMac();
 
@@ -790,6 +820,58 @@ void test("factory asks --project lists a project's Asks from a linked worktree,
 				question: "Which total?",
 				how_to_answer: 'factory answer fac-1 "<your answer>"',
 				asked: "2026-11-18 09:05",
+				asking_pane: null,
+			},
+		]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks lists each Ask once when a main checkout and its linked worktree are both projects, under the checkout whose Manager asked", () => {
+	// A linked worktree shares its main checkout's Beads database, so reading both
+	// checkouts would list every Ask twice. The list reads the database once and names
+	// each Ask for the checkout whose Manager pane asked it, falling back to the main
+	// checkout where no pane is recorded (fac-uf8d.1).
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		makeGitRepo(calc);
+		const linked = join(mac.dir, "worktrees", "calc-build");
+		addLinkedWorktree(calc, linked);
+		mac.projects([calc, linked]);
+		const shared = {
+			list: [{ id: "fac-1" }, { id: "fac-2" }],
+			comments: {
+				"fac-1": [{ text: askComment("decision", "fac-1", "Which total for the mirror?", "2026-11-18 09:05", "pm-calc-build") }],
+				"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
+			},
+		};
+		mac.beads({ [calc]: shared, [linked]: shared });
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		assert.deepEqual(JSON.parse(result.stdout), [
+			{
+				project: "calc-build",
+				kind: "decision",
+				bead: "fac-1",
+				status: "open",
+				question: "Which total for the mirror?",
+				how_to_answer: 'factory answer fac-1 "<your answer>"',
+				asked: "2026-11-18 09:05",
+				asking_pane: "pm-calc-build",
+			},
+			{
+				project: "calc",
+				kind: "grilling",
+				bead: "fac-2",
+				status: "open",
+				question: "Which feeds?",
+				how_to_answer: 'factory answer fac-2 "<your answer>"',
+				asked: "2026-11-17 16:40",
 				asking_pane: null,
 			},
 		]);
@@ -1163,6 +1245,55 @@ void test("factory answer for a Project Manager that is not running starts it in
 		assert.ok(calls.includes("notice lines when ready: 0"), "no Notice is in the file while the Project Manager starts");
 		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
 		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Notice is left once the Manager is ready");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for a linked checkout's Project Manager that is not running opens pm in that checkout", () => {
+	// The Ask was asked by pm-calc-build, the Project Manager of the linked worktree:
+	// with no Manager running there, the answer opens pm in that worktree, not in the
+	// main checkout, so no stray Manager for the main checkout starts (fac-uf8d.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		makeGitRepo(repo);
+		const linked = join(mac.dir, "worktrees", "calc-build");
+		addLinkedWorktree(repo, linked);
+		mac.projects([repo, linked]);
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Which total for the mirror?", "2026-11-18 09:05", "pm-calc-build") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc-build.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc-build.md"),
+		});
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.ok(
+			calls.includes(`workspace create --cwd ${realpathSync(linked)} --label calc-build --no-focus`),
+			"a new herdr space opens in the linked checkout, without taking focus",
+		);
+		assert.equal(
+			calls.some((call) => call.startsWith(`workspace create --cwd ${realpathSync(repo)} `)),
+			false,
+			"no space opens in the main checkout",
+		);
+		assert.match(result.stdout, /started pm-calc-build/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc-build.md"], "only the linked checkout's Manager is told");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

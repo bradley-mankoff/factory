@@ -26,7 +26,12 @@ parent below, and its line says how it differs.
 
 `NODES.md`, beside this page, is the node library: every kind of node the core Workflows
 use, with its prompt, role, tools, Flows file and a YAML snippet to paste into a Workflow of
-your own. Read it when you build or fork one.
+your own. Read it when you build or fork one. An AI node names a role, never a model, and
+each role runs on its own Chain (`bin/archon-roles` names them all, in one place): `@work`
+for the work and task nodes, `@spec-review` and `@standards-review` for the two reviews,
+`@demo` for the gated build's demo node, and `@scout` for every node of `factory-research`,
+which shares its Chain with the Scouts a Manager sends. The tiers, Archon's default and
+`@reviewer` stay on the work Chain, as a fallback where an alias is missing.
 
 ## Workflows
 

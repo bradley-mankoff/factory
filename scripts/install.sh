@@ -32,9 +32,9 @@
 # land, the Archon home and the Workflow library, and the Chains file. install reads it
 # and follows it, ships config/profile when no Profile exists, and never overwrites one
 # (fac-qpv.6.3). Its CLAUDE key, written by an install given --claude, says whether this Mac
-# uses Claude through the bridge: a plain install ships no bridge and starting Chains with no
-# Claude model, while a Mac that already holds the bridge in a Factory pi folder counts as
-# having chosen Claude and gains CLAUDE=yes on its next install (fac-as77.19.1).
+# uses Claude through the bridge: a plain install ships no bridge and no Claude model, while
+# a Mac that already holds the bridge in a Factory pi folder counts as having chosen Claude
+# and gains CLAUDE=yes on its next install (fac-as77.19.1).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
 #
@@ -709,20 +709,19 @@ install_factory() {
 			echo "Claude Code was not found after Anthropic's installer ran, so install skipped the Claude bridge; install Claude Code, then run curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh -s -- --claude again."
 		fi
 	fi
-	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
-	# package reads <agent dir>/chains.json, which install links to it in both pi folders
-	# (fac-qpv.1.1, fac-qpv.8.1). A Mac with none gets the lists for its choice: the Claude-first
-	# lists config/chains.json ships for a Mac that chose Claude, and config/chains-without-
-	# claude.json, naming no Claude model, for one that did not. Existing lists are never
-	# overwritten; adding --claude to such a Mac says how to put Claude in them instead.
+	# The Chains file the Profile names. Install ships no models: a Mac with no file there
+	# gets a blank one, with no roles, and scripts/setup models asks the person for each
+	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
+	# here; adding --claude to such a Mac says how to put Claude in its model lists. The
+	# Human edits this copy per Mac, and the pi-chains package reads
+	# <agent dir>/chains.json, which install links to it in both pi folders
+	# (fac-qpv.1.1, fac-qpv.8.1).
 	if [ -f "$CHAINS" ]; then
 		if [ -n "$claude_new" ]; then
 			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
 		fi
-	elif [ -n "$claude_chosen" ]; then
-		mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"
 	else
-		mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains-without-claude.json" "$CHAINS"
+		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
 	fi
 	touch "$config/projects"
 	install_versions
@@ -911,13 +910,14 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The six extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The seven extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
-	# the Scout's lookup gate (fac-60v.20.6)
-	# and the recorder that appends each turn to the session activity store (fac-0r6.5),
+	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
+	# session activity store (fac-0r6.5) and the model-roles block that warns at a Manager's
+	# start and refuses its prompts while a Factory role has no model (fac-as77.29.3),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups model-roles; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -1635,29 +1635,27 @@ install_versions() {
 	install_photon_wasm
 }
 
-# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing.
+# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing. The merge
+# itself is bin/merge-json's, the one implementation a Manager's start trusts its
+# checkout through too (fac-uf8d.3), so install and the launcher cannot drift apart.
 merge_json() {
-	python3 - "$1" "$2" <<'EOF'
-import json, os, sys
-live, new = sys.argv[1], sys.argv[2]
-data = json.load(open(live)) if os.path.exists(live) else {}
-merged = {**data, **(json.load(open(new)) if os.path.exists(new) else json.loads(new))}
-if merged != data:
-    json.dump(merged, open(live, "w"), indent=2)
-    open(live, "a").write("\n")
-EOF
+	"$src/bin/merge-json" "$1" "$2"
 }
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
 # the project itself, labelled project-root with no parent and titled with the project's
 # folder name. A child made under the root by hand inherits the label, so a labelled
 # Epic with a parent is never taken for the root (fac-mre8.31). The
-# GM reads these to order projects. Made when the project has none, with every open
+# GM reads these to order projects, and their descriptions to route an idea to the
+# project that owns what it shows or changes. Made when the project has none, with every open
 # top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
 # and its children); a root the person or the GM already set is never changed, so a
-# second run is safe. "Open" reads as not closed, so paused work still nests while closed
-# history stays top-level. A project whose Beads cannot be read keeps its setup without
-# one, with a note, so one broken project never stops the rest.
+# second run is safe. A new root starts with the three empty headings of the project's
+# ownership statement (Owns; Does not own; Reads from), which the project's own Manager
+# fills in at its status check; an existing description is left alone. "Open" reads as
+# not closed, so paused work still nests while closed history stays top-level. A
+# project whose Beads cannot be read keeps its setup without one, with a note, so one
+# broken project never stops the rest.
 ensure_root_bead() {
 	repo=$1
 	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $repo keeps no root Bead" >&2; return 0; }
@@ -1692,9 +1690,7 @@ if roots:
     root = roots[0]["id"]
 else:
     made = run_bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
-               "-d", f"The roadmap entry for the {name} project. It carries the project's priority, "
-               "due date, tags and whether it is active, paused or retired. "
-               "Every Epic of the project sits under it.")
+               "-d", "Owns:\n\nDoes not own:\n\nReads from:")
     if made.returncode != 0:
         sys.stderr.write(f"note: {repo} keeps no root Bead: {(made.stderr or made.stdout).strip()}\n")
         sys.exit(0)
@@ -1717,7 +1713,12 @@ setup_project() {
 	if [ ! -d "$src/workflows/factory" ] && [ -d "$release_dir/workflows/factory" ]; then
 		src=$release_dir
 	fi
-	[ -d "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
+	# A linked worktree (fac-uf8d.1) holds a `.git` file naming its main checkout's git
+	# folder, not a folder of its own, and shares that checkout's one Beads database,
+	# so it is set up like any checkout: `-e` takes both spellings or install would
+	# stop at the first linked worktree a Manager's start put on the projects list,
+	# leaving every later project unset up.
+	[ -e "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
 	# bd infers the contributor role in a repo that has an `upstream` remote (a fork), then
 	# reads the empty contributor planning store instead of the repo's own .beads, so bd ready
 	# shows no work (fac-3zx). Set on every setup, so the next install repairs a fork made
@@ -1748,12 +1749,26 @@ setup_project() {
 		git_email=
 	fi
 
+	# A Manager started in a linked worktree links the main checkout's `.env` into it
+	# (project-manager/start), so this folder's `.env` can be that link. Writing this
+	# checkout's pane name through it would overwrite the main checkout's
+	# FACTORY_PM_AGENT with pm-<linked folder>, so a linked `.env` keeps the pane
+	# name its main checkout's setup writes, while the settings every checkout of the
+	# project shares (the check command, the pi folder, the demos folder and the
+	# commit identity) still go to the one shared file. A linked worktree with a
+	# `.env` file of its own is set up as its own checkout, pane name included.
+	if [ -L "$repo/.archon/.env" ]; then
+		pane=
+	fi
 	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
 import os, sys
 path, pi_dir, pane, demos, check, git_name, git_email = sys.argv[1:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 env = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))
-want = {"PI_CODING_AGENT_DIR": pi_dir, "FACTORY_PM_AGENT": pane, "FACTORY_DEMOS": demos}
+want = {"PI_CODING_AGENT_DIR": pi_dir}
+if pane:
+    want["FACTORY_PM_AGENT"] = pane
+want["FACTORY_DEMOS"] = demos
 if check:
     want["FACTORY_CHECK"] = check
 elif "FACTORY_CHECK" not in env:
@@ -1783,8 +1798,10 @@ EOF
 	fi
 	# Kept out of git by the repo's own exclude file, not .gitignore, so setup leaves the
 	# working tree clean: a changed .gitignore and an untracked pack stopped the Project
-	# Manager's git pull --rebase.
-	exclude=$(cd "$repo" && git rev-parse --absolute-git-dir)/info/exclude
+	# Manager's git pull --rebase. The exclude file git reads is the common dir's: a
+	# linked worktree's own git dir is its private folder under the main checkout's
+	# `.git/worktrees/`, whose exclude file git never reads.
+	exclude=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/info/exclude
 	mkdir -p "$(dirname "$exclude")"
 	for p in .archon/.env; do
 		grep -qxF "$p" "$exclude" 2>/dev/null || echo "$p" >> "$exclude"
@@ -1848,7 +1865,7 @@ if [ $# -eq 0 ]; then
 	while IFS= read -r repo; do
 		if [ -z "$repo" ]; then continue; fi
 		if [ ! -d "$repo" ]; then echo "skipped: $repo is in $config/projects but not on this Mac" >&2; continue; fi
-		if [ -d "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
+		if [ -e "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
 			echo "skipped: $repo has no check command; set it up with: scripts/install.sh $repo '<check>'" >&2
 			continue
 		fi

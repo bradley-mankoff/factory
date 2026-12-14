@@ -316,7 +316,7 @@ void test("gm starts on chain/gm when the Profile names no GM_MODEL and the Chai
   assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("chain/gm"));
 });
 
-void test("gm starts on PM_MODEL and prints one line naming the missing gm role when the Chains file names no gm", () => {
+void test("gm starts on chain/gm with no fallback when the Chains file names no gm role", () => {
   const h = makeHarness({
     gmModel: "chain/gm",
     chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] },
@@ -324,11 +324,8 @@ void test("gm starts on PM_MODEL and prints one line naming the missing gm role 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("test-provider/chosen-model"));
-  const lines = result.stderr.trim().split("\n");
-  assert.equal(lines.length, 1, "exactly one line is printed");
-  assert.match(lines[0], /names no gm role/, "the line names the missing gm role");
-  assert.ok(lines[0].includes("test-provider/chosen-model"), "the line names the PM_MODEL it starts on");
+  assert.equal(result.stderr, "", "no fallback line: the model-roles block warns in the session instead");
+  assert.deepEqual(h.readLaunch(result.capture).args, expectedArgs("chain/gm"));
 });
 
 void test("a second gm jumps to the running pane and starts no second pi", () => {
