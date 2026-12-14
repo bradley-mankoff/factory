@@ -1355,9 +1355,54 @@ install_versions() {
 	if ! "$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"; then
 		url=https://github.com/coleam00/Archon/releases/download/v$archon_version
 		mkdir -p "$ARCHON_HOME/bin"
-		curl -fsSL -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch"
-		want=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
-		[ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want" ] || { rm -f "$ARCHON_HOME/bin/archon.new"; echo "error: Archon $archon_version download does not match its checksum" >&2; exit 1; }
+		# The Archon download survives GitHub resetting it partway through: the release
+		# rehearsal saw it die twice with curl (92), HTTP/2 stream not closed cleanly,
+		# after about 30 minutes each (fac-mre8.42). curl -C - resumes from the
+		# archon.new the failed attempt leaves behind, so a retry keeps the half hour
+		# already downloaded instead of starting over; restarting whole on every
+		# retry was passed over for exactly that reason. Three attempts per round,
+		# with a pause a test sets to 0 through FACTORY_ARCHON_DOWNLOAD_PAUSE. A
+		# server that refuses the resume range (curl 33) loses the partial file, so
+		# the next attempt starts over. A resumed file whose checksum does not match
+		# -- a partial left by an older pin, say -- is deleted and downloaded fresh
+		# on the second round. When every attempt fails, archon.new stays in place,
+		# so running install again resumes it; the checksum check below still stands
+		# between any download and the binary that replaces the installed one.
+		archon_download_pause=${FACTORY_ARCHON_DOWNLOAD_PAUSE:-5}
+		archon_checksum_matched=0
+		for round in 1 2; do
+			download_status=0
+			for attempt in 1 2 3; do
+				download_status=0
+				curl -fsSL -C - -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch" || download_status=$?
+				if [ "$download_status" -eq 33 ]; then
+					rm -f "$ARCHON_HOME/bin/archon.new"
+					download_status=1
+				fi
+				if [ "$download_status" -eq 0 ]; then break; fi
+				if [ "$attempt" -lt 3 ]; then
+					echo "note: the Archon download from GitHub failed partway through, so install resumes it" >&2
+					sleep "$archon_download_pause"
+				fi
+			done
+			if [ "$download_status" -ne 0 ]; then
+				echo "error: the Archon download from GitHub failed partway through, so run scripts/install.sh again to resume the install." >&2
+				exit 1
+			fi
+			want_checksum=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
+			if [ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want_checksum" ]; then
+				archon_checksum_matched=1
+				break
+			fi
+			rm -f "$ARCHON_HOME/bin/archon.new"
+			if [ "$round" -eq 1 ]; then
+				echo "note: the Archon download from GitHub did not match its checksum, so install downloads it again from the start" >&2
+			fi
+		done
+		if [ "$archon_checksum_matched" -ne 1 ]; then
+			echo "error: Archon $archon_version download does not match its checksum" >&2
+			exit 1
+		fi
 		chmod +x "$ARCHON_HOME/bin/archon.new" && mv "$ARCHON_HOME/bin/archon.new" "$ARCHON_HOME/bin/archon"
 	fi
 	# The plugin download is one network fetch and the usual failure is a dropped

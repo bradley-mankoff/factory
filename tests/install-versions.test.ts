@@ -473,6 +473,61 @@ void test("install names the Archon pi plugin download and says to run the insta
 	}
 });
 
+/** A curl stand-in log line asking for the Archon binary itself, not its checksums. */
+const archonBinaryAsk = /archon-(darwin|linux)-(arm64|x64)/;
+
+/** How many times a test's curl stand-in was asked for the Archon binary itself, not its checksums. */
+const archonDownloadAttempts = (log: string): number =>
+	logOf(log).split("\n").filter((line) => archonBinaryAsk.test(line)).length;
+
+/** How many of those asks told curl to resume (-C -) from the file already on disk. */
+const archonDownloadResumes = (log: string): number =>
+	logOf(log).split("\n").filter((line) => archonBinaryAsk.test(line) && line.includes("-C -")).length;
+
+void test("install retries the Archon binary download after GitHub resets it partway, resumes it, and only then installs the file its checksum names", () => {
+	// The rehearsal's download died twice with curl 92 after about 30 minutes each
+	// (fac-mre8.42). The stand-in leaves half the file behind and exits 92 on the
+	// first ask; a retry that resumes from that half completes a file whose checksum
+	// matches, so install puts the pinned binary in place. The test reads the retry's
+	// -C - ask back from the stand-in's log, so a retry that restarted the download
+	// whole would fail it, and either way the checksum stands between the download
+	// and the binary a Mac runs.
+	const mac = makeMac({ archonVersion: "v0.14.0", archonDownloadFailures: 1 });
+	const pinned = `v${pinnedValue("archon_version")}`;
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
+		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home is the pinned release, so the resumed download passed its checksum");
+		assert.equal(archonDownloadAttempts(mac.logs.curl), 2, "the binary is asked for twice: the reset attempt and the retry");
+		assert.equal(archonDownloadResumes(mac.logs.curl), 2, "each ask passes -C -, so the retry resumes the half the reset left behind instead of starting over");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install names the Archon binary download and says to run the installer again when GitHub keeps resetting it", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", archonDownloadFailures: "always" });
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download never completes");
+		assert.match(
+			result.stderr,
+			/the Archon download from GitHub failed partway through, so run scripts\/install\.sh again to resume the install\./,
+			"install names the download, says it died partway and that running it again resumes it",
+		);
+		assert.equal(archonDownloadAttempts(mac.logs.curl), 3, "the download is tried, then retried twice");
+
+		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
+		assert.match(version, /archon v0\.14\.0/, "the Archon already on the Mac stays in place, never the part-downloaded file");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("install bounds a hung Archon pi plugin download instead of waiting for it", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0", providerAddHangs: true });
 	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";

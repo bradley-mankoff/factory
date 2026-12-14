@@ -210,6 +210,10 @@ export const makeMac = (options: {
 	// it never answer, as the download that held install for half an hour did (fac-mre8.24).
 	providerAddFailures?: number | "always";
 	providerAddHangs?: boolean;
+	// Makes the download of the Archon binary itself fail partway, as GitHub's HTTP/2
+	// reset did (curl 92): a number fails that many first attempts after writing half
+	// the file, and "always" fails every attempt (fac-mre8.42).
+	archonDownloadFailures?: number | "always";
 	bare?: boolean;
 	// A Mac before the one-command installer runs (fac-y6zb.2): Homebrew is present, but
 	// Beads, the GitHub tool, herdr and the JavaScript runtime with npm are all missing.
@@ -388,16 +392,38 @@ for arg in "$@"; do
 done
 url=''
 out=''
+resume=''
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-o) out=$2; shift 2 ;;
+		-C) resume=$2; shift 2 ;;
 		-*) shift ;;
 		*) url=$1; shift ;;
 	esac
 done
 case "$url" in
 	*/checksums.txt) printf '%s  %s\\n' "$(shasum -a 256 "${asset}" | cut -d' ' -f1)" "${assetName}" ;;
-	*/${assetName}) cp "${asset}" "$out" ;;
+	*/${assetName})
+		count=0
+		if [ -n "\${ARCHON_DOWNLOAD_COUNT-}" ] && [ -f "$ARCHON_DOWNLOAD_COUNT" ]; then count=$(cat "$ARCHON_DOWNLOAD_COUNT"); fi
+		count=$((count + 1))
+		[ -n "\${ARCHON_DOWNLOAD_COUNT-}" ] && printf '%s' "$count" > "$ARCHON_DOWNLOAD_COUNT"
+		limit=\${ARCHON_DOWNLOAD_FAILURE_LIMIT:-0}
+		if [ "$limit" = always ] || [ "$count" -le "$limit" ]; then
+			if [ -z "$resume" ] || [ ! -s "$out" ]; then
+				half=$(( ($(wc -c < "${asset}" | tr -d ' ') + 1) / 2 ))
+				head -c "$half" "${asset}" > "$out"
+			fi
+			printf 'curl: (92) HTTP/2 stream not closed cleanly\\n' >&2
+			exit 92
+		fi
+		if [ -n "$resume" ] && [ -s "$out" ]; then
+			present_bytes=$(wc -c < "$out" | tr -d ' ')
+			tail -c "+$((present_bytes + 1))" "${asset}" >> "$out"
+		else
+			cp "${asset}" "$out"
+		fi
+		;;
 	*) printf 'curl: not a release URL: %s\\n' "$url" >&2; exit 22 ;;
 esac`,
 	);
@@ -715,13 +741,17 @@ exit 0`;
 		UV_LOG: logs.uv,
 		PROVIDER_ADD_LOG: logs.providerAdd,
 		PROVIDER_ADD_COUNT: join(dir, "provider-add.count"),
+		ARCHON_DOWNLOAD_COUNT: join(dir, "archon-download.count"),
 		// No test waits out install's pause between pi plugin download attempts.
 		FACTORY_PROVIDER_ADD_PAUSE: "0",
+		// Nor between Archon binary download attempts (fac-mre8.42).
+		FACTORY_ARCHON_DOWNLOAD_PAUSE: "0",
 	};
 
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
+	if (options.archonDownloadFailures !== undefined) {env.ARCHON_DOWNLOAD_FAILURE_LIMIT = String(options.archonDownloadFailures);}
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
