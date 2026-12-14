@@ -665,6 +665,36 @@ void test("factory asks --json lists each open Ask with its eight fields", () =>
 	}
 });
 
+void test("factory asks lists an Ask whose Bead is closed as open", () => {
+	// A Bead closed while its Ask still waits (bar-kit-ssb.2, 2026-12-13) must not take the
+	// question off every screen with it: the Ask is open whatever its Bead's status.
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-12-13 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				closed: ["fac-1"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const asks = JSON.parse(result.stdout) as Array<{ bead: string; kind: string; status: string }>;
+		assert.equal(asks.length, 1, "the closed Bead's Ask is still listed");
+		assert.equal(asks[0].bead, "fac-1");
+		assert.equal(asks[0].kind, "decision");
+		assert.equal(asks[0].status, "open", "the Ask on a closed Bead reads as open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory asks prints each open Ask's project, Bead, kind, status, question, answer and date", () => {
 	const mac = makeMac();
 
