@@ -363,7 +363,6 @@ addon_reason() {
 	case "$1" in
 	archon-bar) echo "a menu bar item that lists the Runs in flight" ;;
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
-	bead-preview) echo "opens a Bead as a rendered page beside the pane" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	login-jobs) echo "starts the herdr server and the Beads board at login" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
@@ -463,9 +462,8 @@ phone_step() {
 # list is ticked and the second is not, so a newcomer starts with what the Factory needs and
 # nothing that is only proven to work with it. `commands`, `login-jobs` and `archon-web` are
 # the add-ons install.sh acts on: the command links, the login jobs (fac-amz.5) and Archon's
-# web page at login (fac-mre8.16); archon-bar and bead-preview are recorded for their own
-# installers.
-factory_addons="archon-bar archon-web bead-preview commands login-jobs"
+# web page at login (fac-mre8.16); archon-bar is recorded for its own installer.
+factory_addons="archon-bar archon-web commands login-jobs"
 vetted_extensions="pi-herdr-ding pi-soft-delete herdr-click-open"
 
 # A flag that takes a value must be followed by one, or the usage is refused.

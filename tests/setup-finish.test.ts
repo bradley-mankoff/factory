@@ -266,7 +266,6 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.notEqual(result.status, 0, "the step changes nothing without a yes");
 		assert.match(result.stdout, /\[x\] archon-bar — a menu bar item that lists the Runs in flight/);
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
-		assert.match(result.stdout, /\[x\] bead-preview — opens a Bead as a rendered page beside the pane/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
@@ -278,7 +277,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web bead-preview commands login-jobs", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web commands login-jobs", "the Factory's add-ons are ticked");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "", "no vetted extension is ticked");
 	});
 });
@@ -286,7 +285,7 @@ void test("the add-ons step records every Factory add-on and no vetted extension
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web bead-preview commands login-jobs", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web commands login-jobs", "the Factory add-on the person unticked is off");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
 	});
 });
@@ -436,13 +435,13 @@ void test("SETUP.md asks for the projects folder, Projects suggested, and the tw
 	assert.match(guide, /all unticked/, "SETUP.md says the vetted extensions start unticked");
 });
 
-void test("SETUP.md runs install again after the add-ons, and says two add-ons wait for their own installers", () => {
+void test("SETUP.md runs install again after the add-ons, and says archon-bar waits for its own installer", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.match(guide, /scripts\/install\.sh\n/, "SETUP.md runs install again so the ticked commands and login jobs take effect");
 	assert.match(
 		guide,
-		/archon-bar and bead-preview are recorded for their own installers/,
-		"SETUP.md says archon-bar and bead-preview wait for their own installers",
+		/archon-bar is recorded for its own installer/,
+		"SETUP.md says archon-bar waits for its own installer",
 	);
 });
 
