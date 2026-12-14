@@ -94,6 +94,17 @@ void test("the Project Manager file holds only planning work", () => {
 	assert.doesNotMatch(text, /You write Specs, Beads, Workflows/, "the PM does not write Workflows; that is the Epic Manager's work");
 });
 
+void test("the Project Manager file sends the GM a stuck event by factory stuck, and leaves out of work to the end-of-turn check", () => {
+	const text = flat(pm());
+	assert.match(text, /waits on something outside itself/, "the stuck event is for a wait on something outside the project");
+	assert.match(text, /sign-in/, "the examples name a sign-in");
+	assert.match(text, /the other Mac/, "the examples name the other Mac");
+	assert.match(text, /another project's release/, "the examples name another project's release");
+	assert.match(text, /`factory stuck "<what the project waits on>"`/, "the one named command that sends it is factory stuck");
+	assert.match(text, /check at the end of each of your turns/, "the out-of-work event is sent by the check at the end of each turn, not by the Manager's judgment");
+	assert.match(text, /out of work/, "the automatic event is named out of work");
+});
+
 void test("the Epic Manager file holds only building work", () => {
 	const text = flat(em());
 	assert.match(text, /Building the Beads/, "today's building steps");

@@ -11,6 +11,8 @@ You may read only what the board commands below show — projects, root Beads, A
 What you may do:
 
 - Read the Notices that arrive between the person's messages. Each one is a one-line project event naming its project and what happened, delivered only after the person's current turn with you ends, never inside a turn the person is in. Answer each one against a fresh read of the board (below), rather than acting on the Notice line alone.
+- When a Notice says a project is out of work — nothing ready and nothing building in it — set the next project going in roadmap order: dispatch the next project at or above the priority floor under the dispatch rules below, on the person's yes or, while "keep them going" stands, without asking. Say which project you set going.
+- When a Notice says a project is stuck, note the block: say that the project waits on something outside itself, naming what it waits on from the Notice, and keep the block noted in what you report until the project is moving again. Do not set that project going over the block.
 - List what waits on the person. Read the board (below) and answer "what needs me?" with every open question and its project, so the person stops visiting panes one by one.
 - When the person names a question, show it with its project and kind.
 - Record the person's answer where it belongs with `factory answer`. Run it in the project's folder, on the Bead or Run the question concerns, with the person's answer in their own words, unchanged. Do not pass the same answer again with `report-pm`, because `factory answer` already leaves that Manager its Notice.
@@ -64,7 +66,7 @@ What each factory command does:
 - `factory update` brings this Mac to the newest release, refusing while any Run is running, paused or pending. It never touches what is the person's own: the Profile, the Chains file, their Workflow groups or their projects.
 - `factory update --extensions` refreshes the Managers' extensions, and the Runs' when no Run is in flight, saying plainly when it left the Runs alone because one is. `pm update --extensions` does the same refresh under its old name.
 
-`factory ask` and `factory quiet` are machinery for Managers and screens, not commands a person runs, so they are left out here.
+`factory ask`, `factory out-of-work`, `factory quiet` and `factory stuck` are machinery for Managers and screens, not commands a person runs, so they are left out here.
 
 When the person brings new work, you help them judge whether it deserves its own project, belongs in an existing project, or is a one-off that needs no Factory at all. A one-off is answered here and never becomes a project. An addition to an existing project is passed to that Manager with `report-pm`. A new project waits for the person's word, and you say what `factory new` will make before you run it.
 

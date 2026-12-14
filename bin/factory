@@ -14,6 +14,8 @@ reads it from there instead of from a label.
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 is a Run moving, nobody waiting?
+    factory out-of-work --project <repo>                           has this project run out of work?
+    factory stuck "<what the project waits on>"                    tell the GM this project is stuck outside itself
     factory land <epic id>                                         land an approved Epic
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
@@ -182,6 +184,25 @@ and Archon lists a Run of it as running. Every other answer prints why on stderr
 nonzero, a failed or incomplete read included, because a check that cannot see the state
 must treat the Human as needed rather than stay silent on a guess.
 
+`factory out-of-work --project <repo>` is machinery for the check at the end of each
+Project Manager turn, which project-manager/out-of-work.ts runs: it reads the project's
+Beads the way the status check does — any Bead in progress is work building, and
+`bd ready --exclude-type=spike,epic` is work ready to start — and when neither exists it
+leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project.
+It writes the project's folder in gm.out-of-work beside the GM's Notice file once that
+line is sent, and sends nothing while the mark stands; a check that finds work again
+takes the mark away, so the next run-out sends again: once per run-out, not every turn.
+A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
+because a check that cannot see the state must not claim a project ran out of work on
+a guess (fac-as77.31.6).
+
+`factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
+real-time line in the GM's Notice file naming the project and what it waits on. Sending
+it is the Project Manager's judgment — a sign-in only the person can do, the other Mac,
+another project's release — so no script decides it and the command only carries the
+line: it ends nonzero and tells the GM nothing when tell-pm cannot leave the line, so
+the Project Manager sees the block still waits to be sent (fac-as77.31.6).
+
 Everything here is mechanical: a comment, a label, a list and a yes-or-no answer, with no
 model call.
 """
@@ -246,10 +267,16 @@ FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.
 SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
+# The mark that a project already sent the GM its out-of-work line for the run-out it is
+# in, beside the GM's Notice file: one project folder a line, so the end-of-turn check
+# sends once per run-out and a check that finds work again clears the project's line
+# (fac-as77.31.6).
+GM_OUT_OF_WORK = os.path.join(FACTORY_ROOT, "notices", "gm.out-of-work")
 USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
+    "| factory out-of-work --project <repo> | factory stuck <words> "
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
@@ -434,6 +461,24 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
+def tell_gm(line):
+    """Leaves one dated line in the GM's Notice file through bin/tell-pm, or says why not.
+
+    The line goes with --known, the pane name its caller derived rather than typed by
+    hand, like every other Notice this command leaves: tell-pm dates it and flattens
+    it to the one line the Notice reader delivers. True when the line is left; on
+    failure tell-pm's own words are passed on and False comes back, so each caller
+    decides what the failure means for the work it already did (fac-as77.31.6).
+    """
+    told = subprocess.run(
+        [os.path.join(BIN, "tell-pm"), "--known", "gm", line], capture_output=True, text=True
+    )
+    if told.returncode != 0:
+        sys.stderr.write(told.stderr)
+        return False
+    return True
+
+
 def tell_gm_of_new_ask(record):
     """Leaves the one-line real-time event for a new Ask in the GM's Notice file.
 
@@ -450,11 +495,7 @@ def tell_gm_of_new_ask(record):
         f"New question waiting on the person in {record['project']} "
         f"({record['bead']}, {record['kind']}): {record['question']}"
     )
-    told = subprocess.run(
-        [os.path.join(BIN, "tell-pm"), "--known", "gm", notice], capture_output=True, text=True
-    )
-    if told.returncode != 0:
-        sys.stderr.write(told.stderr)
+    if not tell_gm(notice):
         sys.stderr.write(
             f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
             "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
@@ -880,6 +921,130 @@ def quiet(argv):
     reason = not_quiet_reason(os.path.realpath(os.path.expanduser(project)))
     if reason:
         sys.exit(f"factory: not quiet: {reason}")
+
+
+def out_of_work_marks():
+    """The project folders gm.out-of-work marks as already told, one folder a line.
+    A mark file no one can read marks none, so the next check sends rather than
+    stays silent on a guess the other way (fac-as77.31.6)."""
+    try:
+        with open(GM_OUT_OF_WORK) as handle:
+            return [marked for marked in handle.read().splitlines() if marked]
+    except OSError:
+        return []
+
+
+def out_of_work_told(repo):
+    """Whether this run-out already sent the GM its out-of-work line: the project's
+    folder stands in gm.out-of-work beside the GM's Notice file (fac-as77.31.6)."""
+    return repo in out_of_work_marks()
+
+
+def mark_out_of_work_told(repo):
+    """Writes this run-out's mark, once the GM's line is safely left, so the next
+    turn's check sends nothing new."""
+    if out_of_work_told(repo):
+        return
+    os.makedirs(os.path.dirname(GM_OUT_OF_WORK), exist_ok=True)
+    with open(GM_OUT_OF_WORK, "a") as handle:
+        handle.write(repo + "\n")
+
+
+def clear_out_of_work_told(repo):
+    """Takes this run-out's mark away when a check finds work again, so the next
+    run-out sends a fresh line. An empty mark file is removed whole."""
+    marked = out_of_work_marks()
+    if repo not in marked:
+        return
+    remaining = [folder for folder in marked if folder != repo]
+    if remaining:
+        with open(GM_OUT_OF_WORK, "w") as handle:
+            handle.write("\n".join(remaining) + "\n")
+    else:
+        try:
+            os.unlink(GM_OUT_OF_WORK)
+        except OSError:
+            pass
+
+
+def project_out_of_work(repo):
+    """Whether the project has run out of work, or None when bd could not answer.
+
+    Two script reads of the project's Beads, never a model call: a Bead in progress
+    is work building — claimed work of any kind counts, a Decision waiting on the
+    Human or a wayfinding spike included, so the check stays silent while any of it
+    stands — and `bd ready --exclude-type=spike,epic`, the status check's own read,
+    is work ready to start. Out of work is both lists empty, both read completely;
+    a read that fails or answers with something other than its list is None, never
+    an empty list (fac-as77.31.6).
+    """
+    building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "0")
+    if not isinstance(building, list):
+        return None
+    if building:
+        return False
+    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "0")
+    if not isinstance(ready, list):
+        return None
+    return not ready
+
+
+def out_of_work(argv):
+    """Sends the GM one out-of-work line for this run-out, and no second one.
+
+    It takes the project folder as --project, with ~ and a link resolved, the way
+    `factory quiet` does, and reads the project's state from there. Work found
+    clears the run-out's mark and sends nothing; no work sends one line and writes
+    the mark, unless the mark already stands, when it sends nothing. A read that
+    cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
+    leave ends nonzero with no mark written, so the next turn's check tries again:
+    the caller is a Project Manager's turn-end script, which ignores the answer,
+    and a person running it by hand sees why nothing was sent (fac-as77.31.6).
+    """
+    project = None
+    while argv:
+        if argv[0] == "--project":
+            if len(argv) < 2:
+                sys.exit(f"factory: --project needs the repo to ask about\n{USAGE}")
+            project = argv[1]
+            argv = argv[2:]
+        else:
+            sys.exit(f"factory: out-of-work does not take '{argv[0]}'\n{USAGE}")
+    if project is None:
+        sys.exit(f"factory: out-of-work needs --project <repo>\n{USAGE}")
+    repo = os.path.realpath(os.path.expanduser(project))
+    name = project_name(repo)
+    is_out_of_work = project_out_of_work(repo)
+    if is_out_of_work is None:
+        sys.exit(f"factory: out-of-work could not read {name}'s ready or building work")
+    if not is_out_of_work:
+        clear_out_of_work_told(repo)
+        return
+    if out_of_work_told(repo):
+        return
+    if not tell_gm(f"{name} is out of work: nothing ready and nothing building"):
+        sys.exit(f"factory: out-of-work could not tell gm that {name} is out of work")
+    mark_out_of_work_told(repo)
+
+
+def stuck(argv):
+    """Sends the GM one stuck line for the project this command runs in.
+
+    The words are what the project waits on outside itself, in the Project
+    Manager's judgment, given as one quoted line the way `factory ask` takes its
+    question; the rest of the words still make the one block named. The project is
+    the folder the command runs in, named the way its Asks name it. A line
+    tell-pm cannot leave ends nonzero with tell-pm's words passed on, and nothing
+    claims the GM was told, so the Project Manager can send it again
+    (fac-as77.31.6)."""
+    if not argv:
+        sys.exit(f"factory: stuck needs what the project waits on\n{USAGE}")
+    words = " ".join(argv)
+    name = project_name(os.getcwd())
+    line = f"{name} is stuck: {words}"
+    if not tell_gm(line):
+        sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
+    print(f"factory: {line}; the GM has been told.")
 
 
 def due_moment(stamp):
@@ -3064,6 +3229,10 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "out-of-work":
+        out_of_work(rest)
+    elif verb == "stuck":
+        stuck(rest)
     elif verb == "land":
         land(rest)
     elif verb == "roadmap":

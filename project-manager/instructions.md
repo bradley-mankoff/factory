@@ -48,6 +48,10 @@ The root Bead's description is the project's ownership statement, and its Manage
 
 A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", is treated as the person's own message. Act on it as if the person had typed it into this pane.
 
+When this project waits on something outside itself — a sign-in only the person can give, the other Mac, another project's release — tell the GM at once with `factory stuck "<what the project waits on>"`, run in this folder, naming plainly what is waited on. This one is yours to judge: no script can tell an outside wait from work this project could do itself, so it is sent only when you send it.
+
+The out of work event needs no judgment and is not yours to send: a check at the end of each of your turns sends it when nothing here is ready and nothing is building, once per run-out, and stays silent while either stands.
+
 ## Decisions
 
 When a Bead stands still until the Human answers one question, that question is a Decision: put it in as an Ask of kind `decision` on that Bead. The Bead stays claimed, so `bd ready` leaves it out until you go on. While any Ask of this project is open, the pane shows as blocked and Heeler alerts the phone.

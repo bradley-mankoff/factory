@@ -61,6 +61,25 @@ void test("the GM reads its Notices between the person's messages and answers ag
   assert.match(words, /a Notice line never stands in for|never .*Notice line.*alone|rather than acting on the Notice line alone/i, "a Notice line alone is never the state the GM answers from");
 });
 
+void test("on an out-of-work Notice the GM sets the next project going in roadmap order", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /out of work/, "a Notice saying a project is out of work has its own answer");
+  assert.match(mayDo, /nothing ready and nothing building/, "the event means nothing ready and nothing building there");
+  assert.match(mayDo, /set the next project going in roadmap order/, "it sets the next project going in roadmap order");
+});
+
+void test("on a stuck Notice the GM notes the block", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /stuck/, "a Notice saying a project is stuck has its own answer");
+  assert.match(mayDo, /note the block/, "it notes the block");
+  assert.match(mayDo, /waits on something outside itself/, "the note names what the project waits on outside itself");
+});
+
+void test("factory out-of-work and factory stuck are machinery the GM file names as Managers' commands", () => {
+  const words = text();
+  assert.match(words, /`factory out-of-work`.*`factory stuck`.*machinery/s, "the two event commands are machinery for Managers, left out of the GM's own commands");
+});
+
 void test("the instructions say what the GM never does", () => {
   const words = text();
   assert.match(words, /never answer/i, "it never answers a question for the person");
