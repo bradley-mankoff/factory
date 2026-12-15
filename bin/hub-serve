@@ -3,8 +3,9 @@
 
     hub-serve <port>
 
-One phone-first page counts what is in motion and lists each active project in
-roadmap order. The page asks this server for its data every few seconds and
+One phone-first page counts what is in motion and lists each active project
+by priority, then name A to Z. The page asks this server for its data every
+few seconds and
 renders it; a script builds that data from the Factory's own state — the
 project list, each project's root Bead and open Epics (bd), its open Asks
 (`factory asks --open --json --project <repo>`), its Runs (archon, told apart by each
@@ -17,10 +18,10 @@ projects read in parallel, so the last build is served again for a minute by
 default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
 running in the background while polls keep serving the last answer: the page
 polling every few seconds then costs about one build a minute, not one a
-poll. Roadmap order is the rule `factory roadmap` prints — active
-projects first in priority order, then by due date, paused and retired after
-— read from each project's root Bead, the earliest Bead carrying the
-`project-root` label, the way the roadmap finds it. Inside each project, one
+poll. The page's own order is priority, then name A to Z, read from each
+project's root Bead priority — the earliest Bead carrying the `project-root`
+label, the way the roadmap finds it, P2 when the root names none. Inside each
+project, one
 section per Epic Manager whose pane is up — its project and Epic read from the
 pane's working folder, its heading the Epic Bead's title read from the project's
 Beads (the id when no Bead answers to it), its Run count from the Runs its pane
@@ -86,17 +87,26 @@ priority is P0 to P4 and nothing else; a project with no root Bead has nothing
 to hold a new one and is refused. The same key and identity guard this action
 as every other.
 
-The person also sets a project going from the top of the page (fac-ook.7): the
-data carries a dispatch proposal — the projects to set going next, projects with
-loose ends first (an Epic partly done: a closed Bead under a still-open Epic; an
-answered Ask its Manager has not acted on, still carrying the `answered` label
-factory answer left it; a claimed Bead whose latest Run ended without landing),
-then by roadmap priority and due date, leaving out projects already in motion and
-paused or retired projects, and stopping at the Profile's PARALLEL_PROJECTS (two
-when it names none). Beside each proposed project the page shows a "go"; tapping
-it leaves that project's Project Manager the get-to-work Notice through
-bin/report-pm, under the same key and identity guard as every other action. The
-proposal only proposes: building the data sends nothing, and nothing starts
+The top of the page is a global section holding only this Mac's priority
+floor and one global go (fac-ook.14). The floor is an editable control: changing
+it runs `factory floor`, the one command that writes the Profile's
+PRIORITY_FLOOR line, under the same key and identity guard as every other
+page action. The global go sets going every active project at or above the
+floor: for each one it leaves that project's Project Manager the get-to-work
+Notice through bin/report-pm, the Notices left in parallel — one report-pm
+that opens a stopped Project Manager can wait a minute for pi to start and
+another for its session to take its Notices, so sending them one by one
+could outlast the browser's request while the Notices were still being
+left. A paused project (its root Bead deferred) and a retired one (its root
+Bead closed) are never set going by the global go, which passes them over
+untouched: the person paused or retired them, and one indiscriminate tap
+must not resume them. Each project section's header carries that project's
+own go, which leaves the same Notice for that project alone, on the person's
+explicit tap on that project. A project below
+the floor is never set going by either go: a go naming one is refused before
+report-pm runs, so it changes nothing and never claims that project's Project
+Manager was told — report-pm alone would only hold its Notice for the
+project's next session. Building the data sends nothing, and nothing starts
 until the person taps.
 
 "In motion" is the Spec's rule: a project is in motion when one of its Epic
@@ -104,13 +114,15 @@ Managers is up or one of its Runs is running or paused, an EM is in motion
 when its pane is up with an agent in it, and the top counts name the projects,
 Epic Managers and Runs in motion. A project gets a section when it has an open
 Epic (a non-root Epic Bead that is not closed), an EM up, a Run in motion or
-an open Ask, in roadmap order. The port is pinned in one place in
+an open Ask, by priority then name A to Z. The port is pinned in one place in
 scripts/install.sh (hub_port), which the login job reads; this server binds
 127.0.0.1 alone and answers GET, plus the POSTs that record an answer,
-change a priority and set a proposed project going.
+change a priority, change the priority floor and set projects going.
 """
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import mimetypes
 import os
@@ -127,6 +139,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 BIN = os.path.dirname(os.path.realpath(__file__))
+# How many of the slow outside reads, and of a global go's Notice-leavings, run
+# at once: enough to overlap the waits, few enough not to crowd the Mac.
+PARALLEL_LIMIT = 8
 IN_MOTION = ("running", "paused")
 ENDED = ("completed", "failed", "cancelled")
 STALLED_DAYS = 7
@@ -181,6 +196,17 @@ def listed_repos():
 def project_name(repo):
     """The project a folder is, as the roadmap names it: the folder's own name."""
     return os.path.basename(os.path.realpath(repo))
+
+
+def name_order(name):
+    """A project name's place A to Z, ignoring case, for the page's order.
+
+    The folded name stands first, so a capitalised name stands by its
+    letter among the lowercase names rather than ahead of every one of
+    them; the name as it stands breaks a folding tie, so two names that
+    fold alike still order the same way on every build.
+    """
+    return (name.casefold(), name)
 
 
 def repo_named(project):
@@ -967,84 +993,57 @@ def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
     return {pane: [bead for _activity, bead in sorted(entries, key=activity_key)] for pane, entries in grouped.items()}
 
 
-def epic_partly_done(beads, root_id):
-    """Whether an open Epic in this project has work done under it (fac-ook.7).
+def roadmap_entry(repo):
+    """One project's roadmap entry, read through bin/factory, or None when it cannot be read.
 
-    A closed Bead whose parent chain reaches a still-open Epic (never the
-    project's root) is work done under an unfinished Epic: the loose end the
-    dispatch proposal puts first. An open Epic with nothing closed under it is
-    ordinary backlog, ranked by its roadmap place like any other project.
+    The entry is FACTORY.project_roadmap's own: the project's root Bead priority
+    (P2 when the root names none) and its state — active, paused (deferred root)
+    or retired (closed root) — the one reading the roadmap makes, so a go and
+    the roadmap cannot disagree about either. bin/factory reports unreadable
+    Beads on stderr for its own readers; that report is set aside here, as
+    report-pm sets it aside, and an entry that cannot be read at all is None.
+    One project gets one reading per decision: a caller that needs both the
+    entry's state and its place against the floor reads it once, here.
     """
-    by_id = beads_by_id(beads)
-    for bead in beads:
-        if not isinstance(bead, dict) or bead.get("status") != "closed":
-            continue
-        seen = set()
-        parent = bead.get("parent")
-        while isinstance(parent, str) and parent and parent not in seen:
-            seen.add(parent)
-            ancestor = by_id.get(parent)
-            if ancestor is None:
-                break
-            if (
-                ancestor.get("issue_type") == "epic"
-                and ancestor.get("id") != root_id
-                and ancestor.get("status") != "closed"
-            ):
-                return True
-            parent = ancestor.get("parent")
-    return False
-
-
-def project_has_loose_end(beads, runs, repo, loaded_model_files):
-    """Whether a project has a loose end the dispatch proposal puts first (fac-ook.7).
-
-    Three loose ends, each read from state this build already reads: an Epic
-    partly done (epic_partly_done); an answered Ask not yet acted on — its Bead
-    still carries the `answered` label `factory answer` left, which the Manager
-    removes once it has acted, the one label both halves read through FACTORY;
-    and a claimed Bead (in progress, as a claim leaves it) whose latest Run
-    ended without landing, told from that Run's nodes the way in_progress_beads
-    tells a landed Run. A project with none of the three is ranked by its
-    roadmap place alone.
-    """
-    root = root_bead(beads)
-    root_id = root.get("id") if root else None
-    if epic_partly_done(beads, root_id):
-        return True
-    if any(
-        isinstance(bead, dict) and FACTORY.ANSWERED in (bead.get("labels") or [])
-        for bead in beads
-    ):
-        return True
-    claimed = {
-        bead.get("id")
-        for bead in beads
-        if isinstance(bead, dict) and bead.get("status") == "in_progress" and isinstance(bead.get("id"), str)
-    }
-    for run in latest_run_for_each_bead(runs, claimed).values():
-        if run.get("status") not in ENDED:
-            continue
-        _nodes, landed = run_nodes(run.get("id"), repo, loaded_model_files) if isinstance(run.get("id"), str) else ([], False)
-        if not landed:
-            return True
-    return False
-
-
-def parallel_projects():
-    """How many projects the dispatch proposal may name: the Profile's PARALLEL_PROJECTS.
-
-    Two when the Profile names none — or names a value that is no whole number —
-    so a Mac whose Profile predates the setting still gets the default pair, and
-    a count below zero proposes nothing rather than a slice from the list's end.
-    """
-    raw = profile_values().get("PARALLEL_PROJECTS")
-    if raw is None or raw == "":
-        return 2
     try:
-        return max(0, int(raw))
-    except ValueError:
-        return 2
+        with contextlib.redirect_stderr(io.StringIO()):
+            entry = FACTORY.project_roadmap(repo)
+    except OSError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
+def entry_below_floor(entry, floor):
+    """Whether a roadmap entry stands below a priority floor.
+
+    No floor means nothing stands below it. An entry naming no priority — no
+    root Bead, or Beads bd could not read — counts as at or above the floor, so
+    the floor never hides a project the roadmap cannot place.
+    """
+    if floor is None or not isinstance(entry, dict):
+        return False
+    priority = entry.get("priority")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return False
+    return priority > floor
+
+
+def below_priority_floor(repo):
+    """The Mac's priority floor when the project at `repo` stands below it, or None when it does not.
+
+    The reading is bin/report-pm's own, through the factory command loaded below
+    as FACTORY: its priority_floor reads the Profile's PRIORITY_FLOOR line, and
+    roadmap_entry reads the project's root Bead priority (P2 when the root
+    names none), so a go, the roadmap and report-pm cannot disagree
+    about where the floor stands or which Bead is the root (fac-ook.14). No floor
+    means every project is at or above it, and the project's Beads are never read.
+    A project with no root Bead, or whose Beads bd cannot read, counts as at or
+    above the floor, so the floor never hides a project the roadmap cannot place.
+    """
+    floor = FACTORY.priority_floor()
+    if floor is None:
+        return None
+    return floor if entry_below_floor(roadmap_entry(repo), floor) else None
 
 
 def project_state(repo, em_panes, registration):
@@ -1056,17 +1055,15 @@ def project_state(repo, em_panes, registration):
     (codebase id and name, or None when Archon has not registered it), which
     tells this project's Runs from the Runs Archon lists for its folder.
 
-    Roadmap order is `factory roadmap`'s rule read from the root Bead: active
-    projects first, then paused (deferred) and retired (closed), each group in
-    priority order then by due date, projects with no root Bead last. A root
-    with no readable priority counts as P2, the roadmap's own default.
+    The priority is the root Bead's, read the way `factory roadmap` reads it:
+    P2 when the root names none, None when the project has no root Bead at all.
+    The caller settles the page's order from it: priority, then name A to Z.
     """
     beads = project_beads(repo)
     root = root_bead(beads)
     if root is None:
-        group, priority, due = 3, None, None
+        priority, due = None, None
     else:
-        group = 2 if root.get("status") == "closed" else 1 if root.get("status") == "deferred" else 0
         priority = root.get("priority")
         if isinstance(priority, bool) or not isinstance(priority, int):
             priority = 2
@@ -1085,15 +1082,6 @@ def project_state(repo, em_panes, registration):
         "beads": beads,
         "priority": priority,
         "due": due,
-        # Roadmap order, settled here where the root Bead was read: group,
-        # then priority (P2 when the root names none), then due date with
-        # the due-less last. The caller adds the projects-file position.
-        "order": (
-            group,
-            priority if priority is not None else 2,
-            due is None,
-            due or "",
-        ),
         "open_epics": epics,
         "open_asks": len(asks),
         "asks": asks,
@@ -1109,9 +1097,10 @@ def build_data():
     slow commands (bd, archon, factory), not work this server does — so one
     build over every project takes a few seconds, not a few seconds a project.
     A project is listed when it has an open Epic, an EM up, a Run in motion or
-    an open Ask, in roadmap order. The data also carries the dispatch proposal
-    (fac-ook.7): the projects to set going next, loose ends first, then roadmap
-    order, not already in motion, stopping at PARALLEL_PROJECTS.
+    an open Ask, by priority then name A to Z (a project with no root Bead
+    counts at the P2 default). The data also carries this Mac's priority
+    floor (fac-ook.14), read through bin/factory's priority_floor — the one
+    reading the roadmap and report-pm use — for the global section's control.
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = em_panes(repos)
@@ -1124,18 +1113,17 @@ def build_data():
             registrations.get(os.path.realpath(repo)),
         )
 
-    with ThreadPoolExecutor(max_workers=min(8, len(repos)) or 1) as pool:
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
         states = list(pool.map(state_for, repos))
 
     ordered = []
-    proposal_candidates = []
     run_total = 0
     projects_in_motion = 0
     # A backstop beside run_belongs_to: a Run Archon lists for more than one folder
     # counts once, under the first project in the projects file it belongs to, in
     # the project count, the top count and each Epic Manager's count alike.
     seen_run_ids = set()
-    for index, (repo, state) in enumerate(zip(repos, states)):
+    for repo, state in zip(repos, states):
         name = project_name(repo)
         em_panes_up = state["em_panes"]
         ems = len(em_panes_up)
@@ -1151,25 +1139,6 @@ def build_data():
         run_total += len(runs)
         if ems or runs:
             projects_in_motion += 1
-        # The dispatch proposal (fac-ook.7): a project not already in motion
-        # that has work to set going — an open Epic, an open Ask or a loose
-        # end — and is neither paused nor retired, whose root Bead's group its
-        # roadmap order already settled. Loose ends rank ahead of every
-        # project without one; roadmap order (group, priority, due date, then
-        # the projects-file place) ranks the rest, and the proposal stops at
-        # PARALLEL_PROJECTS below. Building it sends nothing. A project the
-        # first conditions already leave out never has its loose ends read:
-        # that reading can run Archon for a claimed Bead's Run, and a project
-        # in motion or paused or retired is not proposed whatever it finds.
-        if not ems and not runs and state["order"][0] not in (1, 2):
-            has_loose_end = project_has_loose_end(state["beads"], own_runs, repo, loaded_model_files)
-            if state["open_epics"] or state["open_asks"] or has_loose_end:
-                proposal_candidates.append(
-                    (
-                        (0 if has_loose_end else 1, *state["order"], index),
-                        {"project": name, "priority": state["priority"], "due": state["due"]},
-                    )
-                )
         if state["open_epics"] or ems or runs or state["open_asks"]:
             labels = {pane["label"] for pane in em_panes_up}
             grouped = in_progress_beads(state["beads"], own_runs, labels, repo, loaded_model_files)
@@ -1205,9 +1174,15 @@ def build_data():
                 }
                 for pane in sorted(em_panes_up, key=lambda pane: (pane["epic"] or "", pane["label"]))
             ]
+            # The page's order (fac-ook.14): priority, then name A to Z, so
+            # the sections read the same way every time — no due date and no
+            # projects-file place breaks a tie any more. A to Z ignores case:
+            # a capitalised name stands by its letter among the lowercase
+            # names, not ahead of every one of them. A project with no
+            # root Bead counts at the P2 default its header shows as P—.
             ordered.append(
                 (
-                    (*state["order"], index),
+                    (state["priority"] if state["priority"] is not None else 2, *name_order(name)),
                     {
                         "project": name,
                         "priority": state["priority"],
@@ -1224,11 +1199,9 @@ def build_data():
 
     ordered.sort(key=lambda pair: pair[0])
     projects = [project for _order, project in ordered]
-    proposal_candidates.sort(key=lambda pair: pair[0])
-    proposal = [entry for _key, entry in proposal_candidates[: parallel_projects()]]
     return {
         "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
-        "proposal": proposal,
+        "priority_floor": FACTORY.priority_floor(),
         "projects": projects,
     }
 
@@ -1523,6 +1496,16 @@ def answer_ask(payload):
     return 200, result.stdout.strip()
 
 
+def is_priority(value):
+    """Whether a value is a whole priority, P0 to P4 as its number.
+
+    A boolean is no priority, though Python holds one as an int, and no
+    other number or type is one either, so the two page actions that take
+    a priority or a floor from the person judge it in this one place.
+    """
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 4
+
+
 def set_priority(payload):
     """Changes one project's roadmap priority on its root Bead, from the page.
 
@@ -1542,7 +1525,7 @@ def set_priority(payload):
     priority = payload.get("priority")
     if not isinstance(project, str) or not project:
         return 400, "the change must name a project and its new priority"
-    if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 4:
+    if not is_priority(priority):
         return 400, "a priority is P0 to P4"
     repo = repo_named(project)
     if repo is None:
@@ -1573,17 +1556,58 @@ def set_priority(payload):
 GO_NOTICE = "From the hub page, on the person's word: get to work"
 
 
-def set_project_going(payload):
-    """Sets one proposed project going: its Project Manager gets the get-to-work Notice.
+def leave_go_notice(repo):
+    """Leaves the get-to-work Notice with one project's Project Manager, through bin/report-pm.
 
-    The payload names the project beside whose "go" the person tapped. The
-    Notice goes through bin/report-pm in the project's folder — the one way a
-    report reaches a Project Manager, opening it first when no pi runs in its
-    pane and waiting until its session has taken its Notices — never typed into
-    a pane by this server. A project on no project list is refused, and a
-    report-pm that could not leave the Notice refuses the go with its own
-    words, so the page never claims a Manager was told when it was not.
-    Returns (status, message) as answer_ask does.
+    report-pm in the project's folder is the one way a report reaches a Project
+    Manager — opening it first when no pi runs in its pane and waiting until its
+    session has taken its Notices — never typed into a pane by this server.
+    Returns (True, "") when the Notice was left, or (False, words) in
+    report-pm's own words when it was not, so a go never claims a Manager was
+    told when it was not.
+    """
+    try:
+        result = subprocess.run(
+            [os.path.join(BIN, "report-pm"), repo, GO_NOTICE],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        return False, f"report-pm could not be run: {error}"
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout).strip() or "report-pm refused the get-to-work Notice"
+    return True, ""
+
+
+def leave_go_notices(repos):
+    """Leaves the get-to-work Notice with every repo's Project Manager at once, in parallel.
+
+    One report-pm for a Project Manager that is not running opens it and waits
+    — up to a minute for pi's footer, then up to another minute for its session
+    to take its Notices — so a global go sending its Notices one by one could
+    run for minutes and outlast the browser's request while the Notices were
+    still being left, leaving the person told the go could not be sent for
+    Notices arriving anyway, and sent again on a retry. Leaving them in
+    parallel bounds the wait by the slowest batch of starts instead of the
+    sum of them. At most PARALLEL_LIMIT run at a time, the bound the data
+    build's parallel reads use. Each (told, words) pair is leave_go_notice's,
+    in the order `repos` names them.
+    """
+    if not repos:
+        return []
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos))) as pool:
+        return list(pool.map(leave_go_notice, repos))
+
+
+def set_project_going(payload):
+    """Sets one project going: its Project Manager gets the get-to-work Notice.
+
+    The payload names the project whose header "go" the person tapped. A
+    project on no project list is refused. A project below this Mac's priority
+    floor is refused before report-pm runs (fac-ook.14): report-pm alone would
+    only hold its Notice for the project's next session, which is neither the
+    project set going nor its Manager told, so the go changes nothing and says
+    the project stands below the floor. Returns (status, message) as
+    answer_ask does.
     """
     if not isinstance(payload, dict):
         return 400, "the go must name a project"
@@ -1593,19 +1617,97 @@ def set_project_going(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
+    floor = below_priority_floor(repo)
+    if floor is not None:
+        return 409, f"{project} is below the priority floor P{floor}, so it was not set going and its Project Manager was not told"
+    told, words = leave_go_notice(repo)
+    if not told:
+        return 409, words
+    # The Project Manager has been told to set the project going, so the next
+    # poll must rebuild rather than serve the data built before the tap.
+    invalidate_cache()
+    return 200, f"{project}'s Project Manager has the get-to-work Notice"
+
+
+def set_all_projects_going(payload):
+    """Sets going every active project at or above this Mac's priority floor, for the global go.
+
+    The payload names nothing: the global go takes no project. Every project
+    on this Mac's project list whose folder is there, that does not stand
+    below the floor and is not paused or retired gets the get-to-work Notice
+    through report-pm, the project on the floor included; a project below the
+    floor is passed over untouched (fac-ook.14), never set going and never
+    told, and so is a paused or retired one — its roadmap_entry state, the
+    same one reading that placed it against the floor, says the person
+    deferred or closed its root Bead, and one indiscriminate tap must not
+    resume it. The Notices are left in parallel (leave_go_notices), so the
+    answer waits for the slowest batch of Project Manager starts, not for
+    every one in turn. A project report-pm could not tell is named with report-pm's own
+    words beside the projects that were set going, so the answer never claims
+    more than happened. Returns (status, message) as answer_ask does.
+    """
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the global go names no project"
+    floor = FACTORY.priority_floor()
+    eligible = []
+    for repo in sorted(
+        (each for each in listed_repos() if os.path.isdir(each)),
+        key=lambda each: name_order(project_name(each)),
+    ):
+        entry = roadmap_entry(repo)
+        if entry is not None and entry.get("state") in ("paused", "retired"):
+            continue
+        if entry_below_floor(entry, floor):
+            continue
+        eligible.append(repo)
+    going = []
+    refused = []
+    for repo, (told, words) in zip(eligible, leave_go_notices(eligible)):
+        name = project_name(repo)
+        if told:
+            going.append(name)
+        else:
+            refused.append(f"{name}: {words}")
+    if going:
+        # Managers have been told to set their projects going, so the next poll
+        # must rebuild rather than serve the data built before the tap.
+        invalidate_cache()
+    if refused:
+        set_going = f"set going: {', '.join(going)}" if going else "nothing was set going"
+        return 409, f"{set_going}; could not set going: {'; '.join(refused)}"
+    if going:
+        return 200, f"set going: {', '.join(going)}"
+    return 200, "no active project at or above the priority floor to set going"
+
+
+def change_priority_floor(payload):
+    """Changes this Mac's priority floor, from the page's global control, through `factory floor`.
+
+    The payload names the new floor: a whole P0 to P4, or null for no floor.
+    The change runs bin/factory's floor command — the one command that writes
+    the Profile's PRIORITY_FLOOR line, changing no other line — so the page
+    holds no second rule for writing the floor, as it holds none for reading
+    it (fac-ook.14). A floor that is neither a priority nor null is refused and
+    changes nothing. Returns (status, message) as answer_ask does.
+    """
+    if not isinstance(payload, dict) or "floor" not in payload:
+        return 400, "the floor change must name the new priority floor"
+    floor = payload.get("floor")
+    if floor is not None and not is_priority(floor):
+        return 400, "a priority floor is P0 to P4, or none"
     try:
         result = subprocess.run(
-            [os.path.join(BIN, "report-pm"), repo, GO_NOTICE],
+            [os.path.join(BIN, "factory"), "floor", "none" if floor is None else f"P{floor}"],
             capture_output=True, text=True,
         )
     except OSError as error:
-        return 502, f"report-pm could not be run: {error}"
+        return 502, f"factory floor could not be run: {error}"
     if result.returncode != 0:
-        return 409, (result.stderr or result.stdout).strip() or "report-pm refused the get-to-work Notice"
-    # The Project Manager has been told to set the project going, so the next
-    # poll must rebuild rather than serve a proposal built before the tap.
+        return 409, (result.stderr or result.stdout).strip() or "factory floor refused the change"
+    # The floor stands elsewhere now, so the next poll must rebuild rather than
+    # serve the data built before the change.
     invalidate_cache()
-    return 200, f"{project}'s Project Manager has the get-to-work Notice"
+    return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1635,21 +1737,17 @@ details details details { margin-left: 1.5rem; }
 .spec-review details { margin: 0.25rem 0; }
 .closed-beads { margin: 0.25rem 0; }
 .change-address { overflow-wrap: anywhere; margin: 0.25rem 0; }
-.priority-message:empty { display: none; }
-#proposal { margin: 0.5rem 0 1rem; }
-#proposal h2 { font-size: 1rem; margin: 0.25rem 0; }
-.proposal-row { padding: 0.25rem 0; }
-.proposal-row button { font-size: 1rem; margin-left: 0.5rem; }
-.proposal-message:empty { display: none; }
-summary select { font-size: 1rem; }
+.priority-message, .go-message { display: block; font-weight: 400; margin-top: 0.25rem; }
+.priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
+#global { margin: 0.5rem 0 1rem; }
+#global button, #global select { font-size: 1rem; margin-left: 0.5rem; }
+summary select, summary button { font-size: 1rem; margin-left: 0.5rem; }
 </style>
 </head>
 <body>
 <h1>Factory</h1>
 <p id="counts">Loading…</p>
-<section id="proposal">
-<h2>Set going next</h2>
-</section>
+<section id="global"></section>
 <main id="projects"></main>
 <script>
 // The key this page was served with. An action posts it back, and the server
@@ -1729,7 +1827,7 @@ function keyForAsk(projectName, ask) {
 // One collapsible section under its parent, kept across refreshes by its key,
 // so the element itself — and the open or closed state the person chose for
 // it — survives each poll. position is the section's wanted place among its
-// parent's children in this refresh's data — its roadmap order at the top
+// parent's children in this refresh's data — its priority order at the top
 // level, and likewise for Epic Manager and Bead sections inside their
 // parent — so sections follow that order however often data arrives, a
 // section that becomes active landing at its place rather than at the
@@ -1782,7 +1880,11 @@ function pagePrefix() {
 // One action sent to the server with the page's key, then the page reloads
 // its data so the action's effect shows. An action that cannot be sent says
 // so in its entry's message span; a refusal shows the server's own message
-// there, where the person is looking. Both actions' senders below differ only
+// there, where the person is looking, and so does a success: the server's own
+// words — which projects a global go set going, say — stand in that span
+// through the reload and the polls after it (the spans are kept across
+// refreshes, like the blocks holding them), instead of being thrown away
+// the moment the server answers. Both actions' senders below differ only
 // in the path they post to, the body they send and those two wordings, so the
 // mechanics live here once.
 async function postAction(entry, path, body, unsent, refused) {
@@ -1798,13 +1900,13 @@ async function postAction(entry, path, body, unsent, refused) {
     return;
   }
   const ok = reply.ok !== undefined ? reply.ok : reply.status >= 200 && reply.status < 300;
+  let message = '';
+  try { message = (await reply.json()).message || ''; } catch (error) {}
   if (!ok) {
-    let message = '';
-    try { message = (await reply.json()).message || ''; } catch (error) {}
     entry.message.textContent = message || refused;
     return;
   }
-  entry.message.textContent = '';
+  entry.message.textContent = typeof message === 'string' ? message : '';
   await load();
 }
 // One answer sent to the server in the person's words, then the page reloads
@@ -1821,46 +1923,77 @@ async function sendAnswer(entry, answer) {
     'The answer could not be sent. Try again.', 'The answer was refused.');
 }
 // One priority change sent to the server, then the page reloads its data so
-// the project takes its new place in roadmap order. A refusal shows the
+// the project takes its new place by priority then name. A refusal shows the
 // server's own message in the header, where the person is looking.
 async function sendPriority(entry, priority) {
   await postAction(entry, 'priority', { project: entry.project, priority },
     'The priority change could not be sent. Try again.', 'The priority change was refused.');
 }
-// One tap on a proposed project's go: the server leaves that project's Project
+// One tap on a project's own go: the server leaves that project's Project
 // Manager the get-to-work Notice through report-pm, and the page reloads its
-// data so the proposal is rebuilt without the tap behind it. A refusal shows
-// the server's own message beside the go, where the person is looking.
+// data so the tap's effect shows. The server's own message shows on its
+// own line below the header row, where the person is looking.
 async function sendGo(entry) {
   await postAction(entry, 'go', { project: entry.project },
     'The go could not be sent. Try again.', 'The go was refused.');
 }
-// One project's priority control, in its header beside its name and counts:
-// a choice of P0 to P4 showing the project's priority now, changed with one
-// tap. The control, the counts after it and any refusal message are kept
-// across refreshes in the header that holds them, the way an Ask block is
-// kept, so a poll neither drops the control nor closes a choice open in it.
+// One tap on the one global go: the server leaves every project at or above
+// the priority floor that Notice, and the page reloads its data. A refusal
+// shows the server's own message beside the button.
+async function sendGoAll(entry) {
+  await postAction(entry, 'go-all', {},
+    'The go could not be sent. Try again.', 'The go was refused.');
+}
+// One change of the priority floor control: the server changes the floor
+// through factory floor, and the page reloads its data so the control shows
+// the floor the Profile now names. A refusal shows the server's own message
+// beside the control.
+async function sendFloor(entry, floor) {
+  await postAction(entry, 'floor', { floor },
+    'The floor change could not be sent. Try again.', 'The floor change was refused.');
+}
+// One project's header controls, beside its name and counts: its priority
+// choice (P0 to P4, showing its priority now, changed with one tap) and its
+// own go button. The controls, the counts after them and any answer messages
+// are kept across refreshes in the header that holds them, the way an Ask
+// block is kept, so a poll neither drops the controls nor closes a choice
+// open in one. The messages stand on their own line below the header row
+// (the .priority-message and .go-message rules above), in normal weight
+// rather than the header's bold, so the counts read whole and each message
+// reads as its own sentence instead of running straight into the counts.
 // A project with no root Bead ranks at the roadmap's P2 default but has no
 // Bead to hold a change, so its control stands disabled showing P\u2014 rather
 // than a priority it does not have: there is nothing for a change to update.
 // Opening the control must not toggle the section it sits in, so its click
 // stops there.
-const priorityEntries = new Map();
-function priorityControl(projectName, header, current) {
-  let entry = priorityEntries.get(projectName);
+const projectControlEntries = new Map();
+function projectControls(projectName, header, current) {
+  let entry = projectControlEntries.get(projectName);
   if (!entry) {
     const control = document.createElement('select');
+    const go = document.createElement('button');
+    go.textContent = 'go';
+    const goMessage = document.createElement('span');
+    goMessage.className = 'go-message';
     const counts = document.createElement('span');
     const message = document.createElement('span');
     message.className = 'priority-message';
-    entry = { control, counts, message, project: projectName, header: null };
+    entry = { control, go, goMessage, counts, message, project: projectName, header: null };
+    // The go speaks through its own entry, whose message span is where its
+    // answer shows, on the line below the header row: not in the priority
+    // message, which speaks for the priority control.
+    entry.goEntry = { project: projectName, message: goMessage };
     control.onclick = (event) => { if (event) { event.stopPropagation(); } };
+    go.onclick = async (event) => {
+      if (event && event.stopPropagation) { event.stopPropagation(); }
+      await sendGo(entry.goEntry);
+    };
     control.onchange = async () => {
       if (control.value === '') { return; }
       const choice = Number(control.value);
       if (Number.isInteger(choice)) { await sendPriority(entry, choice); }
     };
-    priorityEntries.set(projectName, entry);
+    projectControlEntries.set(projectName, entry);
   }
   const choices = current === null ? [['', 'P\u2014']] : [0, 1, 2, 3, 4].map((value) => [String(value), 'P' + value]);
   const shown = Array.from(entry.control.children).map((option) => option.textContent);
@@ -1877,8 +2010,10 @@ function priorityControl(projectName, header, current) {
   entry.control.disabled = current === null;
   if (entry.header !== header) {
     header.appendChild(entry.control);
+    header.appendChild(entry.go);
     header.appendChild(entry.counts);
     header.appendChild(entry.message);
+    header.appendChild(entry.goMessage);
     entry.header = header;
   }
   return entry;
@@ -2387,62 +2522,52 @@ function clearAsks(shown) {
     if (!shown.has(key)) { entry.block.remove(); askEntries.delete(key); }
   }
 }
-// The dispatch proposal at the top of the page (fac-ook.7): one row per
-// proposed project, in the order the data proposes them, each carrying its go
-// button. A row is kept across refreshes by its project, like an Ask block, so
-// a refusal's message stays beside its go through the next poll; a proposed
-// project no longer in the data has its row taken out, and an empty proposal
-// shows one plain line instead. Showing a row sends nothing: only tapping its
-// go calls sendGo. Rows sit under the section's heading, each at its wanted
-// place (placeAt), moved only when that place really changed.
-const proposalEntries = new Map();
-let proposalEmpty = null;
-function renderProposal(data, container) {
+// The global section at the top of the page (fac-ook.14): only this Mac's
+// priority floor control and the one global go button that sets going every
+// project at or above the floor — no project stands here, each project's own
+// go rides in its section's header. The control and the button are kept
+// across refreshes, like an Ask block, so a refusal's message stays beside
+// them through the next poll and a choice open in the control is not dropped.
+// Showing them sends nothing: only tapping the go calls sendGoAll, and only
+// changing the control calls sendFloor.
+let globalEntry = null;
+function renderGlobal(data, container) {
   if (!container) { return; }
-  const shown = new Set();
-  const items = data.proposal || [];
-  items.forEach((item, position) => {
-    shown.add(item.project);
-    let entry = proposalEntries.get(item.project);
-    if (!entry) {
-      const row = document.createElement('div');
-      row.className = 'proposal-row';
-      const label = document.createElement('span');
-      const go = document.createElement('button');
-      go.textContent = 'go';
-      const message = document.createElement('span');
-      message.className = 'proposal-message';
-      entry = { row, label, go, message, project: item.project };
-      go.onclick = async () => { await sendGo(entry); };
-      row.appendChild(label);
-      row.appendChild(go);
-      row.appendChild(message);
-      proposalEntries.set(item.project, entry);
+  if (!globalEntry) {
+    const label = document.createElement('span');
+    label.textContent = 'Priority floor';
+    const control = document.createElement('select');
+    for (const [value, text] of [['', 'no floor'], ['0', 'P0'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      control.appendChild(option);
     }
-    entry.label.textContent = item.project +
-      (item.priority === null || item.priority === undefined ? '' : ' \u00b7 P' + item.priority);
-    placeAt(container, entry.row, 1 + position);
-  });
-  for (const [name, entry] of proposalEntries) {
-    if (!shown.has(name)) { entry.row.remove(); proposalEntries.delete(name); }
+    const go = document.createElement('button');
+    go.textContent = 'go';
+    const message = document.createElement('span');
+    message.className = 'global-message';
+    globalEntry = { control, message };
+    go.onclick = async () => { await sendGoAll(globalEntry); };
+    control.onclick = (event) => { if (event) { event.stopPropagation(); } };
+    control.onchange = async () => {
+      const floor = control.value === '' ? null : Number(control.value);
+      if (floor === null || Number.isInteger(floor)) { await sendFloor(globalEntry, floor); }
+    };
+    container.appendChild(label);
+    container.appendChild(control);
+    container.appendChild(go);
+    container.appendChild(message);
   }
-  if (!items.length) {
-    if (!proposalEmpty) {
-      proposalEmpty = document.createElement('p');
-      proposalEmpty.textContent = 'Nothing to set going right now.';
-    }
-    placeAt(container, proposalEmpty, 1);
-  } else if (proposalEmpty) {
-    proposalEmpty.remove();
-    proposalEmpty = null;
-  }
+  globalEntry.control.value =
+    data.priority_floor === null || data.priority_floor === undefined ? '' : String(data.priority_floor);
 }
 // A count with the word that agrees with it: '1 project', '2 projects'.
 function counted(count, word) {
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
 function render(data) {
-  renderProposal(data, document.getElementById('proposal'));
+  renderGlobal(data, document.getElementById('global'));
   document.getElementById('counts').textContent =
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
     counted(data.counts.runs, 'Run') + ' in motion';
@@ -2457,10 +2582,10 @@ function render(data) {
     // Ask is new to it, so the question is seen); a section already on the
     // page keeps the person's own choice until an Ask new to it arrives.
     // The header's words stop where its priority control stands, and the
-    // project's counts follow the control: name, priority, counts.
+    // project's counts follow the controls: name, priority, go, counts.
     const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
-    const priority = priorityControl(project.project, projectEntry.header, project.priority);
-    priority.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
+    const controls = projectControls(project.project, projectEntry.header, project.priority);
+    controls.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
     // New to the project means new at its own level or under any of its Epic
     // Managers: opening only the Epic Manager section would leave its Ask
     // hidden inside this closed one.
@@ -2553,8 +2678,9 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 class Hub(BaseHTTPRequestHandler):
     """Answers GET / with the page, GET /data.json with its data and GET /demos/<file>
     with a demo video this server itself serves, records an answer at
-    POST /answer, changes a priority at POST /priority and sets a project going
-    at POST /go, from the person alone, and refuses the rest."""
+    POST /answer, changes a priority at POST /priority, changes the priority
+    floor at POST /floor and sets projects going at POST /go and POST /go-all,
+    from the person alone, and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -2626,14 +2752,14 @@ class Hub(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        """Records one Ask's answer, changes one priority or sets a project going, from the person alone.
+        """Records one Ask's answer, changes a priority or the floor, or sets projects going, from the person alone.
 
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (authorized). The writes this server ever
-        takes are POST /answer, POST /priority and POST /go; every other POST
-        is refused as before.
+        takes are POST /answer, POST /priority, POST /floor, POST /go and
+        POST /go-all; every other POST is refused as before.
         """
         path = urlsplit(self.path).path
         # Every write this server takes, with the refusal its guard answers in
@@ -2642,6 +2768,8 @@ class Hub(BaseHTTPRequestHandler):
             "/answer": (answer_ask, "only the person can answer from this page"),
             "/priority": (set_priority, "only the person can change a priority from this page"),
             "/go": (set_project_going, "only the person can set a project going from this page"),
+            "/go-all": (set_all_projects_going, "only the person can set projects going from this page"),
+            "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
         }
         if path not in actions:
             self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))

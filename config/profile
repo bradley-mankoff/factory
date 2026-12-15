@@ -207,14 +207,6 @@ PROTECTED_TARGETS=
 # HUB_TAILSCALE_LOGIN='you@example.com'
 # HUB_TAILSCALE_NAME='your-mac.your-tailnet.ts.net'
 #
-# How many projects the hub page proposes to set going at once. Default: 2, so a
-# Profile that names none proposes two. The proposal ranks projects with loose
-# ends first, then by roadmap priority and due date, leaves out projects
-# already in motion, and stops at this count; it only proposes, and a project
-# starts when the person taps its go on the page. Hand-edited; no setup step
-# writes it.
-# PARALLEL_PROJECTS=2
-
 # Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
 # own folders below. The library holds the core group factory/ that install writes, and
 # the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own

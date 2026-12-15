@@ -1,6 +1,6 @@
 /**
  * The hub page (fac-ook.1, fac-ook.3): one read-only page on the loopback address that
- * counts what is in motion and lists each active project in roadmap order, with each Epic
+ * counts what is in motion and lists each active project by priority, then name, with each Epic
  * Manager's in-progress Beads inside it. The seam is the page's own interface: HTTP on one
  * side, and the Factory's own state on the other — a scratch Mac whose projects file names
  * scratch git repos with real Beads (roots, Epics, an open Ask made by the real factory
@@ -56,11 +56,10 @@ type HubAsk = {
 	/** The branch the landing Ask's Epic lands from (fac-ook.13), from its epic-branch label: the change's branch where the question names no pull request address; empty when its Epic names none and on every other kind, absent only on older fixtures. */
 	change_branch?: string;
 };
-type HubProposal = { project: string; priority: number | null; due: string | null };
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
-	/** The dispatch proposal (fac-ook.7): the projects to set going next, in the order they are proposed. Older page fixtures without one read as no proposal. */
-	proposal?: Array<HubProposal>;
+	/** This Mac's priority floor (fac-ook.14): the lowest priority number the Factory sets going, or null when the Profile names no floor. Older page fixtures without one read as no floor. */
+	priority_floor?: number | null;
 	projects: Array<{
 		project: string;
 		priority: number | null;
@@ -351,6 +350,8 @@ type Mac = {
 	env: NodeJS.ProcessEnv;
 	repos: { alpha: string; gamma: string };
 	alphaRoot: string;
+	deltaRoot: string;
+	epsilonRoot: string;
 	gammaBead: string;
 	alphaEpic: string;
 	archonCalls: string;
@@ -368,6 +369,50 @@ const runOrFail = (cwd: string, command: string, args: Array<string>): string =>
 const bead = (repo: string, args: Array<string>): string =>
 	runOrFail(repo, "bd", ["create", "--silent", ...args]);
 
+/** Adds lines to the scratch Mac's Profile, handing back the restore that writes it back as installed. */
+const addToProfile = (machine: Mac, lines: Array<string>): (() => void) => {
+	const profilePath = join(machine.home, ".config", "factory", "profile");
+	const asInstalled = readFileSync(profilePath, "utf8");
+	writeFileSync(profilePath, `${asInstalled}${lines.join("\n")}\n`);
+
+	return () => writeFileSync(profilePath, asInstalled);
+};
+
+/** The scratch Mac's projects by name, as its projects file lists them. */
+const reposByName = (machine: Mac): Map<string, string> =>
+	new Map(readFileSync(join(machine.home, ".config", "factory", "projects"), "utf8").split("\n").filter(Boolean).map((repo) => [basename(repo), repo]));
+
+/** Stands the named projects' Project Managers running in the pane stand-in, handing back the restore that writes the panes back as built. */
+const addProjectManagerPanes = (machine: Mac, names: Array<string>): (() => void) => {
+	const panesAsBuilt = readFileSync(machine.panes, "utf8");
+	const repos = reposByName(machine);
+	const panes = JSON.parse(panesAsBuilt) as { result: { panes: Array<{ label: string; agent?: string; pane_id: string; cwd: string }> } };
+	for (const name of names) {
+		if (!panes.result.panes.some((pane) => pane.label === `pm-${name}`)) {
+			panes.result.panes.push({ label: `pm-${name}`, agent: "pi", pane_id: `w1:pm-${name}`, cwd: repos.get(name) ?? "" });
+		}
+	}
+	writeFileSync(machine.panes, `${JSON.stringify(panes)}\n`);
+
+	return () => writeFileSync(machine.panes, panesAsBuilt);
+};
+
+/** One scratch project under a parent folder: a git repo with real Beads and a root Bead at the priority given. */
+const scratchProject = (parent: string, name: string, priority: number, due?: string): { repo: string; rootId: string } => {
+	const repo = join(parent, name);
+	mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	execFileSync("git", ["-C", repo, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", repo, "config", "user.email", "factory-test@example.com"]);
+	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
+	const args = ["--type=epic", `--title=${name}`, "--labels=project-root", `-p=${priority}`];
+	if (due) {args.push(`--due=${due}`);}
+	const rootId = bead(repo, args);
+	assert.match(rootId, /^[a-zA-Z][a-zA-Z0-9-]*-[a-z0-9]+$/, "bd hands back the root Bead's id");
+
+	return { repo, rootId };
+};
+
 let mac: Mac | undefined;
 
 /** One scratch Mac, built once for the file: the projects in roadmap-relevant states. */
@@ -379,38 +424,26 @@ const scratchMac = (): Mac => {
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	mkdirSync(standin, { recursive: true });
 
-	const project = (name: string, priority: number, due?: string): { repo: string; rootId: string } => {
-		const repo = join(root, name);
-		mkdirSync(repo, { recursive: true });
-		execFileSync("git", ["init", "-q", "-b", "main", repo]);
-		execFileSync("git", ["-C", repo, "config", "user.name", "Factory Test"]);
-		execFileSync("git", ["-C", repo, "config", "user.email", "factory-test@example.com"]);
-		execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
-		const args = ["--type=epic", `--title=${name}`, "--labels=project-root", `-p=${priority}`];
-		if (due) {args.push(`--due=${due}`);}
-		const rootId = bead(repo, args);
-		assert.match(rootId, /^[a-z][a-z0-9-]*-[a-z0-9]+$/, "bd hands back the root Bead's id");
-
-		return { repo, rootId };
-	};
+	const project = (name: string, priority: number, due?: string): { repo: string; rootId: string } =>
+		scratchProject(root, name, priority, due);
 
 	// alpha (P2) is the project in motion: an EM pane is up and two of its six Runs below
 	// are running or paused; the rest count for nothing in motion.
 	const alpha = project("alpha", 2);
 	// beta (P0) has an open Epic, partly done (below); gamma (P1, due) only an open Ask.
-	// Both still get a section, ahead of alpha in roadmap order.
+	// Both still get a section, ahead of alpha by priority.
 	const beta = project("beta", 0, "2099-01-01");
 	const gamma = project("gamma", 1, "2099-06-01");
 	// delta (P0) has nothing open, up or running, so it gets no section at all.
 	const delta = project("delta", 0);
 	// epsilon (P0, due after beta) has only a Run in motion: no EM up, no open Epic, no
-	// open Ask. It still gets a section, behind beta on the due-date tiebreak between
+	// open Ask. It still gets a section, behind beta on the name tiebreak between
 	// two P0 projects and ahead of every P1 project.
 	const epsilon = project("epsilon", 0, "2099-03-01");
 	// zeta (P2, no due date) carries only a claimed Bead whose Run ended without
 	// landing (its Run fixture is below): a loose end with the weakest roadmap
-	// place of the projects the proposal test ranks, so the test can show a
-	// loose end outranking a better-placed project with no loose end. It has no
+	// place of the projects the global-go test ranks, so the test can show a
+	// loose end never getting a below-floor project set going. It has no
 	// open Epic, Epic Manager, Run in motion or open Ask, so it gets no section.
 	const zeta = project("zeta", 2);
 	// socratic-dialogue-facilitator (P1, no due date) is in motion only because its Epic
@@ -724,6 +757,8 @@ esac
 		panes,
 		repos: { alpha: alpha.repo, gamma: gamma.repo },
 		alphaRoot: alpha.rootId,
+		deltaRoot: delta.rootId,
+		epsilonRoot: epsilon.rootId,
 		gammaBead,
 		alphaEpic,
 		archonCalls,
@@ -857,7 +892,7 @@ const startTailscaleStandin = async (hubPort: number): Promise<{ port: number; s
 	return { port: address.port, stop: () => { proxy.closeAllConnections(); proxy.close(); } };
 };
 
-void test("the page's data counts what is in motion and lists each active project in roadmap order", async (t) => {
+void test("the page's data counts what is in motion and lists each active project by priority, then name A to Z", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
 
@@ -872,12 +907,13 @@ void test("the page's data counts what is in motion and lists each active projec
 	// under the truncated pane names bin/pm-pane gives them. The completed Run, the
 	// stopped EM pane and the PM pane count for nothing.
 	assert.deepEqual(data.counts, { projects: 5, ems: 4, runs: 3 });
+	assert.equal(data.priority_floor, null, "the scratch Profile names no priority floor, so the data carries none and every project may be set going");
 	// One section per project with an open Epic, an EM up, a Run in motion or an open Ask —
 	// beta (open Epic), epsilon (Run in motion only), gamma (open Ask),
 	// socratic-dialogue-facilitator and both pi-* projects (EM up only, under their
-	// truncated pane names) and alpha (in motion) — in roadmap order (priority, then
-	// due date: beta's earlier due date puts it ahead of epsilon at the same P0, and
-	// gamma's due date puts it ahead of the due-less P1 projects), each header
+	// truncated pane names) and alpha (in motion) — by priority, then name A to Z
+	// within the priority (beta ahead of epsilon at P0, gamma ahead of the pi-*
+	// projects and socratic-dialogue-facilitator at P1), each header
 	// carrying its priority and its own counts. The two pi-* EMs are told apart by
 	// their folders, not their labels: each shows one EM, neither steals the other's.
 	// delta has none of the four, closed Epic aside, so it gets no section.
@@ -892,70 +928,55 @@ void test("the page's data counts what is in motion and lists each active projec
 			{ project: "beta", priority: 0, em_count: 0, run_count: 0 },
 			{ project: "epsilon", priority: 0, em_count: 0, run_count: 1 },
 			{ project: "gamma", priority: 1, em_count: 0, run_count: 0 },
-			{ project: "socratic-dialogue-facilitator", priority: 1, em_count: 1, run_count: 0 },
 			{ project: "pi-plain-voice", priority: 1, em_count: 1, run_count: 0 },
 			{ project: "pi-prompt-autocorrect", priority: 1, em_count: 1, run_count: 0 },
+			{ project: "socratic-dialogue-facilitator", priority: 1, em_count: 1, run_count: 0 },
 			{ project: "alpha", priority: 2, em_count: 1, run_count: 2 },
 		],
 	);
 });
 
-void test("the proposal ranks projects with loose ends first, then by roadmap priority and due date, leaves out projects already in motion, and stops at two when the Profile names no PARALLEL_PROJECTS", async (t) => {
+void test("the page's data carries the priority floor the Profile names, through the one reading bin/factory makes", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
 	const hub = await start();
 	t.after(hub.stop);
 
 	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
-	// Beta's Epic is partly done and delta carries an answered Ask its Project
-	// Manager has not acted on: both loose ends outrank every project without
-	// one, in roadmap order between themselves (beta's due date puts it ahead
-	// of the due-less delta at the same P0). The proposal stops at two, the
-	// default when the Profile names no PARALLEL_PROJECTS, so zeta's claimed
-	// Bead whose Run ended without landing is third — still ahead of gamma,
-	// whose better roadmap place (P1, due) carries no loose end — and gamma
-	// follows it. Alpha, epsilon, socratic-dialogue-facilitator and both pi-*
-	// projects are already in motion, so none of them is proposed.
+	assert.equal(data.priority_floor, 1, "a Profile naming PRIORITY_FLOOR=P1 gives the page a P1 floor");
+});
+
+void test("sections at the same priority stand A to Z by their letters, whatever case a name starts with", async (t) => {
+	const machine = scratchMac();
+	// A capitalised project joins the scratch Mac for this test only: the projects
+	// file gains it and is restored after, so no other test's data carries it. It
+	// has an open Epic and nothing else, so it earns a section beside beta and
+	// epsilon at P0 and nothing in motion.
+	const zuluDir = scratchDir("factory-hub-zulu-");
+	const { repo: zuluRepo, rootId: zuluRoot } = scratchProject(zuluDir, "Zulu", 0);
+	bead(zuluRepo, ["--type=epic", "--title=Zulu Epic", `--parent=${zuluRoot}`]);
+	const projectsPath = join(machine.home, ".config", "factory", "projects");
+	const projectsAsBuilt = readFileSync(projectsPath, "utf8");
+	t.after(() => writeFileSync(projectsPath, projectsAsBuilt));
+	writeFileSync(projectsPath, `${projectsAsBuilt}${zuluRepo}\n`);
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
 	assert.deepEqual(
-		data.proposal?.map((each) => each.project),
-		["beta", "delta"],
-		"the two loose-end projects in roadmap order, and no project already in motion",
+		data.projects.filter((project) => project.priority === 0).map((project) => project.project),
+		["beta", "epsilon", "Zulu"],
+		"at P0 the sections run beta, epsilon, then Zulu: A to Z by letter, so a capital Z stands with the z's and not ahead of every lowercase name",
 	);
 });
 
-void test("building the data sends nothing: the proposal only proposes, and nothing starts until the person taps", async (t) => {
+void test("building the data sends nothing: nothing starts until the person taps a go", async (t) => {
 	const machine = scratchMac();
 	const hub = await start();
 	t.after(hub.stop);
 
 	await hub.ask("/data.json");
 	assert.equal(noticeFor(machine, "pm-beta"), "", "no get-to-work Notice was left for beta's Project Manager by building the data");
-});
-
-void test("the proposal stops at the Profile's PARALLEL_PROJECTS when the person sets it", async (t) => {
-	const machine = scratchMac();
-	const hub = await start();
-	t.after(hub.stop);
-
-	const profilePath = join(machine.home, ".config", "factory", "profile");
-	const profileAsInstalled = readFileSync(profilePath, "utf8");
-	t.after(() => writeFileSync(profilePath, profileAsInstalled));
-	writeFileSync(profilePath, `${profileAsInstalled}PARALLEL_PROJECTS=4\n`);
-
-	// The next builds read the setting: every loose end first (zeta's claimed
-	// stalled Bead ahead of gamma, though gamma's P1 outranks zeta's P2),
-	// then gamma by roadmap place, four in all and no fifth project.
-	const deadline = Date.now() + 30000;
-	let proposed: Array<string> = [];
-	while (Date.now() < deadline) {
-		const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
-		proposed = (data.proposal ?? []).map((each) => each.project);
-		if (proposed.length === 4) {break;}
-		await new Promise((resolve) => setTimeout(resolve, 250));
-	}
-	assert.deepEqual(
-		proposed,
-		["beta", "delta", "zeta", "gamma"],
-		"four proposed: the three loose ends in roadmap order, then gamma, stopping at the person's PARALLEL_PROJECTS",
-	);
 });
 
 void test("a Run counts once, under the project it belongs to, when Archon lists it for a project it does not know", async (t) => {
@@ -1133,14 +1154,14 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 		const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(opened.reply.body);
 		assert.ok(scriptMatch, "the page carries its script");
 		const counts = pageElement();
-		const proposal = pageElement();
+		const globalSection = pageElement();
 		const projects = pageElement();
 		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
 		const sandbox = {
 			location: { pathname, href: pageUrl.href },
 			document: {
 				createElement: (tag: string) => pageElement(tag),
-				getElementById: (id: string) => (id === "counts" ? counts : id === "proposal" ? proposal : projects),
+				getElementById: (id: string) => (id === "counts" ? counts : id === "global" ? globalSection : projects),
 			},
 			fetch: async (asked: string) => {
 				const { reply } = await getThrough(new URL(asked, pageUrl));
@@ -1180,7 +1201,7 @@ void test("a write to the hub server is refused", async (t) => {
  */
 const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }): Promise<{
 	counts: PageElement;
-	proposal: PageElement;
+	globalSection: PageElement;
 	projects: PageElement;
 	sectionUnder: (parent: PageElement, prefix: string) => PageElement;
 	refreshPage: () => Promise<void>;
@@ -1190,7 +1211,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(body);
 	assert.ok(scriptMatch, "the page carries its script");
 	const counts = pageElement();
-	const proposal = pageElement();
+	const globalSection = pageElement();
 	const projects = pageElement();
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
@@ -1198,14 +1219,14 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 		location: { pathname: "/" },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
-			getElementById: (id: string) => (id === "counts" ? counts : id === "proposal" ? proposal : projects),
+			getElementById: (id: string) => (id === "counts" ? counts : id === "global" ? globalSection : projects),
 		},
 		fetch: async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
 			if (options?.method === "POST") {
 				sentToServer.push({ path: asked, headers: options.headers ?? {}, body: options.body ?? "" });
-				const refused = postReply?.();
-				if (refused) {
-					return { ok: false, status: refused.status, json: async () => ({ message: refused.message }) };
+				const replied = postReply?.();
+				if (replied) {
+					return { ok: replied.status >= 200 && replied.status < 300, status: replied.status, json: async () => ({ message: replied.message }) };
 				}
 			}
 
@@ -1229,7 +1250,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 
 	return {
 		counts,
-		proposal,
+		globalSection,
 		projects,
 		sentToServer,
 		sectionUnder: (parent, prefix) => {
@@ -1270,7 +1291,7 @@ void test("a project section the person opens stays open when the next data arri
 	data = dataOf(3);
 	await page.refreshPage();
 	// The header's text, as a browser reads it, carries the priority control's choices (P0 to P4) where its priority stands; the control itself shows the one chosen.
-	assert.equal(sectionFor("alpha").children[0]?.textContent ?? "", "alpha · P0P1P2P3P4 · 1 EM · 3 Runs", "the header carries the project's priority control and its counts, from the next data");
+	assert.equal(sectionFor("alpha").children[0]?.textContent ?? "", "alpha · P0P1P2P3P4go · 1 EM · 3 Runs", "the header carries the project's priority control, its go button and its counts, from the next data");
 	assert.equal(sectionFor("alpha").open, true, "the section the person opened stays open across the refresh");
 	assert.equal(sectionFor("beta").open, false, "a section the person never opened stays closed");
 
@@ -1350,7 +1371,7 @@ void test("each count word agrees with its number, one and two included", async 
 	const page = await runPage(answer.body, () => current);
 	assert.equal(page.counts.textContent, "1 project \u00b7 1 Epic Manager \u00b7 1 Run in motion", "one of each reads in the singular at the top of the page");
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
-	assert.equal(projectSection.children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4 \u00b7 1 EM \u00b7 1 Run", "and in a project's header");
+	assert.equal(projectSection.children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4go \u00b7 1 EM \u00b7 1 Run", "and in a project's header");
 	const emSection = page.sectionUnder(projectSection, "Mobile page \u00b7");
 	assert.equal(emSection.children[0]?.textContent ?? "", "Mobile page \u00b7 1 Run", "and in an Epic Manager's header, headed by its Epic's title");
 
@@ -1370,7 +1391,7 @@ void test("each count word agrees with its number, one and two included", async 
 		})),
 	};
 	await page.refreshPage();
-	assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4 \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
+	assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4go \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
 });
 
 void test("an opened Epic Manager and Bead stay open across a refresh", async (t) => {
@@ -1456,14 +1477,20 @@ const commentsOn = (repo: string, beadId: string): Array<string> => {
 	return (JSON.parse(listed.stdout) as Array<{ text: string }>).map((comment) => comment.text);
 };
 
-/** One pane's Notice file on the scratch Mac, or nothing when no Notice was left for it. */
-const noticeFor = (machine: Mac, pane: string): string => {
+/** One pane's file beside its Notices, its suffix included, or nothing when no file is there. */
+const noticeFileFor = (machine: Mac, pane: string, suffix: string): string => {
 	try {
-		return readFileSync(join(machine.home, ".local", "share", "factory", "notices", `${pane}.md`), "utf8");
+		return readFileSync(join(machine.home, ".local", "share", "factory", "notices", `${pane}${suffix}`), "utf8");
 	} catch {
 		return "";
 	}
 };
+
+/** One pane's Notice file on the scratch Mac, or nothing when no Notice was left for it. */
+const noticeFor = (machine: Mac, pane: string): string => noticeFileFor(machine, pane, ".md");
+
+/** One pane's held file on the scratch Mac, or nothing when no report waits there for its next session. */
+const heldFor = (machine: Mac, pane: string): string => noticeFileFor(machine, pane, ".held");
 
 type Hub = Awaited<ReturnType<typeof start>>;
 
@@ -1479,6 +1506,14 @@ const priorityViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Rec
 const goViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/go", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
+/** The global "go" sent to the hub server the way the page's top section sends it, with the headers given. */
+const goAllViaHub = (hub: Hub, headers: Record<string, string>): Promise<Reply> =>
+	hub.ask("/go-all", "POST", "{}", { "Content-Type": "application/json", ...headers });
+
+/** One priority-floor change sent to the hub server the way the page's global control sends it, with the headers given. */
+const floorViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+	hub.ask("/floor", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
+
 /** A root Bead's priority as bd reads it back in a scratch repo. */
 const priorityOfRoot = (repo: string, rootId: string): number => {
 	const listed = spawnSync("bd", ["-C", repo, "list", "--all", "--json", "--limit", "0"], { encoding: "utf8" });
@@ -1487,6 +1522,20 @@ const priorityOfRoot = (repo: string, rootId: string): number => {
 	assert.ok(found, "the root Bead is in the project's Beads");
 
 	return found.priority;
+};
+
+/** One "go" for a project below the priority floor: refused, claiming its Project Manager was not told, and leaving its Notice and held files exactly as they were. Whether its Manager stands running is the caller's setup, told in the test's own words. */
+const assertBelowFloorGoRefused = async (machine: Mac, hub: Hub, project: string): Promise<void> => {
+	const page = await hub.ask("/");
+	const pane = `pm-${project}`;
+	const noticeBefore = noticeFor(machine, pane);
+	const heldBefore = heldFor(machine, pane);
+	const reply = await goViaHub(hub, { project }, { "X-Hub-Key": pageKey(page.body) });
+	assert.equal(reply.status, 409, reply.body);
+	assert.match(reply.body, /below the priority floor/, "the answer names the priority floor");
+	assert.doesNotMatch(reply.body, /has the get-to-work Notice/, `the answer does not claim ${project}'s Project Manager was told`);
+	assert.equal(noticeFor(machine, pane), noticeBefore, `no Notice was left for ${project}'s Project Manager`);
+	assert.equal(heldFor(machine, pane), heldBefore, `no Notice was held for ${project}'s next session either: the go changed nothing`);
 };
 
 /** Every element under a root, the root included, in document order. */
@@ -2370,7 +2419,7 @@ void test("an Ask that arrives on a later refresh opens its project and Epic Man
 	assert.ok(Array.from(projectSection.children).some((child) => child.tagName === "div" && child.textContent.includes(gateQuestion1)), "and the new project Ask block is directly in the open project section");
 });
 
-void test("projects follow roadmap order on a refresh while the page is open, a new project takes its place, and a typed box in a section that kept its place keeps focus", async (t) => {
+void test("projects follow the data's priority order on a refresh while the page is open, a new project takes its place, and a typed box in a section that kept its place keeps focus", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
 
@@ -2417,7 +2466,7 @@ void test("projects follow roadmap order on a refresh while the page is open, a 
 	assert.deepEqual(
 		Array.from(page.projects.children).map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0]),
 		["gamma", "beta", "alpha"],
-		"the projects stand in the new roadmap order, the new arrival at its priority's place rather than at the bottom",
+		"the projects stand in the new order the data gives them, the new arrival at its priority's place rather than at the bottom",
 	);
 	assert.deepEqual(headersOf(alphaSection), ["Second epic", "Mobile page"], "alpha's Epic Manager sections stand in their new order too");
 	const mobileSection = page.sectionUnder(alphaSection, "Mobile page \u00b7");
@@ -2604,7 +2653,7 @@ void test("an answer over Tailscale with the recorded login and the page's key a
 	assert.match(noticeFor(machine, "pm-gamma"), new RegExp(`The Human answered Ask ${id} in gamma: yes`), "the asking pane gets its Notice");
 });
 
-void test("changing a project's priority on the page updates its root Bead and moves its section in roadmap order", async (t) => {
+void test("changing a project's priority on the page updates its root Bead and moves its section to its new priority-and-name place", async (t) => {
 	const machine = scratchMac();
 	const hub = await start();
 	t.after(hub.stop);
@@ -2613,13 +2662,13 @@ void test("changing a project's priority on the page updates its root Bead and m
 	const reply = await priorityViaHub(hub, { project: "alpha", priority: 0 }, { "X-Hub-Key": pageKey(page.body) });
 	assert.equal(reply.status, 200, reply.body);
 	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 0, "alpha's root Bead, the one record of its priority, now reads P0");
-	// Alpha at P0 with no due date stands behind beta and epsilon (P0 with due
-	// dates) and ahead of every P1 project in the very next data the page polls.
+	// Alpha at P0 stands first among the P0 projects by name (ahead of beta and
+	// epsilon) and ahead of every P1 project in the very next data the page polls.
 	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
 	assert.deepEqual(
 		data.projects.map((project) => project.project),
-		["beta", "epsilon", "alpha", "gamma", "socratic-dialogue-facilitator", "pi-plain-voice", "pi-prompt-autocorrect"],
-		"alpha's section moved to its new place in roadmap order",
+		["alpha", "beta", "epsilon", "gamma", "pi-plain-voice", "pi-prompt-autocorrect", "socratic-dialogue-facilitator"],
+		"alpha's section moved to its new place: P0 first, then name A to Z within each priority",
 	);
 	assert.equal(data.projects.find((each) => each.project === "alpha")?.priority, 0, "and its header priority is the new one");
 	// Put the scratch Mac's alpha back where the other tests on it expect it.
@@ -2726,7 +2775,7 @@ void test("a project with no root Bead shows a disabled P\u2014 in its header, n
 		assert.ok(found, "alpha's header carries a priority control");
 		return found;
 	};
-	assert.equal(header().textContent ?? "", "alpha \u00b7 P\u2014 \u00b7 0 EMs \u00b7 0 Runs", "the header shows P\u2014 where a priority would stand");
+	assert.equal(header().textContent ?? "", "alpha \u00b7 P\u2014go \u00b7 0 EMs \u00b7 0 Runs", "the header shows P\u2014 where a priority would stand, its go button beside it");
 	assert.deepEqual(Array.from(control().children).map((option) => option.textContent), ["P\u2014"], "the control's only choice is P\u2014");
 	assert.equal(control().disabled, true, "and the control is disabled, there being no root Bead to hold a change");
 	assert.equal(control().value, "", "and no made-up priority is selected");
@@ -2737,44 +2786,120 @@ void test("a project with no root Bead shows a disabled P\u2014 in its header, n
 	assert.equal(control().disabled, false, "and the control can be used again");
 });
 
-void test("at the top of the page each proposed project stands with a go beside it, and the go is sent only when the person taps it", async (t) => {
+void test("the top global section holds only the priority floor control and one global go, and each sends its tap to the server", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+	let floor: number | null = 1;
 	const current: HubData = {
 		counts: { projects: 0, ems: 0, runs: 0 },
-		proposal: [
-			{ project: "beta", priority: 0, due: "2099-01-01" },
-			{ project: "gamma", priority: 1, due: "2099-06-01" },
-		],
+		get priority_floor() {return floor;},
 		projects: [],
 	};
 	const page = await runPage(answer.body, () => current);
-	const rows = Array.from(page.proposal.children).filter((child) => child.tagName === "div");
-	assert.equal(rows.length, 2, "one row at the top of the page for each proposed project");
-	assert.match(rows[0]?.textContent ?? "", /beta/, "the first proposed project stands first");
-	assert.match(rows[1]?.textContent ?? "", /gamma/, "and the second stands second");
-	assert.equal(page.sentToServer.length, 0, "showing the proposal sent nothing by itself");
-	await buttonIn(rows[0] as PageElement, "go").onclick?.();
-	assert.equal(page.sentToServer.length, 1, "tapping go sent one request");
-	assert.equal(page.sentToServer[0]?.path, "/go", "to the go endpoint, at the page's own address");
-	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "beta" }, "for the project beside the tapped go");
+	const globalButtons = walkPage(page.globalSection).filter((each) => each.tagName === "button");
+	assert.equal(globalButtons.length, 1, "the global section carries exactly one go button");
+	assert.equal(globalButtons[0]?.textContent, "go", "the one global button is the go");
+	assert.doesNotMatch(page.globalSection.textContent ?? "", /beta|gamma/, "no project stands in a list in the global section");
+	const control = walkPage(page.globalSection).find((each) => each.tagName === "select");
+	assert.ok(control, "the global section carries the priority floor control");
+	assert.deepEqual(
+		Array.from(control.children).map((option) => option.textContent),
+		["no floor", "P0", "P1", "P2", "P3", "P4"],
+		"the floor control offers no floor and P0 to P4",
+	);
+	assert.equal(control.value, "1", "showing the P1 floor the data carries");
+	assert.equal(page.sentToServer.length, 0, "showing the global section sent nothing by itself");
+	await buttonIn(page.globalSection, "go").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "tapping the global go sent one request");
+	assert.equal(page.sentToServer[0]?.path, "/go-all", "to the global go endpoint, at the page's own address");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, {}, "for every project at or above the floor, naming none");
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
+	floor = 2;
+	control.value = "2";
+	await control.onchange?.();
+	assert.equal(page.sentToServer.length, 2, "changing the floor control sent one more request");
+	assert.equal(page.sentToServer[1]?.path, "/floor", "to the floor endpoint, at the page's own address");
+	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { floor: 2 }, "naming the new floor");
+	assert.equal(page.sentToServer[1]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
+	floor = null;
+	await page.refreshPage();
+	assert.equal(control.value, "", "with no floor in the data, the control shows no floor");
 });
 
-void test("when nothing is proposed, the top of the page says so plainly instead of standing empty", async (t) => {
+void test("a successful global go shows which projects were set going beside the button", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
-	const dataWithNothingProposed: HubData = { counts: { projects: 0, ems: 0, runs: 0 }, proposal: [], projects: [] };
-	const page = await runPage(answer.body, () => dataWithNothingProposed);
-	assert.equal(Array.from(page.proposal.children).filter((child) => child.tagName === "div").length, 0, "no proposed project stands at the top of the page");
-	assert.match(page.proposal.textContent, /Nothing to set going/, "a plain line says there is nothing to set going");
+	const current: HubData = { counts: { projects: 0, ems: 0, runs: 0 }, priority_floor: 1, projects: [] };
+	const page = await runPage(answer.body, () => current, () => ({ status: 200, message: "set going: beta, gamma" }));
+	const message = walkPage(page.globalSection).find((each) => each.className === "global-message");
+	assert.ok(message, "the global section carries a message beside its go");
+	assert.equal(message.textContent, "", "before the tap the message says nothing");
+	await buttonIn(page.globalSection, "go").onclick?.();
+	assert.equal(page.sentToServer[0]?.path, "/go-all", "the tap sent the global go");
+	assert.equal(message.textContent, "set going: beta, gamma", "the server's own answer stands beside the button, through the reload that follows it, so the person sees which projects were set going");
 });
 
-void test("\"go\" beside a proposed project leaves its Project Manager the get-to-work Notice through report-pm", async (t) => {
+void test("each project section's header carries its own go button, sending only that project's go when tapped", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const project = (name: string, priority: number): HubData["projects"][number] => ({
+		project: name, priority, em_count: 0, run_count: 0, asks: [], epic_managers: [],
+	});
+	const current: HubData = {
+		counts: { projects: 2, ems: 0, runs: 0 },
+		priority_floor: 1,
+		projects: [project("beta", 0), project("gamma", 1)],
+	};
+	const page = await runPage(answer.body, () => current);
+	const betaHeader = page.sectionUnder(page.projects, "beta \u00b7").children[0] as PageElement;
+	const gammaHeader = page.sectionUnder(page.projects, "gamma \u00b7").children[0] as PageElement;
+	buttonIn(betaHeader, "go");
+	buttonIn(gammaHeader, "go");
+	assert.equal(walkPage(page.globalSection).filter((each) => each.tagName === "button").length, 1, "the global section still carries only its one go, no per-project list");
+	assert.equal(page.sentToServer.length, 0, "showing the sections sent nothing by itself");
+	await buttonIn(betaHeader, "go").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "tapping beta's header go sent one request");
+	assert.equal(page.sentToServer[0]?.path, "/go", "to the go endpoint, at the page's own address");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "beta" }, "for the project whose header carries the tapped go");
+	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
+});
+
+void test("a project header's go and priority messages stand on their own line below its counts, in normal weight", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	let reply = { status: 409, message: "alpha is below the priority floor P1, so it was not set going and its Project Manager was not told" };
+	const current: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		priority_floor: 1,
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [], epic_managers: [] }],
+	};
+	const page = await runPage(answer.body, () => current, () => reply);
+	const header = page.sectionUnder(page.projects, "alpha \u00b7").children[0] as PageElement;
+	const goMessage = walkPage(header).find((each) => each.className === "go-message");
+	assert.ok(goMessage, "alpha's header carries a go message beside its go button");
+	const priorityMessage = walkPage(header).find((each) => each.className === "priority-message");
+	assert.ok(priorityMessage, "alpha's header carries a priority message beside its priority control");
+	await buttonIn(header, "go").onclick?.();
+	assert.equal(goMessage.textContent, reply.message, "the go's answer stands in the header's go message");
+	reply = { status: 200, message: "alpha is now P4" };
+	const control = walkPage(header).find((each) => each.tagName === "select");
+	assert.ok(control, "alpha's header carries a priority control");
+	control.value = "4";
+	await control.onchange?.();
+	assert.equal(priorityMessage.textContent, reply.message, "the priority change's answer stands in the header's priority message");
+	assert.match(answer.body, /\.go-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the go message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+	assert.match(answer.body, /\.priority-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the priority message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+});
+
+void test("\"go\" in a project section's header leaves its Project Manager the get-to-work Notice through report-pm", async (t) => {
 	const machine = scratchMac();
 	const hub = await start();
 	t.after(hub.stop);
@@ -2807,4 +2932,128 @@ void test("\"go\" without the person's key or identity is refused and leaves no 
 		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
 	}
 	assert.equal(noticeFor(machine, "pm-beta"), before, "no get-to-work Notice was left for beta's Project Manager");
+});
+
+void test("\"go\" naming a project below the priority floor whose Project Manager is not running changes nothing and does not claim its Project Manager was told", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
+	const hub = await start();
+	t.after(hub.stop);
+
+	// Zeta (P2) stands below the P1 floor and its Project Manager is not running,
+	// so report-pm alone would only hold the Notice for its next session: the go
+	// must change nothing, hold nothing, and claim nothing.
+	await assertBelowFloorGoRefused(machine, hub, "zeta");
+});
+
+void test("\"go\" naming a project below the priority floor whose Project Manager is running changes nothing and does not claim its Project Manager was told", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
+	const hub = await start();
+	t.after(hub.stop);
+
+	// Alpha (P2) also stands below the P1 floor, and report-pm alone would hand
+	// its running Project Manager the Notice at once: the go must still be
+	// refused before report-pm runs, leaving both files exactly as they were.
+	await assertBelowFloorGoRefused(machine, hub, "alpha");
+});
+
+void test("the global go sets going every project at or above the priority floor, the project on the floor included, and never a project below it", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
+	// Every at-or-above project's Project Manager stands running for this tap, so
+	// report-pm leaves each one's Notice at once instead of opening its Manager:
+	// the stand-in panes gain the PM panes the shared scratch Mac leaves stopped.
+	t.after(addProjectManagerPanes(machine, ["delta", "epsilon", "socratic-dialogue-facilitator", "pi-plain-voice", "pi-prompt-autocorrect"]));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const key = { "X-Hub-Key": pageKey(page.body) };
+	// Zeta (P2, below the P1 floor) carries a loose end that would rank it first
+	// among the projects with work to start, and alpha (P2) stands below it too:
+	// the global go must leave both exactly as they were, Notices held or left
+	// alike, while delta (P0) and gamma (P1, on the floor itself) are set going.
+	const alphaNotice = noticeFor(machine, "pm-alpha");
+	const alphaHeld = heldFor(machine, "pm-alpha");
+	const zetaNotice = noticeFor(machine, "pm-zeta");
+	const zetaHeld = heldFor(machine, "pm-zeta");
+	const reply = await goAllViaHub(hub, key);
+	assert.equal(reply.status, 200, reply.body);
+	assert.match(reply.body, /set going/, "the answer says the projects at or above the floor were set going");
+	assert.match(noticeFor(machine, "pm-delta"), /From the hub page, on the person's word: get to work/, "delta (P0, at or above the floor) was set going by the global go");
+	assert.match(noticeFor(machine, "pm-gamma"), /From the hub page, on the person's word: get to work/, "gamma (P1, on the floor itself) was set going by the global go");
+	assert.equal(noticeFor(machine, "pm-alpha"), alphaNotice, "alpha (P2, below the floor) got no Notice from the global go");
+	assert.equal(heldFor(machine, "pm-alpha"), alphaHeld, "and no Notice was held for alpha either: the global go changed nothing there");
+	assert.equal(noticeFor(machine, "pm-zeta"), zetaNotice, "zeta (P2, below the floor, loose end aside) got no Notice from the global go");
+	assert.equal(heldFor(machine, "pm-zeta"), zetaHeld, "and no Notice was held for zeta either: the global go changed nothing there");
+});
+
+void test("the global go leaves a paused and a retired project untouched, even at P0 with their Project Managers running", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
+	const projectsByName = reposByName(machine);
+	const deltaRepo = projectsByName.get("delta");
+	const epsilonRepo = projectsByName.get("epsilon");
+	assert.ok(deltaRepo && epsilonRepo, "delta and epsilon stand on the scratch Mac's project list");
+	// Delta's root Bead is deferred (paused) and epsilon's is closed (retired) for
+	// this tap only, both restored open after: at P0 both stand at or above the
+	// P1 floor, so only their paused and retired states can leave them out.
+	t.after(() => {
+		runOrFail(deltaRepo, "bd", ["update", machine.deltaRoot, "-s", "open"]);
+		runOrFail(epsilonRepo, "bd", ["update", machine.epsilonRoot, "-s", "open"]);
+	});
+	runOrFail(deltaRepo, "bd", ["update", machine.deltaRoot, "-s", "deferred"]);
+	runOrFail(epsilonRepo, "bd", ["close", machine.epsilonRoot]);
+	// Every at-or-above project's Project Manager stands running for this tap,
+	// paused and retired ones included, so report-pm alone would leave each
+	// one's Notice at once: the stand-in panes gain the PM panes the shared
+	// scratch Mac leaves stopped.
+	t.after(addProjectManagerPanes(machine, ["delta", "epsilon", "socratic-dialogue-facilitator", "pi-plain-voice", "pi-prompt-autocorrect"]));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const key = { "X-Hub-Key": pageKey(page.body) };
+	const betaNotice = noticeFor(machine, "pm-beta");
+	const deltaNotice = noticeFor(machine, "pm-delta");
+	const deltaHeld = heldFor(machine, "pm-delta");
+	const epsilonNotice = noticeFor(machine, "pm-epsilon");
+	const epsilonHeld = heldFor(machine, "pm-epsilon");
+	const reply = await goAllViaHub(hub, key);
+	assert.equal(reply.status, 200, reply.body);
+	assert.match(reply.body, /set going: beta/, "beta (P0 and active) was set going, so the tap reached the projects it should");
+	assert.doesNotMatch(reply.body, /delta|epsilon/, "neither the paused nor the retired project is named among the projects set going");
+	assert.notEqual(noticeFor(machine, "pm-beta"), betaNotice, "beta's Project Manager gained the get-to-work Notice from the global go");
+	assert.equal(noticeFor(machine, "pm-delta"), deltaNotice, "delta (paused, deferred root) got no Notice from the global go");
+	assert.equal(heldFor(machine, "pm-delta"), deltaHeld, "and no Notice was held for delta either: the global go changed nothing there");
+	assert.equal(noticeFor(machine, "pm-epsilon"), epsilonNotice, "epsilon (retired, closed root) got no Notice from the global go");
+	assert.equal(heldFor(machine, "pm-epsilon"), epsilonHeld, "and no Notice was held for epsilon either: the global go changed nothing there");
+});
+
+void test("changing the priority floor from the page writes the Profile the way factory floor does, and the next data carries the new floor", async (t) => {
+	const machine = scratchMac();
+	const profilePath = join(machine.home, ".config", "factory", "profile");
+	const profileAsBuilt = readFileSync(profilePath, "utf8");
+	t.after(() => writeFileSync(profilePath, profileAsBuilt));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const key = { "X-Hub-Key": pageKey(page.body) };
+	const reply = await floorViaHub(hub, { floor: 1 }, key);
+	assert.equal(reply.status, 200, reply.body);
+	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR=P1"), "the Profile's PRIORITY_FLOOR line now names P1, as factory floor writes it");
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	assert.equal(data.priority_floor, 1, "the very next data the page polls carries the new floor");
+	const invalid = await floorViaHub(hub, { floor: 5 }, key);
+	assert.equal(invalid.status, 400, "a floor past P4 is refused");
+	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR=P1"), "and the Profile kept the floor it had");
+	const refused = await floorViaHub(hub, { floor: 2 }, {});
+	assert.equal(refused.status, 403, "without the person's key the floor change is refused");
+	const removed = await floorViaHub(hub, { floor: null }, key);
+	assert.equal(removed.status, 200, removed.body);
+	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR="), "removing the floor leaves its line empty, as factory floor none does");
+	const cleared = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	assert.equal(cleared.priority_floor, null, "and the next data carries no floor");
 });
