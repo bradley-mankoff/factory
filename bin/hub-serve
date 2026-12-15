@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serves the hub page on the loopback address (fac-ook.1, fac-ook.3, fac-ook.4, fac-ook.6, fac-ook.7).
+"""Serves the hub page on the loopback address (fac-ook.1, fac-ook.3, fac-ook.4, fac-ook.6, fac-ook.7, fac-ook.13).
 
     hub-serve <port>
 
@@ -50,8 +50,17 @@ per question, each with its recommended answer, its own yes button and its
 own box, and one yes to all for the round (the round's For your information
 part is not shown on the page at all), and submitting it sends the one
 composed answer the grilling skill reads, with a skipped question left out
-so it stays open; the answer runs `factory answer` in the project's folder
-with the words as given (a gate reads the person's words
+so it stays open; a spec-review Ask shows its Epic's Spec — the Epic's
+description, where the Spec lives — rendered as Markdown under its question,
+collapsed to its first section (everything before its second heading) with
+the rest behind a tap in a closed details, and a landing Ask shows its Epic's
+closed Beads — the Beads made from the Spec, hanging directly under the Epic,
+earliest made first — one line each by title with its id, then the change as
+its question gives it — its pull request address as a link where the question
+names one, otherwise the branch the question names as plain text — ahead of
+the demo video it plays there; every other kind shows nothing extra; the
+answer runs `factory answer` in
+the project's folder with the words as given (a gate reads the person's words
 the way factory answer reads a landing's: words that read as yes approve it,
 words that read as no reject it with those words as the reason, and words
 that read as neither are refused), so the answer is recorded exactly as
@@ -300,6 +309,93 @@ def root_bead(beads):
 def text_or_none(value):
     """The value when it is a piece of text, or None when it is not or is empty."""
     return value if isinstance(value, str) and value else None
+
+
+def closed_beads_under(beads, epic_id):
+    """An Epic's closed Beads, one {id, title} each, earliest made first (fac-ook.13).
+
+    The Beads made from an Epic's Spec hang directly under it, so a closed Bead
+    counts here exactly when its parent is the Epic the Ask sits on: an open
+    sibling is work not done, a closed Bead elsewhere is another Epic's work,
+    and a Bead under one of these Beads is that Bead's own work, not the Epic's.
+    A Bead with no title rides along under its id, the way an Epic Manager whose
+    Epic cannot be read is headed by its id. Earliest made first — the order
+    the Beads were built in — rather than bd's list order, which closing a
+    Bead can shuffle between builds.
+    """
+    closed = []
+    for bead in beads:
+        if not isinstance(bead, dict) or bead.get("parent") != epic_id:
+            continue
+        if bead.get("status") != "closed" or bead.get("id") == epic_id:
+            continue
+        bead_id = text_or_none(bead.get("id"))
+        if bead_id is None:
+            continue
+        created = bead.get("created_at")
+        entry = {"id": bead_id, "title": text_or_none(bead.get("title")) or bead_id}
+        closed.append((created if isinstance(created, str) else "", bead_id, entry))
+    closed.sort(key=lambda item: (item[0], item[1]))
+    return [entry for _created, _id, entry in closed]
+
+
+def epic_branch_of(bead):
+    """The branch an Epic's epic-branch label names, or "" when it names none.
+
+    The label is the record an Epic Manager's opening leaves on its Epic
+    (bin/em) and the branch factory land lands, so it is the Epic's branch
+    wherever the question needs checking against it.
+    """
+    if not isinstance(bead, dict):
+        return ""
+    for label in bead.get("labels") or []:
+        if isinstance(label, str) and label.startswith("epic-branch:"):
+            return label[len("epic-branch:") :]
+    return ""
+
+
+def ask_context(asks, beads):
+    """What each Ask adds beyond its question, read from the project's Beads (fac-ook.13).
+
+    A spec-review Ask carries the Spec it asks about — the description of the
+    Epic it sits on, where the Spec lives — and a landing Ask carries that
+    Epic's closed Beads and the branch its Epic lands from, the branch its
+    epic-branch label names, so the person judges each from what is on the
+    page rather than from the question alone. The branch rides along
+    whether or not the question names an address for the change: a landing
+    by squash opens no pull request, so its question names the branch in
+    plain words and no link, and the page shows that branch as plain text
+    where the question gives it word for word. A promotion's landing Ask
+    sits on the project root, which no epic-branch label gives a branch;
+    the branch it promotes is develop — the branch factory land --promote
+    moves onto main — and the page shows it where the question names
+    develop word for word. Every other kind
+    carries neither: its question, video and answer controls stay exactly
+    as they were. The Beads are the ones this build already read for the
+    project, so the context costs no extra read, and an Ask whose Bead
+    cannot be read carries an empty Spec, no closed Beads and no branch
+    rather than a guess.
+    """
+    by_id = beads_by_id(beads)
+    for ask in asks:
+        ask["spec"] = ""
+        ask["closed_beads"] = []
+        ask["change_branch"] = ""
+        if ask["kind"] == "spec-review":
+            epic = by_id.get(ask["bead"])
+            if epic is not None and isinstance(epic.get("description"), str):
+                ask["spec"] = epic["description"]
+        elif ask["kind"] == "landing":
+            ask["closed_beads"] = closed_beads_under(beads, ask["bead"])
+            epic = by_id.get(ask["bead"])
+            ask["change_branch"] = epic_branch_of(epic)
+            if (
+                not ask["change_branch"]
+                and isinstance(epic, dict)
+                and ROOT_LABEL in (epic.get("labels") or [])
+            ):
+                ask["change_branch"] = "develop"
+    return asks
 
 
 @dataclass
@@ -984,7 +1080,7 @@ def project_state(repo, em_panes, registration):
         and bead.get("id") != root_id
         and bead.get("status") != "closed"
     )
-    asks = open_asks(repo)
+    asks = ask_context(open_asks(repo), beads)
     return {
         "beads": beads,
         "priority": priority,
@@ -1536,6 +1632,9 @@ details details details { margin-left: 1.5rem; }
 .grilling-heading { font-weight: 600; }
 .grilling-question { border-top: 1px solid #ddd; padding: 0.4rem 0; margin-top: 0.4rem; }
 .grilling-yes.selected { font-weight: 700; background: #dde8dd; }
+.spec-review details { margin: 0.25rem 0; }
+.closed-beads { margin: 0.25rem 0; }
+.change-address { overflow-wrap: anywhere; margin: 0.25rem 0; }
 .priority-message:empty { display: none; }
 #proposal { margin: 0.5rem 0 1rem; }
 #proposal h2 { font-size: 1rem; margin: 0.25rem 0; }
@@ -1968,31 +2067,199 @@ function grillingRoundView(entry, round) {
 // keeps a section's element, so the words typed into its boxes — and the
 // focus on them — survive the next poll instead of being rebuilt empty every
 // five seconds. showAskBody below rebuilds a kept block's body only when its
-// kind or question changed, keeping each card's typed words and chosen Yes.
+// kind, question or context changed, keeping each card's typed words and chosen Yes.
 // position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
 // section's summary, ahead of the Epic Manager and Bead sections inside it,
 // on the first load and after every refresh alike, and a block already
 // sitting in its place is left where it is rather than moved.
 const askEntries = new Map();
-// What one Ask block currently shows: its kind and question, the one pair a
-// refresh compares against before touching the block, so a kept block (and the
-// typed words and focus in its boxes) is left exactly as it is while the same
-// Ask is merely shown again. A changed Ask has its old body taken out and the
-// new one — cards for a round it now parses as, the plain question otherwise —
-// put before its message, keeping each card's typed words and chosen Yes and,
-// for a plain Ask, the words already typed into its box, as they were kept
-// before a changed question rebuilt the box at all.
+// A Spec split at its second heading: the first section — everything before
+// that heading, its own heading and body included — and the rest from it on.
+// A heading inside a fenced code block is the block's text, not a section, so
+// the fence is tracked while looking. A Spec with fewer than two headings is
+// one section whole, with nothing folded away.
+function splitSpec(markdown) {
+  const lines = String(markdown || '').split('\n');
+  let inCode = false;
+  let headings = 0;
+  for (let index = 0; index < lines.length; index++) {
+    if (lines[index].trim().startsWith('```')) { inCode = !inCode; continue; }
+    if (!inCode && /^#{1,6}\s+/.test(lines[index])) {
+      headings++;
+      if (headings === 2) {
+        return { first: lines.slice(0, index).join('\n'), rest: lines.slice(index).join('\n') };
+      }
+    }
+  }
+  return { first: String(markdown || ''), rest: '' };
+}
+// The Spec under a spec-review Ask, rendered as Markdown the way a Bead's own
+// text is: collapsed to its first section, with the rest in a closed details
+// the person taps open, so the question and the shape of the Spec are seen at
+// once without the whole Spec pushing the answer controls down the page.
+// Nothing here for an Ask with no Spec to show.
+function specReviewView(ask) {
+  if (!ask.spec) { return null; }
+  const parts = splitSpec(ask.spec);
+  const container = document.createElement('div');
+  container.className = 'spec-review';
+  const first = document.createElement('div');
+  first.innerHTML = markdownHtml(parts.first);
+  container.appendChild(first);
+  if (parts.rest.trim()) {
+    const restDetails = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Show the rest of the Spec';
+    const rest = document.createElement('div');
+    rest.innerHTML = markdownHtml(parts.rest);
+    restDetails.appendChild(summary);
+    restDetails.appendChild(rest);
+    container.appendChild(restDetails);
+  }
+  return container;
+}
+// The address of the change a landing question names, or null when it names
+// none by address: the first address in the question that is not the demo
+// video's, spelled exactly as the question gives it, any sentence punctuation
+// trailing it left off.
+function changeAddressIn(question) {
+  const matches = String(question || '').match(/https?:\/\/[^\s"'<>]+/g) || [];
+  for (const match of matches) {
+    const address = match.replace(/[.,;:!?)]+$/, '');
+    if (address && !address.endsWith('.mp4')) { return address; }
+  }
+  return null;
+}
+// The branch a landing question names in plain words, or null when it names
+// none that way: the branch-like word after "branch" ("on branch fac-…",
+// "branch: develop", "the branch is fac-…") or before it ("the develop
+// branch", "the fac-… branch"), spelled exactly as the question gives it
+// with any sentence punctuation trailing it left off. Branch-like is
+// develop or main, or a word carrying a hyphen or a slash — the shapes a
+// branch name takes here — so a word that is no branch name is passed over
+// for the next "branch" in the question, and "a demo video of the branch
+// at /…/run.mp4" names no branch by itself. A branch named only in plain
+// words, with no label behind it, is still taken exactly as given.
+function branchIn(question) {
+  const text = String(question || '');
+  const clean = (token) => (token || '').replace(/[.,;:!?/_-]+$/, '');
+  const branchLike = (token) => {
+    const lower = token.toLowerCase();
+    return lower === 'develop' || lower === 'main' || token.includes('-') || token.includes('/');
+  };
+  for (const match of text.matchAll(/\bbranch\b/gi)) {
+    const after = text.slice(match.index + match[0].length);
+    const prefix = (after.match(/^\s*(?:[:=(\[]\s*)?(?:(?:is|was|named|called)\s+)?["'`]?/) || [])[0] || '';
+    const token = clean((after.slice(prefix.length).match(/^([A-Za-z0-9][A-Za-z0-9._/-]*)/) || [])[1]);
+    if (token && branchLike(token) && !token.endsWith('.mp4')) { return token; }
+  }
+  for (const match of text.matchAll(/["'`]?([A-Za-z0-9][A-Za-z0-9._/-]*)["'`]?\s+branch\b/gi)) {
+    const token = clean(match[1]);
+    if (token && branchLike(token) && !token.endsWith('.mp4')) { return token; }
+  }
+  return null;
+}
+// Whether a question gives a branch word for word: the branch stands in it
+// as its own word, not as a piece of a longer word or name — "develop" in
+// "development" is not the develop branch named. A plain scan checking the
+// characters either side, so no pattern is built from the branch itself.
+function namesBranch(question, branch) {
+  if (!branch) { return false; }
+  const text = String(question || '');
+  const inName = (character) => character !== undefined && /[A-Za-z0-9._/-]/.test(character);
+  for (let index = text.indexOf(branch); index !== -1; index = text.indexOf(branch, index + 1)) {
+    if (!inName(text[index - 1]) && !inName(text[index + branch.length])) { return true; }
+  }
+  return false;
+}
+// The change a landing Ask shows: the pull request address its question
+// names, as a link, or otherwise the branch its question names, as plain
+// text — there being no address for a branch to link to. A branch the
+// question gives word for word is the Epic's own branch, the one its
+// epic-branch label names and the Ask carries (develop, for a promotion on
+// the project root), checked against the question itself so the line never
+// shows a branch the question does not give; a branch named only in plain
+// words, with no label behind it, is taken as those words give it.
+function changeIn(ask) {
+  const address = changeAddressIn(ask.question);
+  if (address) { return { text: address, href: address }; }
+  const branch = namesBranch(ask.question, ask.change_branch) ? ask.change_branch : branchIn(ask.question);
+  return branch ? { text: branch, href: null } : null;
+}
+// What a landing Ask shows under its question besides the demo video the page
+// already plays there (fac-ook.12): the Epic's closed Beads, one line each by
+// title with its id, and the change as the question gives it — its pull
+// request address as its own link, or otherwise its branch as plain text,
+// where a squash landing names no pull request and a promotion names the
+// branch it promotes. The video and the answer controls follow it in the
+// block, so the person reads what would land, where it is, and watches it,
+// in that order. Nothing here for a landing with no closed Beads and no change.
+function landingView(ask) {
+  const closed = ask.closed_beads || [];
+  const change = changeIn(ask);
+  if (!closed.length && !change) { return null; }
+  const container = document.createElement('div');
+  container.className = 'landing-context';
+  if (closed.length) {
+    const list = document.createElement('div');
+    list.className = 'closed-beads';
+    for (const bead of closed) {
+      const line = document.createElement('div');
+      const title = bead.title || bead.id;
+      line.textContent = title && title !== bead.id ? title + ' \u00b7 ' + bead.id : bead.id;
+      list.appendChild(line);
+    }
+    container.appendChild(list);
+  }
+  if (change) {
+    const line = document.createElement('div');
+    line.className = 'change-address';
+    const label = document.createElement('span');
+    label.textContent = 'Change: ';
+    line.appendChild(label);
+    if (change.href) {
+      const link = document.createElement('a');
+      link.href = change.href;
+      link.textContent = change.text;
+      line.appendChild(link);
+    } else {
+      const branch = document.createElement('span');
+      branch.textContent = change.text;
+      line.appendChild(branch);
+    }
+    container.appendChild(line);
+  }
+  return container;
+}
+// What an Ask shows beyond its question, by its kind (fac-ook.13): a
+// spec-review Ask shows its Epic's Spec, a landing Ask shows what landing
+// takes, and every other kind shows nothing extra, exactly as it always has.
+function askContextView(ask) {
+  if (ask.kind === 'spec-review') { return specReviewView(ask); }
+  if (ask.kind === 'landing') { return landingView(ask); }
+  return null;
+}
+// What one Ask block currently shows: its kind, question and the context that
+// kind carries, the one set a refresh compares against before touching the
+// block, so a kept block (and the typed words and focus in its boxes) is left
+// exactly as it is while the same Ask is merely shown again. A changed Ask has
+// its old body taken out and the new one — cards for a round it now parses as,
+// the plain question otherwise — put before its message, keeping each card's
+// typed words and chosen Yes and, for a plain Ask, the words already typed
+// into its box, as they were kept before a changed question rebuilt the box
+// at all.
 function askBodySignature(ask) {
-  return (ask.kind || '') + '\0' + ask.question;
+  return (ask.kind || '') + '\0' + ask.question + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change_branch || '');
 }
 function showAskBody(entry, ask) {
   const keptTyped = entry.typed ? entry.typed.value : '';
-  for (const shown of [entry.question, entry.controls, entry.grilling ? entry.grilling.container : null]) {
+  for (const shown of [entry.question, entry.controls, entry.context, entry.grilling ? entry.grilling.container : null]) {
     if (shown) { shown.remove(); }
   }
   entry.question = null;
   entry.controls = null;
+  entry.context = null;
   const round = ask.kind === 'grilling' ? parseGrillingRound(ask.question) : null;
   if (round) {
     const view = grillingRoundView(entry, round);
@@ -2022,6 +2289,11 @@ function showAskBody(entry, ask) {
     controls.appendChild(typed);
     controls.appendChild(send);
     entry.block.insertBefore(question, entry.videoBox || entry.message);
+    // The kind's context stands under the question, ahead of the video and
+    // the answer controls alike, so what the person is judging is read first.
+    const context = askContextView(ask);
+    if (context) { entry.block.insertBefore(context, entry.videoBox || entry.message); }
+    entry.context = context;
     entry.block.insertBefore(controls, entry.message);
     entry.question = question;
     entry.controls = controls;
@@ -2038,7 +2310,7 @@ function askBlock(projectName, ask, parent, position) {
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.appendChild(message);
-    entry = { block, question: null, controls: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownSignature: null };
+    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownSignature: null };
     askEntries.set(key, entry);
   }
   entry.project = projectName;

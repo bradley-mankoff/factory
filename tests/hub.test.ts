@@ -49,6 +49,12 @@ type HubAsk = {
 	video: string | null;
 	video_gone?: boolean;
 	asking_pane: string | null;
+	/** The Epic's Spec a spec-review Ask carries (fac-ook.13): its description, word for word; empty on every other kind, absent only on older fixtures. */
+	spec?: string;
+	/** The Epic's closed Beads a landing Ask carries (fac-ook.13), title and id each; empty on every other kind, absent only on older fixtures. */
+	closed_beads?: Array<{ id: string; title: string }>;
+	/** The branch the landing Ask's Epic lands from (fac-ook.13), from its epic-branch label: the change's branch where the question names no pull request address; empty when its Epic names none and on every other kind, absent only on older fixtures. */
+	change_branch?: string;
 };
 type HubProposal = { project: string; priority: number | null; due: string | null };
 type HubData = {
@@ -1779,6 +1785,310 @@ void test("a refresh does not restart a demo video the page is already showing, 
 	await page.refreshPage();
 	assert.equal(player.srcLoads, 1, "the refresh does not load the same video again, which would restart it");
 	assert.equal(line.hidden, false, "and the refresh does not hide the gone line again");
+});
+
+/**
+ * Polls the hub server until the project it names carries an open Ask on the Bead
+ * it names, and hands back that data and the Ask: a build is served again for a
+ * second and refreshed in the background, so an Ask put in a moment ago may take
+ * a poll or two to show.
+ */
+const dataWithAsk = async (hub: Hub, project: string, beadId: string): Promise<{ data: HubData; ask: HubAsk }> => {
+	const deadline = Date.now() + 30000;
+	for (;;) {
+		const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+		const found = data.projects.find((each) => each.project === project)?.asks.find((ask) => ask.bead === beadId);
+		if (found) {return { data, ask: found };}
+		assert.ok(Date.now() < deadline, `the data shows an Ask on ${beadId} in ${project} within thirty seconds`);
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+};
+
+void test("a spec-review Ask shows its Epic's Spec as Markdown under its question, collapsed to its first section with the rest behind a tap", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+	// The Spec an Epic carries in its description, in three sections the way a Spec
+	// is written: a problem, a solution and how it is tested.
+	const spec = [
+		"## Problem Statement",
+		"",
+		"The page needs **one** place for what waits.",
+		"",
+		"## Solution",
+		"",
+		"Show the Spec right under the question, with `code` in it.",
+		"",
+		"## Testing Decisions",
+		"",
+		"A test drives the page the way a browser does.",
+	].join("\n");
+	const epic = bead(machine.repos.alpha, ["--type=epic", "--title=Spec review epic", `--parent=${machine.alphaRoot}`, `--description=${spec}`]);
+	const asked = spawnSync(factoryCommand, ["ask", epic, "spec-review", "Approve this Spec?"], {
+		cwd: machine.repos.alpha,
+		encoding: "utf8",
+		env: machine.env,
+	});
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	t.after(() => {
+		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
+	});
+
+	const { data, ask } = await dataWithAsk(hub, "alpha", epic);
+	assert.equal(ask.kind, "spec-review", "the Ask rides along in the page's data as a spec-review Ask");
+	assert.equal(ask.spec, spec, "carrying its Epic's description whole, as the Spec it is");
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Approve this Spec?");
+	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === "Approve this Spec?"), "its question shows word for word above the Spec");
+	const visible = shownText(block);
+	assert.ok(visible.includes("Problem Statement"), "the Spec's first section shows under the question");
+	assert.ok(visible.includes("The page needs one place for what waits."), "with its words showing");
+	assert.doesNotMatch(visible, /\*\*/, "and its Markdown renders instead of showing asterisks");
+	assert.doesNotMatch(visible, /`/, "and no backtick from its Markdown shows");
+	assert.match(shownHtml(block), /<strong>one<\/strong>/, "bold in the first section renders as Markdown");
+	assert.match(shownHtml(block), /<h2>Problem Statement<\/h2>/, "and its heading renders as a heading");
+	const rest = walkPage(block).find((each) => each.tagName === "details");
+	assert.ok(rest, "the rest of the Spec stands behind a tap of its own");
+	assert.equal(rest.open, false, "collapsed, so only the first section shows until the person taps");
+	const summary = Array.from(rest.children).find((each) => each.tagName === "summary");
+	assert.ok(summary && shownText(summary).includes("rest"), "its summary invites the tap that opens the rest");
+	assert.ok(shownText(rest).includes("Solution"), "the collapsed part holds the second section");
+	assert.ok(shownText(rest).includes("Show the Spec right under the question"), "with its words");
+	assert.ok(shownText(rest).includes("Testing Decisions"), "and the third section with it");
+	assert.ok(shownText(rest).includes("A test drives the page the way a browser does."), "with its words too");
+	assert.ok(!shownText(rest).includes("Problem Statement"), "and none of the first section is folded away with the rest");
+	assert.match(shownHtml(block), /<code>code<\/code>/, "code in the rest renders as Markdown too, ready for the tap");
+	buttonIn(block, "Yes");
+	boxIn(block, "the spec-review Ask still carries its box for typed words");
+});
+
+void test("a landing Ask shows its Epic's closed Beads one line each, the change its question names, and its demo video", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+	const epic = bead(machine.repos.alpha, ["--type=epic", "--title=Landing review epic", `--parent=${machine.alphaRoot}`, "--description=The Epic being landed."]);
+	const closedOne = bead(machine.repos.alpha, ["--type=task", "--title=Closed one work", `--parent=${epic}`]);
+	const closedTwo = bead(machine.repos.alpha, ["--type=task", "--title=Closed two work", `--parent=${epic}`]);
+	const openOne = bead(machine.repos.alpha, ["--type=task", "--title=Open landing work", `--parent=${epic}`]);
+	const nestedClosed = bead(machine.repos.alpha, ["--type=task", "--title=Nested closed work", `--parent=${closedOne}`]);
+	const unrelatedClosed = bead(machine.repos.alpha, ["--type=task", "--title=Unrelated closed work"]);
+	for (const id of [nestedClosed, closedOne, closedTwo, unrelatedClosed]) {
+		runOrFail(machine.repos.alpha, "bd", ["close", id]);
+	}
+	// The question as a Project Manager puts a landing: the change named in it and
+	// the demo video in this Mac's demos folder, both as given there.
+	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
+	const changeAddress = "https://example.test/pull/42";
+	const question = `Land the Landing review epic? The change is ${changeAddress}. Watch the demo at ${join(demosDir, "run-gate-1.mp4")} first.`;
+	const asked = spawnSync(factoryCommand, ["ask", epic, "landing", question], {
+		cwd: machine.repos.alpha,
+		encoding: "utf8",
+		env: machine.env,
+	});
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	t.after(() => {
+		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
+	});
+
+	const { data, ask } = await dataWithAsk(hub, "alpha", epic);
+	assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
+	assert.equal(ask.spec, "", "and it carries no Spec: that context belongs to a spec-review Ask");
+	assert.deepEqual(
+		ask.closed_beads,
+		[
+			{ id: closedOne, title: "Closed one work" },
+			{ id: closedTwo, title: "Closed two work" },
+		],
+		"carrying its Epic's closed Beads, by title with id each",
+	);
+	assert.equal(ask.video, "demos/run-gate-1.mp4", "and the demo its question names, addressed through the hub server the way a gate's is");
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Land the Landing review epic?");
+	const lines = withClass(block, "closed-beads");
+	assert.equal(lines.length, 1, "the closed Beads stand together under the question");
+	const shownLines = Array.from(lines[0]?.children ?? []).map((each) => each.textContent);
+	assert.deepEqual(
+		shownLines,
+		[`Closed one work \u00b7 ${closedOne}`, `Closed two work \u00b7 ${closedTwo}`],
+		"one line each, by title with its id",
+	);
+	assert.ok(!shownText(block).includes("Open landing work") && !shownText(block).includes(openOne), "an open Bead under the Epic is not listed as done");
+	assert.ok(!shownText(block).includes("Nested closed work"), "a Bead under one of the Epic's Beads is that Bead's work, not the Epic's");
+	assert.ok(!shownText(block).includes("Unrelated closed work"), "and a closed Bead elsewhere is not this Epic's to land");
+	const anchors = walkPage(block).filter((each) => each.tagName === "a");
+	const changeLink = anchors.find((each) => each.href === pageAddress(changeAddress));
+	assert.ok(changeLink, "the address of the change, as given in the question, stands as its own link");
+	assert.equal(changeLink.textContent, changeAddress, "spelling the address exactly as the question gives it");
+	const player = walkPage(block).find((each) => each.tagName === "video");
+	assert.ok(player, "its demo video plays under the question, the way a gate's does");
+	assert.equal(player.src, pageAddress("demos/run-gate-1.mp4"), "from the address the Ask carries");
+	assert.equal(player.controls, true, "with controls the person can tap");
+	const elements = walkPage(block);
+	assert.ok(elements.indexOf(lines[0] as PageElement) < elements.indexOf(changeLink), "the closed Beads stand ahead of the change's address");
+	assert.ok(elements.indexOf(changeLink) < elements.indexOf(player), "and the change's address ahead of the video");
+	assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "input"), "and the video ahead of the box for typed words");
+	buttonIn(block, "Yes");
+	boxIn(block, "the landing Ask still carries its box for typed words");
+});
+
+void test("a landing Ask whose question names only the change's branch shows that branch as plain text under its closed Beads", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+	const epic = bead(machine.repos.alpha, ["--type=epic", "--title=Branch-only landing epic", `--parent=${machine.alphaRoot}`, "--description=The Epic being landed from its branch."]);
+	// The Epic's branch, as an Epic Manager's worktree stands on it and its label names it: the change a squash landing carries, with no pull request opened for it.
+	const branch = `${epic}-branch-only-landing`;
+	runOrFail(machine.repos.alpha, "bd", ["update", epic, "--add-label", `epic-branch:${branch}`]);
+	const closedOne = bead(machine.repos.alpha, ["--type=task", "--title=Closed branch work", `--parent=${epic}`]);
+	runOrFail(machine.repos.alpha, "bd", ["close", closedOne]);
+	// The question as a Project Manager puts a squash landing: the Epic's branch named in it as plain words, no address for the change, and the demo video in this Mac's demos folder.
+	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
+	const question = `Land the Branch-only landing epic? The closed work passed every check. The change is on branch ${branch}. Watch the demo at ${join(demosDir, "run-gate-2.mp4")} first.`;
+	const asked = spawnSync(factoryCommand, ["ask", epic, "landing", question], {
+		cwd: machine.repos.alpha,
+		encoding: "utf8",
+		env: machine.env,
+	});
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	t.after(() => {
+		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
+	});
+
+	const { data, ask } = await dataWithAsk(hub, "alpha", epic);
+	assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
+	assert.equal(ask.change_branch, branch, "carrying its Epic's branch from the Epic's own label, the branch its question names");
+	assert.equal(ask.video, "demos/run-gate-2.mp4", "and the demo its question names, addressed through the hub server the way a gate's is");
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Land the Branch-only landing epic?");
+	const lines = withClass(block, "closed-beads");
+	assert.equal(lines.length, 1, "the closed Beads stand together under the question, as for a landing with a pull request");
+	assert.deepEqual(
+		Array.from(lines[0]?.children ?? []).map((each) => each.textContent),
+		[`Closed branch work \u00b7 ${closedOne}`],
+		"one line for the closed Bead, by title with its id",
+	);
+	const changeLines = withClass(block, "change-address");
+	assert.equal(changeLines.length, 1, "the change's branch stands on its own line under the closed Beads, though the question gives it no address to link");
+	assert.equal(changeLines[0]?.textContent, `Change: ${branch}`, "spelling the branch exactly as the question gives it");
+	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	const player = walkPage(block).find((each) => each.tagName === "video");
+	assert.ok(player, "its demo video plays under the question, the way a gate's does");
+	assert.equal(player.src, pageAddress("demos/run-gate-2.mp4"), "from the address the Ask carries");
+	const elements = walkPage(block);
+	assert.ok(elements.indexOf(lines[0] as PageElement) < elements.indexOf(changeLines[0] as PageElement), "the closed Beads stand ahead of the change's branch");
+	assert.ok(elements.indexOf(changeLines[0] as PageElement) < elements.indexOf(player), "and the change's branch ahead of the video");
+	buttonIn(block, "Yes");
+	boxIn(block, "the landing Ask still carries its box for typed words");
+});
+
+void test("a promotion Ask shows develop as the change, though its root Bead names no branch", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+	// A promotion is a landing Ask on the project's root Bead (fac-as77.1.5): no Epic stands behind it to label a branch, and its question names the branch it promotes bare, with no word "branch" and no address for it.
+	const question = "Promote develop onto main? It carries the landed Epics, and every check passed. Land it?";
+	const asked = spawnSync(factoryCommand, ["ask", machine.alphaRoot, "landing", question], {
+		cwd: machine.repos.alpha,
+		encoding: "utf8",
+		env: machine.env,
+	});
+	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	t.after(() => {
+		spawnSync(factoryCommand, ["answer", machine.alphaRoot, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
+	});
+
+	const { data, ask } = await dataWithAsk(hub, "alpha", machine.alphaRoot);
+	assert.equal(ask.kind, "landing", "the Ask rides along in the page's data as a landing Ask");
+	assert.equal(ask.change_branch, "develop", "carrying develop, the branch a promotion moves onto main, its root Bead naming no branch of its own");
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Promote develop onto main?");
+	const changeLines = withClass(block, "change-address");
+	assert.equal(changeLines.length, 1, "the branch the question names stands on its own line under it, though the question gives it no address to link");
+	assert.equal(changeLines[0]?.textContent, "Change: develop", "spelling the branch exactly as the question gives it");
+	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	buttonIn(block, "Yes");
+	boxIn(block, "the promotion Ask still carries its box for typed words");
+});
+
+void test("a landing Ask whose question names a branch in plain words shows it, though no label names it", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	// No epic-branch label stands behind this landing Ask, so the branch it carries is empty: the branch its question names in plain words is the change it shows.
+	const ask: HubAsk = {
+		bead: "fac-99",
+		run: null,
+		kind: "landing",
+		question: "Land the plain-words landing epic? The change is on branch fac-99-plain-words-landing. Land it?",
+		video: null,
+		asking_pane: "pm-alpha",
+		spec: "",
+		closed_beads: [{ id: "fac-98", title: "Closed plain-words work" }],
+		change_branch: "",
+	};
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
+	};
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Land the plain-words landing epic?");
+	const changeLines = withClass(block, "change-address");
+	assert.equal(changeLines.length, 1, "the branch the question names in plain words stands on its own line under it");
+	assert.equal(changeLines[0]?.textContent, "Change: fac-99-plain-words-landing", "spelling the branch exactly as the question gives it");
+	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	buttonIn(block, "Yes");
+});
+
+void test("an Ask of another kind shows as today, with no Spec and no closed Beads under it", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	// A decision Ask — another kind beside spec-review and landing — even though
+	// the data it rides in on carries the fields those kinds show: the page shows
+	// it as it always has, by its kind, not by what fields happen to be present.
+	const ask: HubAsk = {
+		bead: "fac-99",
+		run: null,
+		kind: "decision",
+		question: "Should the plain list ship first?",
+		video: null,
+		asking_pane: "pm-alpha",
+		spec: "## Problem Statement\n\nWords only a spec-review Ask shows.",
+		closed_beads: [{ id: "fac-1", title: "Closed work only a landing Ask shows" }],
+	};
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
+	};
+	const page = await runPage(answer.body, () => data);
+	const block = askBlockOf(page, "Should the plain list ship first?");
+	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === "Should the plain list ship first?"), "its question shows word for word, as one block");
+	assert.equal(walkPage(block).some((each) => each.tagName === "details"), false, "and no Spec folds away under it");
+	assert.equal(withClass(block, "spec-review").length, 0, "and no Spec renders under it");
+	assert.equal(withClass(block, "closed-beads").length, 0, "and no closed Beads list under it");
+	assert.equal(withClass(block, "landing-context").length, 0, "and no landing context at all");
+	assert.ok(!shownText(block).includes("Words only a spec-review Ask shows"), "none of the Spec's words show");
+	assert.ok(!shownText(block).includes("Closed work only a landing Ask shows"), "and none of the closed Beads' titles show");
+	buttonIn(block, "Yes");
+	buttonIn(block, "Answer");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and its one box for typed words, as today");
+	await buttonIn(block, "Yes").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "answering it sends one answer, through the same path as any Ask");
+	assert.deepEqual(
+		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		{ project: "alpha", bead: "fac-99", run: null, answer: "yes" },
+		"exactly as a plain Ask has always answered",
+	);
 });
 
 void test("a grilling round shows one card per question with its recommended answer, and no For your information part anywhere on the page", async (t) => {
