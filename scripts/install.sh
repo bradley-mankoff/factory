@@ -1320,31 +1320,116 @@ install_photon_wasm() {
 
 # `archon provider add pi` downloads the pi provider plugin from Archon's GitHub release
 # and offers no timeout of its own, so a hung download once held install for half an hour
-# before failing with a bare ECONNRESET (fac-mre8.24). python3, which install already
+# before failing with a bare ECONNRESET (fac-mre8.24). It runs with stdin from /dev/null,
+# never the terminal install itself ran under: under gui-run one attempt hung for its
+# whole timeout when the same command by hand took seconds, suspected to be Archon
+# waiting on a confirmation prompt no one could see, and a command fed /dev/null reaches
+# the end of its input at any prompt instead of waiting (fac-mre8.50). Passing the
+# terminal through was passed over for exactly that wait. python3, which install already
 # relies on, bounds the wait instead: each attempt gets the timeout its caller passes
 # in $1 (1200 seconds from install_versions; a test passes 1), and an attempt that runs
 # out exits 124. 1200 seconds is long on purpose: the plugin is 97 MB, so a slow but working
 # connection (phone tethering, congested Wi-Fi, rural DSL) needs more than a few
 # minutes, and a limit that kills every attempt would make install never finish on
 # such a link, while 1200 seconds still beats the 34-minute hang seen. The download's
-# own output stays on stderr, as before. On a timeout python3 sends SIGTERM first and
-# SIGKILL only after a short grace, so Archon can remove its own partial staging file
-# instead of leaving up to 97 MB behind in $ARCHON_HOME/plugins.
+# own output goes to the file named in $2, which the caller writes to stderr as before:
+# capturing it is what lets install read Archon's own words after a failure and name
+# the plugin lock when Archon said it was locked, instead of blaming every failure on
+# a dropped network (fac-mre8.50); checking only whether a lock directory stands after
+# the failure was passed over, because an attempt that merely timed out leaves one
+# behind too. On a timeout python3 sends SIGTERM first and SIGKILL only after a short
+# grace, so Archon can remove its own partial staging file instead of leaving up to
+# 97 MB behind in $ARCHON_HOME/plugins.
 add_pi_provider() {
 	python3 -c '
 import subprocess, sys
-proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdout=subprocess.DEVNULL)
-try:
-    sys.exit(proc.wait(timeout=int(sys.argv[2])))
-except subprocess.TimeoutExpired:
-    proc.terminate()
+with open(sys.argv[3], "wb") as error_output:
+    proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error_output)
     try:
-        proc.wait(timeout=5)
+        sys.exit(proc.wait(timeout=int(sys.argv[2])))
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-    sys.exit(124)
-' "$ARCHON_HOME/bin/archon" "$1"
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        sys.exit(124)
+' "$ARCHON_HOME/bin/archon" "$1" "$2"
+}
+
+# Whether an Archon plugin command is still running, for the lock check below: 0 when
+# one is, 1 when none is, and 2 when the running commands cannot be read, so the caller
+# leaves the lock alone rather than guess. A command matches when one of its words
+# names an archon program and a later word is plugin, plugins or provider, which
+# names the commands that take the plugin lock; Archon's server and workflow
+# commands, which never take it, match nothing. The checker's own process and its
+# ancestors are skipped, because a shell that launched install with a command string
+# mentioning a plugin command is no plugin command itself, and a live plugin command
+# is never install's ancestor (fac-mre8.50).
+archon_plugin_command_running() {
+	python3 - <<'EOF'
+import os, subprocess, sys
+try:
+    listing = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
+except Exception:
+    sys.exit(2)
+if listing.returncode != 0:
+    sys.exit(2)
+processes = []
+parents = {}
+for line in listing.stdout.splitlines():
+    fields = line.strip().split(None, 2)
+    if len(fields) != 3:
+        continue
+    try:
+        pid, ppid = int(fields[0]), int(fields[1])
+    except ValueError:
+        continue
+    parents[pid] = ppid
+    processes.append((pid, fields[2]))
+own_pids = set()
+ancestor_pid = os.getpid()
+while ancestor_pid and ancestor_pid not in own_pids:
+    own_pids.add(ancestor_pid)
+    ancestor_pid = parents.get(ancestor_pid, 0)
+for pid, command in processes:
+    if pid in own_pids:
+        continue
+    tokens = command.split()
+    if any(
+        token.rsplit("/", 1)[-1] == "archon"
+        and any(word in ("plugin", "plugins", "provider") for word in tokens[index + 1:])
+        for index, token in enumerate(tokens)
+    ):
+        sys.exit(0)
+sys.exit(1)
+EOF
+}
+
+# Remove Archon's plugin lock when nothing still owns it, so a retry can run. An attempt
+# that timed out or was killed cannot remove its own lock, and the empty directory it
+# leaves at $ARCHON_HOME/plugins/.mutation-lock then fails every later plugin command
+# with "Plugin mutation locked" (fac-mre8.50). The lock goes only when it is empty --
+# rmdir refuses a non-empty directory, so a lock holding anything stays -- and only
+# when no Archon plugin command is still running, because removing a live command's
+# lock would let two plugin mutations race. Remove it unconditionally was passed over
+# for that race; leaving it was passed over because the retry could then never succeed.
+clear_stale_plugin_lock() {
+	plugin_lock=$ARCHON_HOME/plugins/.mutation-lock
+	[ -d "$plugin_lock" ] || return 0
+	plugin_command_status=0
+	archon_plugin_command_running || plugin_command_status=$?
+	if [ "$plugin_command_status" -eq 0 ]; then
+		# Confirm the sighting a second later: a plugin command that was only just
+		# finishing when first seen is gone by then, and its lock is stale in fact,
+		# while one truly still running is still there and still blocks the clear.
+		sleep 1
+		plugin_command_status=0
+		archon_plugin_command_running || plugin_command_status=$?
+	fi
+	[ "$plugin_command_status" -eq 1 ] || return 0
+	rmdir "$plugin_lock" 2>/dev/null || true
 }
 
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
@@ -1359,9 +1444,54 @@ install_versions() {
 	if ! "$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"; then
 		url=https://github.com/coleam00/Archon/releases/download/v$archon_version
 		mkdir -p "$ARCHON_HOME/bin"
-		curl -fsSL -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch"
-		want=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
-		[ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want" ] || { rm -f "$ARCHON_HOME/bin/archon.new"; echo "error: Archon $archon_version download does not match its checksum" >&2; exit 1; }
+		# The Archon download survives GitHub resetting it partway through: the release
+		# rehearsal saw it die twice with curl (92), HTTP/2 stream not closed cleanly,
+		# after about 30 minutes each (fac-mre8.42). curl -C - resumes from the
+		# archon.new the failed attempt leaves behind, so a retry keeps the half hour
+		# already downloaded instead of starting over; restarting whole on every
+		# retry was passed over for exactly that reason. Three attempts per round,
+		# with a pause a test sets to 0 through FACTORY_ARCHON_DOWNLOAD_PAUSE. A
+		# server that refuses the resume range (curl 33) loses the partial file, so
+		# the next attempt starts over. A resumed file whose checksum does not match
+		# -- a partial left by an older pin, say -- is deleted and downloaded fresh
+		# on the second round. When every attempt fails, archon.new stays in place,
+		# so running install again resumes it; the checksum check below still stands
+		# between any download and the binary that replaces the installed one.
+		archon_download_pause=${FACTORY_ARCHON_DOWNLOAD_PAUSE:-5}
+		archon_checksum_matched=0
+		for round in 1 2; do
+			download_status=0
+			for attempt in 1 2 3; do
+				download_status=0
+				curl -fsSL -C - -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch" || download_status=$?
+				if [ "$download_status" -eq 33 ]; then
+					rm -f "$ARCHON_HOME/bin/archon.new"
+					download_status=1
+				fi
+				if [ "$download_status" -eq 0 ]; then break; fi
+				if [ "$attempt" -lt 3 ]; then
+					echo "note: the Archon download from GitHub failed partway through, so install resumes it" >&2
+					sleep "$archon_download_pause"
+				fi
+			done
+			if [ "$download_status" -ne 0 ]; then
+				echo "error: the Archon download from GitHub failed partway through, so run scripts/install.sh again to resume the install." >&2
+				exit 1
+			fi
+			want_checksum=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
+			if [ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want_checksum" ]; then
+				archon_checksum_matched=1
+				break
+			fi
+			rm -f "$ARCHON_HOME/bin/archon.new"
+			if [ "$round" -eq 1 ]; then
+				echo "note: the Archon download from GitHub did not match its checksum, so install downloads it again from the start" >&2
+			fi
+		done
+		if [ "$archon_checksum_matched" -ne 1 ]; then
+			echo "error: Archon $archon_version download does not match its checksum" >&2
+			exit 1
+		fi
 		chmod +x "$ARCHON_HOME/bin/archon.new" && mv "$ARCHON_HOME/bin/archon.new" "$ARCHON_HOME/bin/archon"
 	fi
 	# The plugin download is one network fetch and the usual failure is a dropped
@@ -1371,32 +1501,48 @@ install_versions() {
 	# that ran out of time (exit 124) gets its own sentence: a slow connection that
 	# needs longer than the limit is not a dropped network, and naming
 	# FACTORY_PROVIDER_ADD_TIMEOUT is the way out, since running install again alone
-	# would hit the same limit. provider_add_timeout and provider_add_pause resolve
+	# would hit the same limit. A retry Archon refused on its plugin lock gets its own
+	# sentence too, naming the lock and its path: install greps the captured words for
+	# .mutation-lock (see the capture above), so a lock merely standing after a failure
+	# does not make install blame the lock for a failure the lock did not cause.
+	# provider_add_timeout and provider_add_pause resolve
 	# those settings once (1200 and 5 seconds by default; a test sets the pause to 0
 	# and the timeout to 1), so the bound an attempt runs under and the bound the
 	# timeout sentence names cannot drift apart.
 	if ! grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json"; then
 		provider_add_timeout=${FACTORY_PROVIDER_ADD_TIMEOUT:-1200}
 		provider_add_pause=${FACTORY_PROVIDER_ADD_PAUSE:-5}
+		provider_add_error_file=$(mktemp)
 		provider_status=0
 		for attempt in 1 2; do
 			provider_status=0
-			add_pi_provider "$provider_add_timeout" || provider_status=$?
+			add_pi_provider "$provider_add_timeout" "$provider_add_error_file" || provider_status=$?
+			cat "$provider_add_error_file" >&2
 			if [ "$provider_status" -eq 0 ]; then
 				break
 			fi
 			if [ "$attempt" -eq 1 ]; then
 				echo "note: the Archon pi plugin download from GitHub failed, so install tries once more" >&2
 				sleep "$provider_add_pause"
+				# The failed attempt may have been killed before it could remove
+				# Archon's plugin lock, and a lock still standing would fail this
+				# retry at once; clear it when empty and unowned (see the function).
+				clear_stale_plugin_lock
 			fi
 		done
-		if [ "$provider_status" -eq 124 ]; then
-			echo "error: the Archon pi plugin download from GitHub failed because it ran out of time after $provider_add_timeout seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts/install.sh again to resume the install." >&2
-			exit 1
-		elif [ "$provider_status" -ne 0 ]; then
-			echo "error: the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts/install.sh again to resume the install." >&2
+		if [ "$provider_status" -ne 0 ]; then
+			if [ "$provider_status" -eq 124 ]; then
+				provider_add_message="error: the Archon pi plugin download from GitHub failed because it ran out of time after $provider_add_timeout seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts/install.sh again to resume the install."
+			elif grep -qsF ".mutation-lock" "$provider_add_error_file"; then
+				provider_add_message="error: the Archon pi plugin download from GitHub failed because Archon's plugin lock is held at $ARCHON_HOME/plugins/.mutation-lock, so if no Archon plugin command is running, remove that lock and run scripts/install.sh again to resume the install."
+			else
+				provider_add_message="error: the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts/install.sh again to resume the install."
+			fi
+			echo "$provider_add_message" >&2
+			rm -f "$provider_add_error_file"
 			exit 1
 		fi
+		rm -f "$provider_add_error_file"
 	fi
 	write_archon_retention
 	seed_archon_update_check

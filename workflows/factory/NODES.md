@@ -127,7 +127,9 @@ write; prompt: written into the node; no Flows file, because the gate reads the 
       Record a demo video of this Bead's change working, for the Human's taste-and-fit
       check. Read ~/.local/share/factory/skills/record-demo/SKILL.md and follow it. Save
       the video as "$FACTORY_DEMOS/$WORKFLOW_ID.mp4" (FACTORY_DEMOS is in your
-      environment). Do not change, commit or push any file in this repo.
+      environment). Do not change, commit or push any file in this repo. Never run
+      `rm -rf` on a folder you did not create, including the folder
+      `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
 
       $bead.output
 ```
