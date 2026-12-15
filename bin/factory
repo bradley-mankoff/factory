@@ -13,7 +13,7 @@ reads it from there instead of from a label.
     factory ask <bead id> <kind> <question>                        put an Ask on a Bead
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
-    factory quiet --project <repo>                                 does this pane have a new Ask?
+    factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory land <epic id>                                         land an approved Epic
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
@@ -173,23 +173,30 @@ would start fresh work on a finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a Manager's
 pi-herdr-ding hold check asks at a turn's end: has this Manager's own pane a new Ask waiting
-on the Human that it has not sounded for yet? The pane is the one `FACTORY_PM_AGENT` names in
-the caller's environment, and the Asks are the project's open ones, the same reads
-`factory asks --json --open` lists for the project: the Beads carrying `waiting-on-human`,
-whose comments record the pane that asked (an Ask recording none belongs to the project's
-Project Manager, as `factory asks` reads it), and the Human gates in Archon's attention
-queue, whose asking pane heads the Run's message and falls back the same way. It exits
-nonzero, printing why on stderr, only when one of those Asks belongs to this pane and is not
-yet in this pane's record of sounded Asks, which lives per pane in the Factory's state
-(`~/.local/share/factory/quiet/<pane>.json`, or the folder `FACTORY_QUIET_STATE_DIR` names
-when one is set); it writes the Asks it finds there before exiting nonzero, so the same Ask
-waiting at the next turn exits 0. An Ask the Human answers leaves the record the next time
-the reads answer completely, so the same Bead asked again is a new Ask and sounds again; a
-read that cannot answer finds no new Ask and forgets nothing it cannot see. With no Ask for
-this pane — none waiting, another pane's Ask, a Run moving or ending — it exits 0 silently,
-and so it does in a folder with no Beads project, such as the GM's projects folder, which
-cannot tie the check to one project (fac-as77.37.2). The reads are quick script reads, never
-a model call.
+on the Human that it has not sounded for yet, while the person is at the computer? The pane
+is the one `FACTORY_PM_AGENT` names in the caller's environment, and the Asks are the
+project's open ones, the same reads `factory asks --json --open` lists for the project: the
+Beads carrying `waiting-on-human`, whose comments record the pane that asked (an Ask
+recording none belongs to the project's Project Manager, as `factory asks` reads it), and
+the Human gates in Archon's attention queue, whose asking pane heads the Run's message and
+falls back the same way. At the computer is the presence rule the Heeler quiet path already
+uses: the console is unlocked and keyboard or mouse input arrived within the quiet window,
+the `quiet_while_active_seconds` the Heeler plugin's notify.json
+(`~/.config/herdr/plugins/config/heeler/notify.json`) names, or 300 seconds when that file
+is absent or names none; a presence read that fails or cannot be read counts as away. It
+exits nonzero, printing why on stderr, only when one of those Asks belongs to this pane, is
+not yet in this pane's record of remembered Asks, and the person is at the computer, the
+record living per pane in the Factory's state (`~/.local/share/factory/quiet/<pane>.json`,
+or the folder `FACTORY_QUIET_STATE_DIR` names when one is set). It writes the Asks it finds
+there before deciding, so the same Ask waiting at the next turn exits 0 — and a new Ask
+seen while the person is away is remembered without a sound, so returning to the Mac does
+not sound for it. An Ask the Human answers leaves the record the next time the reads answer
+completely, so the same Bead asked again is a new Ask and sounds again; a read that cannot
+answer finds no new Ask and forgets nothing it cannot see. With no Ask for this pane — none
+waiting, another pane's Ask, a Run moving or ending — it exits 0 silently, and so it does in
+a folder with no Beads project, such as the GM's projects folder, which cannot tie the check
+to one project (fac-as77.37.2, fac-as77.37.3). The reads are quick script reads, never a
+model call.
 
 Everything here is mechanical: a comment, a label, a list and a yes-or-no answer, with no
 model call.
@@ -831,10 +838,10 @@ def bead_ask_keys(repo, manager_pane):
     the way `factory asks` reads it (fac-as77.1.1). The key names the Bead, the kind, when it
     was asked, its question and where its comment sits among the Bead's comments, so the same
     Bead answered and later asked again is a fresh key rather than the Ask that already
-    sounded — even asked again in the same minute with the same kind and question, and even
+    remembered — even asked again in the same minute with the same kind and question, and even
     when no turn ran quiet while it stood answered for the place to be forgotten by. The
     read is incomplete when bd could not answer the label read or a Bead's comments, so a
-    caller remembering sounded Asks keeps the ones it cannot see this turn instead of
+    caller remembering Asks keeps the ones it cannot see this turn instead of
     forgetting them.
     """
     listed = labelled_beads(repo, LABEL)
@@ -876,7 +883,7 @@ def gate_ask_keys(repo, manager_pane):
     the queue stood empty for the first gate's key to be forgotten by. The read is
     incomplete when Archon's queue could not answer or a gate's Run could not be read, for
     the same reason incomplete Bead reads are: a caller must not forget a gate it cannot
-    see this turn, so a gate that already sounded does not sound again when the read
+    see this turn, so a gate already remembered does not sound when the read
     recovers.
     """
     queue = archon_list(repo, "items", "workflow", "attention", "--json")
@@ -897,8 +904,71 @@ def gate_ask_keys(repo, manager_pane):
     return found, complete
 
 
+# The quiet window a Manager's sound waits within when the Heeler plugin's
+# notify.json names none, or cannot be read: 300 seconds, unlike Heeler's own
+# default of 0 (fac-as77.37.3).
+DEFAULT_QUIET_WINDOW_SECONDS = 300
+
+
+def quiet_window_seconds():
+    """The quiet window in seconds: Heeler's notify.json value, or 300 when it names none.
+
+    The Heeler plugin's notify.json (`~/.config/herdr/plugins/config/heeler/
+    notify.json`) names it as quiet_while_active_seconds. The file absent,
+    unreadable, or naming no whole non-negative number of seconds — the way
+    Heeler's own reading rejects anything else — leaves the 300 second default.
+    """
+    notify = os.path.join(
+        os.path.expanduser("~"), ".config", "herdr", "plugins", "config", "heeler", "notify.json"
+    )
+    try:
+        with open(notify) as handle:
+            parsed = json.load(handle)
+    except (OSError, ValueError):
+        return DEFAULT_QUIET_WINDOW_SECONDS
+    value = parsed.get("quiet_while_active_seconds") if isinstance(parsed, dict) else None
+    if isinstance(value, bool):
+        return DEFAULT_QUIET_WINDOW_SECONDS
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, float) and value >= 0 and value.is_integer():
+        return int(value)
+    return DEFAULT_QUIET_WINDOW_SECONDS
+
+
+def at_computer(window_seconds):
+    """True when the person is at the computer by the Heeler quiet path's presence rule.
+
+    The console is unlocked and keyboard or mouse input arrived within `window_seconds`
+    seconds: `ioreg -c IOHIDSystem -d 4` names the idle time in nanoseconds under
+    HIDIdleTime, and `ioreg -n Root -d 1` answers Yes for IOConsoleLocked or
+    CGSSessionScreenIsLocked while the console is locked. A read that fails, times
+    out or answers in words the rule cannot read counts as away, the way Heeler's
+    presence read counts it, so a broken probe never sounds while the person is away.
+    """
+    try:
+        hid = subprocess.run(
+            ["ioreg", "-c", "IOHIDSystem", "-d", "4"],
+            capture_output=True, text=True, timeout=2,
+        )
+        root = subprocess.run(
+            ["ioreg", "-n", "Root", "-d", "1"],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if hid.returncode != 0 or root.returncode != 0:
+        return False
+    idle = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', hid.stdout)
+    if not idle:
+        return False
+    if re.search(r'"(IOConsoleLocked|CGSSessionScreenIsLocked)"\s*=\s*Yes', root.stdout):
+        return False
+    return int(idle.group(1)) / 1e9 < window_seconds
+
+
 def quiet_state_file(pane):
-    """The file remembering the Asks one pane has already sounded for, in the Factory's state.
+    """The file of the Asks one pane has already remembered, sounded for or seen while away.
 
     It lives under `~/.local/share/factory/quiet/`, beside the other state the Factory
     keeps there, unless `FACTORY_QUIET_STATE_DIR` names the folder, as a test's scratch
@@ -910,11 +980,12 @@ def quiet_state_file(pane):
     return os.path.join(folder, f"{safe}.json")
 
 
-def sounded_asks(pane):
-    """The Ask keys the pane has already sounded for; empty when no record can be read.
+def remembered_asks(pane):
+    """The Ask keys the pane has already remembered; empty when no record can be read.
 
-    A missing or unreadable record reads as none sounded: the next new Ask for the pane
-    sounds, and the record is written again, rather than the check failing on its own state.
+    A missing or unreadable record reads as none remembered: the next new Ask for the
+    pane sounds at the computer, and the record is written again, rather than the check
+    failing on its own state.
     """
     try:
         with open(quiet_state_file(pane)) as handle:
@@ -924,8 +995,8 @@ def sounded_asks(pane):
     return {key for key in recorded if isinstance(key, str)} if isinstance(recorded, list) else set()
 
 
-def remember_sounded(pane, keys):
-    """Writes the pane's sounded Asks to its record, making the state folder when missing.
+def remember_asks(pane, keys):
+    """Writes the pane's remembered Asks to its record, making the state folder when missing.
 
     A folder that cannot be written leaves this turn's answer standing — the sound has
     already been decided — and the next turn sounds again rather than the check failing.
@@ -946,12 +1017,15 @@ def quiet(argv):
     project's open Asks from there. Not quiet is exit nonzero with the reason on stderr,
     the one answer a pane's pi-herdr-ding hold command lets the sound play on, and it
     happens only when an open Ask — on a Bead, or a Human gate in Archon's queue — belongs
-    to the pane `FACTORY_PM_AGENT` names and is absent from that pane's sounded record,
-    which the check updates first. Every other answer is exit 0 and no output: no Ask for
+    to the pane `FACTORY_PM_AGENT` names, is absent from that pane's remembered record, and
+    the person is at the computer by the Heeler quiet path's presence rule (see
+    `at_computer` and `quiet_window_seconds`). The check updates the record first, so a
+    new Ask seen while the person is away is remembered without a sound and returning to
+    the Mac does not sound for it. Every other answer is exit 0 and no output: no Ask for
     this pane, another pane's Ask, a Run moving or ending, a folder with no Beads project,
-    or no pane named. An Ask leaves the record only when its read answered completely and
-    no longer lists it, so an answered Ask asked again sounds again and a failed read
-    forgets nothing (fac-as77.37.2).
+    no pane named, or the person away. An Ask leaves the record only when its read answered
+    completely and no longer lists it, so an answered Ask asked again sounds again and a
+    failed read forgets nothing (fac-as77.37.2, fac-as77.37.3).
     """
     project = None
     while argv:
@@ -974,8 +1048,8 @@ def quiet(argv):
     current_beads = {key for key, asking_pane in bead_asks if asking_pane == pane}
     current_gates = {key for key, asking_pane in gate_asks if asking_pane == pane}
     current = current_beads | current_gates
-    sounded = sounded_asks(pane)
-    remembered = sounded | current
+    recorded = remembered_asks(pane)
+    remembered = recorded | current
     # An Ask leaves the record only when its kind's read answered completely and no
     # longer lists it, so a failed read forgets nothing it cannot see.
     for prefix, current_kind, complete in (
@@ -986,9 +1060,9 @@ def quiet(argv):
             remembered = {
                 key for key in remembered if not key.startswith(prefix) or key in current_kind
             }
-    if remembered != sounded:
-        remember_sounded(pane, remembered)
-    if current - sounded:
+    if remembered != recorded:
+        remember_asks(pane, remembered)
+    if current - recorded and at_computer(quiet_window_seconds()):
         sys.exit(
             f"factory: not quiet: {pane} has a new Ask waiting on the Human in {project_name(repo)}"
         )
@@ -1334,7 +1408,7 @@ def latest_ask_fields(repo, bead):
     Readable is False only when bd could not answer; a readable Bead carrying no Ask
     answers (None, True, None). The index is that comment's position among the Bead's
     comments, or None when the Bead carries no Ask: a caller naming one Ask occurrence,
-    as the quiet check's sounded record does, keys on it, so the same Bead asked again
+    as the quiet check's remembered record does, keys on it, so the same Bead asked again
     is a fresh occurrence even within the same minute and with the same kind and
     question, which the minute the comment records cannot tell apart. The one scan
     serves every Ask read (fac-as77.34.2): a caller listing Asks reports an unreadable

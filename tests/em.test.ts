@@ -427,7 +427,8 @@ void test("an EM started through project-manager/start holds its end-of-turn sou
 	// The EM is a Manager start starts, in its own folder (its Epic's worktree): it
 	// carries the same hold command as a Project Manager, factory quiet --project .,
 	// which exits nonzero only when this pane has a new Ask waiting on the person that
-	// it has not sounded for yet (fac-as77.6.1, fac-as77.37.2).
+	// it has not sounded for yet and only while the person is at the computer
+	// (fac-as77.6.1, fac-as77.37.2, fac-as77.37.3).
 	const h = makeHarness();
 	const result = h.run();
 

@@ -356,9 +356,12 @@ export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
 # pi-herdr-ding holds a Manager's end-of-turn sound when the command named here exits
 # 0, and `factory quiet --project .` exits nonzero only when this pane has a new Ask
-# waiting on the person that it has not sounded for yet (fac-as77.37.2): so a Manager
-# sounds once when a question appears to him, and stays silent for Notices passing
-# between Managers, Runs ending and turns with nothing waiting. Every Manager start
+# waiting on the person that it has not sounded for yet and only while the person is
+# at the computer, by the Heeler quiet path's presence rule (fac-as77.37.2,
+# fac-as77.37.3): so a Manager sounds once when a question appears to him while the
+# person is there, stays silent for Notices passing between Managers, Runs ending and
+# turns with nothing waiting, and remembers a question seen while the person is away
+# so returning does not sound for it. Every Manager start
 # names it, from its own folder (a Project Manager's checkout, an EM's worktree),
 # unless the environment already names a command, so a person's own choice wins.
 # It costs nothing on a Mac that does not load pi-herdr-ding (fac-as77.6.1).

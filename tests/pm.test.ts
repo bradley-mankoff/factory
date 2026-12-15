@@ -361,7 +361,8 @@ void test("start points the Notices extension at the pane's Notice file and pi-l
 void test("a Project Manager started by start holds its end-of-turn sound unless its pane has a new Ask", () => {
 	// pi-herdr-ding holds the sound when PI_HERDR_DING_HOLD_COMMAND exits 0, and factory
 	// quiet --project . exits nonzero only when this pane has a new Ask waiting on the
-	// person that it has not sounded for yet (fac-o2r.2, fac-as77.6.1, fac-as77.37.2):
+	// person that it has not sounded for yet and only while the person is at the computer
+	// (fac-o2r.2, fac-as77.6.1, fac-as77.37.2, fac-as77.37.3):
 	// start names that command for every Manager it starts, in the Manager's own folder,
 	// where . is its project.
 	const h = makeHarness();

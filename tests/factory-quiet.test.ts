@@ -1,18 +1,24 @@
 /**
  * factory quiet: the hold check a Manager's pi-herdr-ding runs at a turn's end
- * (fac-as77.37.2). It exits nonzero only when this Manager's own pane — the pane
- * FACTORY_PM_AGENT names — has a new open Ask waiting on the Human it has not
- * sounded for yet, and exits 0 in every other case: no Ask, another pane's Ask,
- * a Run moving or ending, and a folder with no Beads project such as the GM's
- * projects folder. A Human gate in Archon's attention queue counts as this
- * pane's Ask when the Run's message names this pane. The seam is the subcommand,
- * run against a temporary project with stand-ins for `bd` and `archon` first on
- * PATH, a temporary HOME, and a scratch state folder: each stand-in answers its
- * reads from a fixture a test can rewrite between runs and writes down every
- * call, so a test puts and answers Asks and gates, names the pane quiet asks
- * for, and makes a read fail, without a real Beads database, Archon or the
- * Mac's own sounded-Asks record. The stand-ins are the only `bd` and `archon`
- * on the child's PATH, so the Mac's own state is never read.
+ * (fac-as77.37.2, fac-as77.37.3). It exits nonzero only when this Manager's own pane —
+ * the pane FACTORY_PM_AGENT names — has a new open Ask waiting on the Human it has not
+ * sounded for yet and the person is at the computer, and exits 0 in every other case:
+ * no Ask, another pane's Ask, a Run moving or ending, a folder with no Beads project
+ * such as the GM's projects folder, and a new Ask seen while the person is away —
+ * the console locked, or keyboard or mouse input older than the quiet window, the
+ * Heeler quiet path's presence rule. An Ask seen while away is remembered, so
+ * returning to the Mac does not sound for it. A Human gate in Archon's attention
+ * queue counts as this pane's Ask when the Run's message names this pane. The seam
+ * is the subcommand, run against a temporary project with stand-ins for `bd`,
+ * `archon` and the presence read `ioreg` first on PATH, a temporary HOME holding a
+ * fixture Heeler notify.json when a test writes one, and a scratch state folder:
+ * each stand-in answers its reads from a fixture a test can rewrite between runs,
+ * and the bd and archon stand-ins write down every call, so a test puts and answers
+ * Asks and gates, names the pane quiet asks for, locks the console, ages the last
+ * input, names the quiet window, and makes a read fail, without a real Beads
+ * database, Archon, presence read or the Mac's own sounded-Asks record. The
+ * stand-ins are the only `bd`,
+ * `archon` and `ioreg` on the child's PATH, so the Mac's own state is never read.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -58,6 +64,14 @@ type Machine = {
 	failBd: (fail: boolean) => void;
 	/** Makes only the `workflow get` read of a Run fail, leaving the attention queue answering. */
 	failRunGet: (fail: boolean) => void;
+	/** Locks or unlocks the console the presence read reports. */
+	setConsoleLocked: (locked: boolean) => void;
+	/** Ages the last keyboard or mouse input the presence read reports, in seconds. */
+	setIdleSeconds: (seconds: number) => void;
+	/** Makes every presence read fail, the way a read Heeler counts as away fails. */
+	failPresenceRead: (fail: boolean) => void;
+	/** Names the quiet window in the fixture notify.json, or no window when null. */
+	setQuietWindow: (seconds: number | null) => void;
 	/** Stops naming the scratch state folder, so the record lives under the scratch HOME. */
 	useHomeState: () => void;
 	/** Every `bd` call, in the words the stand-in was given. */
@@ -105,6 +119,14 @@ function makeMachine(): Machine {
 	const archonLog = path.join(root, "archon.log");
 	const bdStatus = path.join(root, "bd.status");
 	const runGetStatus = path.join(root, "run-get.status");
+	const ioregStatus = path.join(root, "ioreg.status");
+	const hidFile = path.join(root, "hid.txt");
+	const rootFile = path.join(root, "root.txt");
+	// The person starts at the computer: the console unlocked and input just arrived,
+	// the way Heeler's presence read reports it, so a test that says nothing about
+	// presence sees the sound the earlier Ask cases already expect.
+	fs.writeFileSync(hidFile, '"HIDIdleTime" = 0\n');
+	fs.writeFileSync(rootFile, '"IOConsoleLocked" = No\n');
 	let openAsks: Array<{ id: string }> = [];
 	let gates: Array<{ run: { id: string; workflow?: string }; kind: string; form: string; message: string; pausedAt: string }> = [];
 	const writeAsks = () => fs.writeFileSync(asksFile, `${JSON.stringify(openAsks)}\n`);
@@ -170,6 +192,21 @@ esac
 		{ mode: 0o755 },
 	);
 
+	// The stand-in answers the presence reads from their fixtures: the idle time from
+	// one file and the console lock from another, the way ioreg answers its two reads;
+	// a test can rewrite either file between runs or make the read fail instead.
+	fs.writeFileSync(
+		path.join(bin, "ioreg"),
+		`#!/bin/sh
+[ -s "$QUIET_IOREG_STATUS" ] && exit "$(cat "$QUIET_IOREG_STATUS")"
+case "$*" in
+	*IOHIDSystem*) cat "$QUIET_HID" ;;
+	*Root*) cat "$QUIET_ROOT" ;;
+esac
+`,
+		{ mode: 0o755 },
+	);
+
 	// Only the stand-ins, the system's own python3 for bin/factory, and nothing else: no
 	// Mac `bd` or `archon` can answer a read the test left out, and the scratch HOME and
 	// state folder hold every record bin/factory writes. No inherited HERDR_ variable
@@ -187,6 +224,9 @@ esac
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
 		QUIET_RUN_GET_STATUS: runGetStatus,
+		QUIET_IOREG_STATUS: ioregStatus,
+		QUIET_HID: hidFile,
+		QUIET_ROOT: rootFile,
 		QUIET_ATTENTION: attentionFile,
 		QUIET_RUNNING: runningFile,
 		QUIET_RUNS: runsDir,
@@ -239,6 +279,17 @@ esac
 		},
 		failBd: (fail) => setStatus(bdStatus, fail),
 		failRunGet: (fail) => setStatus(runGetStatus, fail),
+		setConsoleLocked: (locked) =>
+			fs.writeFileSync(rootFile, `"IOConsoleLocked" = ${locked ? "Yes" : "No"}\n`),
+		setIdleSeconds: (seconds) =>
+			fs.writeFileSync(hidFile, `"HIDIdleTime" = ${seconds * 1_000_000_000}\n`),
+		failPresenceRead: (fail) => setStatus(ioregStatus, fail),
+		setQuietWindow: (seconds) => {
+			const dir = path.join(home, ".config", "herdr", "plugins", "config", "heeler");
+			fs.mkdirSync(dir, { recursive: true });
+			const config = seconds === null ? {} : { quiet_while_active_seconds: seconds };
+			fs.writeFileSync(path.join(dir, "notify.json"), `${JSON.stringify(config)}\n`);
+		},
 		useHomeState: () => delete env.FACTORY_QUIET_STATE_DIR,
 		bdCalls: () => logLines(bdLog),
 		archonFolders: () => logLines(archonLog).map((line) => line.split("\t")[0]),
@@ -433,6 +484,133 @@ void test("the sounded record lives in the Factory's state under HOME when no fo
 
 	assert.notEqual(machine.run().status, 0, "the first turn with the new Ask sounds");
 	assert.equal(machine.run().status, 0, "the same Ask waiting again stays silent");
+});
+
+void test("a new Ask with the console unlocked and recent input is not quiet", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setConsoleLocked(false);
+	machine.setIdleSeconds(10);
+
+	const result = machine.run();
+
+	assert.notEqual(result.status, 0, "at the computer, the new Ask sounds");
+	assert.match(result.stderr, /new Ask waiting on the Human/);
+});
+
+void test("a new Ask at a locked console is quiet and does not sound when the person returns", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setConsoleLocked(true);
+	machine.setIdleSeconds(10);
+
+	const away = machine.run();
+
+	assert.equal(away.status, 0, "a locked console holds the sound");
+	assert.equal(away.stderr, "", "quiet stays silent");
+	machine.setConsoleLocked(false);
+
+	assert.equal(machine.run().status, 0, "returning to the Mac does not sound for it");
+});
+
+void test("a new Ask while input is older than the quiet window is quiet and does not sound when input returns", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setIdleSeconds(301);
+
+	const away = machine.run();
+
+	assert.equal(away.status, 0, "input older than the window holds the sound");
+	assert.equal(away.stderr, "", "quiet stays silent");
+	machine.setIdleSeconds(5);
+
+	assert.equal(machine.run().status, 0, "fresh input on return does not sound for it");
+});
+
+void test("a new Human gate at a locked console is quiet and does not sound when the person returns", () => {
+	const machine = makeMachine();
+	machine.gate("run-a", "pm-test");
+	machine.setConsoleLocked(true);
+
+	assert.equal(machine.run().status, 0, "a locked console holds the gate's sound");
+	machine.setConsoleLocked(false);
+
+	assert.equal(machine.run().status, 0, "returning to the Mac does not sound for it");
+});
+
+void test("a presence read that fails counts as away and remembers the Ask", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.failPresenceRead(true);
+
+	const away = machine.run();
+
+	assert.equal(away.status, 0, "a failed presence read sounds for nothing");
+	assert.equal(away.stderr, "", "quiet stays silent");
+	machine.failPresenceRead(false);
+
+	assert.equal(machine.run().status, 0, "the Ask seen while away does not sound later");
+});
+
+void test("with no notify.json naming a window, input just inside 300 seconds is not quiet", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setIdleSeconds(299);
+
+	const result = machine.run();
+
+	assert.notEqual(result.status, 0, "the 300 second default window still sounds at 299");
+	assert.match(result.stderr, /new Ask waiting on the Human/);
+});
+
+void test("with no notify.json naming a window, input 300 seconds ago is past the window", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setIdleSeconds(300);
+
+	assert.equal(machine.run().status, 0, "idle at the window is not within it");
+});
+
+void test("when notify.json names no window, input past 300 seconds is quiet", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietWindow(null);
+	machine.setIdleSeconds(301);
+
+	assert.equal(machine.run().status, 0, "a notify.json naming no window keeps the 300 second default");
+});
+
+void test("when notify.json names no window, input within 300 seconds is not quiet", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietWindow(null);
+	machine.setIdleSeconds(299);
+
+	assert.notEqual(machine.run().status, 0, "a notify.json naming no window keeps the 300 second default");
+});
+
+void test("the quiet window follows notify.json: input past a shorter named window is quiet and remembered", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietWindow(60);
+	machine.setIdleSeconds(120);
+
+	assert.equal(machine.run().status, 0, "120 seconds is past the named 60 second window");
+	machine.setIdleSeconds(10);
+
+	assert.equal(machine.run().status, 0, "the Ask seen while away does not sound when input returns");
+});
+
+void test("the quiet window follows notify.json: input inside a longer named window is not quiet", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietWindow(600);
+	machine.setIdleSeconds(400);
+
+	const result = machine.run();
+
+	assert.notEqual(result.status, 0, "400 seconds is inside the named 600 second window");
+	assert.match(result.stderr, /new Ask waiting on the Human/);
 });
 
 void test("each read asks about the project the caller names", () => {
