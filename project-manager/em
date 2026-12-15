@@ -1,7 +1,9 @@
 #!/bin/sh
 # Opens an Epic Manager for one Epic: a new tab in the project's herdr space, labelled
-# em-<epic id> after the Project Manager's tab, with a Manager started in it by
-# project-manager/start as an EM (fac-as77.1.3).
+# "<Epic title> · <epic id>" so the person can tell its Epics apart in the sidebar (an
+# id-only label was unreadable there), with the title capped at 40 characters so the
+# label stays usable, while the pane inside keeps the bin/pm-pane machine name routing
+# uses. A Manager is started in it by project-manager/start as an EM (fac-as77.1.3).
 #
 #   em <epic id> [--branch <name>]
 #
@@ -305,11 +307,22 @@ fi
 	exit 1
 }
 
-# The new tab in the project's space, labelled for the Epic after the PM's tab: herdr
-# creates tabs at the end, so each EM stands after the PM and the EMs before it. It
-# takes no focus, as factory new's open_manager opens a Manager, so the person's
-# screen stays where they were typing (fac-as77.1.9).
-created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "em-$epic" --no-focus) || {
+# The new tab in the project's space, labelled with the Epic's title and id so the
+# person can read which Epic each EM leads in the sidebar: herdr creates tabs at the
+# end, so each EM stands after the PM and the EMs before it. The title is capped at 40
+# characters, counted as characters rather than bytes so a title with accented or
+# wide letters is cut whole, because a full long title makes the label too wide to
+# read; the pane inside the tab is named separately by start through bin/pm-pane, so
+# routing keeps its machine name whatever this label reads. It takes no focus, as
+# factory new's open_manager opens a Manager, so the person's screen stays where they
+# were typing (fac-as77.1.9).
+tab_title=$(printf '%s' "$title" | python3 -c 'import sys; print(sys.stdin.read()[:40].strip(), end="")')
+if [ -n "$tab_title" ]; then
+	tab_label="$tab_title · $epic"
+else
+	tab_label=$epic
+fi
+created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
 	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
 	exit 1
 }

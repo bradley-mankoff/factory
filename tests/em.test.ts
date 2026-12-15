@@ -54,6 +54,7 @@ function makeHarness(
 		existingBranch?: string;
 		remote?: boolean;
 		issueType?: string;
+		title?: string;
 		labels?: Array<string>;
 		// How the stand-in pi's session starts: "started" records its first message at
 		// once (the default), "delayed" records it about two seconds later, and
@@ -112,7 +113,7 @@ function makeHarness(
 			{
 				id: "fac-123",
 				issue_type: options.issueType ?? "epic",
-				title: "Build the Epic Manager",
+				title: options.title ?? "Build the Epic Manager",
 				labels: options.labels ?? [],
 			},
 		]) + "\n",
@@ -332,7 +333,7 @@ exit 0
 	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, factory, run, calls };
 }
 
-void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
+void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -340,11 +341,23 @@ void test("em opens a tab labelled em-<epic id> in the project's herdr space and
 	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.match(creates[0], /--label em-fac-123/);
+	assert.match(creates[0], /--label Build the Epic Manager · fac-123/);
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
-	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its readable tab label");
+});
+
+void test("em caps a long Epic title in its tab label so the label stays usable, while the pane keeps its machine name", () => {
+	const h = makeHarness({ title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.ok(creates[0].includes("--label One owner for Run cleanup, and an Epic M · fac-123"), `the title is capped at 40 characters before the Epic id: ${creates[0]}`);
+	assert.doesNotMatch(creates[0], /Notice reaches its Project Manager/, "the full long title is not put in the tab label");
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
 });
 
 void test("em opens its tab without taking focus, so the person keeps typing where they were", () => {
