@@ -80,6 +80,8 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
   printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
   printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
+  printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
+  printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
   printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
@@ -117,6 +119,11 @@ exit 0
   delete baseEnv.WORKSPACE;
   delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
+  // The calling shell's live Archon home and Epic Manager identity are a
+  // Manager's launch settings, not this test's: the child carries the scratch
+  // Archon home below and no inherited Epic (fac-as77.41.1).
+  delete baseEnv.FACTORY_EM_EPIC;
+  delete baseEnv.ARCHON_HOME;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;
   delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
@@ -128,6 +135,11 @@ exit 0
       HOME: home,
       PATH: `${bin}:${process.env.PATH}`,
       HERDR_LOG: herdrLog,
+      // The scratch Archon home inside the test's temporary HOME, matching the
+      // Profile's: a Profile naming another home overwrites it as gm reads the
+      // Profile, and one naming none leaves this scratch one standing, never
+      // the calling shell's live home (fac-as77.41.1).
+      ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
@@ -254,6 +266,12 @@ void test("the pane is named gm, with the GM's instructions and the glossary, in
     "the GM loads the Managers' pi folder, never the person's ~/.pi/agent",
   );
   assert.equal(launch.env.FACTORY_PM_AGENT, "gm");
+  assert.equal(
+    launch.env.ARCHON_HOME,
+    path.join(h.home, ".local", "share", "factory", "archon"),
+    "the GM carries the scratch Archon home, never the calling shell's live one",
+  );
+  assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
   assert.equal(launch.env.FACTORY_NOTICES_FILE, "<unset>", "no Notice reader is loaded");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));

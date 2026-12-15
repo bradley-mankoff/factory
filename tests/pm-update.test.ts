@@ -65,7 +65,7 @@ type Harness = {
 	runUpdate: (args?: Array<string>, cwd?: string) => { status: number | null; stdout: string; stderr: string };
 	piCalls: () => Array<{ folder: string; args: string }>;
 	pathPiCalls: () => Array<{ folder: string; args: string }>;
-	archonCalls: () => Array<{ cwd: string; args: string }>;
+	archonCalls: () => Array<{ cwd: string; args: string; archonHome: string }>;
 };
 
 function writePiStub(file: string, log: string): void {
@@ -168,7 +168,7 @@ function makeHarness(): Harness {
 		path.join(bin, "archon"),
 		[
 			"#!/bin/sh",
-			`{ printf 'cwd=%s\\n' "$PWD"; printf 'args=%s\\n' "$*"; } >> "${archonLog}"`,
+			`{ printf 'cwd=%s\\n' "$PWD"; printf 'archon_home=%s\\n' "\${ARCHON_HOME-<unset>}"; printf 'args=%s\\n' "$*"; } >> "${archonLog}"`,
 			'if [ "$1" = workflow ] && [ "$2" = runs ]; then',
 			'  case " $* " in',
 			'    *\\ --all\\ *) cat "$ARCHON_RUNS_FILE";;',
@@ -188,20 +188,28 @@ function makeHarness(): Harness {
 		args: Array<string> = ["update", "--extensions"],
 		cwd?: string,
 	): RunResult {
+		// No inherited Manager launch variables and no live Archon home reach the
+		// launcher: a check run from an Epic Manager pane exports them, and the
+		// Runs check start makes would run against the live Archon (fac-as77.41.1).
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: home,
+			PATH: `${bin}:${process.env.PATH}`,
+			PI_LOG: piLog,
+			ARCHON_RUNS_FILE: archonRunsFile,
+			ARCHON_EMPTY_FILE: archonEmptyFile,
+			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
+			// The launcher must ignore this and refresh the Factory's own
+			// folders: in a Manager's pane it names the Managers' folder.
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
+		};
+		delete env.FACTORY_EM_EPIC;
+		delete env.FACTORY_PM_BRANCH;
+		delete env.FACTORY_NOTICES_FILE;
 		const result = spawnSync(path.join(factory, "project-manager", "pm"), args, {
 			cwd: cwd ?? repo,
 			encoding: "utf8",
-			env: {
-				...process.env,
-				HOME: home,
-				PATH: `${bin}:${process.env.PATH}`,
-				PI_LOG: piLog,
-				ARCHON_RUNS_FILE: archonRunsFile,
-				ARCHON_EMPTY_FILE: archonEmptyFile,
-				// The launcher must ignore this and refresh the Factory's own
-				// folders: in a Manager's pane it names the Managers' folder.
-				PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
-			},
+			env,
 		});
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -220,14 +228,16 @@ function makeHarness(): Harness {
 		return calls;
 	}
 
-	function archonCalls(): Array<{ cwd: string; args: string }> {
+	function archonCalls(): Array<{ cwd: string; args: string; archonHome: string }> {
 		if (!fs.existsSync(archonLog)) {return [];}
-		const calls: Array<{ cwd: string; args: string }> = [];
+		const calls: Array<{ cwd: string; args: string; archonHome: string }> = [];
 		let cwd = "";
+		let archonHome = "";
 
 		for (const line of fs.readFileSync(archonLog, "utf8").split("\n")) {
 			if (line.startsWith("cwd=")) {cwd = line.slice("cwd=".length);}
-			else if (line.startsWith("args=")) {calls.push({ cwd, args: line.slice("args=".length) });}
+			else if (line.startsWith("archon_home=")) {archonHome = line.slice("archon_home=".length);}
+			else if (line.startsWith("args=")) {calls.push({ cwd, args: line.slice("args=".length), archonHome });}
 		}
 
 		return calls;
@@ -275,6 +285,13 @@ void test("it asks Archon across all projects, so a Run in flight elsewhere stil
 		h.archonCalls().some((call) => call.args.includes("--all")),
 		"the Runs check lists across all projects, ignoring the calling folder's scope",
 	);
+	for (const call of h.archonCalls()) {
+		assert.equal(
+			call.archonHome,
+			path.join(h.home, ".local", "share", "factory", "archon"),
+			"the Runs check runs against the scratch Archon home, never the calling shell's live one",
+		);
+	}
 });
 
 void test("with no Run in flight it also refreshes the Runs' folder", () => {
