@@ -15,7 +15,8 @@
  * each stand-in answers its reads from a fixture a test can rewrite between runs,
  * and the bd and archon stand-ins write down every call, so a test puts and answers
  * Asks and gates, names the pane quiet asks for, locks the console, ages the last
- * input, names the quiet window, and makes a read fail, without a real Beads
+ * input, names the quiet window, makes a read fail, and counts the reads a turn
+ * makes, without a real Beads
  * database, Archon, presence read or the Mac's own sounded-Asks record. The
  * stand-ins are the only `bd`,
  * `archon` and `ioreg` on the child's PATH, so the Mac's own state is never read.
@@ -43,10 +44,22 @@ type Machine = {
 	repo: string;
 	/** Runs `factory quiet --project <folder>`, as pi-herdr-ding does at a turn's end. */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
+	/** Runs `factory quiet` and reports how long it took, as pi-herdr-ding's 2-second kill would see it. */
+	runTimed: () => { status: number | null; stderr: string; elapsedMs: number };
+	/** Makes the bd stand-in hang on one Bead's comments while set, or answer again when null. */
+	hangCommentsOn: (bead: string | null) => void;
+	/** Makes every `bd comments` read take the given seconds, or answer at once when null. */
+	slowComments: (seconds: number | null) => void;
+	/** Makes the waiting-on-human label read take the given seconds, or answer at once when null. */
+	slowLabel: (seconds: number | null) => void;
+	/** Makes every Archon `workflow get` read take the given seconds, or answer at once when null. */
+	slowRunGet: (seconds: number | null) => void;
 	/** Puts an open Ask on a Bead: the label read lists it and its comments hold the Ask. */
 	ask: (bead: string, spec?: AskSpec) => void;
 	/** Answers an Ask the way `factory answer` leaves it: its label is gone. */
 	answer: (bead: string) => void;
+	/** Adds a plain comment to a Bead while its Ask still waits, the way a Manager's note does. */
+	comment: (bead: string, text: string) => void;
 	/** Puts a Human gate in Archon's queue, its Run's message naming the pane that started it. */
 	gate: (
 		runId: string,
@@ -74,8 +87,12 @@ type Machine = {
 	setQuietWindow: (seconds: number | null) => void;
 	/** Stops naming the scratch state folder, so the record lives under the scratch HOME. */
 	useHomeState: () => void;
+	/** Rewrites the pane's record as a plain list of Ask keys, the form records had before entries carried counts and panes. */
+	rewriteRecordAsKeys: () => void;
 	/** Every `bd` call, in the words the stand-in was given. */
 	bdCalls: () => Array<string>;
+	/** Every `archon` call, in the words the stand-in was given. */
+	archonCalls: () => Array<string>;
 	/** The folder each `archon` call ran in, in the order the calls came. */
 	archonFolders: () => Array<string>;
 };
@@ -118,6 +135,10 @@ function makeMachine(): Machine {
 	const bdLog = path.join(root, "bd.log");
 	const archonLog = path.join(root, "archon.log");
 	const bdStatus = path.join(root, "bd.status");
+	const hangFile = path.join(root, "bd-hang.status");
+	const slowCommentsFile = path.join(root, "bd-slow-comments.status");
+	const slowLabelFile = path.join(root, "bd-slow-label.status");
+	const slowRunGetFile = path.join(root, "archon-slow-get.status");
 	const runGetStatus = path.join(root, "run-get.status");
 	const ioregStatus = path.join(root, "ioreg.status");
 	const hidFile = path.join(root, "hid.txt");
@@ -128,8 +149,22 @@ function makeMachine(): Machine {
 	fs.writeFileSync(hidFile, '"HIDIdleTime" = 0\n');
 	fs.writeFileSync(rootFile, '"IOConsoleLocked" = No\n');
 	let openAsks: Array<{ id: string }> = [];
+	const commentCount = (bead: string): number => {
+		const file = path.join(commentsDir, `${bead}.json`);
+		if (!fs.existsSync(file)) {return 0;}
+		// SAFETY: appendComment below only ever writes a JSON array of comments to
+		// this file, so its parsed form holds one entry per comment.
+		return (JSON.parse(fs.readFileSync(file, "utf8")) as Array<unknown>).length;
+	};
 	let gates: Array<{ run: { id: string; workflow?: string }; kind: string; form: string; message: string; pausedAt: string }> = [];
-	const writeAsks = () => fs.writeFileSync(asksFile, `${JSON.stringify(openAsks)}\n`);
+	// The label read carries each Bead's comment count, as the real `bd list` does:
+	// the count is how a later turn tells the same waiting Ask from a changed one
+	// without reading its comments again.
+	const writeAsks = () =>
+		fs.writeFileSync(
+			asksFile,
+			`${JSON.stringify(openAsks.map((ask) => ({ id: ask.id, comment_count: commentCount(ask.id) })))}\n`,
+		);
 	const writeAttention = () =>
 		fs.writeFileSync(
 			attentionFile,
@@ -149,6 +184,10 @@ function makeMachine(): Machine {
 	const setStatus = (file: string, fail: boolean) => {
 		if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
 	};
+	/** Writes how long a stand-in read sleeps, or removes the file so it answers at once. */
+	const setSlowSeconds = (file: string, seconds: number | null) => {
+		if (seconds === null) {fs.rmSync(file, { force: true });} else {fs.writeFileSync(file, `${seconds}\n`);}
+	};
 	writeAsks();
 	writeAttention();
 	fs.writeFileSync(runningFile, `${JSON.stringify({ runs: [] })}\n`);
@@ -161,6 +200,17 @@ function makeMachine(): Machine {
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$QUIET_BD_LOG"
 [ -s "$QUIET_BD_STATUS" ] && exit "$(cat "$QUIET_BD_STATUS")"
+if [ -s "$QUIET_HANG_FILE" ]; then
+	for a in "$@"; do
+		if [ "$a" = "$QUIET_HANG_BEAD" ]; then sleep 10; fi
+	done
+fi
+if [ -s "$QUIET_SLOW_COMMENTS_FILE" ]; then
+	case "$*" in *comments*) sleep "$(cat "$QUIET_SLOW_COMMENTS_FILE")" ;; esac
+fi
+if [ -s "$QUIET_SLOW_LABEL_FILE" ]; then
+	case "$*" in *"--label waiting-on-human"*) sleep "$(cat "$QUIET_SLOW_LABEL_FILE")" ;; esac
+fi
 case "$*" in
 	*"--label waiting-on-human"*) cat "$QUIET_ASKS" ;;
 	*comments*)
@@ -186,6 +236,7 @@ case "$1 $2" in
 	"workflow runs") cat "$QUIET_RUNNING" ;;
 	"workflow get")
 		[ -s "$QUIET_RUN_GET_STATUS" ] && exit "$(cat "$QUIET_RUN_GET_STATUS")"
+		[ -s "$QUIET_SLOW_GET_FILE" ] && sleep "$(cat "$QUIET_SLOW_GET_FILE")"
 		if [ -f "$QUIET_RUNS/$3.json" ]; then cat "$QUIET_RUNS/$3.json"; else printf '{}\\n'; fi ;;
 esac
 `,
@@ -220,6 +271,11 @@ esac
 		FACTORY_QUIET_STATE_DIR: stateDir,
 		QUIET_BD_LOG: bdLog,
 		QUIET_BD_STATUS: bdStatus,
+		QUIET_HANG_FILE: hangFile,
+		QUIET_HANG_BEAD: "fac-hang",
+		QUIET_SLOW_COMMENTS_FILE: slowCommentsFile,
+		QUIET_SLOW_LABEL_FILE: slowLabelFile,
+		QUIET_SLOW_GET_FILE: slowRunGetFile,
 		QUIET_ASKS: asksFile,
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
@@ -239,14 +295,32 @@ esac
 	const run = (folder: string = repo) =>
 		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
 
+	const runTimed = () => {
+		const startedAt = Date.now();
+		const result = spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
+		return { status: result.status, stderr: result.stderr ?? "", elapsedMs: Date.now() - startedAt };
+	};
+
 	return {
 		repo,
 		run,
+		runTimed,
+		slowComments: (seconds) => setSlowSeconds(slowCommentsFile, seconds),
+		slowLabel: (seconds) => setSlowSeconds(slowLabelFile, seconds),
+		slowRunGet: (seconds) => setSlowSeconds(slowRunGetFile, seconds),
+		hangCommentsOn: (bead) => {
+			if (bead !== null) {env.QUIET_HANG_BEAD = bead;}
+			setStatus(hangFile, bead !== null);
+		},
 		ask: (bead, spec = {}) => {
+			appendComment(bead, askComment(bead, spec));
 			if (!openAsks.some((ask) => ask.id === bead)) {openAsks.push({ id: bead });}
 
 			writeAsks();
-			appendComment(bead, askComment(bead, spec));
+		},
+		comment: (bead, text) => {
+			appendComment(bead, text);
+			writeAsks();
 		},
 		answer: (bead) => {
 			openAsks = openAsks.filter((ask) => ask.id !== bead);
@@ -291,7 +365,15 @@ esac
 			fs.writeFileSync(path.join(dir, "notify.json"), `${JSON.stringify(config)}\n`);
 		},
 		useHomeState: () => delete env.FACTORY_QUIET_STATE_DIR,
+		rewriteRecordAsKeys: () => {
+			const file = path.join(stateDir, "pm-test.json");
+			// SAFETY: quiet writes the pane's record as a JSON array of entries
+			// holding a key, so the parsed form holds an entry per remembered Ask.
+			const entries = JSON.parse(fs.readFileSync(file, "utf8")) as Array<{ key: string }>;
+			fs.writeFileSync(file, `${JSON.stringify(entries.map((entry) => entry.key))}\n`);
+		},
 		bdCalls: () => logLines(bdLog),
+		archonCalls: () => logLines(archonLog).map((line) => line.split("\t").slice(1).join("\t")),
 		archonFolders: () => logLines(archonLog).map((line) => line.split("\t")[0]),
 	};
 }
@@ -629,4 +711,292 @@ void test("each read asks about the project the caller names", () => {
 	);
 	const [askRead] = machine.bdCalls();
 	assert.ok(askRead?.includes(project), `the Ask read names the project: ${askRead}`);
+});
+
+/** Puts an open Ask asked by pm-test on each Bead named, ready for the next turn. */
+const askPmTestOnEach = (machine: Machine, beads: Array<string>) => {
+	for (const bead of beads) {machine.ask(bead, { askedBy: "pm-test" });}
+};
+
+/** The bd and archon calls one more run of `factory quiet` makes, counted from the stand-ins' logs. */
+const readsOfNextTurn = (machine: Machine) => {
+	const bdBefore = machine.bdCalls().length;
+	const archonBefore = machine.archonCalls().length;
+	const result = machine.run();
+	return {
+		result,
+		bd: machine.bdCalls().slice(bdBefore),
+		archon: machine.archonCalls().slice(archonBefore),
+	};
+};
+
+void test("reads do not grow with remembered Asks: a turn with many remembered Asks reads only the label list and the attention queue", () => {
+	// pi-herdr-ding kills the hold check after 2 seconds (fac-as77.37.4), so a turn
+	// whose Asks are all already remembered must make only the two reads that can
+	// name a new Ask, however many Asks the pane's record already holds.
+	const one = makeMachine();
+	one.ask("fac-1", { askedBy: "pm-test" });
+	assert.notEqual(one.run().status, 0, "the one new Ask sounds, so it is remembered");
+	const oneTurn = readsOfNextTurn(one);
+
+	const many = makeMachine();
+	askPmTestOnEach(many, ["fac-1", "fac-2", "fac-3", "fac-4"]);
+	many.gate("run-a", "pm-test");
+	many.gate("run-b", "pm-test");
+	assert.notEqual(many.run().status, 0, "the new Asks sound, so they are remembered");
+	const manyTurn = readsOfNextTurn(many);
+
+	assert.equal(manyTurn.result.status, 0, manyTurn.result.stderr);
+	assert.equal(manyTurn.bd.length, 1, `one bd read with six Asks remembered: ${manyTurn.bd.join("; ")}`);
+	assert.match(manyTurn.bd[0] ?? "", /list .*--label waiting-on-human/, "the one bd read is the label list");
+	assert.equal(manyTurn.archon.length, 1, `one archon read with six Asks remembered: ${manyTurn.archon.join("; ")}`);
+	assert.match(manyTurn.archon[0] ?? "", /workflow attention/, "the one archon read is the attention queue");
+	assert.deepEqual(
+		{ bd: manyTurn.bd.length, archon: manyTurn.archon.length },
+		{ bd: oneTurn.bd.length, archon: oneTurn.archon.length },
+		"the read count is the same with one remembered Ask as with six",
+	);
+});
+
+void test("a new Ask beside remembered ones reads only its own comments and sounds", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	assert.notEqual(machine.run().status, 0, "the first Ask sounds");
+	machine.ask("fac-2", { askedBy: "pm-test" });
+
+	const turn = readsOfNextTurn(machine);
+
+	assert.notEqual(turn.result.status, 0, "the new Ask sounds");
+	assert.equal(turn.bd.length, 2, `the label list and the new Ask's comments: ${turn.bd.join("; ")}`);
+	assert.ok(
+		turn.bd.some((call) => call.includes("comments") && call.includes("fac-2")),
+		"only the new Ask's comments are read",
+	);
+	assert.equal(turn.archon.length, 1, "no gate is new, so only the attention queue is read");
+});
+
+void test("a new gate beside a remembered gate reads only the new gate's Run", () => {
+	const machine = makeMachine();
+	machine.gate("run-a", "pm-test");
+	assert.notEqual(machine.run().status, 0, "the first gate sounds");
+	machine.gate("run-b", "pm-test");
+
+	const turn = readsOfNextTurn(machine);
+
+	assert.notEqual(turn.result.status, 0, "the new gate sounds");
+	assert.equal(turn.bd.length, 1, "no Bead Ask is new, so only the label list is read");
+	assert.deepEqual(
+		turn.archon.map((call) => call.split(" ").slice(0, 3).join(" ")),
+		["workflow attention --json", "workflow get run-b"],
+		"only the new gate's Run is read",
+	);
+});
+
+void test("another pane's Ask seen once is not read again while it waits", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-other" });
+	assert.equal(machine.run().status, 0, "another pane's Ask is quiet");
+
+	const turn = readsOfNextTurn(machine);
+
+	assert.equal(turn.result.status, 0, "it stays quiet");
+	assert.equal(turn.bd.length, 1, `its comments are not read again: ${turn.bd.join("; ")}`);
+	assert.equal(turn.archon.length, 1, "only the attention queue is read");
+});
+
+void test("a note added to a waiting Ask's Bead does not sound again", () => {
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	assert.notEqual(machine.run().status, 0, "the Ask sounds");
+	machine.comment("fac-1", "A note added while the Ask waits");
+
+	const noted = readsOfNextTurn(machine);
+
+	assert.equal(noted.result.status, 0, noted.result.stderr);
+	assert.equal(noted.bd.length, 2, "the changed Bead's comments are read once to tell a note from a re-ask");
+	const settled = readsOfNextTurn(machine);
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.bd.length, 1, "once the note is read, the next turn reads only the label list");
+	assert.equal(settled.archon.length, 1, "and only the attention queue");
+});
+
+void test("a record written as bare Ask keys does not sound again", () => {
+	// Records on a Mac in use hold bare keys from before entries carried a comment
+	// count and a pane. The first turn on such a record reads the Ask once more and
+	// rewrites its entry in full, without sounding for it again.
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	assert.notEqual(machine.run().status, 0, "the Ask sounds");
+	machine.rewriteRecordAsKeys();
+
+	const migrated = readsOfNextTurn(machine);
+
+	assert.equal(migrated.result.status, 0, migrated.result.stderr);
+	const settled = readsOfNextTurn(machine);
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.bd.length, 1, "once rewritten in full, the next turn reads only the label list");
+	assert.equal(settled.archon.length, 1, "and only the attention queue");
+});
+
+void test("several new Asks on one turn sound once, reading each new Ask once, and the next turn reads only the label list and the attention queue", () => {
+	// pi-herdr-ding allows the hold check 2 seconds (fac-as77.37.4), so the turn several
+	// Asks arrive together must finish its reads and remember them all: reading each new
+	// Ask once, never twice, and leaving the next turn with nothing but the two lists.
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"]);
+	machine.gate("run-a", "pm-test");
+	machine.gate("run-b", "pm-test");
+
+	const first = readsOfNextTurn(machine);
+
+	assert.notEqual(first.result.status, 0, "the several new Asks sound");
+	const commentReads = first.bd
+		.filter((call) => call.includes("comments"))
+		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")));
+	assert.deepEqual(
+		[...commentReads].sort(),
+		["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"],
+		"each new Bead Ask's comments are read exactly once",
+	);
+	assert.equal(first.bd.length, 6, "the label list and no more bd reads");
+	const gateReads = first.archon.filter((call) => call.includes("workflow get")).sort();
+	assert.deepEqual(
+		gateReads.map((call) => call.split(" ").slice(0, 3).join(" ")),
+		["workflow get run-a", "workflow get run-b"],
+		"each new gate's Run is read exactly once",
+	);
+	const second = readsOfNextTurn(machine);
+	assert.equal(second.result.status, 0, second.result.stderr);
+	assert.equal(second.bd.length, 1, `the next turn reads only the label list: ${second.bd.join("; ")}`);
+	assert.equal(second.archon.length, 1, "and only the attention queue");
+});
+
+void test("a turn whose comments read hangs finishes inside its budget partway through several new Asks, keeping the Asks it already read, so the next turn reads only the ones it never reached", () => {
+	// pi-herdr-ding kills the hold check at 2 seconds and plays the sound, writing no
+	// record (fac-as77.37.4): a turn that starts a read for every new Ask in turn and
+	// waits for a hung one gives pi-herdr-ding the kill, and the next turn starts the
+	// batch again from the beginning, sounding on every turn for good. The check must
+	// instead cut the hung read off at its hard deadline, answer on what it read, and
+	// keep the Asks it already read remembered; only the ones it never reached are
+	// read again, so those reads converge instead of restarting.
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.ask("fac-2", { askedBy: "pm-test" });
+	machine.ask("fac-3", { askedBy: "pm-test" });
+	machine.hangCommentsOn("fac-2");
+
+	const hung = machine.runTimed();
+
+	assert.ok(hung.elapsedMs < 2000, `the hung turn answers itself before the kill: ${hung.elapsedMs}ms`);
+	assert.notEqual(hung.status, 0, "the Ask read before the hang sounds");
+	machine.hangCommentsOn(null);
+	const recovery = readsOfNextTurn(machine);
+
+	assert.notEqual(recovery.result.status, 0, "the Asks never reached still sound");
+	assert.equal(recovery.bd.length, 3, `the label list and the two unread Asks: ${recovery.bd.join("; ")}`);
+	assert.ok(
+		recovery.bd.some((call) => call.includes("comments") && call.includes("fac-2")),
+		"the Ask the hung turn was cut off on is read",
+	);
+	assert.ok(
+		recovery.bd.some((call) => call.includes("comments") && call.includes("fac-3")),
+		"the Ask behind it is read",
+	);
+	assert.ok(
+		!recovery.bd.some((call) => call.includes("comments") && call.includes("fac-1")),
+		"the Ask the hung turn already read is not read again",
+	);
+	assert.equal(recovery.archon.length, 1, "only the attention queue is read");
+	const settled = readsOfNextTurn(machine);
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.bd.length, 1, "once the rest are read, the next turn reads only the label list");
+});
+
+void test("several new Asks arriving together with slow comments reads finishes before the 2-second kill and sounds for this pane's Asks it read", () => {
+	// pi-herdr-ding kills the hold check at 2 seconds and plays the sound whatever the
+	// answers were (fac-as77.37.4): a turn that starts a comments read for every new Ask
+	// in turn runs past the kill when several arrive together, so it sounds without ever
+	// reading presence or writing the record, and sounds again next turn. The check must
+	// instead stop starting new reads inside its own budget, answer on what it read, and
+	// leave the unread Asks for the next turn.
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5", "fac-6", "fac-7", "fac-8"]);
+	machine.slowComments(0.3);
+
+	const first = machine.runTimed();
+
+	assert.ok(first.elapsedMs < 2000, `the turn finishes before the kill: ${first.elapsedMs}ms`);
+	assert.notEqual(first.status, 0, "this pane's Asks read this turn sound");
+	machine.slowComments(null);
+	const recovery = readsOfNextTurn(machine);
+
+	assert.notEqual(recovery.result.status, 0, "the Asks the bounded turn never reached sound on the next turn");
+	assert.ok(
+		!recovery.bd.some((call) => call.includes("comments") && call.includes("fac-1")),
+		`the Ask the bounded turn read first is not read again: ${recovery.bd.join("; ")}`,
+	);
+	assert.equal(machine.run().status, 0, "once every Ask is read, the next turn is quiet");
+});
+
+void test("several new Asks arriving together with slow comments reads finishes before the 2-second kill and stays quiet while the person is away", () => {
+	// The away half of the same kill (fac-as77.37.4): a turn killed before it reads
+	// presence sounds while the person is away. Reading presence first and exiting on
+	// what was read inside the budget keeps an away batch-arrival turn quiet and quick,
+	// even though the unread Asks are left for a later turn.
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5", "fac-6", "fac-7", "fac-8"]);
+	machine.setConsoleLocked(true);
+	machine.slowComments(0.3);
+
+	const first = machine.runTimed();
+
+	assert.ok(first.elapsedMs < 2000, `the turn finishes before the kill: ${first.elapsedMs}ms`);
+	assert.equal(first.status, 0, "away holds the sound for the Asks read this turn");
+	assert.equal(first.stderr, "", "quiet stays silent");
+});
+
+void test("a new Ask behind a slow label read still sounds and is remembered on the first turn, when one comments read no longer fits before the hard deadline", () => {
+	// Under load the label read alone can take over a second (fac-as77.37.4): cutting
+	// the turn's first new comments read off at the hard deadline then throws that
+	// read away on every turn, so the Ask is never remembered and never sounds. The
+	// first new read of a turn must be allowed to finish: here the label read takes
+	// 0.6 seconds and the comments read 0.95, so together they pass the deadline the
+	// later reads are cut off at. No elapsed time is asserted here: the gap between
+	// that deadline and pi-herdr-ding's kill is narrower than this Mac's startup
+	// jitter under load, and the batch tests above already assert the turn finishes
+	// before the kill; this test asserts the Ask is remembered and sounds.
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.slowLabel(0.6);
+	machine.slowComments(0.95);
+
+	const first = machine.run();
+
+	assert.notEqual(first.status, 0, "the new Ask behind the slow label read sounds on the first turn");
+	machine.slowLabel(null);
+	machine.slowComments(null);
+	const settled = readsOfNextTurn(machine);
+
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.bd.length, 1, `the sounded Ask is remembered, so only the label list is read: ${settled.bd.join("; ")}`);
+});
+
+void test("a new Human gate behind a slow Run read still sounds and is remembered on the first turn, when its Run read no longer fits before the hard deadline", () => {
+	// The gate half of the same slow opening reads (fac-as77.37.4): the attention
+	// queue is quick but the new gate's Run read is slow, so cutting that first Run
+	// read off at the hard deadline would throw the gate away on every turn and it
+	// would never sound. The first wave of new gate reads must be allowed to finish.
+	const machine = makeMachine();
+	machine.gate("run-a", "pm-test");
+	machine.slowRunGet(1.55);
+
+	const first = machine.run();
+
+	assert.notEqual(first.status, 0, "the new gate behind the slow Run read sounds on the first turn");
+	machine.slowRunGet(null);
+	const settled = readsOfNextTurn(machine);
+
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.archon.length, 1, `the sounded gate is remembered, so only the attention queue is read: ${settled.archon.join("; ")}`);
+	assert.match(settled.archon[0] ?? "", /workflow attention/, "the one Archon read is the attention queue");
 });
