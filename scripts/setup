@@ -456,7 +456,7 @@ for role, purpose in roles:
     print(f"  {role}: {purpose} ({chain})")
 PY
 		fi
-		echo "This step changes no model. Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
+		echo "This step changes no model. Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 		refuse_without_yes models
 	fi
 	if ! signed_in; then
@@ -588,7 +588,7 @@ PY
 		echo "  $role: $(role_purpose "$role") ($(chain_text "$chains_entries_file"))"
 	done
 	echo "Your model roles are set in $chains. A blank answer kept a role's Chain as it was, and an answer replaced that role's whole Chain with the models typed, in order. To change them again, run $src/scripts/setup models --yes again, or run $src/scripts/setup models --yes --edit to open $chains."
-	echo "Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
+	echo "Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
 	fi

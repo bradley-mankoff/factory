@@ -391,14 +391,14 @@ void test("the models step refuses a whole answer when a later model in it was n
 	});
 });
 
-void test("the models step says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+void test("the models step says Claude is used only on a Mac installed with --claude, through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, testChains);
 		signIn(mac);
 		const printed = setup(mac, "models").stdout;
 		assert.ok(
-			printed.includes("Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once"),
-			"the step names the bridge and the sign-in that unlocks it",
+			printed.includes("Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once"),
+			"the step says Claude is used only on a Mac installed with --claude, and names the bridge and the sign-in that unlocks it",
 		);
 		assert.ok(
 			printed.includes("Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."),
@@ -673,9 +673,10 @@ void test("SETUP.md sends an unsigned-in person to pi's own /login, points at th
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 
-void test("SETUP.md says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+void test("SETUP.md says Claude is used only on a Mac installed with --claude, through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.match(guide, /Claude runs only through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
+	assert.match(guide, /Claude is used only on a Mac installed with --claude/, "SETUP.md says Claude is used only on a Mac installed with --claude");
+	assert.match(guide, /through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
 	assert.match(guide, /claude auth login/, "SETUP.md names the Claude Code sign-in");
 	assert.match(guide, /Claude is simply not used/, "SETUP.md says skipping the sign-in leaves Claude unused");
 });
