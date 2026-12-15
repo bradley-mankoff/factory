@@ -1233,6 +1233,11 @@ def em_pane_name(main, epic):
 # How long an answer waits for a Manager it started to take its pane's Notices, the
 # wait bin/report-pm makes (fac-mre8.35).
 MANAGER_SESSION_TIMEOUT = 60
+# How long `factory new` waits for a first Manager's session to take its Notices. A
+# first start on a fresh Mac can pass a minute before its session runs, because pi
+# loads its packages and extensions before session_start and that first load is cold;
+# the answer wait above starts a warm restart instead (fac-mre8.44).
+MANAGER_FIRST_SESSION_TIMEOUT = 180
 MANAGER_NOTICES = os.path.join(FACTORY_ROOT, "notices")
 # The launcher a started Manager runs: project-manager/start beside this command's folder,
 # the one bin/report-pm runs, so an answer starts the same Manager typing pm or em would.
@@ -1288,7 +1293,7 @@ def run_herdr(*args):
     return output
 
 
-def wait_for_manager_session(pane, opened_at):
+def wait_for_manager_session(pane, opened_at, timeout_seconds=MANAGER_SESSION_TIMEOUT):
     """Waits until the Manager's session has taken its pane's Notices.
 
     A started session marks the Notices already in its pane's file as acted on, then
@@ -1298,7 +1303,7 @@ def wait_for_manager_session(pane, opened_at):
     alone is not enough. Raises ManagerNotStarted on timeout.
     """
     status = os.path.join(MANAGER_NOTICES, f"{pane}.status")
-    deadline = time.monotonic() + MANAGER_SESSION_TIMEOUT
+    deadline = time.monotonic() + timeout_seconds
     while True:
         try:
             if os.path.getmtime(status) > opened_at:
@@ -1306,21 +1311,23 @@ def wait_for_manager_session(pane, opened_at):
         except OSError:
             pass
         if time.monotonic() > deadline:
-            raise ManagerNotStarted(f"its session did not take its Notices within {MANAGER_SESSION_TIMEOUT} seconds")
+            raise ManagerNotStarted(f"its session did not take its Notices within {timeout_seconds} seconds")
         time.sleep(0.2)
 
 
-def open_answer_manager(folder, pane, command):
-    """Opens a Manager in a new herdr space that takes no focus, the way bin/report-pm
-    opens a Project Manager: the space in folder, the Manager started in its pane, then a
-    wait for its session to take the pane's Notices. Returns once the Manager is ready, so
-    a Notice left then is delivered.
+def start_manager_in_new_workspace(folder, pane, command, timeout_seconds=MANAGER_SESSION_TIMEOUT):
+    """Opens a Manager in a new herdr space that takes no focus: the space in folder, the
+    Manager started in its pane, then a wait for its session to take the pane's Notices.
+    Returns once the Manager is ready, so a Notice left then is delivered, and so
+    `factory new` reports a Manager open only then. An answer waits the shorter
+    MANAGER_SESSION_TIMEOUT for the warm restart it starts; `factory new` passes the longer
+    first-start wait.
 
     No wait for pi's footer: the session taking the Notices already proves the Manager is
     ready, and the footer text varies — pi writes "(chain) " only when more than one
     provider is available, and an Epic Manager started on the Project Manager's model when
     the Chains file has no em role shows pm there — so a footer wait can time out after a
-    Manager did start, and the answer would be dropped for the Manager that just started.
+    Manager did start, and the caller would act as if no Manager had started.
     """
     opened_at = time.time()
     try:
@@ -1329,7 +1336,7 @@ def open_answer_manager(folder, pane, command):
     except (ValueError, KeyError, TypeError):
         raise ManagerNotStarted(f"herdr workspace create named no pane for {pane}")
     run_herdr("pane", "run", pane_id, command)
-    wait_for_manager_session(pane, opened_at)
+    wait_for_manager_session(pane, opened_at, timeout_seconds)
 
 
 def ancestor_records(repo, bead):
@@ -1460,7 +1467,7 @@ def tell_asking_pane(bead, words, asking_pane):
             if not pane:
                 raise ManagerNotStarted("no Manager pane was named")
             if not manager_running(pane):
-                open_answer_manager(folder, pane, command)
+                start_manager_in_new_workspace(folder, pane, command)
                 started = True
     except HerdrUnreadable:
         # herdr could not be asked, so nothing is started and the Notice is left below as
@@ -1750,25 +1757,24 @@ def github_connected():
 
 
 def open_manager(folder, name):
-    """Opens the project's Project Manager in a herdr workspace that takes no focus, then waits for its pi.
+    """Opens the project's Project Manager in a herdr workspace that takes no focus, then waits for its session.
 
     The project exists without herdr, so a failure names the command that starts the Manager by
     hand. The workspace takes no focus so the Human's own pane keeps the keyboard.
+
+    No wait for pi's footer: the session taking the pane's Notices is the readiness proof, the
+    same proof an answer-started Manager gives (fac-mre8.35), whatever role its footer shows.
+    A footer wait timed out on fresh Macs where the Manager had started all the same, so
+    `factory new` reported a working Manager as one that did not open (fac-mre8.44). The wait
+    is the longer first-start one, because a first pi start on a fresh Mac can pass a minute
+    before its session runs.
     """
     start = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    created, error = run_command(["herdr", "workspace", "create", "--cwd", folder, "--label", name, "--no-focus"], folder)
-    if error is None:
-        pane = json.loads(created)["result"]["root_pane"]["pane_id"]
-        # Wait for the footer's pm role: pi writes the "(chain) " provider prefix only when more than one
-        # provider is available, and a routed Chain entry adds " → <model> • <level>" after the role, so
-        # the pattern's prefix and suffix are both optional. Anchoring keeps any other line that merely
-        # mentions pm from reading as the footer.
-        for args in (["pane", "run", pane, start], ["pane", "wait-output", pane, "--regex", r"(^|\s)(\(chain\) )?pm( → .*|\s*$)", "--timeout", "60000"]):
-            _, error = run_command(["herdr", *args], folder)
-            if error is not None:
-                break
-    if error is not None:
-        sys.exit(f"factory: the project is made, but its Project Manager did not open: {error}\nStart it by hand: cd {folder} && {start}")
+    pane_name = pane_named_by_pm_pane(folder) or f"pm-{name}"
+    try:
+        start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT)
+    except ManagerNotStarted as failure:
+        sys.exit(f"factory: the project is made, but its Project Manager did not open: {failure}\nStart it by hand: cd {folder} && {start}")
 
 
 def make_repo(folder, name, author, email):
@@ -1980,18 +1986,40 @@ def runs_in_flight():
 
     An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
     start, but the Run's nodes call the live helpers the install replaces, so a check
-    that cannot see the state refuses rather than guess.
+    that cannot see the state refuses rather than guess. A Mac with no registered
+    project still gets an answer: Archon needs a git repository to run from, but
+    with `--all` it lists Runs across every project whatever folder it runs in
+    (verified against Archon 0.19.0 from an unregistered folder), so a throwaway
+    empty repository, removed as soon as Archon has answered, stands in for the
+    missing project instead of blaming Archon for a folder that is not there.
     """
     archon = find_archon()
-    scope = find_run_scope()
-    if not archon or not scope:
+    if not archon:
         return None
+    scope = find_run_scope()
+    throwaway_repo = None
+    if not scope:
+        try:
+            throwaway_repo = tempfile.mkdtemp(prefix="factory-runs-")
+            created = subprocess.run(
+                ["git", "init", "-q", throwaway_repo], capture_output=True, text=True
+            )
+        except OSError:
+            created = None
+        if created is None or created.returncode != 0:
+            if throwaway_repo is not None:
+                shutil.rmtree(throwaway_repo, ignore_errors=True)
+            return None
+        scope = throwaway_repo
     try:
         result = subprocess.run(
             [archon, "workflow", "runs", "--all", "--json"], cwd=scope, capture_output=True, text=True
         )
     except OSError:
         return None
+    finally:
+        if throwaway_repo is not None:
+            shutil.rmtree(throwaway_repo, ignore_errors=True)
     if result.returncode != 0:
         return None
     try:

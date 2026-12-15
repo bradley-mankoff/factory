@@ -662,6 +662,23 @@ void test("under the squash landing a failing check is reported and the base bra
 	}
 });
 
+void test("bin/land refuses to land with an empty check, naming the missing FACTORY_CHECK instead of running true", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "" });
+
+	try {
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.notEqual(result.status, 0, "an empty check stops the landing");
+		assert.match(result.stderr, /no FACTORY_CHECK in \.archon\/\.env/, "the refusal names the missing FACTORY_CHECK");
+		assert.match(result.stderr, /check_command/, "the refusal names the missing check_command input");
+		assert.match(landingNote(mac), /^refused to land: .*no FACTORY_CHECK/, "the landing note names the cause");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a check whose command is not on PATH is reported as a check that could not run, naming the command", () => {
 	// The check never ran, so saying the change failed its check misreads the landing
 	// (fac-mre8.40): the landing note, and so the Notice that carries it, must say the

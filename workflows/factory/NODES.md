@@ -8,8 +8,8 @@ syntax. An agent's prompt text lives in the Factory's `prompts/` folder,
 Paste a snippet into the `nodes:` list of a Workflow folder, beside its `fixtures/`, then run
 `archon workflow test <name>`. An AI node names a role, never a model: its `model:` is a
 preference list that keeps the role first and ends in a tier, such as `model: ["@work", medium]`,
-`["@spec-review", large]` or `["@standards-review", large]` — the form `archon validate workflows`
-accepts for a global Workflow, where a bare `@alias` is not portable. On a Factory Mac the role
+`["@spec-review", large]`, `["@standards-review", large]`, `["@demo", medium]` or
+`["@scout", medium]` — the form `archon validate workflows` accepts for a global Workflow, where a bare `@alias` is not portable. On a Factory Mac the role
 alias resolves first, so the role's Chain still sets the model and thinking level (the Human,
 2026-11-06); the tier only applies where the alias is missing, and install binds every tier to
 the work Chain (`bin/archon-roles`), so `@work`'s `medium` and the reviews' `large` fall back to
@@ -91,8 +91,8 @@ previous AI node's session, and a review inside the work agent's session is not 
 
 Judges whether the change follows the repo's coding standards and avoids a baseline of code smells,
 fixing inside the diff what it finds and committing; it withholds only for a defect it cannot fix
-there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (the
-`@work` Chain); tools: all of pi's; no Flows file; the same verdict.
+there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standards-review` (its own
+Chain, `chain/standards-review`); tools: all of pi's; no Flows file; the same verdict.
 
 ```yaml
   - id: standards
@@ -113,36 +113,39 @@ there. Prompt `review_standards` (`prompts/review_standards.md`); role `@standar
 ### The demo agent (`demo`)
 
 Records a video of the change working for a Human gate, following the `record-demo` skill, and
-changes nothing in the repo. Role `@work`; tools: read, bash and write; prompt: written into the
-node; no Flows file, because the gate reads the video's file.
+changes nothing in the repo. Role `@demo` (its own Chain, `chain/demo`); tools: read, bash and
+write; prompt: written into the node; no Flows file, because the gate reads the video's file.
 
 ```yaml
   - id: demo
     context: fresh
     depends_on: [land-hold]
-    model: ["@work", medium]
+    model: ["@demo", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash, write]
     prompt: |
       Record a demo video of this Bead's change working, for the Human's taste-and-fit
       check. Read ~/.local/share/factory/skills/record-demo/SKILL.md and follow it. Save
       the video as "$FACTORY_DEMOS/$WORKFLOW_ID.mp4" (FACTORY_DEMOS is in your
-      environment). Do not change, commit or push any file in this repo.
+      environment). Do not change, commit or push any file in this repo. Never run
+      `rm -rf` on a folder you did not create, including the folder
+      `$FACTORY_DEMOS` names: remove only the files you made, by exact path.
 
       $bead.output
 ```
 
-### The research agents (`look-a`, `look-b`)
+### The scout agents (`look-a`, `look-b`)
 
 Two independent looks at one question, in parallel, each writing its findings and evidence to a file
-in the Run's artifacts, so the Project Manager's context stays free. Role `@work`; tools: read and
+in the Run's artifacts, so the Project Manager's context stays free. Role `@scout` (its own
+Chain, `chain/scout`, shared with the Scouts a Manager sends); tools: read and
 bash; prompt: written into the node; Flows `flows/look-a` and `flows/look-b`: `file-exists
 findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 
 ```yaml
   - id: look-a
     depends_on: [prompts]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -162,7 +165,7 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 
   - id: look-b
     depends_on: [prompts]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -184,19 +187,19 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
 ### The combined findings node (`combine`)
 
 Reads the two research files and writes one combined account: the answer in at most five sentences,
-then where they agree, where they disagree and what is unknown. Role `@work`; tools: read and write;
+then where they agree, where they disagree and what is unknown. Role `@scout`; tools: read and write;
 prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`, `no-changes`.
 
 ```yaml
   - id: combine
     depends_on: [look-a, look-b]
-    model: ["@work", medium]
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
       $prompts.output.marker_combine
       The Run's message starts with the Project Manager's pane and " · "; the question follows: $ARGUMENTS
-      Two researchers answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
+      Two scouts answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
       Write one combined account to $ARTIFACTS_DIR/findings.md. Begin it with the answer
       in at most five sentences, then where they agree, where they disagree and which
       evidence is stronger, and what is still unknown.
@@ -248,14 +251,20 @@ Bead and `bin/finish` names them in the Notice — the only place a task Run, wh
 
 ### The checks (`checks`)
 
-Runs the project's check command, `FACTORY_CHECK` from the project's `.archon/.env`, and prints its
-last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. The work agent was held to the same check
-by its Flows file while it worked; this runs it in a shell node after the agent has finished and the shared git config has been restored (`git-config` above).
+Runs the project's check command, `FACTORY_CHECK` from the project's `.archon/.env` (or the Run's
+`check_command` input, which every node that runs the check or hands it to the landing puts ahead of
+it), and prints its last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. An empty check command
+fails a node that runs the check, naming the missing `FACTORY_CHECK`, rather than passing a check
+that never ran: `sh -c ""` exits 0. The work agent was held to the same check by its Flows file while
+it worked; this runs it in a shell node after the agent has finished and the shared git config has
+been restored (`git-config` above).
 
 ```yaml
   - id: checks
     depends_on: [git-config]
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 ```
@@ -268,9 +277,11 @@ research answer from a change.
   - id: checks
     depends_on: [git-config]
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
+        if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
         sh -c "$FACTORY_CHECK"
       fi
 ```
@@ -291,6 +302,8 @@ files, and fails the node, and so stops the landing, when they fail.
     depends_on: [standards]
     when: "$standards.output.approved == true"
     bash: |
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status

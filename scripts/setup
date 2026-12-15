@@ -14,8 +14,10 @@
 #   scripts/setup github --skip   connect nothing, so every project stays on this Mac
 #   scripts/setup herdr --yes     install herdr
 #   scripts/setup factory --yes   install the Factory core with scripts/install.sh
-#   scripts/setup models --yes    explain each model role and where its Chains live; --edit
-#                                 opens the Chains file after the explanation
+#   scripts/setup models --yes    ask for each Factory role's models, offering only the
+#                                 models this Mac is signed in to, and write each answer
+#                                 through the pi-chains settings program; --edit then
+#                                 opens the Chains file
 #   scripts/setup projects --yes [--path <folder> | --choose]
 #                                 pick the folder new projects go in, ~/Projects by default
 #   scripts/setup addons --yes [--on <name>]... [--off <name>]...
@@ -272,15 +274,189 @@ github_step() {
 	profile_set GIT_EMAIL "$email"
 }
 
-# The model roles of the guided run (fac-amz.3). When nothing is signed in, pi's own /login
-# is the one sign-in: a script cannot put that question to the person, so it says the one
-# thing to type and stops, and the agent runs the step again after the sign-in. With a
-# sign-in, the sign-in reaches the Factory's folders, each role gets one line, the file that
-# sets it is named, and --edit opens it.
+# What one Factory role runs, in one line, for the models walk and its listing (fac-amz.3,
+# fac-as77.29.2). The roles themselves are named once by bin/archon-roles; this only says
+# what each one does, so the person choosing its model knows which job they are setting.
+role_purpose() {
+	case "$1" in
+	pm) echo "plans the project and starts its Runs" ;;
+	em) echo "builds one Epic, starting its Runs" ;;
+	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
+	work) echo "builds each Bead" ;;
+	spec-review) echo "checks that a Run did what its Bead asked" ;;
+	standards-review) echo "checks a Run against the coding standards, and fixes what it finds" ;;
+	demo) echo "records a demo of the change working" ;;
+	scout) echo "looks up one question and hands back a short answer" ;;
+	esac
+}
+
+# The installed pi-chains settings program (pi-chains-config, in the installed pi-chains
+# package's bin folder): the person's own pi folder first, then the Factory's two pi
+# folders, each holding the package pi install put there. FACTORY_PI_CHAINS_CONFIG names
+# the program instead, which is how a test stands in for it at the system's edge.
+chains_config_program() {
+	if [ -n "${FACTORY_PI_CHAINS_CONFIG-}" ] && [ -f "$FACTORY_PI_CHAINS_CONFIG" ]; then
+		printf '%s' "$FACTORY_PI_CHAINS_CONFIG"
+		return 0
+	fi
+	for candidate in \
+		"$HOME/.pi/agent/git/github.com/bradley-mankoff/pi-chains/bin/pi-chains-config.mjs" \
+		"$factory_root/pm-agent/git/github.com/bradley-mankoff/pi-chains/bin/pi-chains-config.mjs" \
+		"$factory_root/pi-agent/git/github.com/bradley-mankoff/pi-chains/bin/pi-chains-config.mjs"; do
+		if [ -f "$candidate" ]; then
+			printf '%s' "$candidate"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# One part of the settings program's get document, saved in $chains_doc_file: the role
+# names it holds (roles), one role's offered models (choices <role>), its offered thinking
+# levels (thinking <role>), or its set entries as model and thinking separated by a tab, one
+# line per entry in Chain order (current <role>), empty when the role has no entry yet.
+chains_doc_part() {
+	python3 - "$chains_doc_file" "$@" <<'PY'
+import json, sys
+
+doc = json.load(open(sys.argv[1]))
+mode = sys.argv[2]
+fields = {field.get("id"): field for field in doc.get("fields", [])}
+if mode == "roles":
+    for entry in fields.get("roles", {}).get("value", []):
+        print(entry.get("name", ""))
+elif mode in ("choices", "thinking", "current"):
+    field = fields.get(f"chain.{sys.argv[3]}", {})
+    if mode == "current":
+        for entry in field.get("value") or []:
+            print(f"{entry.get('model', '')}\t{entry.get('thinking', '')}")
+    else:
+        entry_fields = {entry.get("id"): entry for entry in field.get("entryFields", [])}
+        choice_field = "thinking" if mode == "thinking" else "model"
+        for choice in entry_fields.get(choice_field, {}).get("choices", []):
+            print(choice.get("id", ""))
+PY
+}
+
+# One answer at the models walk, parsed whole before anything is written: the role's models
+# in order, separated by commas, each a choice's number or its model name with a thinking
+# level after it when the person wants one other than the role's current first level (high
+# for a role with none yet). Prints one validated entry per line, model and thinking
+# separated by a tab. An answer naming a model or a thinking level that was not offered, or
+# a place between commas holding anything else, is refused in one sentence, so no set writes
+# part of an answer the person may not have meant. Arguments: the role, the answer, the
+# role's current first thinking level, this repo's folder (for the rerun line in a refusal),
+# the offered models, --, then the offered thinking levels.
+chain_answer_entries() {
+	python3 - "$@" <<'PY'
+import sys
+
+role, answer, current_thinking, src = sys.argv[1:5]
+rest = sys.argv[5:]
+separator = rest.index("--")
+choices, levels = rest[:separator], rest[separator + 1:]
+default_thinking = current_thinking or "high"
+entries = []
+for part in answer.split(","):
+    tokens = part.split()
+    if len(tokens) not in (1, 2):
+        typed = part.strip() or answer
+        print(f"error: {typed} is not a model with its thinking level after it for the {role} role; give each model on its own, separated by commas, for example 1 high, 2 medium, then run {src}/scripts/setup models --yes again", file=sys.stderr)
+        raise SystemExit(1)
+    token = tokens[0]
+    if token.isdigit():
+        index = int(token)
+        model = choices[index - 1] if 1 <= index <= len(choices) else token
+    else:
+        model = token
+    if model not in choices:
+        print(f"error: {token} is not one of the models offered for the {role} role; run {src}/scripts/setup models --yes again and choose one of the numbers or names listed for it in each comma-separated place", file=sys.stderr)
+        raise SystemExit(1)
+    thinking = tokens[1] if len(tokens) == 2 else default_thinking
+    if thinking not in levels:
+        offered = ", ".join(levels[:-1]) + f" or {levels[-1]}" if levels else "off, minimal, low, medium, high, xhigh or max"
+        print(f"error: {thinking} is not a thinking level offered for the {role} role; run {src}/scripts/setup models --yes again and choose one of {offered}", file=sys.stderr)
+        raise SystemExit(1)
+    entries.append((model, thinking))
+for model, thinking in entries:
+    print(f"{model}\t{thinking}")
+PY
+}
+
+# A Chain in one line, as the models walk shows it to the person: each entry as its model and
+# thinking level, joined in order, from the tab-separated entries file it is given. An empty
+# file prints nothing, so the caller says no model is set.
+chain_text() {
+	python3 - "$1" <<'PY'
+import sys
+
+parts = []
+for line in open(sys.argv[1]):
+    model, _, thinking = line.rstrip("\n").partition("\t")
+    if not model:
+        continue
+    parts.append(f"{model} at {thinking}" if thinking else model)
+print(", then ".join(parts))
+PY
+}
+
+# The model roles of the guided run (fac-amz.3, fac-as77.29.2). Install ships no models, so
+# this step asks for each role's models: it offers only the models the Mac is signed in to,
+# which are the choices in the pi-chains settings program's get document, and writes each
+# answer with that program's set, one set per role answered. An answer names the role's
+# models in order, separated by commas, each a choice's number or its model name with a
+# thinking level after it when the person wants one other than the role's current first
+# level (high for a role with none yet), as in 1 high, 2 medium. What an answer types
+# replaces that role's whole Chain, and the walk says so before asking, so a person lists
+# every model they want the role to run on; a blank answer keeps the role's whole Chain as
+# it is and writes nothing for it. When nothing is signed in, pi's own /login is
+# the one sign-in: a script cannot put that question to the person, so it says the one thing
+# to type and stops, and the agent runs the step again after the sign-in. Without the
+# person's yes it only lists each role and its models, and changes nothing.
 models_step() {
 	chains=$(chains_path)
 	if [ "$yes" != --yes ]; then
-		echo "The model roles are set in $chains."
+		echo "The model roles are set in $chains. Setup asks for each role's models, offering only the models this Mac is signed in to."
+		if [ -f "$chains" ]; then
+			echo "Your model roles, from $chains:"
+			# The roles and what each one does, as role and purpose pairs: the roles come
+			# from bin/archon-roles, which names them once, and each purpose is
+			# role_purpose above, so this listing cannot disagree with the walk.
+			set --
+			for role in $("$src/bin/archon-roles" --list); do
+				set -- "$@" "$role" "$(role_purpose "$role")"
+			done
+			python3 - "$chains" "$@" <<'PY'
+import json, sys
+
+pairs = sys.argv[2:]
+roles = list(zip(pairs[0::2], pairs[1::2]))
+path = sys.argv[1]
+try:
+    with open(path) as chains_file:
+        data = json.load(chains_file)
+    if not isinstance(data, dict):
+        raise ValueError("the top level is not each role's Chain")
+    for chain in data.values():
+        if not isinstance(chain, list):
+            raise ValueError("a role's Chain is not a list")
+        for entry in chain:
+            if not isinstance(entry, dict):
+                raise ValueError("a Chain entry is not an object")
+except Exception:
+    print(f"error: {path} is not a Chains file setup can read, so its roles cannot be listed; repair it so each role holds a list of entries with a model and thinking level, or replace its contents with {{}} to start over.", file=sys.stderr)
+    raise SystemExit(1)
+for role, purpose in roles:
+    parts = []
+    for entry in data.get(role) or []:
+        thinking = entry.get("thinking")
+        level = f" at {thinking}" if thinking else ""
+        parts.append(f"{entry.get('model', '')}{level}")
+    chain = ", then ".join(parts) if parts else "no model set"
+    print(f"  {role}: {purpose} ({chain})")
+PY
+		fi
+		echo "This step changes no model. Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 		refuse_without_yes models
 	fi
 	if ! signed_in; then
@@ -293,29 +469,126 @@ models_step() {
 	fi
 	link_sign_in
 	echo "Your pi sign-in now reaches the Factory's Project Managers and Runs."
-	echo "Your model roles, from $chains:"
-	python3 - "$chains" <<'PY'
+	chains_program=$(chains_config_program) || {
+		echo "error: no pi-chains settings program (pi-chains-config) is installed on this Mac, so no role's models can be asked for or written; install the Factory first with $src/scripts/setup factory --yes" >&2
+		exit 1
+	}
+	# The pi folder whose signed-in models are offered: the person's own when they have a
+	# sign-in there, else the Managers' folder, where a sign-in made in the Factory's pi
+	# lives. The settings program writes the Chains file the Profile names either way.
+	if [ -s "$HOME/.pi/agent/auth.json" ]; then
+		chains_agent_dir=$HOME/.pi/agent
+	else
+		chains_agent_dir=$factory_root/pm-agent
+	fi
+	chains_config() {
+		if [ -x "$chains_program" ]; then
+			PI_CHAINS_FILE="$chains" "$chains_program" "$@" --agent-dir "$chains_agent_dir"
+		else
+			PI_CHAINS_FILE="$chains" node "$chains_program" "$@" --agent-dir "$chains_agent_dir"
+		fi
+	}
+	chains_doc_file=$(mktemp "${TMPDIR:-/tmp}/factory-setup-models.XXXXXX")
+	chains_entries_file=$(mktemp "${TMPDIR:-/tmp}/factory-setup-models-entries.XXXXXX")
+	trap 'rm -f "$chains_doc_file" "$chains_entries_file"' EXIT
+	# One get or set of the settings program, with its failure shown in one place: a get
+	# replaces the saved get document, a set takes the document it is given on its
+	# standard input, and either failing prints what it printed and stops the walk.
+	chains_config_get() {
+		if ! chains_config get > "$chains_doc_file"; then
+			cat "$chains_doc_file" >&2
+			exit 1
+		fi
+	}
+	chains_config_set() {
+		if ! set_output=$(printf '%s' "$1" | chains_config set); then
+			echo "$set_output" >&2
+			exit 1
+		fi
+	}
+	factory_roles=$("$src/bin/archon-roles" --list)
+	chains_config_get
+	# A fresh Mac's Chains file is blank, so it holds no role and the get document offers
+	# no model's choices yet: add every Factory role the file does not hold with one set,
+	# keeping the roles it already has and their order, then read the document again.
+	existing_roles=$(chains_doc_part roles | tr '\n' ' ')
+	missing_roles=
+	all_roles=$existing_roles
+	for role in $factory_roles; do
+		case " $existing_roles " in
+		*" $role "*) ;;
+		*) missing_roles="$missing_roles $role"; all_roles="$all_roles $role" ;;
+		esac
+	done
+	if [ -n "$missing_roles" ]; then
+		roles_doc=$(python3 - $all_roles <<'PY'
 import json, sys
 
-roles = [
-    ("pm", "plans the project and starts its Runs"),
-    ("em", "builds one Epic, starting its Runs"),
-    ("gm", "looks after the whole Mac: admin, the roadmap and questions about the Factory"),
-    ("spec-review", "checks that a Run did what its Bead asked"),
-    ("work", "builds each Bead"),
-    ("scout", "looks up one question and hands back a short answer"),
-]
-data = json.load(open(sys.argv[1]))
-for role, purpose in roles:
-    entries = data.get(role) or []
-    first = entries[0] if entries else {}
-    model = first.get("model", "no model set")
-    thinking = first.get("thinking")
-    level = f" at {thinking}" if thinking else ""
-    print(f"  {role}: {purpose} ({model}{level})")
+print(json.dumps({"schema": "bar-config/1", "values": {"roles": [{"name": name} for name in sys.argv[1:]]}}))
 PY
-	echo "To change a role, edit $chains, or run $src/scripts/setup models --yes --edit to open it."
-	echo "This step changes no model. Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
+)
+		chains_config_set "$roles_doc"
+		chains_config_get
+	fi
+	# No role is asked for before every role has a model to offer, so a Mac with no
+	# signed-in model is told so at once rather than partway through the walk.
+	for role in $factory_roles; do
+		if [ -z "$(chains_doc_part choices "$role")" ]; then
+			echo "error: no model is offered for the $role role, because no model this Mac is signed in to is known to pi-chains-config; sign in with /login, then run $src/scripts/setup models --yes again" >&2
+			exit 1
+		fi
+	done
+	echo "For each Factory role, type its models in order, separated by commas, each a number or name with its thinking level after it when you want one other than its current first level (for example: 1 high, 2 medium); press Enter alone to keep its Chain as it is. What you type replaces that role's whole Chain, so list every model you want it to run on, in order."
+	for role in $factory_roles; do
+		current_entries=$(chains_doc_part current "$role")
+		current_model=
+		current_thinking=
+		current_text="no model set"
+		if [ -n "$current_entries" ]; then
+			printf '%s\n' "$current_entries" > "$chains_entries_file"
+			current_model=$(awk -F '\t' 'NR == 1 {print $1}' "$chains_entries_file")
+			current_thinking=$(awk -F '\t' 'NR == 1 {print $2}' "$chains_entries_file")
+			if [ -n "$current_model" ]; then
+				current_text=$(chain_text "$chains_entries_file")
+			fi
+		fi
+		echo "  $role: $(role_purpose "$role") ($current_text)"
+		choices=$(chains_doc_part choices "$role")
+		thinking_levels=$(chains_doc_part thinking "$role")
+		number=0
+		for choice in $choices; do
+			number=$((number + 1))
+			printf '    %s) %s\n' "$number" "$choice"
+		done
+		printf 'Models for %s: ' "$role"
+		answer=
+		read -r answer || answer=
+		if [ -z "$answer" ]; then
+			if [ -z "$current_model" ]; then
+				echo "error: no model was chosen for the $role role, and it has none set; run $src/scripts/setup models --yes again and choose one for it" >&2
+				exit 1
+			fi
+			echo "  $role: $(role_purpose "$role") ($current_text)"
+			continue
+		fi
+		if ! chain_answer_entries "$role" "$answer" "$current_thinking" "$src" $choices -- $thinking_levels > "$chains_entries_file"; then
+			exit 1
+		fi
+		role_doc=$(python3 - "$role" "$chains_entries_file" <<'PY'
+import json, sys
+
+entries = []
+for line in open(sys.argv[2]):
+    model, thinking = line.rstrip("\n").split("\t")
+    entries.append({"model": model, "thinking": thinking, "seats": [], "fast": False})
+print(json.dumps({"schema": "bar-config/1", "values": {f"chain.{sys.argv[1]}": entries}}))
+PY
+)
+		chains_config_set "$role_doc"
+		echo "  $role: $(role_purpose "$role") ($(chain_text "$chains_entries_file"))"
+	done
+	echo "Your model roles are set in $chains. A blank answer kept a role's Chain as it was, and an answer replaced that role's whole Chain with the models typed, in order. To change them again, run $src/scripts/setup models --yes again, or run $src/scripts/setup models --yes --edit to open $chains."
+	echo "Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once. Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
 	fi
