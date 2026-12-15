@@ -436,11 +436,12 @@ void test("em starts pi with a first message naming the Epic, so the EM starts w
 	);
 });
 
-void test("an EM started through project-manager/start holds its end-of-turn sound while a Run of its project moves", () => {
+void test("an EM started through project-manager/start holds its end-of-turn sound unless its pane has a new Ask", () => {
 	// The EM is a Manager start starts, in its own folder (its Epic's worktree): it
 	// carries the same hold command as a Project Manager, factory quiet --project .,
-	// which exits 0 exactly while a Run of the project is moving and nothing waits on
-	// the person (fac-as77.6.1).
+	// which exits nonzero only when this pane has a new Ask waiting on the person that
+	// it has not sounded for yet and only while the person is at the computer
+	// (fac-as77.6.1, fac-as77.37.2, fac-as77.37.3).
 	const h = makeHarness();
 	const result = h.run();
 
