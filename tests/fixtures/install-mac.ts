@@ -93,7 +93,7 @@ export type Mac = {
 		swift: string;
 		codesign: string;
 	};
-	install: (input?: string) => { status: number | null; stdout: string; stderr: string };
+	install: (argsOrInput?: Array<string> | string) => { status: number | null; stdout: string; stderr: string };
 };
 
 /** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
@@ -128,6 +128,7 @@ const profileKeys = [
 	"DEMOS_URL",
 	"DEMOS_SERVE",
 	"LIBRARY_REPO",
+	"CLAUDE",
 ];
 
 /** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
@@ -190,7 +191,34 @@ if (args[0] === "install") {
 	// installs twice reads that copy to tell a second install asking again from none.
 	const source = args[1];
 	if (source.startsWith("git:github.com/")) {
-		fs.mkdirSync(path.join(dir, "git", ...source.slice(4).split("@")[0].split("/")), { recursive: true });
+		const gitDir = path.join(dir, "git", ...source.slice(4).split("@")[0].split("/"));
+		fs.mkdirSync(gitDir, { recursive: true });
+		// As real pi does through npm, the bridge's dependencies include the Agent SDK
+		// and, unless optional dependencies are skipped on the npm command line, the
+		// SDK's platform package carrying the bundled Claude Code for this Mac's
+		// platform. Real pi runs a git package's dependencies as <npmCommand> install
+		// --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
+		// folder settings' npmCommand or plain npm: an --omit on that command line
+		// replaces the npm_config_omit the pi process inherited, and repeated --omit
+		// flags add up beside it. A download also leaves a line in the folder's
+		// bundled-downloads.log in the folder root, outside the platform
+		// package, so a test can tell never-downloaded from downloaded-then-removed.
+		if (source.includes("pi-claude-bridge")) {
+			const sdkRoot = path.join(gitDir, "node_modules", "@anthropic-ai");
+			fs.mkdirSync(path.join(sdkRoot, "claude-agent-sdk"), { recursive: true });
+			fs.writeFileSync(path.join(sdkRoot, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}\\n');
+			const npmCommand = Array.isArray(settings.npmCommand) ? settings.npmCommand : ["npm"];
+			const commandLine = [...npmCommand, "install", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund"];
+			const cliOmit = commandLine.flatMap((arg, i) => arg.startsWith("--omit=") ? [arg.slice(7)] : arg === "--omit" && commandLine[i + 1] ? [commandLine[i + 1]] : []);
+			const omit = cliOmit.length > 0 ? cliOmit : (process.env.npm_config_omit || process.env.NPM_CONFIG_OMIT || "").split(",").map((part) => part.trim());
+			if (!omit.includes("optional")) {
+				const platformName = "claude-agent-sdk-" + process.platform + "-" + process.arch;
+				const platformDir = path.join(sdkRoot, platformName);
+				fs.mkdirSync(platformDir, { recursive: true });
+				fs.writeFileSync(path.join(platformDir, "claude"), "the bundled Claude Code\\n");
+				fs.appendFileSync(path.join(dir, "bundled-downloads.log"), platformName + "\\n");
+			}
+		}
 	} else if (source.startsWith("npm:")) {
 		const spec = source.slice(4);
 		const at = spec.indexOf("@", 1);
@@ -241,6 +269,16 @@ export const makeMac = (options: {
 	noBrew?: boolean;
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
+	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
+	// Claude Code installed where the person's shell finds it.
+	claudeOnPath?: boolean;
+	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
+	// on the stand-in Mac's PATH, so install finds it in that folder alone.
+	claudeInLocalBin?: boolean;
+	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
+	// in place, so a test sees what install does when Claude Code is still missing
+	// after the installer ran (fac-as77.19.3).
+	claudeInstallerFails?: boolean;
 } = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
@@ -275,6 +313,7 @@ export const makeMac = (options: {
 	const profile = join(home, ".config", "factory", "profile");
 
 	if (options.profile) {writeFileSync(profile, options.profile + (options.profileExtra ?? ""));}
+
 	// The Human's skill folders, where install links the Factory's skills.
 	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
@@ -409,6 +448,7 @@ exit 0`;
 	const realCurl =
 		["/usr/bin/curl", "/bin/curl", "/opt/homebrew/bin/curl"].find((p) => existsSync(p)) ??
 		"/usr/bin/curl";
+
 	const asset = join(dir, "archon-release");
 	const assetName = `archon-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 	writeFileSync(asset, `#!/bin/sh\n${archonStub(pinnedArchon)}\n`);
@@ -457,9 +497,17 @@ case "$url" in
 			cp "${asset}" "$out"
 		fi
 		;;
+	*/claude.ai/install.sh)
+		# Anthropic's official Claude Code installer, as a person gets it with
+		# curl -fsSL https://claude.ai/install.sh | bash: it puts claude in
+		# ~/.local/bin. When CLAUDE_INSTALLER_FAILS is set it puts nothing there.
+		[ "\${CLAUDE_INSTALLER_FAILS:-}" = 1 ] && { printf 'curl: (22) Claude installer unavailable\\n' >&2; exit 22; }
+		printf '%s\\n' 'mkdir -p "$HOME/.local/bin"' 'printf "#!/bin/sh\\nexit 0\\n" > "$HOME/.local/bin/claude"' 'chmod +x "$HOME/.local/bin/claude"'
+		;;
 	*) printf 'curl: not a release URL: %s\\n' "$url" >&2; exit 22 ;;
 esac`,
 	);
+
 	if (!options.noLibrary) {
 		mkdirSync(library, { recursive: true });
 		writeFileSync(join(library, ".git"), "gitdir: ../library.git\n");
@@ -483,6 +531,12 @@ esac`,
 	// The Human's plain-voice skill, which the Project Managers read from its repo.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
+
+	// A claude program where the test asks for one (fac-as77.19.2): on PATH, or only in
+	// ~/.local/bin where Anthropic's installer puts it.
+	if (options.claudeOnPath) {stub(join(bin, "claude"), "exit 0");}
+
+	if (options.claudeInLocalBin) {stub(join(home, ".local", "bin", "claude"), "exit 0");}
 
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
 	// in the Factory's own folder when a Mac has none. On a blank Mac the stubs run on the
@@ -664,6 +718,7 @@ bootout)
 esac
 exit 0`,
 	);
+
 	// beads-ui, as far as install can tell: each project's path is one workspace, keyed by
 	// its path the way the running server keeps them, a start from a folder with no
 	// Beads database registers nothing, and --version reports the version install.sh pins,
@@ -682,6 +737,7 @@ start)
 	;;
 esac
 exit 0`;
+
 	stub(join(bin, "bdui"), bduiBody);
 	writeFileSync(join(dir, "bdui-template"), `#!/bin/sh\n${bduiBody}\n`);
 	chmodSync(join(dir, "bdui-template"), 0o755);
@@ -710,7 +766,10 @@ exit 0`;
 	if (hideBrew) {
 		const real = join(dir, "real-bin");
 		mkdirSync(real, { recursive: true });
-		const absent = new Set(["brew", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
+		// claude is absent too: a Mac built from this Mac's own commands does not inherit
+		// this Mac's own Claude Code, so a test that wants one there asks for it with
+		// claudeOnPath or claudeInLocalBin.
+		const absent = new Set(["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) {continue;}
@@ -779,20 +838,40 @@ exit 0`;
 		FACTORY_PROVIDER_ADD_PAUSE: "0",
 		// Nor between Archon binary download attempts (fac-mre8.42).
 		FACTORY_ARCHON_DOWNLOAD_PAUSE: "0",
+		// No claude at the absolute Homebrew paths: the test Mac's own /opt/homebrew/bin
+		// is not the stand-in Mac's, so a stand-in Mac with no claude truly has none
+		// anywhere install looks (fac-as77.19.3).
+		FACTORY_CLAUDE_CANDIDATES: join(dir, "no-claude-here", "claude"),
 	};
 
+	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
+
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
+
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
+
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
+
 	if (options.providerAddReadsStdin) {env.PROVIDER_ADD_READS_STDIN = "1";}
+
 	if (options.providerAddLeavesLock) {env.PROVIDER_ADD_LEAVES_LOCK = options.providerAddLeavesLock;}
+
 	if (options.providerAddHangFirst) {env.PROVIDER_ADD_HANG_FIRST = "1";}
+
 	if (options.archonDownloadFailures !== undefined) {env.ARCHON_DOWNLOAD_FAILURE_LIMIT = String(options.archonDownloadFailures);}
+
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
-	const install = (input?: string) =>
-		spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env, ...(input === undefined ? {} : { input }) });
+	const install = (argsOrInput: Array<string> | string = []) => {
+		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+
+		if (Array.isArray(argsOrInput)) {
+			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
+		}
+
+		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
+	};
 
 	return { home, profile, env, logs, install };
 };
@@ -851,5 +930,6 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 		.filter((line) => line !== "")
 		.map((line) => {
 			const tab = line.indexOf("\t");
+
 			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});

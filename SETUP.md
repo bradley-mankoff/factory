@@ -100,9 +100,10 @@ At each prompt, an answer names that role's whole Chain in order, its models sep
 commas, and replaces its Chain with the models typed; a blank answer keeps its whole
 Chain, fallbacks included. So a person who wants to change only a role's first model and
 keep its fallbacks lists those fallbacks after the new first model in the same answer.
-Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
-`claude auth login` once in a terminal. Without that sign-in Claude is simply not used, and each role runs on the
-next model in its Chain, with no other harm.
+Claude is used only on a Mac installed with --claude, through the Claude bridge, which
+uses the Claude Code sign-in: run `claude auth login` once in a terminal. Without that
+sign-in Claude is simply not used, and each role runs on the next model in its Chain,
+with no other harm.
 
 Ask: "Do you want to change any role's models now?"
 

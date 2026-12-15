@@ -4,6 +4,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh
 #   curl -fsSL ... | sh -s -- --yes     an unattended run, such as the test Mac
+#   curl -fsSL ... | sh -s -- --claude  install with the Claude bridge, and record that
+#                                       choice in the Mac's Profile so updates keep it
 #
 # It runs with only what a blank Mac has: sh, uname, curl, tar and Homebrew once the
 # person has it. It never clones anything, because a blank Mac's git is only Apple's
@@ -12,9 +14,9 @@
 # Homebrew's own install line, lists everything it will install that the Mac lacks, asks
 # one yes on the terminal even though the script arrives through a pipe (or takes --yes),
 # installs the missing tools through Homebrew, then unpacks the newest Factory release
-# into the Factory's own folder and runs its install, which brings the pinned Archon,
-# the Factory's own pi and the Claude bridge and records the release's version and
-# source. It then opens the Factory's own pi, the copy in the Factory's root and never
+# into the Factory's own folder and runs its install, which brings the pinned Archon
+# and the Factory's own pi, and the Claude bridge only with --claude, and records the
+# release's version and source. It then opens the Factory's own pi, the copy in the Factory's root and never
 # a pi the person installed themselves, with the setup guide, where the person signs in
 # to a model if the Factory's pi has no sign-in yet and pi guides only the choices that
 # are theirs. Running the same command again after a closed terminal or a failure carries on
@@ -40,11 +42,13 @@ set -eu
 
 main() {
 	assume_yes=0
+	want_claude=0
 	for arg in "$@"; do
 		case "$arg" in
 		--yes | -y) assume_yes=1 ;;
+		--claude) want_claude=1 ;;
 		*)
-			echo "usage: install-command [--yes]" >&2
+			echo "usage: install-command [--yes] [--claude]" >&2
 			exit 2
 			;;
 		esac
@@ -112,7 +116,11 @@ main() {
 	if [ "$need_herdr" = 1 ]; then echo "- herdr (each Project Manager's pane)"; fi
 	if [ "$need_board" = 1 ]; then echo "- beads-ui (the Beads board, started at login)"; fi
 	echo "- $factory_line into ~/.local/share/factory"
-	echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
+	if [ "$want_claude" = 1 ]; then
+		echo "  plus the pinned Archon, the Factory's own pi and the Claude bridge that the Factory brings"
+	else
+		echo "  plus the pinned Archon and the Factory's own pi (the Claude bridge only with --claude)"
+	fi
 
 	if [ "$assume_yes" != 1 ]; then
 		printf 'Install all of this? [y/N] '
@@ -182,10 +190,12 @@ main() {
 	mkdir -p "$factory"
 	rm -rf "$release_dir"
 	mv "$unpacked" "$release_dir"
+	install_args=
+	if [ "$want_claude" = 1 ]; then install_args=--claude; fi
 	if [ -n "${version-}" ]; then
-		FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh" < /dev/null
+		FACTORY_VERSION=$version FACTORY_SOURCE=${release_source:-unknown} sh "$release_dir/scripts/install.sh" $install_args < /dev/null
 	else
-		sh "$release_dir/scripts/install.sh" < /dev/null
+		sh "$release_dir/scripts/install.sh" $install_args < /dev/null
 	fi
 
 	echo "The Factory is installed."
