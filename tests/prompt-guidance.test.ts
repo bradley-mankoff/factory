@@ -603,7 +603,8 @@ void test("the EM preamble names the one Epic and branch the EM leads, under the
 void test("the EM preamble limits the EM to building its own Epic's Beads", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You only build/);
-	assert.match(flat, /For the Beads of your Epic you choose Workflows, start and read Runs, record each Run on its Bead, follow up when a Run ends, and clean up each Run's worktree/);
+	assert.match(flat, /For the Beads of your Epic you choose Workflows, start and read Runs, record each Run on its Bead, and clean up each Run's worktree/);
+	assert.doesNotMatch(flat, /follow up when a Run ends/, "the preamble no longer sends the EM to follow up a Run that ended on its own");
 	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
 });
 
@@ -627,9 +628,10 @@ void test("the EM preamble puts the EM's questions to the Human on its Epic's Be
 	assert.match(flat, /show the question in full in your own tab/);
 });
 
-void test("the EM preamble sends its Project Manager a Notice in exactly two cases, by who owns what an answer would change", () => {
+void test("the EM preamble sends its Project Manager a Notice in three cases, by who owns what an answer would change", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /You send your Project Manager a Notice in exactly two cases, and in no others/);
+	assert.match(flat, /You send your Project Manager a Notice in three cases, and in no others/);
+	assert.doesNotMatch(flat, /exactly two cases/, "the old exactly-two-cases wording is gone");
 	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(develop, or main where the project has no develop\) so your Project Manager can start the epic review on it/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
 	assert.match(flat, /each piece's demo yes already approved that piece, and no landing Ask is put for your Epic/);
@@ -637,6 +639,18 @@ void test("the EM preamble sends its Project Manager a Notice in exactly two cas
 	assert.match(flat, /your Epic itself is wrong and needs your Project Manager's planning/);
 	assert.match(flat, /a decision that would change the Spec, your Epic's scope, or another Epic/);
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
+});
+
+void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
+});
+
+void test("the EM preamble says the EM records an unlanded Run, sends one Notice, ends its turn, and waits for the PM's answer", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /you record the Run on its Bead first, send your Project Manager one Notice with those facts, and end your turn/);
+	assert.match(flat, /You do not adopt, resume, rerun, merge, hand-edit or write a new Bead until your Project Manager's answer Notice arrives/);
+	assert.match(flat, /When that answer Notice arrives, do the next step it names/);
 });
 
 void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run and factory-epic-review", () => {
@@ -725,7 +739,54 @@ void test("the status check's step 7 has a PM propose Epics it would open an EM 
 void test("the status check's step 7 has an EM propose its own Epic's ready Beads it would start", () => {
 	const check = part("## When a session starts").replaceAll(/\s+/g, " ");
 	assert.match(check, /an Epic Manager proposes its own Epic's Beads that are ready and that it would start/);
-	assert.match(check, /any claimed Bead of its Epic whose Run ended and how it will finish it/);
+	assert.match(check, /any claimed Bead of its Epic whose Run ended without landing, which it has recorded and reported to its Project Manager and waits on rather than deciding itself/);
+	assert.doesNotMatch(check, /how it will finish it/, "the old follow-up wording is gone: the EM does not say how it will finish an unlanded Run");
+});
+
+void test("the Project Manager's instructions except an unlanded Run from the EM deciding what comes next", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /decides what comes next inside its Epic, except when a Bead's Run ends without landing/);
+	assert.doesNotMatch(flat, /decides what comes next inside its Epic\./, "the old line that the EM decides every next step is gone");
+});
+
+void test("the Opening an Epic Manager section says the PM hears from an EM in three cases", () => {
+	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
+	assert.match(flat, /You hear from an Epic Manager only in the three cases its preamble names/);
+	assert.match(flat, /when a Bead's Run ended without landing/);
+	assert.doesNotMatch(flat, /only in the two cases/, "the old two-cases wording is gone");
+});
+
+void test("the Opening an Epic Manager section says the PM reads the Run and Bead, may change the plan, and answers by Notice naming the next step", () => {
+	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
+	assert.match(flat, /On that Notice you decide what happens next for that Bead\. Read the Run and the Bead first\./);
+	assert.match(flat, /You may change the Bead or the Epic's Spec or write a new Bead when that is the answer/);
+	assert.match(flat, /answer the Epic Manager by Notice/);
+	assert.match(flat, /adopt the Run with a check_command, resume the Run, start a named Bead with a Workflow and check_command, merge with the decisions you make, stop, or send the question to the Human/);
+});
+
+void test("the Building steps say an EM waits for the PM's answer after a Run ends without landing", () => {
+	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /an Epic Manager does not plan the follow-up itself/);
+	assert.match(flat, /sends its Project Manager one Notice/);
+	assert.match(flat, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until its Project Manager's answer Notice arrives/);
+});
+
+void test("the Building steps adopt a withheld Run only on the PM's answer", () => {
+	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /When your Project Manager's answer Notice names adopting a withheld Run/);
+});
+
+void test("the Factory spec states the new rule for a Run that ends without landing", () => {
+	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
+	assert.match(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and ends its turn/);
+	assert.match(spec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
+	assert.match(spec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
+	assert.doesNotMatch(spec, /exactly two cases|only in the two cases/);
+});
+
+void test("the GM's instructions say an EM reports back in three cases", () => {
+	const gm = readFileSync(join(root, "project-manager", "gm.md"), "utf8").replaceAll(/\s+/g, " ");
+	assert.match(gm, /reports back only when the Epic is ready to land, when the Epic itself is wrong and needs the PM's planning, or when a Bead's Run ended without landing/);
 });
 
 void test("the Project Manager's instructions leave the building steps to the Epic Manager", () => {

@@ -513,7 +513,8 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
 	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
 	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
-	assert.match(preamble, /exactly two cases/, "the preamble the EM actually starts with names its two Notice cases");
+	assert.match(preamble, /three cases/, "the preamble the EM actually starts with names its three Notice cases");
+	assert.doesNotMatch(preamble, /exactly two cases/, "the old exactly-two-cases wording is gone from the preamble the EM starts with");
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
