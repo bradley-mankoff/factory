@@ -598,6 +598,7 @@ void test("the EM preamble names the one Epic and branch the EM leads, under the
 	assert.match(flat, /You are the Epic Manager for Epic <epic id>/);
 	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <branch>/);
 	assert.match(flat, /The Project Manager leads the project/);
+	assert.match(flat, /You reach your Project Manager through its pane, `pm-<folder>`/, "the preamble names the Project Manager's pane the EM reaches it through");
 });
 
 void test("the EM preamble limits the EM to building its own Epic's Beads", () => {
@@ -782,6 +783,19 @@ void test("the Factory spec states the new rule for a Run that ends without land
 	assert.match(spec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
 	assert.match(spec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
 	assert.doesNotMatch(spec, /exactly two cases|only in the two cases/);
+});
+
+void test("the Notices paragraph sends only an unlanded Run's Decision to the Human through the PM, keeping a landed Run's Decision with the Epic Manager", () => {
+	const flat = instructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Ask the Human only when the ending leaves a Decision\. When an Epic Manager's Bead's Run ended without landing, its question reaches the Human through its Project Manager's answer; when that Run landed, the Epic Manager asks the Human itself/, "only a Run that ended without landing sends an Epic Manager's question to the Human through its Project Manager");
+	assert.doesNotMatch(flat, /for an Epic Manager, that question reaches the Human through its Project Manager's answer\./, "the old clause that covered every ending, landed Runs included, is gone");
+});
+
+void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on both Macs, and only the other roles run DeepSeek at maximum", () => {
+	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
+	assert.match(spec, /the em role runs on DeepSeek v4\.1 Flash at high thinking on both Macs/, "the spec names em in its personal-Mac model list at high thinking on both Macs");
+	assert.match(spec, /Muse Spark always runs at maximum, and DeepSeek always runs at maximum apart from the em role/, "the spec limits always-at-maximum to the roles other than em");
+	assert.doesNotMatch(spec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
 });
 
 void test("the GM's instructions say an EM reports back in three cases", () => {

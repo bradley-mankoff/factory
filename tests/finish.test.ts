@@ -530,7 +530,7 @@ void test("an epic review's landed Notice names the direct removal and cites the
 	);
 });
 
-void test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
+void test("a withheld Run's Notice says to adopt or drop its work, as its Project Manager's answer names, before removing the worktree", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
@@ -541,7 +541,7 @@ void test("a withheld Run's Notice says to adopt or drop its work before removin
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
-			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, " +
+			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,
 	);
