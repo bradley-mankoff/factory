@@ -34,6 +34,55 @@ import type { Mac } from "./fixtures/install-mac.ts";
 
 const bridge = pinnedValue("bridge");
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+type FolderSettings = { packages: Array<string>; npmCommand?: Array<string> };
+
+/** A guard that checks folder settings before the test reads their package list or npmCommand. */
+function isFolderSettings(value: unknown): value is FolderSettings {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("packages" in value) || !Array.isArray(value.packages) || !value.packages.every(isString)) {
+		return false;
+	}
+
+	if (!("npmCommand" in value)) {
+		return true;
+	}
+
+	return Array.isArray(value.npmCommand) && value.npmCommand.every(isString);
+}
+
+type BridgeSettings = { provider?: { pathToClaudeCodeExecutable?: string } };
+
+/** A guard that checks the bridge settings before the test reads their claude path. */
+function isBridgeSettings(value: unknown): value is BridgeSettings {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("provider" in value)) {
+		return true;
+	}
+
+	const provider = value.provider;
+
+	if (typeof provider !== "object" || provider === null || Array.isArray(provider)) {
+		return false;
+	}
+
+	if (!("pathToClaudeCodeExecutable" in provider)) {
+		return true;
+	}
+
+	return isString(provider.pathToClaudeCodeExecutable);
+}
+
 /** One Factory pi folder on the stand-in Mac. */
 const piFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =>
 	join(home, ".local", "share", "factory", agent);
@@ -50,34 +99,50 @@ const bundledPlatformPackages = (folder: string): Array<string> => {
 /** The bundled platform packages the stand-in pi downloaded into one folder, as it recorded them in the folder root. */
 const downloadedBundled = (folder: string): Array<string> => {
 	const log = join(folder, "bundled-downloads.log");
+
 	return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
 };
 
-/** Whether one folder's settings.json names an npmCommand install left behind. */
-const settingsNpmCommandIn = (home: string, agent: "pi-agent" | "pm-agent"): unknown => {
+/** The npmCommand one folder's settings.json names, when install left one behind. */
+const settingsNpmCommandIn = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> | undefined => {
 	const settings: unknown = JSON.parse(readFileSync(join(piFolder(home, agent), "settings.json"), "utf8"));
-	assert.ok(typeof settings === "object" && settings !== null && !Array.isArray(settings), "the folder settings print an object");
-	return (settings as { npmCommand?: unknown }).npmCommand;
+
+	if (!isFolderSettings(settings)) {
+		throw new Error(`the ${agent} settings print no package list`);
+	}
+
+	return settings.npmCommand;
 };
 
 /** The claude path one folder's claude-bridge.json names for the bridge. */
-const claudePathIn = (home: string, agent: "pi-agent" | "pm-agent"): unknown => {
+const claudePathIn = (home: string, agent: "pi-agent" | "pm-agent"): string | undefined => {
 	const settings: unknown = JSON.parse(readFileSync(join(piFolder(home, agent), "claude-bridge.json"), "utf8"));
-	assert.ok(typeof settings === "object" && settings !== null && !Array.isArray(settings), "the bridge settings print an object");
-	const provider = (settings as { provider?: { pathToClaudeCodeExecutable?: unknown } }).provider;
-	return provider?.pathToClaudeCodeExecutable;
+
+	if (!isBridgeSettings(settings)) {
+		throw new Error(`the ${agent} bridge settings print no object`);
+	}
+
+	return settings.provider?.pathToClaudeCodeExecutable;
 };
 
 /** Runs install on the stand-in Mac and fails the test when install itself fails. */
 const installOk = (mac: Mac, args: Array<string> = []): { stdout: string; stderr: string } => {
 	const result = mac.install(args);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result;
 };
 
 /** The packages one Factory pi folder's settings name, as a session there loads them. */
-const packagesIn = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> =>
-	JSON.parse(readFileSync(join(piFolder(home, agent), "settings.json"), "utf8")).packages;
+const packagesIn = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> => {
+	const settings: unknown = JSON.parse(readFileSync(join(piFolder(home, agent), "settings.json"), "utf8"));
+
+	if (!isFolderSettings(settings)) {
+		throw new Error(`the ${agent} settings print no package list`);
+	}
+
+	return settings.packages;
+};
 
 /** The Claude bridge's git folder in one Factory pi folder, where pi puts a git package. */
 const bridgeGitFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =>
@@ -109,10 +174,12 @@ const removeMac = (mac: Mac): void => {
  * git folder holding the bundled platform package, and settings naming the bridge. */
 const seedBundledBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
 	const folder = piFolder(home, agent);
+
 	const platform = join(
 		folder, "git", "github.com", "bradley-mankoff", "pi-claude-bridge",
 		"node_modules", "@anthropic-ai", "claude-agent-sdk-darwin-arm64",
 	);
+
 	mkdirSync(platform, { recursive: true });
 	writeFileSync(join(platform, "claude"), "the bundled Claude Code\n");
 	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [bridge] }, null, 2)}\n`);
@@ -154,6 +221,7 @@ void test("install with --claude on a Mac whose PATH has claude installs the bri
 				`the ${agent} folder settings keep no npmCommand install set for the bridge install`,
 			);
 		}
+
 		assert.equal(
 			logOf(mac.logs.curl).includes("https://claude.ai/install.sh"),
 			false,
@@ -197,6 +265,7 @@ void test("install finds Claude Code in Anthropic installer's folder when the sh
 		installOk(mac, ["--claude"]);
 
 		const found = join(mac.home, ".local", "bin", "claude");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.equal(
 				claudePathIn(mac.home, agent),
@@ -278,6 +347,7 @@ void test("install with --claude on a Mac with no claude anywhere runs Anthropic
 		);
 		const installed = join(mac.home, ".local", "bin", "claude");
 		assert.ok(existsSync(installed), "the installer put a claude in ~/.local/bin");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			const folder = piFolder(mac.home, agent);
 			assert.equal(
@@ -318,6 +388,7 @@ void test("when Claude Code is still missing after the installer, install says s
 		assert.doesNotMatch(lines[0], /bundled copy/, "the sentence offers no bundled-copy remedy, which the next install would take back out");
 		assert.match(lines[0], /curl -fsSL https:\/\/raw\.githubusercontent\.com\/bradley-mankoff\/factory\/main\/scripts\/install-command \| sh -s -- --claude/, "the sentence names the pasted one-command installer, with --claude, as how to run install again");
 		assert.ok(lines[0].endsWith("."), "the sentence ends the line");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(
 				!packagesIn(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
@@ -325,6 +396,7 @@ void test("when Claude Code is still missing after the installer, install says s
 			);
 			assert.equal(existsSync(bridgeGitFolder(mac.home, agent)), false, `the ${agent} folder holds no bridge install put there`);
 		}
+
 		assert.ok(
 			existsSync(join(mac.home, ".local", "share", "factory", "version.json")),
 			"install finishes the rest, through writing its version record",
@@ -346,6 +418,7 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 
 		const lines = missingLines(result);
 		assert.equal(lines.length, 1, "install says Claude Code is missing in one sentence");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(
 				!packagesIn(mac.home, agent).some((source) => source.includes("pi-claude-bridge")),
@@ -357,6 +430,7 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 				`the ${agent} bridge settings name no claude that is not there`,
 			);
 		}
+
 		assert.ok(
 			existsSync(join(mac.home, ".local", "share", "factory", "version.json")),
 			"install finishes the rest, through writing its version record",

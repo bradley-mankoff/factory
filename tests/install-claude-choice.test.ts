@@ -22,13 +22,38 @@ import type { Mac } from "./fixtures/install-mac.ts";
 
 const bridge = pinnedValue("bridge");
 
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one Factory pi folder's settings before the test reads its package list. */
+function isFolderSettings(value: unknown): value is { packages: Array<string> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("packages" in value)) {
+		return false;
+	}
+
+	return Array.isArray(value.packages) && value.packages.every(isString);
+}
+
 /** One Factory pi folder on the stand-in Mac. */
 const piFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =>
 	join(home, ".local", "share", "factory", agent);
 
 /** The packages one Factory pi folder's settings name. */
-const packagesOf = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> =>
-	JSON.parse(readFileSync(join(piFolder(home, agent), "settings.json"), "utf8")).packages;
+const packagesOf = (home: string, agent: "pi-agent" | "pm-agent"): Array<string> => {
+	const settings: unknown = JSON.parse(readFileSync(join(piFolder(home, agent), "settings.json"), "utf8"));
+
+	if (!isFolderSettings(settings)) {
+		throw new Error(`the ${agent} settings name no package list`);
+	}
+
+	return settings.packages;
+};
 
 /** The Claude bridge's git folder in one Factory pi folder, where pi puts a git package. */
 const bridgeGitFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =>
@@ -37,19 +62,44 @@ const bridgeGitFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =
 /** The model lists at the path the shipped Profile names. */
 const chainsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "chains.json");
 
-type Chains = Record<string, Array<{ model: string; thinking: string }>>;
+type ChainsEntry = { model: string; thinking: string };
+
+type Chains = Record<string, Array<ChainsEntry>>;
+
+/** A guard that checks one Chains entry before the test reads its model. */
+function isChainsEntry(value: unknown): value is ChainsEntry {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	return "model" in value && isString(value.model) && "thinking" in value && isString(value.thinking);
+}
+
+/** A guard that checks the Chains file before the test reads its roles. */
+function isChains(value: unknown): value is Chains {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	return Object.values(value).every((entries) => Array.isArray(entries) && entries.every(isChainsEntry));
+}
 
 /** The models a Chains file names, every role in order. */
 const modelsOf = (path: string): Array<string> => {
-	const chains: unknown = JSON.parse(readFileSync(path, "utf8"));
-	assert.ok(typeof chains === "object" && chains !== null && !Array.isArray(chains), "the Chains file prints a role map");
-	return Object.values(chains as Chains).flat().map((entry) => entry.model);
+	const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+
+	if (!isChains(parsed)) {
+		throw new Error(`${path} does not print a role map`);
+	}
+
+	return Object.values(parsed).flat().map((entry) => entry.model);
 };
 
 /** Runs install on the stand-in Mac and fails the test when install itself fails. */
 const installOk = (mac: Mac, args: Array<string> = []): { stdout: string; stderr: string } => {
 	const result = mac.install(args);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
+
 	return result;
 };
 
@@ -78,6 +128,7 @@ void test("a plain install on a blank Mac leaves no Claude bridge in either Fact
 			);
 			assert.equal(existsSync(bridgeGitFolder(mac.home, agent)), false, `the ${agent} git folder holds no bridge`);
 		}
+
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
 		assert.ok(
 			!modelsOf(chainsFile(mac)).some((model) => model.startsWith("claude-bridge/")),
@@ -96,10 +147,12 @@ void test("install with --claude records the choice in the Profile, installs the
 		installOk(mac, ["--claude"]);
 
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "--claude writes CLAUDE=yes into the Mac's Profile");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list names the bridge`);
 			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder holds the bridge`);
 		}
+
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "install ships no models, so the Chains file it writes is blank");
 	} finally {
 		removeMac(mac);
@@ -117,10 +170,12 @@ void test("a plain install then --claude adds the bridge without claiming a blan
 		const result = installOk(mac, ["--claude"]);
 		const out = `${result.stdout}\n${result.stderr}`;
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "--claude on a plain-installed Mac records the choice");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list names the bridge`);
 			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder holds the bridge`);
 		}
+
 		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the blank Chains file stays blank");
 		assert.doesNotMatch(out, /model lists already exist|left them unchanged/, "install does not claim blank model lists already exist");
 	} finally {
@@ -159,6 +214,7 @@ void test("a Mac whose Factory pi folders already hold the bridge gains the Clau
 
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "install writes the Claude choice the first time it sees the bridge");
 		assert.equal(readFileSync(path, "utf8"), mine, "the Mac's model lists are unchanged");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list keeps the bridge`);
 		}
@@ -206,18 +262,22 @@ void test("the one-command installer passes --claude through to install", () => 
 			FACTORY_SOURCE: release.source,
 			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
 		};
+
 		const result = spawnSync("sh", ["-s", "--", "--yes", "--claude"], {
 			cwd: mac.home,
 			encoding: "utf8",
 			env,
 			input: readFileSync(join(repoRoot, "scripts", "install-command"), "utf8"),
 		});
+
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "the one-command install with --claude records the choice in the Profile");
+
 		for (const agent of ["pi-agent", "pm-agent"] as const) {
 			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the one-command install puts the bridge in the ${agent} package list`);
 		}
+
 		assert.equal(logOf(mac.logs.brew).includes("install node"), true, "the one-command install still brought the tools it installs");
 	} finally {
 		rmSync(release.archive, { force: true });

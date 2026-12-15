@@ -424,6 +424,43 @@ void test("when Archon cannot be read the Runs' folder is left alone", () => {
 	assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/);
 });
 
+void test("with no project registered it still reads Archon's Runs and refreshes the Runs' folder", () => {
+	const h = makeHarness();
+	// A newcomer's Mac before their first project: the projects file names
+	// nothing, and the call runs from a folder inside no git repository.
+	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
+	const result = h.runUpdate(["update", "--extensions"], h.outside);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		h.piCalls(),
+		[
+			{ folder: h.pmDir, args: "update --extensions" },
+			{ folder: h.runsDir, args: "update --extensions" },
+		],
+		"with no project registered and no Run in flight, both folders are refreshed",
+	);
+	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
+});
+
+void test("with no project registered and a Run in flight, the Runs' folder is still left alone", () => {
+	const h = makeHarness();
+	// No project is registered either, as in the test above: the projects file is emptied.
+	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
+	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
+	const result = h.runUpdate(["update", "--extensions"], h.outside);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		h.piCalls().map((call) => call.folder),
+		[h.pmDir],
+		"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' folder back",
+	);
+	assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/);
+	assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
+	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
+});
+
 void test("it works outside any repo and does none of the Project Manager's other work", () => {
 	const h = makeHarness();
 	const result = h.runUpdate(["update", "--extensions"], h.outside);
