@@ -41,13 +41,13 @@ flowchart TD
         PM --> EM
         EM -->|"starts"| Run
         Run -->|"Notice back"| EM
-        EM -->|"Epic ready to land"| PM
+        EM -->|"Epic ready to land, Epic wrong, or Run ended without landing"| PM
         EM -->|"questions to the Human in its own pane"| Human
         PM -->|"questions to the Human in its own pane"| Human
     end
 ```
 
-Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane or on the live page in place, and the answer goes back to the one that asked. The live page shows every open question where its project sits, so you see everything that waits on you across projects in one place without visiting panes; the GM keeps only conversation, and points you to the page for what waits on you. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land.
+Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane or on the live page in place, and the answer goes back to the one that asked. The live page shows every open question where its project sits, so you see everything that waits on you across projects in one place without visiting panes; the GM keeps only conversation, and points you to the page for what waits on you. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing.
 
 ## What you need
 

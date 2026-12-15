@@ -54,6 +54,7 @@ function makeHarness(
 		existingBranch?: string;
 		remote?: boolean;
 		issueType?: string;
+		title?: string;
 		labels?: Array<string>;
 		// How the stand-in pi's session starts: "started" records its first message at
 		// once (the default), "delayed" records it about two seconds later,
@@ -119,7 +120,7 @@ function makeHarness(
 			{
 				id: "fac-123",
 				issue_type: options.issueType ?? "epic",
-				title: "Build the Epic Manager",
+				title: options.title ?? "Build the Epic Manager",
 				labels: options.labels ?? [],
 			},
 		]) + "\n",
@@ -383,7 +384,7 @@ exit 0
 	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, factory, run, calls };
 }
 
-void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
+void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -391,11 +392,23 @@ void test("em opens a tab labelled em-<epic id> in the project's herdr space and
 	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.match(creates[0], /--label em-fac-123/);
+	assert.match(creates[0], /--label Build the Epic Manager · fac-123/);
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
-	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its readable tab label");
+});
+
+void test("em caps a long Epic title in its tab label so the label stays usable, while the pane keeps its machine name", () => {
+	const h = makeHarness({ title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.ok(creates[0].includes("--label One owner for Run cleanup, and an Epic M · fac-123"), `the title is capped at 40 characters before the Epic id: ${creates[0]}`);
+	assert.doesNotMatch(creates[0], /Notice reaches its Project Manager/, "the full long title is not put in the tab label");
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
 });
 
 void test("em opens its tab without taking focus, so the person keeps typing where they were", () => {
@@ -423,11 +436,12 @@ void test("em starts pi with a first message naming the Epic, so the EM starts w
 	);
 });
 
-void test("an EM started through project-manager/start holds its end-of-turn sound while a Run of its project moves", () => {
+void test("an EM started through project-manager/start holds its end-of-turn sound unless its pane has a new Ask", () => {
 	// The EM is a Manager start starts, in its own folder (its Epic's worktree): it
 	// carries the same hold command as a Project Manager, factory quiet --project .,
-	// which exits 0 exactly while a Run of the project is moving and nothing waits on
-	// the person (fac-as77.6.1).
+	// which exits nonzero only when this pane has a new Ask waiting on the person that
+	// it has not sounded for yet and only while the person is at the computer
+	// (fac-as77.6.1, fac-as77.37.2, fac-as77.37.3).
 	const h = makeHarness();
 	const result = h.run();
 
@@ -513,7 +527,8 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
 	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
 	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
-	assert.match(preamble, /exactly two cases/, "the preamble the EM actually starts with names its two Notice cases");
+	assert.match(preamble, /three cases/, "the preamble the EM actually starts with names its three Notice cases");
+	assert.doesNotMatch(preamble, /exactly two cases/, "the old exactly-two-cases wording is gone from the preamble the EM starts with");
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
