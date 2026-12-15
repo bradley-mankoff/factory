@@ -14,7 +14,7 @@ nodes:
 
   - id: look-a
     depends_on: [prompts]
-    model: "@work"
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -34,7 +34,7 @@ nodes:
 
   - id: look-b
     depends_on: [prompts]
-    model: "@work"
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -54,13 +54,13 @@ nodes:
 
   - id: combine
     depends_on: [look-a, look-b]
-    model: "@work"
+    model: ["@scout", medium]
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
       $prompts.output.marker_combine
       The Run's message starts with the Project Manager's pane and " · "; the question follows: $ARGUMENTS
-      Two researchers answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
+      Two scouts answered it. Their findings are in $ARTIFACTS_DIR/findings-a.md and $ARTIFACTS_DIR/findings-b.md.
       Write one combined account to $ARTIFACTS_DIR/findings.md. Begin it with the answer
       in at most five sentences, then where they agree, where they disagree and which
       evidence is stronger, and what is still unknown.

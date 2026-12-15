@@ -121,8 +121,18 @@ esac
 exit 0
 `,
 	);
+	// The clock at the edge: start waits three seconds on a duplicate start so its
+	// announcement can be read before the pane closes (fac-uf8d.2). The stand-in
+	// records the wait in the herdr log instead of taking the time, so the test
+	// sees the wait happened without the suite spending three real seconds on it.
+	const sleep = path.join(bin, "sleep");
+	fs.writeFileSync(sleep, `#!/bin/sh
+printf 'sleep %s\\n' "$*" >> "$HERDR_LOG"
+exit 0
+`);
 	fs.chmodSync(pi, 0o755);
 	fs.chmodSync(herdr, 0o755);
+	fs.chmodSync(sleep, 0o755);
 
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
 
@@ -419,11 +429,11 @@ void test("an inherited live pane id never reaches herdr", () => {
 	}
 });
 
-void test("start in a linked worktree runs the Project Manager in the main checkout, as a project Mac does", () => {
-	// Every Mac runs one PM per project in its main checkout (fac-as77.1.6), whatever folder
-	// pm was typed in. The Profile here still names WORKSPACE=worktree, which start no
-	// longer reads: it says so in one line and otherwise behaves as for a project Mac, so
-	// no branch is named and nothing registers with Archon from the worktree.
+void test("start in a linked worktree runs the Project Manager in that worktree", () => {
+	// The checkout pm was typed in is the project (fac-uf8d.1): pi starts there, so its
+	// session folder is that checkout's too, and the pane is named for that checkout.
+	// The Profile here still names WORKSPACE=worktree, which start no longer reads: it
+	// says so in one line, no branch is named, and nothing registers with Archon.
 	const h = makeHarness({ worktree: true });
 
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
@@ -438,12 +448,13 @@ void test("start in a linked worktree runs the Project Manager in the main check
 		"one line says the old key is no longer read",
 	);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(launch.cwd, fs.realpathSync(h.repo), "the Project Manager runs in the main checkout, not the worktree it was started in");
-	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-repo", "its pane is named for the project, not the worktree");
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the Project Manager runs in the linked worktree pm was typed in");
+	assert.equal(launch.env.PI_CODING_AGENT_SESSION_DIR, "<unset>", "pi derives the session folder from that cwd, so sessions are under the linked worktree");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-1", "its pane is named for the linked worktree, not the main checkout");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no branch is named for the wrapper to add as --base");
 	assert.equal(launch.env.WORKSPACE, "<unset>", "the old key reaches no shell");
-	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-repo"]);
-	assert.deepEqual(archonCalls(h.archonLog), [], "starting in the main checkout registers nothing with Archon");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-build-1"]);
+	assert.deepEqual(archonCalls(h.archonLog), [], "a Project Manager start registers nothing with Archon");
 });
 
 void test("start in the main checkout names no Project Manager branch, so the wrapper leaves a Run on the repo's default", () => {
@@ -454,10 +465,11 @@ void test("start in the main checkout names no Project Manager branch, so the wr
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_BRANCH, "<unset>");
 });
 
-void test("start in a linked worktree reads the main checkout's .archon/.env and links none into the worktree", () => {
+void test("start in a linked worktree links the main checkout's .archon/.env into the worktree", () => {
 	// A linked worktree holds only what is committed, so the project's uncommitted
-	// .archon/.env is missing there. The Project Manager now runs in the main checkout,
-	// where that file is, so no link is made in the worktree it was started from.
+	// .archon/.env is missing there. The Project Manager runs in that worktree
+	// (fac-uf8d.1), so start links the main checkout's file in, as it does for an EM,
+	// and the project's settings still reach its pi and its Runs.
 	const h = makeHarness({ worktree: true });
 	fs.mkdirSync(path.join(h.repo, ".archon"));
 	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
@@ -465,11 +477,48 @@ void test("start in a linked worktree reads the main checkout's .archon/.env and
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), { cwd: h.worktree });
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.ok(!fs.existsSync(path.join(h.worktree, ".archon", ".env")), "no .env is linked into the worktree");
+	const link = path.join(h.worktree, ".archon", ".env");
+	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the main checkout's .env is linked into the worktree, not copied");
+	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
+	assert.equal(h.readLaunch(result.capture).cwd, fs.realpathSync(h.worktree), "the Project Manager still runs in the linked worktree");
 	assert.equal(
 		h.readLaunch(result.capture).env.FACTORY_CHECK,
 		"make-check",
 		"the main checkout's settings reach the Project Manager's pi",
+	);
+});
+
+void test("a first start in a linked worktree trusts that worktree in the Managers' trust list", () => {
+	// pi stops at a trust prompt for a folder its trust list does not name, and install
+	// only ever added each project's main checkout. A first start in a linked worktree
+	// adds that worktree to the Managers' trust.json, the way install adds a main
+	// checkout, keeping what was already trusted (fac-uf8d.1). The harness copies the
+	// files start reads into a scratch Factory folder, as tests/em.test.ts does, so
+	// start resolves its Managers' folder to the copy and nothing is written into the
+	// real checkout.
+	const h = makeHarness({ worktree: true });
+	const factory = path.join(h.root, "factory-copy");
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/start"]) {
+		const source = path.join(repoRoot, file);
+		const copy = path.join(factory, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+	const pmAgent = path.join(factory, "pm-agent");
+	fs.mkdirSync(pmAgent, { recursive: true });
+	const trustFile = path.join(pmAgent, "trust.json");
+	fs.writeFileSync(trustFile, `${JSON.stringify({ "/already/trusted": true })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "start"), { cwd: h.worktree });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).cwd, fs.realpathSync(h.worktree), "the Project Manager still runs in the linked worktree");
+	const trust: unknown = JSON.parse(fs.readFileSync(trustFile, "utf8"));
+	assert.deepEqual(
+		trust,
+		{ "/already/trusted": true, [fs.realpathSync(h.worktree)]: true },
+		"the linked worktree is trusted and what was already trusted stands",
 	);
 });
 
@@ -536,11 +585,30 @@ void test("pm-pane prints a pane name herdr accepts whatever the folder is calle
 		["/Users/me/Developer/projects/factory", "pm-factory"],
 		["/Users/me/Developer/My.Project_Name", "pm-my-project_name"],
 		["/Users/me/Developer/My Project", "pm-my-project"],
-		[`/Users/me/Developer/${"a".repeat(40)}`, `pm-${"a".repeat(29)}`],
+		[`/Users/me/Developer/${"a".repeat(40)}`, `pm-${"a".repeat(22)}-b4dd7d`],
 	];
 
 	for (const [folder, pane] of cases) {
 		assert.equal(paneName(folder), `${pane}\n`, folder);
+	}
+});
+
+void test("pm-pane gives two long folder names sharing their first 29 characters different pane names", () => {
+	// A name over herdr's limit takes the hashed form, the same truncation the
+	// Epic Manager form takes, so the first 29 characters of the folder name
+	// alone never decide the pane: two checkouts sharing that prefix, such as
+	// data-oaklawn-providers-<one suffix> and data-oaklawn-providers-<another>,
+	// keep different panes and a second start cannot jump to the first one's
+	// Manager (fac-uf8d.2). Each name here is checked only against the other
+	// and against herdr's limit, never against a hash recomputed in the test.
+	const shared = "a".repeat(29);
+	const first = paneName(`/Users/me/Developer/${shared}b-first`).trim();
+	const second = paneName(`/Users/me/Developer/${shared}c-second`).trim();
+
+	assert.notEqual(first, second, "folder names sharing their first 29 characters get different pane names");
+	for (const pane of [first, second]) {
+		assert.ok(pane.length <= 32, `the name stops at herdr's limit: ${pane}`);
+		assert.match(pane, /^pm-[a-z0-9_-]+$/, `the name is one herdr accepts: ${pane}`);
 	}
 });
 
@@ -609,8 +677,8 @@ void test("pm keeps the project's settings but runs the Manager in the Factory's
 	assert.equal(launch.env.FACTORY_DEMOS, "/factory/demos");
 });
 
-void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.8.0", () => {
-	// pi 1.8.0 resolves a session opened by path to getDefaultSessionDirPath, which is
+void test("start sets no session folder override, so Manager sessions stay in the Managers' sessions folder under pi 1.10.0", () => {
+	// pi 1.10.0 resolves a session opened by path to getDefaultSessionDirPath, which is
 	// $PI_CODING_AGENT_DIR/sessions/--<cwd>--: the subfolders every existing Manager
 	// session lives in. Naming the flat sessions/ as PI_CODING_AGENT_SESSION_DIR would
 	// instead make list and resume read only that flat folder, hiding every existing
@@ -644,32 +712,66 @@ void test("start names the pane's own chains file, so a scoped edit reaches only
 	);
 });
 
-void test("pm in a second pane jumps to the running Manager instead of starting another, closing its own pane last", () => {
+void test("pm in a second pane says where the running Manager is, waits three seconds, then jumps and closes its own pane last", () => {
 	// One Project Manager per project (fac-mfes.1): when another pane already carries the
 	// project's pane name with an agent in it, the launcher starts no pi, focuses that
 	// pane's workspace and tab, and closes its own pane last. It renames nothing, so the
-	// live Manager's pane keeps its name, and it touches no registration.
+	// live Manager's pane keeps its name, and it touches no registration. And the pane pm
+	// was run from says where the running Manager is and waits three seconds for the line
+	// to be read before anything is focused or closed, so a second start never silently
+	// takes the person's pane away (fac-uf8d.2).
 	const h = makeHarness();
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
-		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
+	// The launcher's own words and the herdr stand-in's log go to one ordered file, by
+	// pointing HERDR_LOG at the file the launcher's stdout is appended to, so the order
+	// in that file is the order a person in the pane would see things happen: line out,
+	// wait, focus, close. Reading stdout and the log separately could not prove that.
+	const orderLog = path.join(h.root, "order.log");
+	const capture = path.join(h.root, "capture-order");
+	const result = spawnSync("sh", ["-c", 'exec "$0" >>"$1"', path.join(repoRoot, "project-manager", "pm"), orderLog], {
+		cwd: h.repo,
+		encoding: "utf8",
+		env: h.childEnv({ HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, HERDR_LOG: orderLog, CAPTURE: capture }),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Manager is already running");
-	const calls = fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean);
-	assert.deepEqual(calls, [
+	assert.ok(!fs.existsSync(capture), "no pi starts when the Manager is already running");
+	assert.deepEqual(fs.readFileSync(orderLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"start: the Project Manager for this checkout is already running as pm-repo in herdr workspace w9, tab w9:t2. Closing this pane and jumping there.",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",
 	]);
-	assert.equal(result.stdout, "");
-	assert.ok(!result.stdout.includes("pm-repo") && !result.stderr.includes("pm-repo"), "it says nothing about which pane holds the Manager");
 	assert.deepEqual(archonCalls(h.archonLog), [], "a refused start registers nothing with Archon");
 	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md")), "a refused start leaves the Notice file untouched");
+});
+
+void test("an EM start in a second pane says where the running Epic Manager is before the jump", () => {
+	// The same seam, the EM words (fac-uf8d.2): an Epic Manager start that finds its pane
+	// already running announces the Epic Manager, its pane, workspace and tab, waits, and
+	// only then jumps and closes its own pane last.
+	const h = makeHarness();
+	const panes = JSON.stringify([
+		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EM_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Epic Manager is already running");
+	assert.equal(result.stdout.trim(), "start: the Epic Manager for this Epic is already running as em-repo-fac-123 in herdr workspace w9, tab w9:t2. Closing this pane and jumping there.");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"sleep 3",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
+	]);
 });
 
 void test("pm --session jumps to the running Manager too, instead of resuming beside it", () => {
@@ -688,6 +790,7 @@ void test("pm --session jumps to the running Manager too, instead of resuming be
 	assert.ok(!fs.existsSync(result.capture), "no pi starts for --session when the Manager is already running");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",
@@ -711,6 +814,7 @@ void test("a launcher started with a first message jumps to the running Manager 
 	assert.ok(!fs.existsSync(result.capture), "no pi starts for a first message when the Manager is already running");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
+		"sleep 3",
 		"workspace focus w9",
 		"tab focus w9:t2",
 		"pane close w1:p1",
@@ -851,17 +955,17 @@ void test("starting a Manager in a repo with Beads the projects list does not na
 	);
 });
 
-void test("starting a Manager in a linked worktree adds the main checkout, not the worktree", () => {
+void test("starting a Manager in a linked worktree adds that worktree, not the main checkout", () => {
 	const h = makeHarness({ worktree: true });
-	fs.mkdirSync(path.join(h.repo, ".beads"));
+	fs.mkdirSync(path.join(h.worktree, ".beads"));
 	const projects = path.join(h.home, ".config", "factory", "projects");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { cwd: h.worktree });
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		fs.readFileSync(projects, "utf8"),
-		`${fs.realpathSync(h.repo)}\n`,
-		"the main checkout is added, the folder factory asks --project resolves a worktree to",
+		`${fs.realpathSync(h.worktree)}\n`,
+		"the linked worktree pm was run in is added, the checkout its Manager leads",
 	);
 });
 
@@ -919,10 +1023,10 @@ void test("an Ask put on the new repo's Beads reaches factory asks from the Mana
 	assert.equal(found[0].project, "repo");
 });
 
-void test("starting a Manager in a second worktree jumps to the project's running Manager", () => {
-	// One PM per project (fac-as77.1.6): a start in any linked worktree is a start for the
-	// main checkout's Manager, so when that Manager is already running the second start
-	// turns into a jump to it, and no second pi launches.
+void test("starting a Manager in a second worktree does not jump to the main checkout's running Manager", () => {
+	// The checkout pm was typed in is the project (fac-uf8d.1): the main checkout's
+	// running Manager is another checkout's Manager, so a start in the second worktree
+	// launches its own Manager under its own pane name instead of jumping to pm-repo.
 	const h = makeHarness({ worktree: true });
 	const second = path.join(path.dirname(h.worktree), "build-2");
 	execFileSync("git", ["-C", h.repo, "worktree", "add", "-q", "-b", "build-2", second]);
@@ -935,12 +1039,13 @@ void test("starting a Manager in a second worktree jumps to the project's runnin
 	});
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.ok(!fs.existsSync(result.capture), "no second Project Manager launches");
+	assert.ok(fs.existsSync(result.capture), "the second worktree's own Project Manager launches");
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(second), "it runs in the second worktree");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "pm-build-2", "its pane is named for the second worktree");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
-		"workspace focus w9",
-		"tab focus w9:t2",
-		"pane close w1:p1",
+		"pane rename w1:p1 pm-build-2",
 	]);
 });
 

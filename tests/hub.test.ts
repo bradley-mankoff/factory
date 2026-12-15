@@ -536,6 +536,7 @@ const scratchMac = (): Mac => {
 		{ label: "em-beta-fac-88", pane_id: "w1:p8", cwd: emCwd("beta", "fac-88") },
 		{ label: "pm-alpha", agent: "pi", pane_id: "w1:p1", cwd: alpha.repo },
 		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
+		{ label: "pm-gamma", agent: "pi", pane_id: "w1:p3", cwd: gamma.repo },
 	] } })}\n`);
 	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") cat "$HUB_PANES" ;;\nesac\n`, { mode: 0o755 });
 

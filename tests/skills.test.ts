@@ -54,6 +54,10 @@ const lineContaining = (text: string, needle: string): string => {
 	return line;
 };
 
+/** The part of a flattened skill between two step headings, so a step is checked where it stands and the split that finds it is written once. */
+const sectionBetween = (flat: string, from: string, to: string): string | undefined =>
+	flat.split(from)[1]?.split(to)[0];
+
 void test("each engineering skill names only files that install puts in place", () => {
 	for (const name of skillNames) {
 		const named = namedFactoryFiles(installedSkill(name));
@@ -61,6 +65,23 @@ void test("each engineering skill names only files that install puts in place", 
 
 		for (const path of named) {assert.ok(existsSync(path), `${relative(mac.home, path)}, named by ${name}, is installed`);}
 	}
+});
+
+void test("the gm-council helper ships beside the skill through the Managers' pi folder link", () => {
+	const link = join(managerPiFolder, "skills", "gm-council");
+	assert.ok(existsSync(join(link, "scripts", "watch-panes.py")), "the helper ships beside the skill through the link");
+});
+
+void test("the gm-council skill runs its helper from where install puts the skill", () => {
+	assert.match(installedSkill("gm-council"), /~\/\.local\/share\/factory\/skills\/gm-council\/scripts\/watch-panes\.py/, "it runs the helper from where install puts the skill");
+});
+
+void test("the gm-council skill names no path in the GM's scratch skills folder", () => {
+	assert.doesNotMatch(installedSkill("gm-council"), /\.local\/state\/factory\/gm\/skills\//, "no path names the GM's scratch skills folder");
+});
+
+void test("the gm-council skill keeps council folders outside every project", () => {
+	assert.match(installedSkill("gm-council"), /~\/\.local\/state\/factory\/gm\/councils\//, "council folders stay under ~/.local/state/factory/gm/councils/");
 });
 
 void test("install leaves no code-review skill in ~/.agents/skills or the installed Factory", () => {
@@ -209,6 +230,67 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	]) {
 		assert.ok(text.includes(command), `the skill routes a choice through ${command}`);
 	}
+});
+
+/** The record-demo skill's rule for real product only (fac-mre8.27): a demo staged a made-up
+ * 'watcher ready' status from an imaginary add-on in the footer, and the Human read it as
+ * something newly installed. */
+void test("the record-demo skill shows only the real product and never stages made-up content", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /Show only the real product/, "a demo shows only the real product");
+	assert.match(flat, /Never stage made-up content/, "a demo never stages made-up content");
+	assert.match(flat, /no invented status, message, conversation or note/, "no invented statuses, messages, conversations or notes");
+	assert.match(flat, /use a real add-on that produces that state, or leave that state out of the demo/, "a state that needs another add-on is shown with a real one or left out");
+});
+
+/** The record-demo skill's cleanup rule (fac-mre8.45): a demo agent derived a demos folder
+ * from a wrong FACTORY_DEMOS value and ran rm -rf on it, in the release rehearsal for
+ * fac-as77.21 (Run c97aefb6, 2026-12-12). A demo agent must never delete a path it did
+ * not create. */
+void test("the record-demo skill removes only what it created, by exact path, and never runs rm -rf on a folder it did not create", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /Never run `rm -rf` on a folder you did not create/, "the skill forbids rm -rf on a folder it did not create");
+	assert.match(flat, /Remove only the files you made, by exact path/, "the skill removes only the files it made, by exact path");
+	assert.match(flat, /never[^.]*\$FACTORY_DEMOS[^.]*folder[^.]*did not create/i, "the skill names $FACTORY_DEMOS as a folder the demo did not create");
+});
+
+void test("the factory-build-gated demo node removes only what it created, by exact path, and never runs rm -rf on a folder it did not create", () => {
+	const yaml = readFileSync(join(repoRoot, "workflows", "factory", "factory-build-gated", "factory-build-gated.yaml"), "utf8");
+	const demo = yaml.split(/\n(?= {2}- id: )/).find((node) => node.startsWith("  - id: demo\n"));
+	assert.ok(demo, "factory-build-gated has a demo node");
+	const flatDemo = demo.replaceAll(/\s+/g, " ");
+	assert.match(flatDemo, /Never run `rm -rf` on a folder you did not create/, "the demo node forbids rm -rf on a folder it did not create");
+	assert.match(flatDemo, /only the files you made, by exact path/, "the demo node removes only the files it made, by exact path");
+});
+
+void test("the node library's demo snippet removes only what it created, by exact path, and never runs rm -rf on a folder it did not create", () => {
+	const flatNodes = readFileSync(join(repoRoot, "workflows", "factory", "NODES.md"), "utf8").replaceAll(/\s+/g, " ");
+	assert.match(flatNodes, /Never run `rm -rf` on a folder you did not create/, "the node library's demo snippet forbids rm -rf on a folder it did not create");
+	assert.match(flatNodes, /only the files you made, by exact path/, "the node library's demo snippet removes only the files it made, by exact path");
+});
+
+void test("the record-demo skill keeps the recording until the final cleanup in step 6", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	const step3 = sectionBetween(flat, "3. **Stop the app**", "4. **Cut the idle stretches**");
+	assert.ok(step3, "the skill has a step 3 that stops the app");
+	assert.match(step3, /Leave everything else you made for this demo where it is until the final cleanup in step 6/, "step 3 leaves the recording in place until the final cleanup");
+	assert.match(step3, /step 4 still needs the recording \(\.webm\) to trim it/, "step 3 says step 4 still needs the recording");
+	assert.doesNotMatch(step3, /Remove only the files you made/, "step 3 does not order the general cleanup before step 4 trims the recording");
+});
+
+void test("the record-demo skill puts the final cleanup after the check in step 5 and leaves the saved MP4 in place", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	const checkedAt = flat.indexOf("5. **Check it as the Human will see it.**");
+	const cleanupAt = flat.indexOf("6. **Remove what you made for this demo");
+	assert.ok(checkedAt >= 0 && cleanupAt > checkedAt, "the final cleanup is named after the check in step 5");
+	assert.match(flat, /Leave the saved MP4 at the path named under 'Where it goes' below/, "the final cleanup leaves the saved MP4 in place");
+});
+
+void test("the record-demo skill creates the Playwright script's folder as it creates the app's data folder", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	const step2 = sectionBetween(flat, "2. **Write a Playwright script**", "3. **Stop the app**");
+	assert.ok(step2, "the skill has a step 2 that writes the Playwright script");
+	assert.match(step2, /in a fresh temporary folder you create for this demo, whose exact path you keep/, "step 2 keeps the script folder's exact path, as step 1 does for the data folder");
 });
 
 void test("install links no Factory skill into the person's shared skills folder", () => {

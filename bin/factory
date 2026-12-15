@@ -3,7 +3,7 @@
 (fac-3mz.1 to fac-3mz.4).
 
 An Ask is one thing waiting on the Human (GLOSSARY.md): a Decision, a grilling round, a
-Spec to review, an Epic's landing or a Human gate. Every kind but a gate is held in state the Factory already
+Spec to review, a promotion's landing or a Human gate. Every kind but a gate is held in state the Factory already
 has: a comment on the Bead or Epic it concerns, carrying the kind, the question in plain
 words and how to answer, plus the `waiting-on-human` label on that Bead. The label is what
 `factory asks` finds those Asks by; the comment is where their fields come from. A Human
@@ -17,6 +17,8 @@ reads it from there instead of from a label.
     factory land <epic id>                                         land an approved Epic
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
+    factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
+    factory spaces [--close]                                       list herdr spaces as CLOSE or KEEP, closing the CLOSE ones with --close
     factory new <name>                                             make a project, on GitHub or on this Mac
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
@@ -28,10 +30,14 @@ reads it from there instead of from a label.
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
 asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
-the answer and removes the label, so an answer whose Notice was lost still shows. --open leaves the
-answered ones out. --project limits the list to one project, and resolves a linked worktree
-to the main checkout the projects file names, so an EM leading its Epic's worktree reads
-the same Asks as its project's Project Manager in the main checkout. A gate is listed while its
+the answer and removes the label, so an answer whose Notice was lost still shows. An Ask is
+listed whatever its Bead's status, closed Beads included, so an open question never vanishes
+when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
+pm was typed in and the projects file can list linked checkouts beside main checkouts, so
+--project matches either spelling and resolves a linked worktree to its main checkout before
+matching, in the way an EM leading its Epic's worktree reads the same Asks as its project's
+Project Managers; checkouts sharing one Beads database are read once, grouped by
+bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
 message names, and with the private link to its demo video when the Mac's Profile names
 DEMOS_URL and the video is there, which bin/demos-link owns; the link is named in the text
@@ -62,8 +68,18 @@ or the Project Manager does. On a Bead Ask it refuses a Bead that no longer carr
 writes the dated answer first and swaps the label second, then leaves a Notice for the
 pane that asked, through bin/tell-pm, the way a Run's ending does: an Epic Manager's Ask is
 answered back to the Epic Manager's pane wherever the Human answers it, and an Ask with no
-recorded asker still goes to the project's Project Manager (fac-as77.1.1). On a Human gate
-it runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
+recorded asker still goes to the project's Project Manager (fac-as77.1.1). When no Manager
+runs in that pane, the answer starts that Manager the way bin/report-pm does — a Project
+Manager for a pm- pane, the Epic Manager for an em- pane whose Epic is open, otherwise the
+project's Project Manager — waits until it is ready, and only then leaves the Notice, so
+the answer is acted on rather than waiting unread in a file no session reads; it prints
+which Manager it started. When the Manager cannot be started, the answer is still
+recorded, the command ends well, and it prints one plain sentence saying no Manager is
+running to act on it (fac-mre8.35). On a Human gate
+it first puts the person's full PATH, the one their login shell prints, on its own
+environment: the resumed Run inherits the answering process's PATH, and a screen started
+by launchd carries only the bare one, so its landing died on a missing npm (fac-mre8.40).
+It then runs `archon workflow approve` or `archon workflow reject --reason`, refuses a Run its
 project's Archon queue no longer lists, then records the answer on the Run's Bead and
 leaves the same Notice, for the pane the Run's message names. A gate has no answered label:
 it is done when Archon no longer lists it. A caller whose own FACTORY_PM_AGENT is the pane
@@ -74,14 +90,17 @@ records no asker, still records the answer, because the answer in state is what 
 Project Manager's status check finds, and reports the Notice it could not leave.
 
 `factory land <epic id>` lands a finished Epic on develop, or on main where the project
-has no develop, only after the Human answers the Epic's landing Ask with a plain yes
-in their own words: it refuses an Epic whose landing Ask is missing, still open,
-rejected or answered with neither a yes nor a no, with a plain sentence saying
-so, and lands nothing. An approval lands once: a landing that happened marks the Bead's
-landing Ask used (the `landing-used` label), so the same approval never lands twice, and
-putting a fresh landing Ask takes the mark off. With approval it runs the Epic Manager
-worktree's branch through
-bin/land onto that target, the way the project lands, so protected targets still apply;
+has no develop, only after the epic review approves the Epic branch's current head: the
+factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
+label on the Epic once both of its reviews approve, and lands nothing without it, saying
+the review has not approved this head. It also lands nothing while an open Ask waits on the
+Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
+unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
+each piece's demo approval already approved that piece. An approval lands once: a
+landing that happened marks it used (the `landing-used` label), so the same approval
+never lands twice, and a fresh epic review of a new head is the next approval. With
+approval it runs the Epic Manager worktree's branch through bin/land onto that target,
+the way the project lands, so protected targets still apply;
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
@@ -93,13 +112,13 @@ leaves the Epic open, as it left everything else standing.
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
 with no develop, and one approval promotes once, the way an Epic approval lands once.
-A rejected landing
-is answered to the Epic Manager as a Notice with the Human's words (fac-as77.1.5).
+A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
 and the source install left, fetches the newest release from that source and installs it in
 place of the current one, replacing the Factory's own release folder whole. It refuses
-while any Run is running or paused, naming the Run it waits for, because an install under
+while any Run is running, paused or pending, naming the Run it waits for, because an install under
 a live Run breaks it. It never touches what is the person's own: the Profile, the Chains
 file, the person's Workflow groups in the library or their projects. When it is done it
 says that running Project Managers pick the change up at their next start. On a Mac
@@ -120,7 +139,37 @@ then the paused and retired ones set apart under their own headings, then any li
 project that has no roadmap entry, with its reason. --json prints the same entries as
 data, in the same order, for the GM to read. A listed folder that is missing, a
 project whose Beads cannot be read, or one with no root Bead is named with its reason
-and does not fail the command, so one broken project never hides the rest.
+and does not fail the command, so one broken project never hides the rest. When this
+Mac's Profile names a priority floor, the text form draws a line between the last
+project at or above the floor and the first below it in each group, and the JSON form
+says for each project, as `at_or_above_floor`, whether it is at or above the floor: a
+project's priority is its root Bead's, P2 when the root Bead names none, and a project
+with no root Bead counts as at or above the floor. With no floor, or the key missing
+or empty, both forms print exactly as they did before the floor existed.
+
+`factory floor` shows this Mac's priority floor: the lowest project priority the
+Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
+no argument it prints the floor the Profile names, or that there is none. With a
+priority, `factory floor P2`, it sets the floor to that priority (P0 to P4); with
+`factory floor none` it removes the floor, leaving the line empty. Each change
+prints the old and new value, changes only the PRIORITY_FLOOR line and leaves every
+other Profile line byte for byte as it was, adding the line at the end of a Profile
+written before the key existed. A value that is not a priority or none is refused
+and changes nothing. Missing or empty means no floor, so every project is woken, as
+on a new install.
+
+`factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
+the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
+focused, every pane in it that is not one of herdr's plugin panes is a Factory Manager
+pane (`pm-`, `em-`) whose agent is idle or done, its project has no open Ask and no
+answered Ask not yet acted on, no Run of its project is running or paused, and an Epic
+Manager's Epic is closed. The gm pane, any pane that is not a Factory Manager, and any
+space a check cannot read are KEEP. `--close` closes exactly the CLOSE spaces with
+`herdr workspace close` and prints, for each Manager in a space it closed, the command
+that brings that Manager back (`pm --session <id>` in its project where herdr named
+its session, `pm` in its project otherwise). An Epic Manager with a session comes
+back the same way: a space closes an EM only once its Epic is closed, so `em <epic id>`
+would start fresh work on a finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a surface asks
 without asking the Human: is a Run of this project still moving while nothing waits on him?
@@ -136,11 +185,13 @@ model call.
 """
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 # A gate is the one kind Archon holds, and is answered with one of two words: approve
@@ -153,8 +204,14 @@ KINDS = ("decision", "grilling", "spec-review", LANDING, GATE)
 LABEL = "waiting-on-human"
 ANSWERED = "answered"
 # The label a landing that happened leaves on the Bead whose approval it used, so one
-# approval lands once: a fresh landing Ask takes it off (fac-as77.1.5).
+# approval lands once: a fresh landing Ask (a promotion's) or a fresh epic review (an
+# Epic's) takes it off (fac-as77.1.5, fac-mre8.28).
 LANDING_USED = "landing-used"
+# The label prefix the epic review's approval carries, naming the Epic branch head both
+# of its reviews approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
+# lands only the head this label names, so a head that moved after the review landed
+# nothing until a fresh review approves it.
+EPIC_REVIEW_APPROVED = "epic-review-approved:"
 # The label an Epic carries from landing on develop until a promotion moves it onto
 # main, which is how `factory land --promote` lists what develop carries.
 CARRIED_ON_DEVELOP = "carried-on-develop"
@@ -163,9 +220,11 @@ ROOT_LABEL = "project-root"
 # The words a landing Ask's answer opens with to read as a plain yes or a plain no, in the
 # Human's own words rather than one strict word (fac-as77.14). "not" alone reads as no, so
 # "not yet" needs no phrase of its own; the yes phrases are needed because their first word
-# ("ship", "land", "do", "sounds", "looks") is no yes word on its own.
+# ("ship", "do", "sounds", "looks") is no yes word on its own. "land" alone is a yes word
+# too, because a landing Ask asks whether to land, so the question's own verb is the most
+# natural single-word yes (fac-mre8.47).
 LANDING_YES_WORDS = {
-    "yes", "y", "yeah", "yep", "yup", "approve", "approved", "ok", "okay", "sure", "lgtm", "go",
+    "yes", "y", "yeah", "yep", "yup", "approve", "approved", "ok", "okay", "sure", "lgtm", "go", "land",
 }
 LANDING_YES_PHRASES = {("ship", "it"), ("land", "it"), ("do", "it"), ("sounds", "good"), ("looks", "good")}
 LANDING_NO_WORDS = {
@@ -190,6 +249,8 @@ USAGE = (
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory roadmap [--json] "
+    "| factory floor [<priority>|none] "
+    "| factory spaces [--close] "
     "| factory land <epic id> | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
     " | factory version | factory update [--extensions]"
@@ -458,8 +519,9 @@ def main_checkout(folder):
     """The main checkout of the repo a linked worktree belongs to, or the folder itself.
 
     An EM leads its Epic's linked worktree and names that folder, while
-    ~/.config/factory/projects names the main checkout. So a
-    folder handed to --project resolves to the worktree's main checkout before it is matched,
+    ~/.config/factory/projects can list a linked checkout beside the main
+    checkout itself. So a folder handed to --project resolves to the worktree's
+    main checkout before it is matched,
     as bin/archon-register resolves one: git lists the main checkout first. A folder that is
     no repo, and a git that cannot answer, are their own main checkout, so an ordinary
     project matches as it did.
@@ -479,6 +541,50 @@ def main_checkout(folder):
     return folder
 
 
+def repo_groups(repos):
+    """Listed repos grouped by the Beads database each one reads, in listed order.
+
+    Checkouts sharing one git common dir are one database and form one group, so a
+    caller reading Beads reads each database once rather than once per checkout
+    (fac-uf8d.1). Which checkouts those are, and which listed checkout of a group
+    its database is read through (the main checkout when listed, else the first
+    listed), is bin/beads-groups' one rule, shared with bin/board (fac-uf8d.3):
+    each group comes back as the reader and its member checkouts in listed order.
+    A helper that cannot be run groups every repo on its own, read through itself,
+    so a broken helper lists Asks twice rather than not at all.
+    """
+    try:
+        grouped = subprocess.run(
+            [os.path.join(BIN, "beads-groups"), *repos], capture_output=True, text=True
+        )
+    except OSError:
+        grouped = None
+    if grouped is None or grouped.returncode != 0:
+        return [(repo, [repo]) for repo in repos]
+    groups = {}
+    for line in grouped.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 4:
+            continue
+        checkout, key, reader, _kind = fields
+        groups.setdefault(key, (reader, []))[1].append(checkout)
+    return list(groups.values())
+
+
+def checkout_for_pane(repos, pane):
+    """The listed checkout whose Project Manager pane bin/pm-pane names pane, or None.
+
+    One rule names every Manager pane, so a pane a linked checkout's Manager asked
+    under is that checkout's, and no second naming rule is kept here (fac-uf8d.1).
+    """
+    if not pane:
+        return None
+    for repo in repos:
+        if pane_named_by_pm_pane(repo) == pane:
+            return repo
+    return None
+
+
 def project_asks(repo):
     """One project's Asks, open ones first and then answered ones, read from its Beads.
 
@@ -496,8 +602,8 @@ def project_asks(repo):
     seen = set()
     skipped = False
     for status, label in (("open", LABEL), ("answered", ANSWERED)):
-        listed = bd_json("-C", repo, "list", "--label", label, "--json", "--limit", "0")
-        if not isinstance(listed, list):
+        listed = labelled_beads(repo, label)
+        if listed is None:
             # Both label queries read the same database, so they fail together: report once.
             if not skipped:
                 print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
@@ -507,27 +613,23 @@ def project_asks(repo):
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            comments = bd_json("-C", repo, "comments", bead["id"], "--json")
-            if not isinstance(comments, list):
+            fields, readable = latest_ask_fields(repo, bead["id"])
+            if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
-            # The latest Ask's comment holds the Ask; a later answer's comment is not one.
-            for comment in reversed(comments):
-                fields = parse_ask(comment.get("text", ""))
-                if fields:
-                    found.append(
-                        {
-                            "project": project,
-                            "kind": fields["kind"],
-                            "bead": bead["id"],
-                            "status": status,
-                            "question": fields["question"],
-                            "how_to_answer": fields["how_to_answer"],
-                            "asked": fields["asked"],
-                            "asking_pane": fields.get("asking_pane") or manager_pane,
-                        }
-                    )
-                    break
+            if fields:
+                found.append(
+                    {
+                        "project": project,
+                        "kind": fields["kind"],
+                        "bead": bead["id"],
+                        "status": status,
+                        "question": fields["question"],
+                        "how_to_answer": fields["how_to_answer"],
+                        "asked": fields["asked"],
+                        "asking_pane": fields.get("asking_pane") or manager_pane,
+                    }
+                )
     return found
 
 
@@ -641,17 +743,23 @@ def asks(argv):
             sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
     repos = listed_repos()
     if wanted is not None:
-        # The projects file names main checkouts, so a worktree an EM leads
-        # resolves to its main checkout before the comparison. Matching either spelling
-        # also suits a projects file that names a worktree itself.
+        # The projects file can list linked checkouts beside main checkouts, so a
+        # worktree an EM leads resolves to its main checkout before the comparison.
+        # Matching either spelling also suits a projects file that names a worktree itself.
         main = main_checkout(wanted)
         repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
     found = []
-    for repo in repos:
+    for reader, group in repo_groups(repos):
+        # Checkouts sharing one Beads database are read once, through the group's
+        # reader — its main checkout when listed, else its first listed checkout,
+        # by bin/beads-groups' rule — and each Ask is listed under the checkout
+        # whose Manager pane asked it, falling back to the main checkout (fac-uf8d.1).
+        fallback = main_checkout(reader)
         # A paused Run comes first: a gate holds work that is ready to land, where a
         # Bead's Ask waits on a question the Project Manager can carry on around.
-        found.extend(project_gates(repo))
-        found.extend(project_asks(repo))
+        for ask in project_gates(reader) + project_asks(reader):
+            ask["project"] = project_name(checkout_for_pane(group, ask.get("asking_pane")) or fallback)
+            found.append(ask)
     if open_only:
         found = [ask for ask in found if ask["status"] == "open"]
     if as_json:
@@ -671,6 +779,16 @@ def asks(argv):
         print(f"  How to answer: {ask['how_to_answer']}")
 
 
+def labelled_beads(repo, label):
+    """The project's Beads carrying a label, closed ones included, or None when bd could not answer.
+
+    --all reads closed Beads too, so an Ask stays listed after its Bead closes: an open
+    question must not vanish from every screen because the Bead under it was closed.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--label", label, "--json", "--limit", "0")
+    return listed if isinstance(listed, list) else None
+
+
 def open_ask_beads(repo):
     """The project's Beads still labelled waiting-on-human, or None when bd could not answer.
 
@@ -680,8 +798,7 @@ def open_ask_beads(repo):
     check needs only whether one waits, so it reads the label and no comment, and a Bead
     whose comment can no longer be read still counts as a wait rather than as nothing.
     """
-    listed = bd_json("-C", repo, "list", "--label", LABEL, "--json", "--limit", "0")
-    return listed if isinstance(listed, list) else None
+    return labelled_beads(repo, LABEL)
 
 
 def not_quiet_reason(repo):
@@ -756,25 +873,58 @@ def due_moment(stamp):
     return moment
 
 
+def is_root_bead(bead):
+    """True when a Bead is a project's root Bead: the Epic labelled `project-root` with no parent.
+
+    The label alone does not name the root. A Bead made under the root by hand, without
+    `--no-inherit-labels`, inherits the root's labels, this one included (fac-mre8.31),
+    so a labelled child Epic is never taken for the root: its `parent` field, which bd
+    sets on a Bead with a parent and leaves unset on the root, is what tells them apart.
+    A Bead with no type named reads as an Epic, as bd's older answers may not name one.
+    """
+    if not isinstance(bead, dict):
+        return False
+    if ROOT_LABEL not in (bead.get("labels") or []):
+        return False
+    if bead.get("issue_type") not in (None, "epic"):
+        return False
+    return not bead.get("parent")
+
+
+def root_beads(repo):
+    """A project's root Beads, earliest first: the labelled Epics bd lists that have no parent.
+
+    None when bd could not answer, so a caller can tell an unreadable project from one
+    holding no root Bead. One project holds one root; where a project somehow holds
+    more, the earliest is the one setup made, and callers take it as they always did.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        return None
+    roots = [bead for bead in listed if is_root_bead(bead)]
+    roots.sort(key=lambda root: str(root.get("created_at", "")))
+    return roots
+
+
 def project_roadmap(repo):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    The root Bead is the Epic labelled as the project's root and titled
-    with the project's name; the earliest one wins when a project holds more than one,
-    the way the first one kept is the one setup made. Its priority orders the project, its due date breaks
+    The root Bead is the Epic labelled as the project's root that has no parent (a child
+    that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
+    when a project holds more than one, the way the first one kept is the one setup made.
+    Its priority orders the project, its due date breaks
     ties, its other labels are the person's tags, and its status says whether the
     project is active, paused (deferred) or retired (closed). A Beads bd cannot read is
     reported on stderr and named as having no entry, so one broken project never hides
     the rest. It only reads: setting priorities and dates stays with Beads and the GM.
     """
     project = project_name(repo)
-    roots = bd_json("-C", repo, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
-    if not isinstance(roots, list):
+    roots = root_beads(repo)
+    if roots is None:
         print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
         return {"project": project, "state": "unreadable", "note": "bd could not read its Beads"}
     if not roots:
         return {"project": project, "state": "no-root", "note": "has no root Bead"}
-    roots.sort(key=lambda root: root.get("created_at", ""))
     bead = roots[0]
     priority = bead.get("priority")
     if isinstance(priority, bool) or not isinstance(priority, int):
@@ -819,6 +969,107 @@ def roadmap_row(entry):
     return "  ".join(parts)
 
 
+def priority_floor():
+    """This Mac's priority floor from its Profile, as a priority number, or None for no floor.
+
+    The PRIORITY_FLOOR line names it (P0 to P4); the key missing, empty, or naming
+    anything else means no floor, so every project is woken, as on a new install
+    (fac-as77.22.1). The one helper every reader of the floor reads through, so the
+    roadmap and `factory floor` cannot disagree about what the line says.
+    """
+    value = file_value(PROFILE, "PRIORITY_FLOOR")
+    return priority_number(value.strip()) if value is not None else None
+
+
+def priority_number(text):
+    """A priority named P0 to P4, in either case, as its number, or None for any other words.
+
+    The one place that reads a priority's spelling, so the floor the roadmap draws
+    and the floor `factory floor` accepts cannot drift apart (fac-as77.22.1).
+    """
+    match = re.fullmatch(r"[Pp]([0-4])", text)
+    return int(match.group(1)) if match else None
+
+
+def floor_name(floor_value):
+    """A priority floor as the words a person reads: P2, or no floor when there is none."""
+    return f"P{floor_value}" if floor_value is not None else "no floor"
+
+
+def write_priority_floor(value):
+    """Writes the PRIORITY_FLOOR line of the Profile to the value given, changing no other line.
+
+    The first line naming the key is replaced in place, keeping its line ending, and
+    every other line stays byte for byte as it was; a Profile naming no such line
+    gains one at its end, unless the value is empty, when removing a floor from a
+    Profile that names none changes nothing there. A missing Profile is made, holding
+    only the floor line a set asked for. Only a missing Profile counts as missing:
+    a Profile that cannot be read is refused rather than rewritten from empty,
+    which would lose every other line, and a Profile that cannot be written is
+    refused the same way, each as a plain `factory:` line saying the floor was
+    not changed instead of a traceback (fac-as77.22.1).
+    """
+    try:
+        with open(PROFILE, newline="") as handle:
+            content = handle.read()
+        existed = True
+    except FileNotFoundError:
+        content = ""
+        existed = False
+    except OSError as error:
+        sys.exit(f"factory: could not read the Profile ({error.strerror or error}), so the priority floor was not changed")
+    lines = content.splitlines(True)
+    for index, line in enumerate(lines):
+        if line.strip().startswith("PRIORITY_FLOOR="):
+            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+            lines[index] = f"PRIORITY_FLOOR={value}{ending}"
+            updated = "".join(lines)
+            break
+    else:
+        if existed and not value:
+            return
+        prefix = content
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        updated = prefix + f"PRIORITY_FLOOR={value}\n"
+    try:
+        if not existed:
+            os.makedirs(os.path.dirname(PROFILE), exist_ok=True)
+        with open(PROFILE, "w", newline="") as handle:
+            handle.write(updated)
+    except OSError as error:
+        sys.exit(f"factory: could not write the Profile ({error.strerror or error}), so the priority floor was not changed")
+
+
+def floor(argv):
+    """Shows, sets or removes this Mac's priority floor, printing the old and new value.
+
+    With no argument it prints the floor the Profile names, or that there is none.
+    `factory floor P2` sets it to the priority named (P0 to P4, in either case);
+    `factory floor none` removes it. A change writes only the PRIORITY_FLOOR line of
+    the Profile; any other value is refused, naming what a floor may be, and changes
+    nothing (fac-as77.22.1).
+    """
+    if len(argv) > 1:
+        sys.exit(f"factory: floor takes a priority (P0 to P4) or none, or no argument to show the floor\n{USAGE}")
+    old = priority_floor()
+    if not argv:
+        if old is None:
+            print("factory: no priority floor (every project is woken)")
+        else:
+            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
+        return
+    number = priority_number(argv[0])
+    if argv[0].lower() == "none":
+        new, value = None, ""
+    elif number is not None:
+        new, value = number, f"P{number}"
+    else:
+        sys.exit(f"factory: '{argv[0]}' is not a priority (P0 to P4) or none, so the priority floor was not changed")
+    write_priority_floor(value)
+    print(f"factory: priority floor changed from {floor_name(old)} to {floor_name(new)}")
+
+
 def roadmap(argv):
     """Prints every project on the Mac's project list from its root Bead.
 
@@ -828,7 +1079,12 @@ def roadmap(argv):
     own headings, in the same order. Listed folders with no roadmap entry, a folder that
     is missing, Beads bd cannot read, or Beads with no root Bead, close the list with
     their reasons, in the order the projects file names them. --json prints the same
-    entries as data, in the same order, for the GM to read. It only reads Beads and
+    entries as data, in the same order, for the GM to read. When the Profile names a
+    priority floor, the text form draws a line above the first project below it in
+    each group (between the last project at or above the floor and the first below
+    it, or above the whole group when none sits above it) and the JSON form carries
+    `at_or_above_floor` for each project; with no floor both forms print exactly as
+    they did before. It only reads Beads and
     the projects file, never writes, and never reaches the network: the GM's first
     look across projects stays cheap and the same every time.
     """
@@ -841,7 +1097,10 @@ def roadmap(argv):
             sys.exit(f"factory: roadmap does not take '{argv[0]}'\n{USAGE}")
     repos = listed_repos()
     entries = []
-    for repo in repos:
+    for repo, _group in repo_groups(repos):
+        # Checkouts sharing one Beads database are read once, through the group's
+        # reader (fac-uf8d.1): a linked worktree beside its main checkout would
+        # otherwise list the same root Bead a second time, under the worktree's name.
         if not os.path.isdir(repo):
             entries.append(
                 {"project": project_name(repo), "state": "missing", "note": "listed folder is missing"}
@@ -858,7 +1117,22 @@ def roadmap(argv):
     retired = sorted((e for e in entries if e["state"] == "retired"), key=order_key)
     problems = [e for e in entries if e["state"] not in ("active", "paused", "retired")]
     ordered = active + paused + retired + problems
+    floor_value = priority_floor()
+
+    def at_or_above(entry):
+        # A project's priority is its root Bead's, P2 when the root Bead names none
+        # (project_roadmap already reads it so); a project with no roadmap entry has
+        # no priority to fail the floor, so it counts as at or above it and the floor
+        # never hides a project the roadmap cannot place (fac-as77.22.1).
+        priority = entry.get("priority")
+        if floor_value is None or not isinstance(priority, int):
+            return True
+        return priority <= floor_value
+
     if as_json:
+        if floor_value is not None:
+            for entry in ordered:
+                entry["at_or_above_floor"] = at_or_above(entry)
         print(json.dumps(ordered, indent=2))
         return
     if not ordered:
@@ -875,7 +1149,14 @@ def roadmap(argv):
         if index:
             print()
         print(heading)
+        floor_drawn = False
         for entry in group:
+            # The line goes above the first project below the floor, even when no
+            # project in the group sits above it, so a group set entirely aside
+            # still shows the floor (fac-as77.22.1, spec review 2026-12-12).
+            if floor_value is not None and not floor_drawn and not at_or_above(entry):
+                print(f"--- priority floor P{floor_value}: projects below this line wait ---")
+                floor_drawn = True
             print(roadmap_row(entry))
     if problems:
         if sections:
@@ -907,22 +1188,25 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_fields(bead):
-    """The fields of the latest Ask on the Bead, or None when it carries none.
+def latest_ask_fields(repo, bead):
+    """The fields of the latest Ask on the Bead, and whether bd could read its comments.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
-    comment is not one, so the scan runs backwards to the last Ask-shaped comment. A
-    Beads that cannot be read here answers None either way, so a caller falls back to
-    the project's Project Manager rather than losing the answer (fac-as77.1.1).
+    comment is not one, so the scan runs backwards to the last Ask-shaped comment.
+    Readable is False only when bd could not answer; a readable Bead carrying no Ask
+    answers (None, True). The one scan serves every Ask read (fac-as77.34.2): a caller
+    listing Asks reports an unreadable Bead skipped, while a caller that only needs
+    the asking pane falls back to the project's Project Manager rather than losing
+    the answer (fac-as77.1.1).
     """
-    comments = bd_json("comments", bead, "--json")
+    comments = bd_json("-C", repo, "comments", bead, "--json")
     if not isinstance(comments, list):
-        return None
+        return None, False
     for comment in reversed(comments):
         fields = parse_ask(comment_text(comment))
         if fields:
-            return fields
-    return None
+            return fields, True
+    return None, True
 
 
 def pane_named_by_pm_pane(main, *extra):
@@ -946,41 +1230,343 @@ def em_pane_name(main, epic):
     return pane_named_by_pm_pane(main, epic) or f"em-{project_name(main)}-{epic}"
 
 
+# How long an answer waits for a Manager it started to take its pane's Notices, the
+# wait bin/report-pm makes (fac-mre8.35).
+MANAGER_SESSION_TIMEOUT = 60
+# How long `factory new` waits for a first Manager's session to take its Notices. A
+# first start on a fresh Mac can pass a minute before its session runs, because pi
+# loads its packages and extensions before session_start and that first load is cold;
+# the answer wait above starts a warm restart instead (fac-mre8.44).
+MANAGER_FIRST_SESSION_TIMEOUT = 180
+MANAGER_NOTICES = os.path.join(FACTORY_ROOT, "notices")
+# The launcher a started Manager runs: project-manager/start beside this command's folder,
+# the one bin/report-pm runs, so an answer starts the same Manager typing pm or em would.
+MANAGER_START = os.path.join(os.path.dirname(BIN), "project-manager", "start")
+
+
+class ManagerNotStarted(Exception):
+    """A Manager that could not be found or started, with the reason in words."""
+
+
+class BeadRecordUnreadable(Exception):
+    """bd could not answer for one Bead record, naming that Bead in its message.
+
+    A parent walk raises it where bd refused or answered other than its JSON, which is
+    not the same as bd answering and naming no Bead: the first ends a walk that must
+    not guess, the second ends it. factory land refuses on it; factory answer reads
+    it as no Epic found and falls back, as it always has (fac-as77.34.2).
+    """
+
+
+class HerdrUnreadable(Exception):
+    """herdr could not be asked which Managers run, with the reason in words.
+
+    bin/pm-find-manager exits 2 then — herdr missing from PATH, or its pane list not
+    answering — and its contract is that the caller starts as today and a failed herdr
+    never blocks. For an answer that means the Notice is left as every answer left it:
+    bin/tell-pm --known needs no herdr, so a Manager that is running in fact still reads
+    it, where treating exit 2 as no Manager would drop it (fac-mre8.35).
+    """
+
+
+def manager_running(pane):
+    """Whether a Manager runs under the pane's name, through bin/pm-find-manager, the one
+    test the launchers make, so the answer cannot drift from them: another pane with the
+    name and an agent in it counts, a stopped one does not. Raises HerdrUnreadable when
+    herdr cannot be asked (bin/pm-find-manager exit 2)."""
+    try:
+        done = subprocess.run([os.path.join(BIN, "pm-find-manager"), pane], capture_output=True, text=True)
+    except OSError as failure:
+        raise HerdrUnreadable(str(failure))
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    raise HerdrUnreadable((done.stderr or done.stdout).strip() or "herdr pane list did not answer")
+
+
+def run_herdr(*args):
+    """Runs one herdr command, or raises ManagerNotStarted with its error."""
+    output, error = run_command(["herdr", *args], os.getcwd())
+    if error is not None:
+        raise ManagerNotStarted(error)
+    return output
+
+
+def wait_for_manager_session(pane, opened_at, timeout_seconds=MANAGER_SESSION_TIMEOUT):
+    """Waits until the Manager's session has taken its pane's Notices.
+
+    A started session marks the Notices already in its pane's file as acted on, then
+    refreshes the status file beside it, so a Notice left before that is one it marks.
+    Only a status file written after the open counts, so one an earlier session left
+    never ends the wait, and pi draws its footer before its session runs, so the footer
+    alone is not enough. Raises ManagerNotStarted on timeout.
+    """
+    status = os.path.join(MANAGER_NOTICES, f"{pane}.status")
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            if os.path.getmtime(status) > opened_at:
+                return
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            raise ManagerNotStarted(f"its session did not take its Notices within {timeout_seconds} seconds")
+        time.sleep(0.2)
+
+
+def start_manager_in_new_workspace(folder, pane, command, timeout_seconds=MANAGER_SESSION_TIMEOUT):
+    """Opens a Manager in a new herdr space that takes no focus: the space in folder, the
+    Manager started in its pane, then a wait for its session to take the pane's Notices.
+    Returns once the Manager is ready, so a Notice left then is delivered, and so
+    `factory new` reports a Manager open only then. An answer waits the shorter
+    MANAGER_SESSION_TIMEOUT for the warm restart it starts; `factory new` passes the longer
+    first-start wait.
+
+    No wait for pi's footer: the session taking the Notices already proves the Manager is
+    ready, and the footer text varies — pi writes "(chain) " only when more than one
+    provider is available, and an Epic Manager started on the Project Manager's model when
+    the Chains file has no em role shows pm there — so a footer wait can time out after a
+    Manager did start, and the caller would act as if no Manager had started.
+    """
+    opened_at = time.time()
+    try:
+        created = json.loads(run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus"))
+        pane_id = created["result"]["root_pane"]["pane_id"]
+    except (ValueError, KeyError, TypeError):
+        raise ManagerNotStarted(f"herdr workspace create named no pane for {pane}")
+    run_herdr("pane", "run", pane_id, command)
+    wait_for_manager_session(pane, opened_at, timeout_seconds)
+
+
+def ancestor_records(repo, bead):
+    """A Bead's records from the Bead up its parent chain, itself first.
+
+    The walk follows bd's `parent` links and stops at a Bead with no parent, at a Bead
+    bd names none for, or where the chain cycles back on itself. A record bd could not
+    answer for raises BeadRecordUnreadable naming that Bead, so a caller that must not
+    guess refuses where the walk breaks instead of passing the Bead over.
+    """
+    current = str(bead)
+    seen = set()
+    while current and current not in seen:
+        seen.add(current)
+        record, readable = read_bead_record(repo, current)
+        if not readable:
+            raise BeadRecordUnreadable(f"bd could not read {current}")
+        if record is None:
+            return
+        yield record
+        parent = record.get("parent")
+        if not isinstance(parent, str) or not parent:
+            return
+        current = parent
+
+
+def epic_of_bead(repo, bead):
+    """The Epic holding a Bead, walked up the parent chain bd records, or None.
+
+    The Bead itself when bd calls it an Epic, as bin/tell-pm resolves an Epic id: no part
+    of the Epic is guessed from a pane name, which bin/pm-pane may have shortened. A
+    chain bd could not answer for is no Epic found, so its caller falls back as it did
+    before the walk was shared (fac-as77.34.2).
+    """
+    try:
+        for record in ancestor_records(repo, bead):
+            if record.get("issue_type") == "epic":
+                return record
+    except BeadRecordUnreadable:
+        return None
+    return None
+
+
+def answer_manager(bead, asking_pane, repo):
+    """The Manager an answer goes to: its pane, the folder it starts in, and the command
+    that starts it there.
+
+    A pm- pane takes the Project Manager it names, in the listed checkout whose
+    bin/pm-pane name it is — a linked checkout's Manager starts there, not in the main
+    checkout (fac-uf8d.1) — or in the main checkout where no listed checkout names it. An
+    em- pane whose Epic is still open — the Epic bd's parent chain records for this Bead,
+    whose pane name bin/pm-pane makes is the asking pane — takes that Epic Manager in its
+    standing worktree, started as an EM with its Epic and branch exported, the way
+    project-manager/em starts one in a new tab. Every other pane — an em- pane for a
+    closed or unreadable Epic, a gm pane, an Ask with no recorded asker — takes the
+    project's Project Manager instead, named by the project's .archon/.env or, where it
+    names none, by bin/pm-pane's rule for the main checkout.
+    """
+    main = main_checkout(repo)
+    if asking_pane and asking_pane.startswith("em-"):
+        epic = epic_of_bead(main, bead)
+        if epic and epic.get("status") != "closed" and epic.get("id") and em_pane_name(main, str(epic["id"])) == asking_pane:
+            epic_id = str(epic["id"])
+            worktree = os.path.join(FACTORY_ROOT, "epics", project_name(main), epic_id)
+            if os.path.isdir(worktree):
+                branch = epic_branch_of(epic)
+                if not branch:
+                    status, shown = git_at(worktree, "branch", "--show-current")
+                    branch = shown if status == 0 else ""
+                command = f"FACTORY_EM_EPIC={epic_id} "
+                if branch:
+                    command += f"FACTORY_PM_BRANCH={branch} "
+                return asking_pane, worktree, command + MANAGER_START
+    if asking_pane and asking_pane.startswith("pm-"):
+        checkout = checkout_for_pane(listed_repos(), asking_pane)
+        if checkout:
+            return asking_pane, os.path.realpath(checkout), MANAGER_START
+        pane = asking_pane
+    else:
+        pane = (
+            file_value(os.path.join(main, ".archon", ".env"), "FACTORY_PM_AGENT")
+            or pane_named_by_pm_pane(main)
+            or asking_pane
+        )
+    return pane, main, MANAGER_START
+
+
 def tell_asking_pane(bead, words, asking_pane):
     """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
     pane is the one the Ask records asking it, so an Epic Manager's answer reaches its own
     pane wherever the Human answered it; an Ask with no recorded asker falls back to the
-    pane the folder's .archon/.env names, the project's Project Manager, as every answer
-    did before asking panes were recorded (fac-as77.1.1). A project naming neither pane
-    names nobody to tell, so the answer is recorded and the command ends saying so. A caller
-    whose own FACTORY_PM_AGENT is that pane recorded the answer itself: a Notice would
-    arrive after its turn describing a thing it has already done (fac-oa9), so the command
-    leaves none and says so in its one line. Every other caller, a screen or another pane,
-    leaves the Notice the asking pane would otherwise miss.
+    project's Project Manager, as every answer did before asking panes were recorded
+    (fac-as77.1.1). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
+    itself: a Notice would arrive after its turn describing a thing it has already done
+    (fac-oa9), so the command leaves none and says so in its one line.
+
+    When no Manager runs in the pane the Notice would go to, the answer starts that
+    Manager the way bin/report-pm does and leaves the Notice only once it is ready, so
+    the answer is delivered instead of waiting unread in a file no session reads
+    (fac-mre8.35). When herdr cannot be asked which Managers run (bin/pm-find-manager
+    exit 2: herdr missing from PATH, or its pane list not answering), the Notice is left
+    as every answer left it, because bin/tell-pm --known needs no herdr and a failed
+    herdr never blocks. When the Manager cannot be started, the answer stays recorded on
+    the Bead — state first, as it was written — and the command ends well saying no
+    Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
+    started) is reported as that failure, non-zero, never as no Manager running.
     """
     repo = os.getcwd()
     project = project_name(repo)
+    # The pane the answer would go to as things stand: the asking pane, or the project's
+    # Project Manager where the Ask records none. A Manager running there is told there,
+    # as every answer was; only a pane with no running Manager needs one started, and
+    # answer_manager says which one that is.
     pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
-    if not pane:
-        sys.exit(
-            f"factory: recorded the Human's answer on {bead}, but {repo}/.archon/.env names no "
-            f"FACTORY_PM_AGENT, so {project}'s Project Manager was not told"
-        )
-    if os.environ.get("FACTORY_PM_AGENT") == pane:
+    if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
         print(
             f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
             "itself, so no Notice was left."
         )
         return
+    started = False
+    no_manager = False
+    try:
+        if not (pane and manager_running(pane)):
+            pane, folder, command = answer_manager(bead, asking_pane, repo)
+            if not pane:
+                raise ManagerNotStarted("no Manager pane was named")
+            if not manager_running(pane):
+                start_manager_in_new_workspace(folder, pane, command)
+                started = True
+    except HerdrUnreadable:
+        # herdr could not be asked, so nothing is started and the Notice is left below as
+        # every answer left it, for the pane as it stood — resolved through
+        # answer_manager only where no pane was recorded or named at all.
+        if not pane:
+            pane, _, _ = answer_manager(bead, asking_pane, repo)
+            no_manager = not pane
+    except ManagerNotStarted:
+        no_manager = True
+    if no_manager:
+        print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
+        return
+    # --known: the pane above came from the Ask's record or the project's .env, recorded
+    # state rather than a name typed at send time, so tell-pm leaves the Notice without
+    # its hand-typed-name check (fac-mre8.26).
     tell_pm = os.path.join(BIN, "tell-pm")
     notice = f"The Human answered Ask {bead} in {project}: {words}"
-    told = subprocess.run([tell_pm, pane, notice], capture_output=True, text=True)
+    told = subprocess.run([tell_pm, "--known", pane, notice], capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
         sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
-    print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+    if started:
+        print(f"factory: recorded the Human's answer on {bead} and told {pane}; started {pane}.")
+    else:
+        print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+
+
+def login_shell_path():
+    """The PATH the person's login shell prints, or None when it cannot be asked or prints none.
+
+    The shell is the caller's SHELL, or the one the person's account names when the caller
+    has none (a screen started by launchd may carry neither a full PATH nor a SHELL). It is
+    asked as a login shell, interactive as well, because most people put Homebrew on PATH in
+    the file only an interactive shell reads. Its answer is read only from the line the
+    question marks, so anything the shell prints while starting cannot be mistaken for the
+    PATH; a shell that prints no marked line answers nothing, because an unmarked last line
+    is any text the shell printed, not a PATH anyone asked for. Fish joins its PATH list
+    itself, so it is asked in its own words. Undecodable bytes in what the shell prints are
+    replaced rather than raising, so stray rc output cannot crash the gate answer.
+    """
+    shell = os.environ.get("SHELL")
+    if not shell:
+        try:
+            shell = pwd.getpwuid(os.getuid()).pw_shell or None
+        except (KeyError, OSError):
+            shell = None
+    if not shell or not os.path.isabs(shell) or not os.path.exists(shell):
+        return None
+    marker = "FACTORY-PATH:"
+    path_question = (
+        f"echo {marker}(string join : $PATH)"
+        if os.path.basename(shell) == "fish"
+        else f'printf "\\n{marker}%s\\n" "$PATH"'
+    )
+    try:
+        shell_answer = subprocess.run(
+            [shell, "-ilc", path_question],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if shell_answer.returncode != 0:
+        return None
+    for line in shell_answer.stdout.splitlines():
+        line = line.strip()
+        if line.startswith(marker):
+            return line[len(marker) :] or None
+    return None
+
+
+def adopt_person_path():
+    """Puts the person's full PATH on this process, so a gate answer starts Archon with it.
+
+    A resumed Run inherits the PATH of the process that answered its gate, and a screen
+    started by launchd carries only the bare PATH launchd gives, which holds no Homebrew
+    folder: the landing then dies on `npm: command not found` for a check that never ran
+    (fac-mre8.40). When the login shell answers, its PATH comes first in its own order, so
+    the person's tools win over the system's: a launchd screen's /usr/bin holds Apple's own
+    python3, git and make, which would shadow the Homebrew ones the person's shell uses.
+    Behind it come any folders the caller had that the login shell lacks. When the login
+    shell cannot be asked, the caller's PATH stands as it was. Each folder appears once.
+    """
+    folders = []
+    from_login_shell = login_shell_path()
+    if from_login_shell:
+        folders.extend(from_login_shell.split(":"))
+    folders.extend(os.environ.get("PATH", "").split(":"))
+    seen = set()
+    ordered = []
+    for folder in folders:
+        if folder and folder not in seen:
+            seen.add(folder)
+            ordered.append(folder)
+    os.environ["PATH"] = ":".join(ordered)
 
 
 def answer_gate(run, words):
@@ -1034,6 +1620,11 @@ def answer(argv):
     if not joined:
         sys.exit(f"factory: answer needs the Human's words for {ask_id}\n{USAGE}")
     if words[0] in (APPROVE, REJECT):
+        # Before Archon is asked anything: this process answers in whatever screen the Human
+        # tapped, whose PATH may be launchd's bare one, and the Run resumed by the answer
+        # inherits it (fac-mre8.40). Adopting the person's full PATH here gives every Archon
+        # call below it, approve included, the folders the resumed Run's landing needs.
+        adopt_person_path()
         waiting = archon_json(os.getcwd(), "workflow", "attention", ask_id, "--json")
         item = waiting.get("item") if isinstance(waiting, dict) and waiting.get("ok") else None
         if isinstance(item, dict):
@@ -1052,19 +1643,24 @@ def answer(argv):
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
     # The asking pane is read before the answer is written, from the Ask as it was put in.
-    fields = latest_ask_fields(ask_id)
+    fields, _readable = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
     # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
     # Epic Manager, so its rejection stays with the pane that asked it. An approval stays
     # with that pane either way, since it is the one that runs factory land.
-    if (
-        landing_answer_truthiness(joined) == "no"
-        and fields
-        and fields.get("kind") == LANDING
-        and ROOT_LABEL not in labels
-    ):
+    # A labelled child Epic that inherited the root's label has a parent, so it is not
+    # the root Bead and its rejection still goes to its Epic Manager (fac-mre8.31). When
+    # bd cannot show the Bead, the label alone decides, as it did before.
+    landing_rejection = (
+        landing_answer_truthiness(joined) == "no" and fields and fields.get("kind") == LANDING
+    )
+    is_the_root_bead = False
+    if landing_rejection and ROOT_LABEL in labels:
+        shown_bead = bead_record(os.getcwd(), ask_id)
+        is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
+    if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
     record_answer(ask_id, joined)
     tell_asking_pane(ask_id, joined, asking_pane)
@@ -1161,25 +1757,24 @@ def github_connected():
 
 
 def open_manager(folder, name):
-    """Opens the project's Project Manager in a herdr workspace that takes no focus, then waits for its pi.
+    """Opens the project's Project Manager in a herdr workspace that takes no focus, then waits for its session.
 
     The project exists without herdr, so a failure names the command that starts the Manager by
     hand. The workspace takes no focus so the Human's own pane keeps the keyboard.
+
+    No wait for pi's footer: the session taking the pane's Notices is the readiness proof, the
+    same proof an answer-started Manager gives (fac-mre8.35), whatever role its footer shows.
+    A footer wait timed out on fresh Macs where the Manager had started all the same, so
+    `factory new` reported a working Manager as one that did not open (fac-mre8.44). The wait
+    is the longer first-start one, because a first pi start on a fresh Mac can pass a minute
+    before its session runs.
     """
     start = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    created, error = run_command(["herdr", "workspace", "create", "--cwd", folder, "--label", name, "--no-focus"], folder)
-    if error is None:
-        pane = json.loads(created)["result"]["root_pane"]["pane_id"]
-        # Wait for the footer's pm role: pi writes the "(chain) " provider prefix only when more than one
-        # provider is available, and a routed Chain entry adds " → <model> • <level>" after the role, so
-        # the pattern's prefix and suffix are both optional. Anchoring keeps any other line that merely
-        # mentions pm from reading as the footer.
-        for args in (["pane", "run", pane, start], ["pane", "wait-output", pane, "--regex", r"(^|\s)(\(chain\) )?pm( → .*|\s*$)", "--timeout", "60000"]):
-            _, error = run_command(["herdr", *args], folder)
-            if error is not None:
-                break
-    if error is not None:
-        sys.exit(f"factory: the project is made, but its Project Manager did not open: {error}\nStart it by hand: cd {folder} && {start}")
+    pane_name = pane_named_by_pm_pane(folder) or f"pm-{name}"
+    try:
+        start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT)
+    except ManagerNotStarted as failure:
+        sys.exit(f"factory: the project is made, but its Project Manager did not open: {failure}\nStart it by hand: cd {folder} && {start}")
 
 
 def make_repo(folder, name, author, email):
@@ -1387,22 +1982,44 @@ def find_run_scope():
 
 
 def runs_in_flight():
-    """Every Run Archon lists as running or paused, or None when Archon cannot be read.
+    """Every Run Archon lists as running, paused or pending, or None when Archon cannot be read.
 
     An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
     start, but the Run's nodes call the live helpers the install replaces, so a check
-    that cannot see the state refuses rather than guess.
+    that cannot see the state refuses rather than guess. A Mac with no registered
+    project still gets an answer: Archon needs a git repository to run from, but
+    with `--all` it lists Runs across every project whatever folder it runs in
+    (verified against Archon 0.19.0 from an unregistered folder), so a throwaway
+    empty repository, removed as soon as Archon has answered, stands in for the
+    missing project instead of blaming Archon for a folder that is not there.
     """
     archon = find_archon()
-    scope = find_run_scope()
-    if not archon or not scope:
+    if not archon:
         return None
+    scope = find_run_scope()
+    throwaway_repo = None
+    if not scope:
+        try:
+            throwaway_repo = tempfile.mkdtemp(prefix="factory-runs-")
+            created = subprocess.run(
+                ["git", "init", "-q", throwaway_repo], capture_output=True, text=True
+            )
+        except OSError:
+            created = None
+        if created is None or created.returncode != 0:
+            if throwaway_repo is not None:
+                shutil.rmtree(throwaway_repo, ignore_errors=True)
+            return None
+        scope = throwaway_repo
     try:
         result = subprocess.run(
             [archon, "workflow", "runs", "--all", "--json"], cwd=scope, capture_output=True, text=True
         )
     except OSError:
         return None
+    finally:
+        if throwaway_repo is not None:
+            shutil.rmtree(throwaway_repo, ignore_errors=True)
     if result.returncode != 0:
         return None
     try:
@@ -1414,7 +2031,7 @@ def runs_in_flight():
     return [
         (str(one.get("id", "?")), str(one.get("status", "?")))
         for one in runs
-        if isinstance(one, dict) and one.get("status") in ("running", "paused")
+        if isinstance(one, dict) and one.get("status") in ("running", "paused", "pending")
     ]
 
 
@@ -1593,8 +2210,8 @@ def update(argv):
 
     It reads the version and the source the install left, fetches the newest release
     from that source and installs it in place of the current one, replacing the
-    Factory's own release folder whole. It refuses while any Run is running or
-    paused, naming the Run it waits for, because an install under a live Run breaks
+    Factory's own release folder whole. It refuses while any Run is running,
+    paused or pending, naming the Run it waits for, because an install under a live Run breaks
     it. It never touches what is the person's own: the Profile, the Chains file, the
     person's Workflow groups in the library or their projects. On a Mac installed
     from a clone it says so and changes nothing. With `--extensions` it refreshes the
@@ -1743,6 +2360,10 @@ def close_bead(repo, bead, reason):
 def require_landing_approved(repo, bead):
     """Ends the command unless the Bead's latest landing Ask is answered with a plain yes, unused.
 
+    This is the promotion gate: `factory land --promote` lands only on the Human's plain
+    yes to a landing Ask on the root Bead, as it always has. An Epic's own landing takes
+    the epic review's approval instead (require_epic_review_approved, fac-mre8.28).
+
     Every refusal is one plain sentence naming the state the Ask is in and what lands
     instead: nothing, because a strict gate stays strict (fac-as77.1.5). An approval a
     landing already used refuses too, however it still reads approved: main moves only
@@ -1780,6 +2401,94 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
+def require_epic_review_approved(repo, epic, head):
+    """Ends the command unless the epic review approved this exact Epic branch head.
+
+    The factory-epic-review Workflow's approval node labels the Epic
+    `epic-review-approved:<head sha>` once its spec and standards reviews both approve,
+    so the approval this gate reads names a head, not a moment: a branch head that moved
+    after the review carries no such label and refuses, saying the review has not
+    approved this head, and lands nothing. An approval a landing already used refuses
+    too, however it still names the head: one approval lands once (fac-mre8.28).
+    """
+    labels = bd_json("-C", repo, "label", "list", epic, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: {epic}'s epic review approval could not be read, so nothing was landed.")
+    if LANDING_USED in labels:
+        sys.exit(
+            f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
+            "It lands only on a fresh epic review approving the new head."
+        )
+    if f"{EPIC_REVIEW_APPROVED}{head}" not in labels:
+        sys.exit(
+            f"factory: the epic review has not approved this head ({head}) of {epic}, so nothing was landed. "
+            "Start factory-epic-review on the Epic and let both of its reviews approve this head first."
+        )
+
+
+def bead_under_epic(repo, bead_id, epic):
+    """True when a Bead is the Epic itself or sits under it, walked up bd's parent chain.
+
+    The walk names no depth in advance: a child task, a sub-Epic and anything under
+    either all reach the Epic by following `parent` links, and a chain that ends,
+    cycles or breaks at a Bead bd names none for without reaching it is not under it.
+    A record bd could not answer for raises BeadRecordUnreadable instead, so the
+    caller refuses rather than passing the Bead over (fac-as77.34.2).
+    """
+    if str(bead_id) == epic:
+        return True
+    return any(record.get("id") == epic for record in ancestor_records(repo, bead_id))
+
+
+def open_ask_kind(repo, bead):
+    """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
+    fields, _readable = latest_ask_fields(repo, bead)
+    return fields.get("kind") if fields else None
+
+
+def require_no_open_ask(repo, epic):
+    """Ends the command while an open Ask waits on the Epic or any Bead under it.
+
+    The label is the Ask's state, read through open_ask_beads so a closed Bead's Ask still counts:
+    landing closes the Epic, and an Ask it carried or a child carried must not vanish
+    with that close unanswered (bar-kit-ssb.2, 2026-12-13). The refusal names each such
+    Bead and its Ask kind, and lands nothing: it runs before any branch moves and before
+    the epic review's approval is spent, so the same approval lands the Epic once the
+    Manager settles each Ask (fac-as77.34.1). A read that cannot answer refuses too (a chain
+    bd cannot read, or a waiting entry naming no Bead), the way the approval gate refuses
+    rather than guess (fac-as77.34.2).
+    """
+    listed = open_ask_beads(repo)
+    if listed is None:
+        sys.exit(f"factory: {epic}'s open Asks could not be read, so nothing was landed.")
+    waiting = []
+    for bead in listed:
+        bead_id = bead.get("id") if isinstance(bead, dict) else None
+        if not isinstance(bead_id, str) or not bead_id:
+            sys.exit(
+                f"factory: {epic}'s waiting-on-human list holds an entry naming no Bead ({bead!r}), "
+                "so whether an open Ask sits under the Epic could not be read and nothing was landed. "
+                "The epic review's approval is unused."
+            )
+        try:
+            under_epic = bead_under_epic(repo, bead_id, epic)
+        except BeadRecordUnreadable as failure:
+            sys.exit(
+                f"factory: {bead_id} carries an open Ask, but whether it sits under {epic} could not be read "
+                f"({failure}), so nothing was landed. The epic review's approval is unused."
+            )
+        if not under_epic:
+            continue
+        kind = open_ask_kind(repo, bead_id)
+        waiting.append(f"{bead_id} ({kind} Ask)" if kind else bead_id)
+    if waiting:
+        sys.exit(
+            f"factory: {epic} cannot land while an open Ask waits on it or a Bead under it: "
+            f"{', '.join(waiting)}, so nothing was landed. Settle each open Ask first "
+            '(factory answer <Bead> "<your answer>"), then land again on the same approval.'
+        )
+
+
 def git_at(repo, *args):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
     try:
@@ -1789,13 +2498,18 @@ def git_at(repo, *args):
     return done.returncode, done.stdout.strip()
 
 
+def branch_head(repo, branch):
+    """The head sha of a branch where the repo names it locally or on origin, or ''."""
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        status, head = git_at(repo, "rev-parse", "--verify", "-q", ref)
+        if status == 0 and head:
+            return head
+    return ""
+
+
 def has_branch(repo, branch):
     """True when the repo names the branch locally or on origin."""
-    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        status, _ = git_at(repo, "rev-parse", "--verify", "-q", ref)
-        if status == 0:
-            return True
-    return False
+    return bool(branch_head(repo, branch))
 
 
 def land_main_checkout():
@@ -1811,11 +2525,37 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-def bead_record(repo, bead):
-    """One Bead as bd shows it, or None when bd names no such Bead."""
-    shown = bd_json("-C", repo, "show", bead, "--json")
+def read_bead_record(repo, bead):
+    """One Bead as bd shows it, and whether bd could answer for it.
+
+    bd answers an absent Bead plainly: exit 1, its not-found line on stderr and an
+    error object on stdout naming no issues found, and that answer gives (None,
+    True): the Bead is absent, which ends a parent walk. Any other failure (no Beads
+    database, say), or an answer that is not bd's JSON, gives (None, False): the
+    record is unreadable, which refuses a walk that must not guess (fac-as77.34.2).
+    """
+    result = run_bd("-C", repo, "show", bead, "--json")
+    if result.returncode != 0 and result.stderr:
+        sys.stderr.write(result.stderr)
+    parsed = True
+    try:
+        shown = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        shown = None
+        parsed = False
+    error = shown.get("error") if isinstance(shown, dict) else None
+    if isinstance(error, str) and "no issues found" in error:
+        return None, True
+    if result.returncode != 0 or not parsed:
+        return None, False
     row = shown[0] if isinstance(shown, list) and shown else shown
-    return row if isinstance(row, dict) else None
+    return (row if isinstance(row, dict) else None), True
+
+
+def bead_record(repo, bead):
+    """One Bead as bd shows it, or None when bd names no such Bead or could not answer."""
+    record, _readable = read_bead_record(repo, bead)
+    return record
 
 
 def epic_branch_of(bead):
@@ -1926,32 +2666,45 @@ def remove_worktree(main, worktree):
 def land_epic(epic):
     """Lands one Epic's branch on develop, or main where there is none, after approval.
 
-    The gate is read first, before any branch moves: a missing, open or rejected
-    landing Ask refuses with a plain sentence. With approval the Epic Manager's own
-    worktree lands its branch through bin/land, and only a landing that happened
-    closes the Epic Bead with the landing as its reason, closes the Epic Manager's
-    tab and removes its worktree (fac-as77.1.5, fac-as77.1.10).
+    The gates are read before any branch moves: an open Ask on the Epic or a Bead under
+    it refuses first, naming each one and leaving the approval unused, and the epic
+    review must have approved the Epic branch's current head, or the landing refuses
+    with a plain sentence saying the review has not approved this head. No landing Ask
+    is put to the Human for an Epic (fac-mre8.28). With approval the Epic Manager's own
+    worktree lands its branch through bin/land, and only a landing that happened closes
+    the Epic Bead with the landing as its reason, closes the Epic Manager's tab and removes its worktree
+    (fac-as77.1.5, fac-as77.1.10).
     """
     main = land_main_checkout()
     project = project_name(main)
     bead = bead_record(main, epic)
     if bead is None:
         sys.exit(f"factory: {epic} is not a Bead bd can show in {project}, so nothing was landed")
-    labels = [label for label in (bead.get("labels") or []) if isinstance(label, str)]
-    if ROOT_LABEL in labels:
+    if is_root_bead(bead):
         sys.exit(
             f"factory: {epic} is the root Bead of {project}, not an Epic to land. "
             "Move develop onto main with factory land --promote once its landing Ask is approved."
         )
-    require_landing_approved(main, epic)
     branch = epic_branch_of(bead)
     if not branch:
         sys.exit(
             f"factory: {epic} names no Epic branch, so nothing was landed. "
             f"Open its Epic Manager first: em {epic}."
         )
+    # Before any git command moves a branch and before the epic review's approval is
+    # spent: an open Ask on the Epic or a Bead under it refuses the landing, so the
+    # Manager settles the question first (fac-as77.34.1).
+    require_no_open_ask(main, epic)
     git_at(main, "fetch", "-q", "origin")
     target = "develop" if has_branch(main, "develop") else "main"
+    # The approval gate reads the branch's head where the repo names it, before the
+    # Epic Manager's worktree is consulted: a landing that already happened removed
+    # that worktree, and the refusal for landing again on the spent approval must
+    # still name the approval, not the missing worktree.
+    head = branch_head(main, branch)
+    if not head:
+        sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed.")
+    require_epic_review_approved(main, epic, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
     )
@@ -2052,11 +2805,9 @@ def land_promote():
     project = project_name(main)
     if not has_branch(main, "develop"):
         sys.exit(f"factory: {project} has no develop branch, so there is nothing to promote onto main")
-    roots = bd_json("-C", main, "list", "--all", "--label", ROOT_LABEL, "--json", "--limit", "0")
-    if not isinstance(roots, list) or not roots:
+    roots = root_beads(main)
+    if not roots:
         sys.exit(f"factory: {project} has no root Bead, so no promotion landing Ask can be approved and nothing was landed")
-    roots = [root for root in roots if isinstance(root, dict)]
-    roots.sort(key=lambda root: str(root.get("created_at", "")))
     root_id = str(roots[0].get("id", ""))
     require_landing_approved(main, root_id)
     git_at(main, "fetch", "-q", "origin")
@@ -2111,6 +2862,327 @@ def land(argv):
         sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
 
 
+def herdr_list(herdr, key, *args):
+    """The list one herdr read answered with, or None when it could not answer.
+
+    Herdr puts its lists under `result` (`workspaces`, `panes`); a read that failed, or
+    answered another shape, is None: a caller may treat it as no answer, never as an
+    empty list, because a space nobody checked must stay standing.
+    """
+    try:
+        listed = subprocess.run([herdr, *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    if listed.returncode != 0:
+        if listed.stderr:
+            sys.stderr.write(listed.stderr)
+        return None
+    try:
+        answer = json.loads(listed.stdout)
+    except ValueError:
+        return None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    found = result.get(key) if isinstance(result, dict) else None
+    if found is None and isinstance(answer, dict):
+        found = answer.get(key)
+    return found if isinstance(found, list) else None
+
+
+def pane_folder(pane):
+    """The folder herdr names for a pane: its working folder, or where its foreground
+    program stands, or None."""
+    return pane.get("cwd") or pane.get("foreground_cwd")
+
+
+def is_plugin_pane(pane):
+    """True when a pane is one of herdr's own plugin panes, such as the sidebar.
+
+    A plugin pane neither keeps nor closes a space: it belongs to herdr, not to the
+    person or the Factory, so the verdict reads straight past it. The sidebar carries
+    its name as its label and its plugin tokens with it.
+    """
+    if str(pane.get("label") or "").lower() == "sidebar":
+        return True
+    tokens = pane.get("tokens")
+    return isinstance(tokens, dict) and any("sidebar" in str(token).lower() for token in tokens)
+
+
+def manager_kind(label):
+    """What a pane label names: `gm`, a Project Manager, an Epic Manager, or None.
+
+    A Factory Manager pane is the one its launcher named `pm-<folder>` or
+    `em-<project>-<epic id>`; the gm pane is named plain `gm`. Any other pane -- a
+    shell, the person's own pi -- is none of these and keeps its space.
+    """
+    if label == "gm":
+        return "gm"
+    if label.startswith("pm-"):
+        return "pm"
+    if label.startswith("em-"):
+        return "em"
+    return None
+
+
+def pane_session_id(pane):
+    """The pi session a pane's agent is running, from the session file herdr names.
+
+    Herdr records the session file path; its stem is the id `pm --session <id>`
+    resumes, so a closed Manager can be brought back into the same conversation.
+    """
+    session = pane.get("agent_session")
+    value = session.get("value") if isinstance(session, dict) else None
+    if not value:
+        return None
+    name = os.path.basename(str(value))
+    return name[: -len(".jsonl")] if name.endswith(".jsonl") else name
+
+
+def pane_project(pane):
+    """The project a Manager pane belongs to, or None.
+
+    A Project Manager's pane is named for the checkout it leads, so a pm- label
+    belongs to the listed checkout bin/pm-pane names it from, main or linked alike
+    (fac-uf8d.1), hashed form included: bin/pm-pane hashes a name over herdr's
+    length rather than cutting it, and the exact name it prints is the match
+    (fac-uf8d.2). Where that checkout is not on the list — a linked worktree with no
+    Beads of its own is never added — the folder the pane stands in is the checkout
+    it leads, and its session lives there, so the folder itself is the project, never
+    its main checkout. An Epic Manager stands in its Epic's linked worktree, so its
+    folder resolves to the main checkout the same way `--project` does. A pane naming
+    no folder anyone can read falls back to the listed project whose bin/pm-pane
+    Project Manager name gives the project part of its Epic Manager label, the
+    longest such part winning, so an Epic Manager whose folder herdr cannot name
+    still finds its project.
+    """
+    label = str(pane.get("label") or "")
+    kind = manager_kind(label)
+    if kind == "pm":
+        checkout = checkout_for_pane(listed_repos(), label)
+        if checkout:
+            return os.path.realpath(checkout)
+    cwd = pane_folder(pane)
+    if cwd and os.path.isdir(os.path.expanduser(str(cwd))):
+        if kind == "pm":
+            return os.path.realpath(os.path.expanduser(str(cwd)))
+        return main_checkout(str(cwd))
+    best = None
+    best_part = ""
+    for repo in listed_repos():
+        # The project part of a Manager label is bin/pm-pane's Project Manager
+        # name without its pm-: one rule names both panes.
+        pm_name = pane_named_by_pm_pane(repo)
+        project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
+        if not project_part:
+            continue
+        if kind == "em" and label.startswith(f"em-{project_part}-") and len(project_part) > len(best_part):
+            best, best_part = repo, project_part
+    return best
+
+
+def space_project_reason(repo, reason_by_project):
+    """Why a Manager's project keeps its space, or None when nothing there waits.
+
+    Nothing waits when the project's Beads carry neither an open Ask nor an answered
+    Ask not yet acted on, and Archon lists no Run of it running or paused. A read
+    that cannot answer is a reason too, in words: a check that cannot see the state
+    keeps the space rather than guess that nothing waits. Read once per project
+    per command, so a space holding a Project Manager and its Epic Managers asks
+    about their one project a single time.
+    """
+    if repo in reason_by_project:
+        return reason_by_project[repo]
+    project = project_name(repo)
+    reason = None
+    if not os.path.isdir(repo):
+        reason = f"could not read {project}'s project folder"
+    else:
+        open_asks = labelled_beads(repo, LABEL)
+        if open_asks is None:
+            reason = f"could not read {project}'s Asks"
+        elif open_asks:
+            reason = f"{project} has an open Ask"
+        else:
+            answered = labelled_beads(repo, ANSWERED)
+            if answered is None:
+                reason = f"could not read {project}'s answered Asks"
+            elif answered:
+                reason = f"{project} has an answered Ask not yet acted on"
+    if reason is None:
+        running = archon_list(repo, "runs", "workflow", "runs", "--status", "running", "--json")
+        if running is None:
+            reason = f"could not read {project}'s running Runs"
+        elif running:
+            reason = f"{project} has a Run running"
+        else:
+            paused = archon_list(repo, "runs", "workflow", "runs", "--status", "paused", "--json")
+            if paused is None:
+                reason = f"could not read {project}'s paused Runs"
+            elif paused:
+                reason = f"{project} has a Run paused"
+    reason_by_project[repo] = reason
+    return reason
+
+
+def epic_bead(repo, pane):
+    """The Epic an Epic Manager pane leads, read from its Beads, or None.
+
+    An EM stands in its Epic's worktree, whose folder is the Epic id, so that folder
+    names the Epic first. Where that folder names no Bead, the pane label is
+    matched against the name bin/pm-pane makes for each of the project's Beads.
+    """
+    cwd = pane_folder(pane)
+    if cwd:
+        candidate = os.path.basename(os.path.realpath(os.path.expanduser(str(cwd))))
+        shown = bd_json("-C", repo, "show", candidate, "--json")
+        bead = shown[0] if isinstance(shown, list) and shown else shown
+        if isinstance(bead, dict) and bead.get("id"):
+            return bead
+    label = str(pane.get("label") or "")
+    if label.startswith("em-"):
+        listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
+        if isinstance(listed, list):
+            for bead in listed:
+                # bin/pm-pane's own name for this Bead's Epic Manager is the one
+                # rule, truncated and hashed labels included, so the label is
+                # matched against it rather than a second copy of the rule.
+                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"])) == label:
+                    return bead
+    return None
+
+
+def space_verdict(workspace, panes, reason_by_project):
+    """One space's verdict: (KEEP or CLOSE, its plain reason, its Managers).
+
+    CLOSE needs every condition at once, so the checks run in the order a person
+    would ask them -- is this the space on screen, is anyone here not a Manager,
+    is a Manager mid-work, does anything wait in its project, does its Epic still
+    stand open -- and the first reason that keeps the space is the one printed.
+    """
+    label = str(workspace.get("label") or workspace.get("workspace_id") or "unnamed space")
+    if "focused" not in workspace:
+        return "KEEP", f"could not read whether {label} is focused", []
+    if workspace.get("focused"):
+        return "KEEP", "this is the focused space", []
+    managers = []
+    for pane in panes:
+        if is_plugin_pane(pane):
+            continue
+        pane_label = str(pane.get("label") or "")
+        kind = manager_kind(pane_label)
+        if kind == "gm":
+            return "KEEP", "the gm pane is in this space", []
+        if kind is None:
+            shown = pane_label or str(pane.get("pane_id") or "a pane")
+            return "KEEP", f"pane {shown} is not a Factory Manager pane", []
+        managers.append((pane, kind, pane_label))
+    if not managers:
+        return "KEEP", "no Factory Manager pane is in this space", []
+    for pane, _kind, pane_label in managers:
+        status = pane.get("agent_status")
+        if status not in ("idle", "done"):
+            if status:
+                return "KEEP", f"{pane_label}'s agent is {status}", []
+            return "KEEP", f"could not read {pane_label}'s agent status", []
+    manager_records = []
+    has_epic = False
+    for pane, kind, pane_label in managers:
+        repo = pane_project(pane)
+        if not repo:
+            return "KEEP", f"could not read {pane_label}'s project", []
+        reason = space_project_reason(repo, reason_by_project)
+        if reason:
+            return "KEEP", reason, []
+        if kind == "em":
+            bead = epic_bead(repo, pane)
+            if not bead:
+                return "KEEP", f"could not read {pane_label}'s Epic", []
+            if bead.get("status") != "closed":
+                return "KEEP", f"Epic {bead.get('id')} is still open", []
+            has_epic = True
+        manager_records.append(
+            {
+                "label": pane_label,
+                "project": repo,
+                "session": pane_session_id(pane),
+            }
+        )
+    reason = "its Managers are idle or done, nothing waits on the person, and no Run is running or paused"
+    if has_epic:
+        reason += ", and its Epic is closed"
+    return "CLOSE", reason, manager_records
+
+
+def resume_command(manager):
+    """The command that brings a closed space's Manager back.
+
+    A Manager resumes its own conversation with `pm --session <id>` where herdr
+    named its session, and starts fresh with `pm` in its project where it did not.
+    An Epic Manager comes back the same way, never through `em <epic id>`: a space
+    closes an EM only once its Epic is closed, so `em <epic id>` would start a new
+    EM doing fresh work on a finished Epic (re-cutting its branch when `land` had
+    removed the worktree) and would never resume the EM's own conversation.
+    """
+    if manager["session"]:
+        return f"cd {manager['project']} && pm --session {manager['session']}"
+    return f"cd {manager['project']} && pm"
+
+
+def spaces(argv):
+    """Lists each herdr space as CLOSE or KEEP; with --close, closes the CLOSE ones.
+
+    Closing a space ends its Managers' pi sessions, which stay on disk and resume
+    the way the CLOSED lines name, so only a space every check clears is closed and
+    a space one check cannot read stays standing, named with its reason.
+    """
+    close = False
+    for arg in argv:
+        if arg == "--close" and not close:
+            close = True
+        else:
+            sys.exit(f"factory: spaces does not take '{arg}'\n{USAGE}")
+    herdr = find_herdr()
+    if not herdr:
+        sys.exit("factory: no herdr was found, so herdr spaces could not be listed or closed")
+    workspaces = herdr_list(herdr, "workspaces", "workspace", "list")
+    panes = herdr_list(herdr, "panes", "pane", "list")
+    if workspaces is None or panes is None:
+        sys.exit("factory: could not read herdr spaces, so nothing was listed or closed")
+    reason_by_project = {}
+    failed = False
+    for workspace in workspaces:
+        if not isinstance(workspace, dict):
+            print("KEEP  unnamed space — could not read this space")
+            continue
+        wid = str(workspace.get("workspace_id") or "")
+        label = str(workspace.get("label") or wid or "unnamed space")
+        mine = [
+            pane
+            for pane in panes
+            if isinstance(pane, dict) and str(pane.get("workspace_id") or "") == wid
+        ]
+        verdict, reason, managers = space_verdict(workspace, mine, reason_by_project)
+        heading = f"{label} ({wid})" if wid else label
+        if verdict == "CLOSE" and close:
+            try:
+                closed = subprocess.run(
+                    [herdr, "workspace", "close", wid], capture_output=True, text=True
+                )
+                error = (closed.stderr or closed.stdout).strip() if closed.returncode else ""
+            except OSError as failure:
+                closed, error = None, str(failure)
+            if closed is not None and closed.returncode == 0:
+                for manager in managers:
+                    bring_back = resume_command(manager)
+                    print(f"CLOSED  {heading} — bring {manager['label']} back with: {bring_back}")
+            else:
+                failed = True
+                print(f"KEEP  {heading} — could not close this space: {error or 'herdr refused'}")
+        else:
+            print(f"{verdict}  {heading} — {reason}")
+    if failed:
+        sys.exit(1)
+
+
 def main(argv):
     if not argv:
         sys.exit(USAGE)
@@ -2127,6 +3199,10 @@ def main(argv):
         land(rest)
     elif verb == "roadmap":
         roadmap(rest)
+    elif verb == "floor":
+        floor(rest)
+    elif verb == "spaces":
+        spaces(rest)
     elif verb == "new":
         new(rest)
     elif verb == "publish":

@@ -1,29 +1,58 @@
 #!/bin/sh
-# Sets the roles Archon names — its small, medium and large tiers and the @aliases its
-# Workflows use — to the Mac's Chain models, so no Workflow names a model or a seat
-# (fac-qpv.1.4). It also unsets every other install-scope alias, such as the work Mac's
-# @worker, @general and @scout that named a model directly before Chains, because a
-# Workflow using one of those would skip the Chain (fac-qpv.1.7). Aliases at user scope
-# are the person's own, so they stay.
+# The Factory's roles, named once here (fac-as77.29.1): pm, em, gm, work, spec-review,
+# standards-review, demo and scout. Each role runs on its own Chain, chain/<role>. The
+# Manager start scripts read a role's Chain with `--chain <role>` instead of naming it
+# themselves, and `--list` prints the roles one per line for whoever must walk them all.
+#
+# With no argument it sets the roles Archon names — its small, medium and large tiers and
+# the @aliases its Workflows use — to the Mac's Chain models, so no Workflow names a model
+# or a seat (fac-qpv.1.4). Each alias role runs on its own Chain; the tiers, Archon's
+# default and @reviewer stay on chain/work. The pm, em and gm roles have no @alias: a
+# Manager starts on chain/<role> itself. It also unsets every other install-scope alias,
+# such as the work Mac's @worker and @general that named a model directly before Chains,
+# because a Workflow using one of those would skip the Chain (fac-qpv.1.7). Aliases at
+# user scope are the person's own, so they stay.
 #
 #   ARCHON_HOME=<Archon's home> bin/archon-roles
+#   bin/archon-roles --list
+#   bin/archon-roles --chain <role>
 #
 # scripts/install.sh runs this after it installs Archon. Archon writes its own config.yaml
 # through these commands, so running this twice changes nothing. The Chains themselves are
 # in the Chains file the Mac's Profile names, ~/.config/factory/chains.json by default,
 # which the pi-chains package reads when pi starts.
 set -eu
+# Every role the Factory uses, named once (fac-as77.29.1).
+all_roles="pm em gm work spec-review standards-review demo scout"
+case "${1:-}" in
+	--list)
+		[ "$#" -eq 1 ] || { echo "usage: archon-roles --list" >&2; exit 2; }
+		for role in $all_roles; do printf '%s\n' "$role"; done
+		exit 0
+		;;
+	--chain)
+		[ "$#" -eq 2 ] || { echo "usage: archon-roles --chain <role>" >&2; exit 2; }
+		case " $all_roles " in
+		*" $2 "*) printf 'chain/%s\n' "$2" ;;
+		*) echo "archon-roles: $2 is not one of the Factory's roles ($all_roles)" >&2; exit 2 ;;
+		esac
+		exit 0
+		;;
+	"") ;;
+	*) echo "usage: archon-roles [--list | --chain <role>]" >&2; exit 2 ;;
+esac
 archon=${ARCHON_HOME:?ARCHON_HOME must name the Archon home}/bin/archon
-# Work: the work agent, the standards review, research and demo agents, and Archon's
-# default. On the personal Mac that Chain is DeepSeek v4.1 Flash at maximum (fac-qpv.1).
+# The tiers, Archon's default and @reviewer stay on the work Chain.
 for tier in small medium large; do
 	"$archon" ai tier set "$tier" pi chain/work --scope install >/dev/null
 done
 "$archon" ai default pi chain/work --scope install >/dev/null
 # Each install-scope alias and the Chain its role runs on, named once so the unset pass below
 # cannot disagree with what this loop sets. The spec review matters more than the work it
-# reads, so it keeps a Chain of its own.
-role_chains="@work:chain/work @standards-review:chain/work @reviewer:chain/work @spec-review:chain/spec-review"
+# reads, so it keeps a Chain of its own, as do the standards review, the demo and the scout
+# (research Runs share the scout Chain with the Scouts a Manager sends, fac-as77.29.1).
+role_chains="@work:chain/work @spec-review:chain/spec-review @standards-review:chain/standards-review"
+role_chains="$role_chains @demo:chain/demo @scout:chain/scout @reviewer:chain/work"
 roles=
 for pair in $role_chains; do
 	role=${pair%%:*}

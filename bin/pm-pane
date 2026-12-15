@@ -4,7 +4,9 @@
 # in its own folder and no folder name is shared. The name is the folder's own name
 # alone, so neighbouring folders are never read.
 # herdr agent names match [a-z][a-z0-9_-]{0,31}, so each part is lowercased, any character
-# outside that set becomes a dash, and the name stops at 32 characters.
+# outside that set becomes a dash, and the name stops at 32 characters. A name over that
+# limit takes the hashed form below rather than a plain cut, so two long folder names
+# sharing their first 29 characters keep different pane names (fac-uf8d.2).
 #
 # project-manager/start names the pane with this, and scripts/install.sh and bin/report-pm
 # use the same name for the project's .archon/.env and the pane they open. One script, so
@@ -54,5 +56,5 @@ if [ -n "$epic" ]; then
 elif [ "${#full}" -le 32 ]; then
 	printf '%s\n' "$full"
 else
-	printf '%s\n' "$full" | cut -c1-32
+	hashed_name "$full" "$full"
 fi

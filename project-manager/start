@@ -1,11 +1,12 @@
 #!/bin/sh
 # Starts a Project Manager: the Factory's own pi in the current repo's top folder, with the
 # Project Manager's instructions and the glossary appended to its system prompt. The folder
-# it runs in holds the five extensions a Project Manager keeps loaded: the status check
+# it runs in holds the extensions a Project Manager keeps loaded: the status check
 # (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
 # Notices that carry a Run's ending into the conversation (fac-qpv.2.1), the keeper that
-# keeps the pane named pm-<folder> (fac-mfes.2), and the recorder that appends each turn
-# to the session activity store (fac-0r6.5).
+# keeps the pane named pm-<folder> (fac-mfes.2), the recorder that appends each turn
+# to the session activity store (fac-0r6.5), and the model-roles block that warns at
+# start and refuses prompts while any Factory role has no model (fac-as77.29.3).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -13,9 +14,9 @@
 # opened by hand starts the same Project Manager.
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
-# five Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
-# Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
-# and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
+# Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
+# Beads context and Bead links), pi-claude-bridge only on a Mac that chose Claude, the Factory skills,
+# the subagent extension and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
 # extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
 # pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's
@@ -27,16 +28,17 @@
 #
 # The model, the Workflow library and the Archon home come from
 # ~/.config/factory/profile, this Mac's Profile (fac-qpv.6.3). PM_MODEL names the
-# Project Manager's Chain, chain/pm, whose entry sets the thinking level (fac-qpv.1),
+# Project Manager's Chain, the pm role's Chain named by bin/archon-roles, whose entry sets
+# the thinking level (fac-qpv.1),
 # so no --thinking is passed: it would overrule the Chain. The Profile's LIBRARY and
 # ARCHON_HOME are exported, the paths the instructions name. pi's update
 # notice is off because the install keeps pi on the version Archon bundles (fac-88m.1).
 #
-# In a herdr pane it renames the pane pm-<folder>, the project's main checkout folder, and
-# exports that name as FACTORY_PM_AGENT, so a Run started from here names the Project
-# Manager that started it. A Project Manager always runs in the main checkout: typed in a
-# linked worktree, start moves there first, so one project keeps one Manager
-# (fac-as77.1.6). An EM is the exception: it leads its Epic's worktree.
+# In a herdr pane it renames the pane pm-<folder>, the folder of the checkout pm was run
+# in, and exports that name as FACTORY_PM_AGENT, so a Run started from here names the
+# Project Manager that started it. A Project Manager runs in that checkout: typed in a
+# linked worktree, that worktree is its project, with its own pane and sessions
+# (fac-uf8d.1). An EM is the exception: it leads its Epic's worktree.
 factory=$(cd "$(dirname "$0")/.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
@@ -48,7 +50,7 @@ pi=$factory/commands/pi
 # An Epic Manager start, as project-manager/em starts one in a new tab: FACTORY_EM_EPIC
 # names the Epic it leads and FACTORY_PM_BRANCH its branch. Captured here, before the
 # Profile and the project's .env are read, so neither file can choose or lose them.
-# Reading EM_MODEL below, the EM starts on the EM Chain (chain/em by default) and leads
+# Reading EM_MODEL below, the EM starts on the em role's Chain (by default) and leads
 # its worktree (fac-as77.1.3).
 em_epic=${FACTORY_EM_EPIC:-}
 em_branch=${FACTORY_PM_BRANCH:-}
@@ -58,12 +60,16 @@ em_branch=${FACTORY_PM_BRANCH:-}
 # prints nothing. It exits nonzero when Archon cannot be read, because a check that
 # cannot see the state must leave the Runs alone rather than guess. `workflow runs --all`
 # lists across all projects, whatever folder it runs in; Archon still needs a git repo to
-# run from, so outside any repo it runs from the first project that is one.
+# run from, so outside any repo it runs from the first project that is one. A Mac with
+# no registered project still gets an answer the same way: a throwaway empty repository,
+# removed as soon as Archon has answered, stands in for the missing project instead of
+# blaming Archon for a folder that is not there (bin/factory does the same).
 runs_in_flight() {
 	if command -v archon >/dev/null 2>&1; then archon_bin=archon;
 	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
 	else return 1; fi
 	archon_cwd=$PWD
+	archon_tmp=
 	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
 		archon_cwd=
 		if [ -f "$HOME/.config/factory/projects" ]; then
@@ -71,7 +77,11 @@ runs_in_flight() {
 				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
 			done < "$HOME/.config/factory/projects"
 		fi
-		[ -n "$archon_cwd" ] || return 1
+		if [ -z "$archon_cwd" ]; then
+			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
+			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
+			archon_cwd=$archon_tmp
+		fi
 	fi
 	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
 import json, sys
@@ -82,9 +92,12 @@ except Exception:
 if not isinstance(runs, list):
     sys.exit(1)
 for r in runs:
-    if isinstance(r, dict) and r.get("status") in ("running", "paused"):
+    if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
         print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
 '
+	runs_status=$?
+	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
+	return $runs_status
 }
 
 # A Profile entry that names a local checkout, which `pi update --extensions` cannot
@@ -156,15 +169,11 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$top" || exit 2
 
-# The main checkout, taken once below for the Project Manager's folder, the EM's .env
-# link and pane name and the project list: the first path in git worktree list, the rule
-# bin/archon-register uses. A Project Manager always runs there, so a start typed in a
-# linked worktree moves to the main checkout before anything reads the project's files;
-# an EM stays in its Epic's worktree.
+# The main checkout, taken once below for a linked worktree's .env link, an EM's pane
+# name and project list entry: the first path in git worktree list, the rule
+# bin/archon-register uses. A Project Manager stays in the checkout pm was typed in;
+# an EM stays in its Epic's worktree (fac-uf8d.1).
 main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-if [ -z "$em_epic" ] && [ -n "$main_checkout" ]; then
-	cd "$main_checkout" || exit 2
-fi
 
 # The Profile, this Mac's settings file: install.sh ships the personal one when it is
 # missing. Without one, say how to make it rather than start with no model. One place reads
@@ -179,15 +188,15 @@ read_profile() {
 	unset PM_MODEL WORKSPACE EM_MODEL CHAINS SPEC_REVIEW
 	# shellcheck source=/dev/null
 	. "$profile"
-	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
-	# Manager per project in its main checkout, so a Profile that still names the old key
-	# is ignored, said once here however often this read runs.
+	# The Mac-wide workspace setting is gone (fac-as77.1.6): a Profile that still names
+	# the old key is ignored, said once here however often this read runs.
 	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored." >&2; WORKSPACE_NOTED=1; }
 	unset WORKSPACE
-	# The PM's model, chain/pm unless the Profile names one, and the EM's model beside
-	# it, chain/em unless the Profile names another (fac-as77.1.7).
-	PM_MODEL=${PM_MODEL:-chain/pm}
-	EM_MODEL=${EM_MODEL:-chain/em}
+	# The PM's model, the pm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
+	# the Profile names one, and the EM's model beside it likewise unless the Profile names
+	# another (fac-as77.1.7).
+	PM_MODEL=${PM_MODEL:-$("$factory/bin/archon-roles" --chain pm)}
+	EM_MODEL=${EM_MODEL:-$("$factory/bin/archon-roles" --chain em)}
 }
 read_profile
 # The Mac's Spec review setting, saved before the project's file is read, so the
@@ -195,15 +204,14 @@ read_profile
 mac_spec_review=${SPEC_REVIEW:-}
 
 # A linked worktree holds only what is committed, and the project's .archon/.env is never
-# committed, so an EM's worktree has none of the project's settings (fac-u2c). Link the
-# main checkout's file in, one file behind a symlink, so the EM's Runs read the values the
-# main checkout's do, and one edit still reaches every worktree. A Project Manager runs
-# in the main checkout, where the file already is.
-if [ -n "$em_epic" ] && [ ! -f .archon/.env ] && [ ! -L .archon/.env ]; then
-	if [ -n "$main_checkout" ] && [ -f "$main_checkout/.archon/.env" ]; then
-		mkdir -p .archon
-		ln -s "$main_checkout/.archon/.env" .archon/.env
-	fi
+# committed, so a worktree this start runs in — an EM's Epic worktree, or a linked
+# worktree a Project Manager was typed in — has none of the project's settings
+# (fac-u2c, fac-uf8d.1). Link the main checkout's file in, one file behind a symlink,
+# so Runs started here read the values the main checkout's do, and one edit still
+# reaches every worktree. In the main checkout the file already is, so nothing links.
+if [ ! -f .archon/.env ] && [ ! -L .archon/.env ] && [ -n "$main_checkout" ] && [ "$PWD" != "$main_checkout" ] && [ -f "$main_checkout/.archon/.env" ]; then
+	mkdir -p .archon
+	ln -s "$main_checkout/.archon/.env" .archon/.env
 fi
 
 # The project's .archon/.env holds values the Project Manager uses, such as
@@ -231,8 +239,9 @@ export FACTORY_SPEC_REVIEW
 unset SPEC_REVIEW mac_spec_review project_spec_review
 
 # The pane's herdr name, from the one rule in bin/pm-pane; install.sh writes the same
-# name into the project's .archon/.env. An EM's pane is em-<project>-<epic id> from the
-# same rule, its project the main checkout's: this worktree's folder is the Epic id.
+# name into the project's .archon/.env. A Project Manager's pane is pm-<folder> for
+# the checkout pm was run in. An EM's pane is em-<project>-<epic id> from the same
+# rule, its project the main checkout's: this worktree's folder is the Epic id.
 if [ -n "$em_epic" ]; then
 	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$em_epic")
 else
@@ -243,12 +252,15 @@ fi
 # anything, look for a Manager that is already running under this project's name.
 # bin/pm-find-manager makes the one test, the pane's name plus an agent in it, which
 # bin/report-pm makes through the same helper, so the two cannot drift; this pane never
-# counts as another, so restarting in its own pane starts as today. On a jump the launcher
-# focuses the running Manager's workspace and tab, then closes its own pane last, because
-# that ends its own shell, and says nothing about which pane holds the Manager. Outside
-# herdr there is no pane to close, so it prints one line and exits nonzero. When herdr is
-# missing or answers nothing usable, the helper exits 2 and the start goes on as today, so
-# a failed herdr never blocks a Manager.
+# counts as another, so restarting in its own pane starts as today. On a jump the pane pm
+# was run from first says in plain words that the Manager for this checkout is already
+# running and where it is, its workspace and tab, waits three seconds so that line can be
+# read, and only then focuses that workspace and tab and closes its own pane last, because
+# that ends its own shell, so a second start never silently takes the person's pane away
+# (fac-uf8d.2). The wait is timed rather than waiting for Enter, so a script that starts
+# pm is never held on a keypress. Outside herdr there is no pane to close, so it prints
+# one line and exits nonzero. When herdr is missing or answers nothing usable, the helper
+# exits 2 and the start goes on as today, so a failed herdr never blocks a Manager.
 own_pane=
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	own_pane=$HERDR_PANE_ID
@@ -256,10 +268,22 @@ fi
 if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); then
 	manager_workspace=${manager_target%% *}
 	manager_tab=${manager_target#* }
+	if [ -n "$manager_workspace" ] && [ -n "$manager_tab" ] && [ "$manager_tab" != "$manager_workspace" ]; then
+		manager_where="in herdr workspace $manager_workspace, tab $manager_tab"
+	else
+		manager_where="in herdr"
+	fi
 	if [ -z "$own_pane" ]; then
-		echo "start: the Manager $pane is already running in herdr" >&2
+		echo "start: the Manager $pane is already running $manager_where" >&2
 		exit 1
 	fi
+	if [ -n "$em_epic" ]; then
+		manager_role="the Epic Manager for this Epic"
+	else
+		manager_role="the Project Manager for this checkout"
+	fi
+	echo "start: $manager_role is already running as $pane $manager_where. Closing this pane and jumping there."
+	sleep 3
 	herdr workspace focus "$manager_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$manager_tab" >/dev/null 2>&1 || true
 	herdr pane close "$own_pane" >/dev/null 2>&1 || true
@@ -268,32 +292,17 @@ fi
 
 # An EM leads its worktree and its Epic's branch, which the checks below and the archon
 # wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
-# the variable start execs pi with. A Mac whose Chains file names no em role starts its
-# EMs on PM_MODEL instead, with one line saying which role was missing (fac-as77.1.7);
-# the check runs only when EM_MODEL names a Chain, since a direct model needs no role.
-# It sits here, after the jump to a running Manager above, so only a fresh start prints
-# the line, as the GM launcher does for its own missing role.
+# the variable start execs pi with. While any role has no model the EM still starts on
+# it and the model-roles block in its session warns and refuses prompts (fac-as77.29.3):
+# there is no fallback to the Project Manager's model. When the em role itself has no
+# model, pi-chains registers no chain/em model for it -- and no chain provider at all
+# while no role has one, a blank file or all empty lists -- so the model-roles extension
+# registers a placeholder chain/em model that routes nowhere for pi to open on; once
+# the roles are set pi-chains' re-read registers the real model in its place and the
+# next prompt runs on it, with no restart (fac-as77.29.5). A Project Manager starts on
+# chain/pm the same way.
 if [ -n "$em_epic" ]; then
-	pm_model=$PM_MODEL
 	PM_MODEL=$EM_MODEL
-	case "$EM_MODEL" in
-	chain/*)
-		em_role=${EM_MODEL#chain/}
-		chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
-		if ! python3 -c '
-import json, sys
-try:
-    data = json.load(open(sys.argv[1]))
-    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
-except Exception:
-    sys.exit(1)
-sys.exit(0 if isinstance(entries, list) and entries else 1)
-' "$chains_file" "$em_role" 2>/dev/null; then
-			echo "start: the Chains file names no $em_role role, so the EM starts on PM_MODEL ($pm_model)." >&2
-			PM_MODEL=$pm_model
-		fi
-		;;
-	esac
 	export FACTORY_EM_EPIC=$em_epic PM_MODEL
 fi
 
@@ -315,6 +324,16 @@ export PI_SKIP_VERSION_CHECK=1
 # packages, skills, extensions and the login linked into it (fac-0r6.1).
 PI_CODING_AGENT_DIR=$factory/pm-agent
 export PI_CODING_AGENT_DIR
+# pi stops at a "Trust project folder?" prompt for a folder the Managers' trust list
+# does not name. Install adds each project's main checkout there, so a Manager typed
+# in a linked worktree — its own project since fac-uf8d.1 — would stop at that prompt
+# on its first start. So a start trusts the checkout it leads in the same file,
+# through bin/merge-json — the one merge scripts/install.sh uses too (fac-uf8d.3) —
+# keeping what was already trusted; a list that cannot be read or written never
+# stops the Manager, which then meets pi's prompt as it would have anyway.
+if [ -d "$PI_CODING_AGENT_DIR" ]; then
+	"$factory/bin/merge-json" "$PI_CODING_AGENT_DIR/trust.json" --key "$(pwd -P)" || true
+fi
 # No session folder override: pi resolves new sessions to this folder's
 # sessions/--<cwd>-- (getDefaultSessionDirPath), which is where every existing
 # Manager session lives, so pm, pm --session <id>, /resume and /new all read and
@@ -338,7 +357,7 @@ export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 # pi-herdr-ding holds a Manager's end-of-turn sound when the command named here exits
 # 0, and `factory quiet --project .` exits 0 exactly while a Run of the project is
 # moving and nothing waits on the person (fac-o2r.2): so every Manager start names
-# it, from its own folder (a Project Manager's main checkout, an EM's worktree),
+# it, from its own folder (a Project Manager's checkout, an EM's worktree),
 # unless the environment already names a command, so a person's own choice wins.
 # It costs nothing on a Mac that does not load pi-herdr-ding (fac-as77.6.1).
 PI_HERDR_DING_HOLD_COMMAND=${PI_HERDR_DING_HOLD_COMMAND:-factory quiet --project .}
@@ -352,8 +371,8 @@ fi
 # (fac-v18t): the same one line setup_project writes, the folder's real path, never
 # twice, so the project's Asks reach factory asks from the Manager's first question.
 # An EM adds the main checkout, the folder factory asks --project resolves its worktree
-# to. Only a repo with Beads belongs on the list, and a
-# list that cannot be written never stops the Manager.
+# to. Only a repo with Beads belongs on the list, and a list that cannot be written
+# never stops the Manager. A Project Manager adds the checkout it runs in.
 if [ -d .beads ]; then
 	register_repo=$PWD
 	if [ -n "$em_epic" ]; then
@@ -368,9 +387,8 @@ fi
 
 # Archon finds the project of a Run started in an EM's worktree only through the repo's
 # main checkout, so that checkout registers before any Run starts here (fac-qpv.6.5). A
-# Project Manager runs in the main checkout itself, so it registers nothing. A registration
-# that fails must not stop the Manager, whose planning needs no Archon; its Runs say so
-# when they cannot start.
+# Project Manager registers nothing. A registration that fails must not stop the
+# Manager, whose planning needs no Archon; its Runs say so when they cannot start.
 if [ -n "$em_epic" ]; then
 	"$factory/bin/archon-register" "$PWD" || true
 fi

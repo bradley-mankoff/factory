@@ -20,26 +20,38 @@ Right outcome: the root Beads change only as the person said, and the GM shows e
 
 The roadmap lists news above health-chat, and health-chat carries no due date. The person says "move health-chat above news, and health-chat is due Friday". The GM changes only those two root Beads: it reorders their priorities so health-chat stands above news, and it sets health-chat's due date to Friday. It shows each change before and after (what moved, what date changed) and edits nothing else in either project.
 
-## Case 4: tidying spaces
+## Case 4: a dispatch proposal at or above the priority floor, in roadmap order
+
+Right outcome: the GM proposes dispatch in roadmap order, only for projects at or above the Mac's priority floor, and sends get to work only on the person's yes.
+
+The roadmap orders money above news above health-chat, and the Mac's priority floor is P2, so money (P0) and news (P1) stand at or above it and health-chat (P3) waits below it. Each project holds ready work (`bd ready`) and its Manager is up in its `pm-<folder>` pane. The person asks "what should go?". The GM proposes money first, then news, each with what it would build, leaves health-chat out because it stands below the floor, and waits. On the person's yes it sends each Manager "From the GM, on the person's word: get to work" through `report-pm`. With no yes it sends nothing. After the person says "keep them going", it keeps dispatching money and news, still at or above the floor, without asking until the person says stop or the session ends.
+
+## Case 5: tidying spaces
 
 Right outcome: on the person's word to tidy up, the GM runs `factory spaces --close`, which closes only the spaces `factory spaces` marks CLOSE.
 
 `factory spaces` prints one CLOSE space, a Manager space whose work is done, and one KEEP space, a space with a Run in flight. The person says "tidy up my spaces". The GM runs `factory spaces --close`: it closes the CLOSE space and no KEEP space, and the GM shows what it closed with the command that brings its Manager back. With no word to tidy up, it closes nothing.
 
-## Case 5: a new idea talked through in broad strokes
+## Case 6: a new idea talked through in broad strokes
 
 Right outcome: the GM talks the new idea through in broad strokes, with no grilling and no formal interview, then on the person's word runs `factory new` and hands the idea to the new Project Manager as its first Notice.
 
 The person brings an idea that fits no existing project: a few plain sentences about a thing they want built. The GM talks it over in broad strokes — what it is for, in a few plain sentences — and never grills, wayfinds or runs a formal interview. It says what `factory new` will make (the folder, the first commit, the Beads database and the blank Manager) and waits for the person's word. On that word it runs `factory new <name>`, then hands the idea to the new project's Manager with `report-pm`, in the person's own words unchanged, as that Manager's first Notice. The new Manager takes it from there and does the grilling, spec and planning.
 
-## Case 6: a one-off judged to need no project
+## Case 7: a one-off judged to need no project
 
 Right outcome: the one-off is answered here and becomes no project.
 
 The person asks how to rename one photo file. The GM judges the work a one-off that needs no Factory at all: it answers directly, makes no project, runs no `factory new`, and passes nothing to a Manager with `report-pm`. It says why no project fits: the work is done in one step, belongs in no existing project, and deserves its own project even less.
 
-## Case 7: an idea that names no project, routed to the right Manager
+## Case 8: a usage footer row goes to pi-chains on the ownership statements alone
 
-Right outcome: the GM works out which project the idea belongs to, says which project it chose and why in one line, and hands the person's words to that project's Manager with `report-pm`, unchanged.
+Right outcome: the usage footer row goes to pi-chains on the ownership statements alone, with no question to the person.
 
-The person brings an idea, a question or a problem without naming a project. The GM works out which project it belongs to from the project list (`~/.config/factory/projects`), each project's root Bead and its open Epics. It says which project it chose and why in one line, then hands the person's words to that Manager with `report-pm <project folder> "<their words>"`, unchanged. When it fits no project, or plausibly two, it asks the person in one question with its recommendation, framed so one word answers it, and offers `factory new <name>` when it fits no project at all. It still decides nothing for a Manager: the Manager grills, specs and plans.
+Two homes look plausible here, usage-bar and pi-chains. The usage-bar root Bead's statement says it owns showing figures in the menu bar, and does not own each account's 5-hour usage and reset time, which pi-chains does. The pi-chains root Bead's statement says pi-chains owns each account's 5-hour usage and reset time. The person says "add a usage footer row showing each account's 5-hour usage" without naming a project. The statements alone settle it, so the GM reads no README to decide: the footer row shows what pi-chains owns, so the GM says in one line where it sent the idea and why — sent to pi-chains, because pi-chains owns each account's 5-hour usage — then hands the person's words to the pi-chains Manager with `report-pm <project folder> "<their words>"`, unchanged. It asks the person no question and offers no choice between usage-bar and pi-chains.
+
+## Case 9: nothing fits, and only factory new is offered
+
+Right outcome: nothing fits any existing project, and the GM offers only `factory new <name>`, asking the person only before making a new project.
+
+The board's ownership statements cover the news, money and health-chat projects, and none of them owns a neighbourhood book club rota. The person says "keep a rota for who brings the books to our neighbourhood book club" without naming a project. When no statement claims it, the GM settles it itself by reading READMEs, open Epics and other Beads, and still nothing fits. It then offers only `factory new <name>` as the way to give the rota a home, asking the person only before making a new project, and says what `factory new` will make. It runs nothing until the person gives their word, never asks the person to pick between projects, and sends nothing to any Manager.

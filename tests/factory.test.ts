@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -72,21 +72,21 @@ const askBeads = (stdout: string): Array<string> => {
 };
 
 /** A guard that checks parsed Archon calls before the test reads their folders. */
-function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string }> {
+function isArchonCallList(value: unknown): value is Array<{ args: Array<string>; cwd: string; path: string }> {
 	if (!Array.isArray(value)) {
 		return false;
 	}
 
-	return value.every((call: unknown): call is { args: Array<string>; cwd: string } => {
+	return value.every((call: unknown): call is { args: Array<string>; cwd: string; path: string } => {
 		if (typeof call !== "object" || call === null || Array.isArray(call)) {
 			return false;
 		}
 
-		if (!("args" in call) || !("cwd" in call)) {
+		if (!("args" in call) || !("cwd" in call) || !("path" in call)) {
 			return false;
 		}
 
-		return Array.isArray(call.args) && call.args.every(isString) && isString(call.cwd);
+		return Array.isArray(call.args) && call.args.every(isString) && isString(call.cwd) && isString(call.path);
 	});
 }
 
@@ -102,6 +102,8 @@ type Project = {
 	labels?: Record<string, Array<string>>;
 	closed?: Array<string>;
 	warning?: string;
+	/** What `bd show --json` answers for a Bead id, as the rows it prints. */
+	show?: Record<string, Array<Record<string, unknown>>>;
 };
 
 /** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
@@ -150,7 +152,9 @@ type Mac = {
 	) => { status: number | null; stdout: string; stderr: string };
 	calls: () => Array<Array<string>>;
 	/** Every call the stand-in Archon answered, with the folder it ran in. */
-	archonCalls: () => Array<{ args: Array<string>; cwd: string }>;
+	archonCalls: () => Array<{ args: Array<string>; cwd: string; path: string }>;
+	/** Every call the stand-in herdr answered, one line each. */
+	herdrCalls: () => Array<string>;
 	notice: (pane: string) => string;
 	/** The Notice files the Mac holds, by Project Manager. */
 	notices: () => Array<string>;
@@ -271,7 +275,7 @@ if ((process.env.BD_FAIL || "").split(",").includes(verb)) {
 	process.stderr.write("bd: error: no Bead matches '" + (rest[2] || verb) + "'\\n");
 	process.exit(1);
 }
-const reads = verb === "list" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
+const reads = verb === "list" || verb === "show" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
 if (!reads) process.exit(0);
 const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo];
 if (!project) {
@@ -280,6 +284,13 @@ if (!project) {
 }
 if (project.warning) {
 	process.stdout.write(project.warning + "\\n");
+} else if (verb === "show") {
+	const shown = (project.show || {})[rest[1]];
+	if (!shown) {
+		process.stderr.write("bd: no Bead matches '" + rest[1] + "'\\n");
+		process.exit(1);
+	}
+	process.stdout.write(JSON.stringify(shown) + "\\n");
 } else if (verb === "list") {
 	const flag = rest.indexOf("--label");
 	const label = flag === -1 ? null : rest[flag + 1];
@@ -299,17 +310,43 @@ if (project.warning) {
 		{ mode: 0o755 },
 	);
 
-	// A logging herdr stub first on PATH, so no call the command makes reaches the real herdr.
-	writeFileSync(join(bin, "herdr"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HERDR_LOG"\nexit 0\n`, {
-		mode: 0o755,
-	});
+	// A herdr stub first on PATH, so no call the command makes reaches the real herdr. It writes
+	// down each call and answers `pane list` from HERDR_PANES (its default below: the Managers
+	// these tests name are running), or refuses to list as HERDR_LIST_EXIT says, so
+	// bin/pm-find-manager exits 2 the way it does when herdr is missing from PATH. It opens a
+	// workspace or refuses to as HERDR_CREATE_EXIT says, and on `pane run` writes down the
+	// Notice lines then standing, touches HERDR_STATUS_FILE as a started Manager's session
+	// taking its Notices would, or refuses as HERDR_RUN_EXIT says.
+	writeFileSync(
+		join(bin, "herdr"),
+		`#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+"pane list")
+	[ "\${HERDR_LIST_EXIT:-0}" = 0 ] || { echo "herdr pane list did not answer" >&2; exit 1; }
+	printf '{"result":{"panes":%s}}\\n' "$HERDR_PANES"
+	;;
+"workspace create")
+	[ "\${HERDR_CREATE_EXIT:-0}" = 0 ] || { echo "no room for a workspace" >&2; exit 1; }
+	printf '{"result":{"root_pane":{"pane_id":"w9-1"}}}\\n'
+	;;
+"pane run")
+	[ "\${HERDR_RUN_EXIT:-0}" = 0 ] || { echo "no pane to run in" >&2; exit 1; }
+	printf 'notice lines when ready: %s\\n' "$(cat "$HERDR_NOTICE_FILE" 2>/dev/null | wc -l | tr -d ' ')" >> "$HERDR_LOG"
+	if [ -n "$HERDR_STATUS_FILE" ]; then mkdir -p "$(dirname "$HERDR_STATUS_FILE")"; touch "$HERDR_STATUS_FILE"; fi
+	;;
+esac
+exit 0
+`,
+		{ mode: 0o755 },
+	);
 
 	writeFileSync(
 		join(bin, "archon"),
 		`#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
+fs.appendFileSync(process.env.ARCHON_LOG, JSON.stringify({ args, cwd: process.cwd(), path: process.env.PATH || "" }) + "\\n");
 const shown = JSON.parse(fs.readFileSync(process.env.ARCHON_FIXTURE, "utf8"));
 const project = shown[fs.realpathSync(process.cwd())] || {};
 const sub = args[1];
@@ -344,6 +381,13 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		{ mode: 0o755 },
 	);
 
+	// The login shell a gate answer asks for its PATH (fac-mre8.40), stood in at the edge:
+	// it runs the -c question factory asks with the caller's PATH unchanged, so adopting
+	// the person's PATH is a no-op unless a test gives the shell a PATH of its own. Without
+	// this every answer test would depend on the real login shell of the Mac the tests run
+	// on, whose startup files rewrite PATH in their own way.
+	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
 
 	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Project
@@ -357,6 +401,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		...inherited,
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		SHELL: join(bin, "login-shell"),
 		TZ: "UTC",
 		BD_LOG: log,
 		BD_FIXTURE: fixtureFile,
@@ -364,6 +409,16 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		ARCHON_LOG: archonLog,
 		ARCHON_FIXTURE: archonFixture,
 		HERDR_LOG: herdrLog,
+		HERDR_PANES: JSON.stringify([
+			{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+			{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+			{ label: "pm-news", agent: "pi", pane_id: "w1:p2" },
+		]),
+		HERDR_CREATE_EXIT: "0",
+		HERDR_LIST_EXIT: "0",
+		HERDR_RUN_EXIT: "0",
+		HERDR_STATUS_FILE: "",
+		HERDR_NOTICE_FILE: "",
 	};
 
 	// The project's .archon/.env is the one place a pane is named, so a test never inherits
@@ -421,6 +476,8 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		return parsed;
 	};
 
+	const herdrCalls = () => (existsSync(herdrLog) ? readFileSync(herdrLog, "utf8").split("\n").filter(Boolean) : []);
+
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 
 	const notice = (pane: string) => {
@@ -444,6 +501,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		run,
 		calls,
 		archonCalls,
+		herdrCalls,
 		notice,
 		notices,
 	};
@@ -607,6 +665,36 @@ void test("factory asks --json lists each open Ask with its eight fields", () =>
 	}
 });
 
+void test("factory asks lists an Ask whose Bead is closed as open", () => {
+	// A Bead closed while its Ask still waits (bar-kit-ssb.2, 2026-12-13) must not take the
+	// question off every screen with it: the Ask is open whatever its Bead's status.
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-12-13 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+				closed: ["fac-1"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		const asks = JSON.parse(result.stdout) as Array<{ bead: string; kind: string; status: string }>;
+		assert.equal(asks.length, 1, "the closed Bead's Ask is still listed");
+		assert.equal(asks[0].bead, "fac-1");
+		assert.equal(asks[0].kind, "decision");
+		assert.equal(asks[0].status, "open", "the Ask on a closed Bead reads as open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory asks prints each open Ask's project, Bead, kind, status, question, answer and date", () => {
 	const mac = makeMac();
 
@@ -732,6 +820,58 @@ void test("factory asks --project lists a project's Asks from a linked worktree,
 				question: "Which total?",
 				how_to_answer: 'factory answer fac-1 "<your answer>"',
 				asked: "2026-11-18 09:05",
+				asking_pane: null,
+			},
+		]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks lists each Ask once when a main checkout and its linked worktree are both projects, under the checkout whose Manager asked", () => {
+	// A linked worktree shares its main checkout's Beads database, so reading both
+	// checkouts would list every Ask twice. The list reads the database once and names
+	// each Ask for the checkout whose Manager pane asked it, falling back to the main
+	// checkout where no pane is recorded (fac-uf8d.1).
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		makeGitRepo(calc);
+		const linked = join(mac.dir, "worktrees", "calc-build");
+		addLinkedWorktree(calc, linked);
+		mac.projects([calc, linked]);
+		const shared = {
+			list: [{ id: "fac-1" }, { id: "fac-2" }],
+			comments: {
+				"fac-1": [{ text: askComment("decision", "fac-1", "Which total for the mirror?", "2026-11-18 09:05", "pm-calc-build") }],
+				"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
+			},
+		};
+		mac.beads({ [calc]: shared, [linked]: shared });
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+
+		assert.deepEqual(JSON.parse(result.stdout), [
+			{
+				project: "calc-build",
+				kind: "decision",
+				bead: "fac-1",
+				status: "open",
+				question: "Which total for the mirror?",
+				how_to_answer: 'factory answer fac-1 "<your answer>"',
+				asked: "2026-11-18 09:05",
+				asking_pane: "pm-calc-build",
+			},
+			{
+				project: "calc",
+				kind: "grilling",
+				bead: "fac-2",
+				status: "open",
+				question: "Which feeds?",
+				how_to_answer: 'factory answer fac-2 "<your answer>"',
+				asked: "2026-11-17 16:40",
 				asking_pane: null,
 			},
 		]);
@@ -1045,9 +1185,11 @@ void test("factory answer to an Ask with no recorded asker still leaves its Noti
 	}
 });
 
-void test("an answer whose project names no pane is still recorded, and the missing Notice is reported", () => {
-	// The answer is state first: a project whose .archon/.env names no pane loses the
-	// Notice, never the answer (fac-3mz.2).
+void test("an answer whose project names no pane still goes to the project's Project Manager", () => {
+	// An Ask made before asking panes were recorded, in a project whose .archon/.env names
+	// no pane either: the project's Project Manager is the otherwise case (fac-mre8.35),
+	// named by bin/pm-pane from the project's folder. Its Manager is running here, so the
+	// Notice is left at once and the command ends well.
 	const mac = makeMac();
 
 	try {
@@ -1056,14 +1198,283 @@ void test("an answer whose project names no pane is still recorded, and the miss
 
 		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
 
-		assert.notEqual(result.status, 0, "the missing Notice is reported");
-		assert.match(result.stderr, /recorded the Human's answer/, "the report says the answer is in state");
-		assert.match(result.stderr, /FACTORY_PM_AGENT/, "the report names what the project is missing");
+		assert.equal(result.status, 0, result.stderr);
 		assert.ok(
 			bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"),
 			"the answer is on the Bead",
 		);
-		assert.deepEqual(mac.notices(), [], "no Notice file is left");
+		assert.deepEqual(mac.notices(), ["pm-calc.md"], "the project's Project Manager pane is told");
+		assert.match(mac.notice("pm-calc").trim(), /The Human answered Ask fac-1 in calc: Yes, round up\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for a Project Manager that is not running starts it in a new herdr space and leaves the Notice only once it is ready", () => {
+	// No Manager runs in pm-calc: the answer would wait unread in its Notice file, marked
+	// acted on by the first session that ever takes the pane, so factory answer opens the
+	// Project Manager the way bin/report-pm does and tells it which Manager it started
+	// (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+		});
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.equal(calls[0], "pane list", "herdr is asked which Managers run before one is opened");
+		assert.ok(
+			calls.includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`),
+			"a new herdr space opens in the project's folder, without taking focus",
+		);
+		assert.ok(
+			calls.some((call) => call.startsWith("pane run w9-1 ") && call.includes("project-manager/start")),
+			"the Project Manager starts in that space's pane",
+		);
+		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no footer wait: the session taking its Notices is the readiness proof, whatever role its footer shows");
+		assert.ok(calls.includes("notice lines when ready: 0"), "no Notice is in the file while the Project Manager starts");
+		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Notice is left once the Manager is ready");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for a linked checkout's Project Manager that is not running opens pm in that checkout", () => {
+	// The Ask was asked by pm-calc-build, the Project Manager of the linked worktree:
+	// with no Manager running there, the answer opens pm in that worktree, not in the
+	// main checkout, so no stray Manager for the main checkout starts (fac-uf8d.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		makeGitRepo(repo);
+		const linked = join(mac.dir, "worktrees", "calc-build");
+		addLinkedWorktree(repo, linked);
+		mac.projects([repo, linked]);
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Which total for the mirror?", "2026-11-18 09:05", "pm-calc-build") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc-build.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc-build.md"),
+		});
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.ok(
+			calls.includes(`workspace create --cwd ${realpathSync(linked)} --label calc-build --no-focus`),
+			"a new herdr space opens in the linked checkout, without taking focus",
+		);
+		assert.equal(
+			calls.some((call) => call.startsWith(`workspace create --cwd ${realpathSync(repo)} `)),
+			false,
+			"no space opens in the main checkout",
+		);
+		assert.match(result.stdout, /started pm-calc-build/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc-build.md"], "only the linked checkout's Manager is told");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for an Epic Manager that is not running starts that Epic Manager when its Epic is open", () => {
+	// The asking pane is em-calc-fac-epic and fac-9 sits under the open Epic fac-epic: the
+	// Epic Manager is started in its worktree, with its Epic and branch exported, and only
+	// then told (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
+		mkdirSync(worktree, { recursive: true });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "em-calc-fac-epic.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "em-calc-fac-epic.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.ok(calls.includes(`workspace create --cwd ${worktree} --label fac-epic --no-focus`), "the space opens in the Epic's worktree");
+		assert.ok(
+			calls.some(
+				(call) =>
+					call.startsWith("pane run w9-1 FACTORY_EM_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") &&
+					call.includes("project-manager/start"),
+			),
+			"the Epic Manager starts as its Epic's Manager, on its branch",
+		);
+		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no footer wait: the session taking its Notices is the readiness proof, whatever role its footer shows");
+		assert.ok(calls.includes("notice lines when ready: 0"), "no Notice is in the file while the Epic Manager starts");
+		assert.match(result.stdout, /started em-calc-fac-epic/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["em-calc-fac-epic.md"], "only the Epic Manager is told, once ready");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for an em- pane whose Epic is closed starts the project's Project Manager instead", () => {
+	// Starting an Epic Manager for a closed Epic would resume finished work: the otherwise
+	// case, the project's Project Manager, is started and told instead (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
+		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer whose Manager cannot be started still records the answer, ends well and says no Manager is running to act on it", () => {
+	// The answer is state first: herdr refuses to ready the Project Manager, so no Notice
+	// is left for a session that never took the pane, and the one line printed says so in
+	// plain words, with the command ending well (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ HERDR_PANES: "[]", HERDR_RUN_EXIT: "1" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			bdWrites(mac).map((call) => call.slice(0, 2)),
+			[
+				["comments", "add"],
+				["label", "remove"],
+				["label", "add"],
+			],
+			"the answer is still recorded: its comment, then the label swap",
+		);
+		assert.deepEqual(mac.notices(), [], "no Notice is left where no session reads it");
+		const lines = result.stdout.split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the command prints one plain sentence");
+		assert.match(lines[0], /no Manager is running to act on it/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer whose herdr cannot be read still leaves its Notice, as every answer did", () => {
+	// bin/pm-find-manager exits 2 when herdr is missing from PATH or its pane list does not
+	// answer (a caller like the menu bar app may have no herdr on its PATH): that means the
+	// caller starts as today and a failed herdr never blocks, and bin/tell-pm --known needs
+	// no herdr, so the Notice is left for the running Manager exactly as before (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		mac.setEnv({ HERDR_LIST_EXIT: "1" });
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /told pm-calc/, "the command says the pane was told");
+		assert.doesNotMatch(result.stdout, /no Manager is running/, "an unreadable herdr is not reported as no Manager");
+		assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create")), false, "no Manager is started on an unreadable herdr");
+		assert.deepEqual(mac.notices(), ["pm-calc.md"], "the Notice is left, as before");
+		assert.match(mac.notice("pm-calc").trim(), /The Human answered Ask fac-1 in calc: Yes, round up\.$/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer whose tell-pm refuses is reported as its failure, not as no Manager running", () => {
+	// The Project Manager is running and factory answer leaves its Notice through
+	// bin/tell-pm: when tell-pm cannot leave it (here the notices folder is a file, so no
+	// Notice can be written), the failure is the old non-zero error naming tell-pm, never
+	// the plain sentence that is true only when no Manager runs (fac-mre8.35).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		const factoryFolder = join(mac.dir, "home", ".local", "share", "factory");
+		mkdirSync(factoryFolder, { recursive: true });
+		writeFileSync(join(factoryFolder, "notices"), "not a folder\n");
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.notEqual(result.status, 0, "a tell-pm failure ends non-zero");
+		assert.match(result.stderr, /bin\/tell-pm could not tell pm-calc/, "the report names tell-pm's failure");
+		assert.doesNotMatch(result.stdout, /no Manager is running/, "the report does not say no Manager is running when one was found");
+		assert.ok(bdWrites(mac).some((call) => call[0] === "comments" && call[1] === "add"), "the answer is on the Bead");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1339,6 +1750,88 @@ void test("factory answer approves a gate in Archon, comments the answer on its 
 			0,
 			"a gate has no answered label: Archon's queue is its state",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate answered from a process whose PATH lacks Homebrew starts Archon with the person's full PATH from their login shell", () => {
+	// A screen started by launchd (archon-bar, Heeler) carries only the bare PATH launchd
+	// gives, so a gate it answers resumes its Run with none of the person's tools on PATH
+	// and the landing dies on `npm: command not found` (fac-mre8.40). The person's full PATH
+	// is the one their login shell prints, whose stand-in here names the stub bin first (where
+	// the stand-in Archon sits, on no caller PATH), then a Homebrew folder holding no caller
+	// entry, then node's folder so the stand-ins running under it are found.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+			},
+		});
+		const stubBin = join(mac.dir, "bin");
+		const homebrewBin = join(mac.dir, "homebrew", "bin");
+		mkdirSync(homebrewBin, { recursive: true });
+		const personPath = `${stubBin}:${homebrewBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
+		const loginShell = join(mac.dir, "login-shell");
+		// The stand-in is a shell: it carries the person's PATH the way their rc files set it,
+		// then runs the -c question factory asks it (its last argument), so the marked
+		// FACTORY-PATH line is the path a real login shell takes, not a last-line fallback.
+		// It runs that question without login startup, which on a Mac (/etc/profile) would
+		// rewrite PATH to the system default and undo the person's.
+		writeFileSync(loginShell, `#!/bin/sh\nexport PATH='${personPath}'\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+		mac.setEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: loginShell });
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
+		assert.ok(approve, "Archon is asked to approve the gate");
+		const startedWith = approve.path.split(":");
+		const personFolders = personPath.split(":");
+		assert.deepEqual(startedWith.slice(0, personFolders.length), personFolders, "Archon starts with the person's login-shell PATH first, in its own order, so the person's tools win over the bare folders a launchd screen carries");
+		assert.ok(startedWith.indexOf("/usr/sbin") > startedWith.indexOf(homebrewBin), "a folder only the caller had follows the login shell's folders, never ahead of them");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate answered when the person's rc files print bytes that are not UTF-8 still answers the gate", () => {
+	// Interactive rc files can print anything, including bytes no text decoding accepts.
+	// Asking the login shell for its PATH must not crash the answer with a decode error
+	// before the gate is answered (fac-mre8.40): undecodable bytes are replaced, the
+	// marked PATH line is still read, and Archon is asked to approve.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {} } });
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "pm-calc · fac-1" } },
+			},
+		});
+		const stubBin = join(mac.dir, "bin");
+		const personPath = `${stubBin}:${dirname(process.execPath)}:/usr/bin:/bin`;
+		const loginShell = join(mac.dir, "login-shell");
+		writeFileSync(loginShell, `#!/bin/sh\nprintf '\\377\\376\\n'\nexport PATH='${personPath}'\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
+		mac.setEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: loginShell });
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const approve = mac.archonCalls().find((call) => call.args[1] === "approve");
+		assert.ok(approve, "Archon is asked to approve the gate, undecodable rc output notwithstanding");
+		const startedWith = approve.path.split(":");
+		const personFolders = personPath.split(":");
+		assert.deepEqual(startedWith.slice(0, personFolders.length), personFolders, "Archon still starts with the person's login-shell PATH, in its own order");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

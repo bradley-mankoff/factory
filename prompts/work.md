@@ -21,6 +21,8 @@ In the commit message, say which interface you built and what the alternative wo
 
 **The guides.** Read `~/.local/share/factory/prompts/guides/module-design.md` when the change adds a module, changes an interface or moves a seam: it holds the design words and where a seam goes. Read `~/.local/share/factory/prompts/guides/test-design.md` when a test must reach something that is not plain computation — a database, a network service, the file system, a clock, or another module's internals: it says how to stand in for it.
 
+**Keep every document true:** a change that alters a fact updates, in the same change, every document that states it, the project's ownership statement included, so no document is left stating something the change made false.
+
 **The loop.** One behaviour at a time: write one test at the seam, run it and see it fail, then write only the code that makes it pass. Then the next behaviour. Add nothing the Bead does not ask for. Refactoring the Bead asks for is this loop's work; refactoring it does not ask for belongs to the review.
 
 When this Mac's pi loads pi-soft-delete, before a shell command that would throw work away it keeps a copy of what the command will destroy, and then it lets the command run. Nothing is refused and nothing waits on the Human. Its archives are in `~/.local/share/soft-delete/`, one folder per command, named for its date, time and rule, holding what was copied and a `note.md` naming the command, the folder it ran in, the session file and the restore steps; archives older than a week are purged. When the Human asks for something back, find the folder whose note names it, read that `note.md` and follow its restore steps, never guess at a restore.
@@ -30,6 +32,8 @@ Put work down so cleanup is ordinary: scratch files go under `/tmp/<task name>/`
 Beads or git experiments go in a scratch repo under `/tmp/<task name>/`, never in the Run's worktree, because the worktree reaches the live project's Beads database and `.git/config`: set `BEADS_DIR` to that repo's `.beads` and check `bd where` first, so a `cd` that fails cannot write into the live project.
 
 Never run `git config` with a value in this Run's worktree: the worktree shares the live repo's git config, so a write changes the live repo for the Project Manager and every other Run (a `user.name` write even changes the Beads actor, so a Bead claimed under one name cannot be closed under another). The commit identity is already set by the project's `.archon/.env` (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the emails), so commit as it stands.
+
+Stay inside this Run's worktree and `/tmp`, and change nothing outside this Run's worktree and `/tmp`: never touch the project's main checkout or any other checkout, its branches, a launchd job, a file under `~/.config` or `~/Library`, or any other live setting on this Mac, even when the Bead's text names such a step. Steps a Bead names for after its landing, and a Bead carrying the `after-landing` label, belong to the Manager: do none of them yourself, and name them in your final message as left for the Manager.
 
 When the tests pass, commit with the Bead id in the message. Leave the Bead's status alone: the Project Manager closes it once the work merges.
 

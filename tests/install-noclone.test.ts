@@ -92,7 +92,8 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
-/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
+/** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and on `pane run` touches
+ * HERDR_STATUS_FILE, as a started Manager's session taking its Notices would. */
 const herdrStub = (mac: Mac): { dir: string; log: string } => {
 	const dir = join(mac.home, "herdr-stub");
 	const log = join(mac.home, "herdr.log");
@@ -102,6 +103,9 @@ const herdrStub = (mac: Mac): { dir: string; log: string } => {
 case "$1 $2" in
 	"workspace create")
 		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
+		;;
+	"pane run")
+		if [ -n "$HERDR_STATUS_FILE" ]; then mkdir -p "$(dirname "$HERDR_STATUS_FILE")"; touch "$HERDR_STATUS_FILE"; fi
 		;;
 esac
 exit 0`,
@@ -117,7 +121,12 @@ const factoryNew = (mac: Mac, ...args: Array<string>) => {
 	return spawnSync(factoryCommand(mac), ["new", ...args], {
 		cwd: mac.home,
 		encoding: "utf8",
-		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+		env: {
+			...mac.env,
+			PATH: `${herdr.dir}:${mac.env.PATH}`,
+			HERDR_LOG: herdr.log,
+			HERDR_STATUS_FILE: join(factoryRoot(mac), "notices", `pm-${args[0]}.status`),
+		},
 	});
 };
 
@@ -338,7 +347,7 @@ void test("the models, projects, addons and phone steps run from the installed c
 		assert.ok(existsSync(join(mac.home, "Projects")), "the projects step makes the suggested folder");
 		assert.equal(profileValue(mac.home, mac.profile, "PROJECTS_DIR"), join(mac.home, "Projects"));
 		setupWithYes(mac, "addons");
-		assert.equal(profileValue(mac.home, mac.profile, "FACTORY_ADDONS"), "archon-bar archon-web bead-preview commands hub login-jobs");
+		assert.equal(profileValue(mac.home, mac.profile, "FACTORY_ADDONS"), "archon-bar archon-web commands hub login-jobs");
 		assert.match(setupWithYes(mac, "phone"), /No phone connection is set up/, "the phone stays off by default");
 		assert.equal(profileValue(mac.home, mac.profile, "PHONE"), "none");
 	});

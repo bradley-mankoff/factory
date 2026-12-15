@@ -33,15 +33,16 @@ PM_MODEL=chain/pm
 # The model an Epic Manager starts on. Default: chain/em, the middle tier between the
 # Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
 # in the Chains file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. A Mac
-# whose Chains file names no em role starts its Epic Managers on PM_MODEL instead, with
-# one line saying so when an EM starts.
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Manager still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
-# the same way PM_MODEL does, and is changed the same way. A Mac whose Chains file names
-# no gm role starts its GM on PM_MODEL instead, with one line saying so.
+# the same way PM_MODEL does, and is changed the same way. While any role has no model
+# the GM still starts on this Chain and is blocked, with a warning naming the missing
+# roles (fac-as77.29.3).
 GM_MODEL=chain/gm
 
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
@@ -50,11 +51,22 @@ GM_MODEL=chain/gm
 BOARD_PORT=3917
 
 # The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. Default: ~/.config/factory/chains.json. install.sh copies config/chains.json
-# here when it is missing and never overwrites it. Pointed at with scripts/setup models
-# --yes, changed with scripts/setup models --yes --edit or by hand in any pane with the
-# setup skill.
+# is changed. Default: ~/.config/factory/chains.json. Install ships no models: install.sh
+# writes a blank Chains file (no roles) here when it is missing and never overwrites it.
+# Asked for with scripts/setup models --yes, which offers only models this Mac is signed
+# in to; an answer there names a role's models in order, separated by commas, and replaces
+# its whole Chain, a blank keeps it, and scripts/setup models --yes --edit opens this file
+# afterwards, or a person changes it by hand in any pane with the setup skill.
 CHAINS=$HOME/.config/factory/chains.json
+
+# Whether Claude is used on this Mac, through the Claude bridge. Default: none, so a plain
+# install ships no Claude bridge in either Factory pi folder and writes a blank Chains file
+# naming no model. Set it by installing with scripts/install.sh --claude (or the one-command
+# installer with --claude), which writes CLAUDE=yes here; later installs and updates keep the
+# bridge without the flag. A Mac whose Factory pi folders already hold the bridge gains
+# CLAUDE=yes on its next install. Remove CLAUDE=yes by hand only for a Mac whose bridge you
+# also take out of those folders; install on its own never does that.
+CLAUDE=
 
 # The folder new projects go in. Default: ~/Projects. Set it with
 # scripts/setup projects --yes [--path <folder> | --choose], which asks once and suggests
@@ -79,8 +91,7 @@ PROJECTS_DIR=$HOME/Projects
 # and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
 # path of this Mac's Tailscale address to it, so the phone reaches the page from
 # anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
-# `archon-bar` and `bead-preview` are recorded here for their own
-# installers, which install.sh neither builds nor writes.
+# `archon-bar` is recorded here for its own installer, which install.sh neither builds nor writes.
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
@@ -134,6 +145,16 @@ PM_PACKAGES=
 #   squash        squash the Run's commits onto the Project Manager's branch locally,
 #                 run the check again, and push that branch
 LANDING=pull-request
+
+# The priority floor: the lowest project priority this Mac wakes and sets to work.
+# Default: none, the empty value below, so every project is woken, as on a new install.
+# Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that
+# priority or above it (P2 when a root Bead names none), and `factory roadmap` draws
+# a line at the floor; a project with no root Bead counts as at or above it. Changed
+# with `factory floor P2`, or removed with `factory floor none`, which print the old
+# and new value and change only this line. Change it only through that command, on
+# the person's word to the GM; no setup step writes it.
+PRIORITY_FLOOR=
 
 # Whether a Spec waits for the person's review before the Project Manager splits it into
 # Beads. Default: ask, the shipped value below, so a stranger's Specs wait as they always

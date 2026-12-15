@@ -27,7 +27,21 @@
  * that Notice arrives again; the Project Manager's reading of its Bead and Run is what keeps
  * it from acting on the same ending twice (fac-c94). A session delivers every Notice that is
  * not `acted on` as it starts, so one that was written while the pane was closed is not
- * lost, and it never sends the same id twice itself (fac-618). A Notice delivered by a
+ * lost, and it never sends the same id twice itself (fac-618).
+ *
+ * While the model-roles block stands -- a Factory role with no model, which refuses
+ * every prompt submitted to a Manager (fac-as77.29.3) -- delivery is held: a read with
+ * a batch to send sends nothing, so the Notices stay pending in the file and the next
+ * read after the roles are set delivers them (fac-as77.29.4). A Notice sent here starts
+ * its turn with `triggerTurn`, which never fires the input event the block refuses
+ * prompts on, so holding delivery is what keeps a blocked Manager from taking a model
+ * turn; nothing held is marked delivered or acted on. The block's own check stays in
+ * `project-manager/model-roles.ts`: this reader asks the missing-roles query that
+ * extension publishes, through `project-manager/missing-roles-query.ts`
+ * (fac-as77.29.7), only when it has a batch to send, and delivers as before when no
+ * such query is loaded or it reports no missing role.
+ *
+ * A Notice delivered by a
  * session that then crashed stays short of `acted on`, so the session after it delivers that
  * Notice again: at worst the Project Manager reads one twice, which its instructions already
  * allow for, and never none (fac-618, fac-c94).
@@ -36,6 +50,16 @@
  * in the file as `acted on`: the earlier reader delivered them and the status check finds any
  * that ran while the pane was closed, so taking their missing statuses for pending would
  * start a turn on every one of them again (fac-618).
+ *
+ * A report kept for a project below the Mac's priority floor lies in `<pane>.held` beside
+ * the Notice file instead (bin/report-pm with bin/tell-pm --held, fac-as77.22.2). The
+ * session holding the pane's lock moves each kept line into the Notice file on its reads,
+ * which run only after `session_start` has taken the pane's Notices in the way above, so a
+ * kept report is delivered and read rather than recorded as acted on at a first session
+ * that never read it. Each kept file is claimed by renaming it before its lines are
+ * appended, and the claim is removed only once they are in the file, so a report is
+ * delivered once; a claim a crashed session left is moved by the next holder the same way,
+ * and were a line ever appended twice it would still be one Notice, named by its hash.
  *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
@@ -51,6 +75,8 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	readdirSync,
+	renameSync,
 	statSync,
 	unlinkSync,
 	utimesSync,
@@ -59,6 +85,7 @@ import {
 import { createHash } from "node:crypto";
 import { dirname, join, parse } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { publishedMissingRoles } from "./missing-roles-query.ts";
 
 /** How long between reads of the file, in milliseconds: a Notice reaches an idle Project
  * Manager within the second. */
@@ -248,6 +275,69 @@ const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 	}
 };
 
+/**
+ * Moves the reports kept beside the Notice file in `<pane>.held` into the Notice file.
+ * Called only from `deliver`, which only the session holding the pane's lock runs, and
+ * only on the timer `session_start` starts after it has taken the pane's Notices, so a
+ * kept line is never in the file when the first-session recording reads it. The held file
+ * is claimed by renaming it to `<pane>.held.<pid>` first: one rename wins, so two sessions
+ * cannot both move it, and a report written while the claim is read lands in a fresh held
+ * file for the next read. Claims left by a session that died between the rename and the
+ * append are moved before the held file itself; a claim is removed only once its lines are
+ * in the Notice file, so a failure leaves it for the next read to move rather than losing
+ * a report.
+ */
+const drainHeldReports = (noticeFile: string): void => {
+	const { dir, name } = parse(noticeFile);
+	const heldName = `${name}.held`;
+	let entries: Array<string>;
+
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return;
+	}
+
+	const claims = entries.filter((entry) => entry.startsWith(`${heldName}.`)).sort();
+	const pending = [...claims, ...(entries.includes(heldName) ? [heldName] : [])];
+
+	for (const entry of pending) {
+		let claimed = join(dir, entry);
+
+		if (entry === heldName) {
+			const claim = `${claimed}.${process.pid}`;
+
+			try {
+				renameSync(claimed, claim);
+			} catch {
+				continue; // Another holder claimed it first, or it is gone.
+			}
+
+			claimed = claim;
+		}
+
+		let lines: Array<string>;
+
+		try {
+			lines = wholeLines(readFileSync(claimed, "utf8"));
+		} catch {
+			continue;
+		}
+
+		try {
+			if (lines.length > 0) {appendFileSync(noticeFile, lines.map((line) => `${line}\n`).join(""));}
+		} catch {
+			continue;
+		}
+
+		try {
+			unlinkSync(claimed);
+		} catch {
+			// The lines are in the file; a leftover claim only rewrites them as the same Notice.
+		}
+	}
+};
+
 /** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
 function isErrno(error: unknown): error is { code?: string } {
 	if (!isObject(error)) {
@@ -425,8 +515,14 @@ export default function notices(pi: ExtensionAPI): void {
 		 * not yet `acted on`: the file is append-only, so file order is oldest first. One batch
 		 * per run: while the run carrying the last batch has not settled, later reads deliver
 		 * nothing, so a backlog paces itself one batch per turn instead of filling the queue
-		 * with a turn for every stranded line at once (fac-1qi). */
+		 * with a turn for every stranded line at once (fac-1qi). A batch picked while the
+		 * model-roles block stands is sent nowhere and recorded nowhere: it waits pending in
+		 * the file until the roles are set, then a later read sends it (fac-as77.29.4). */
 		const deliver = (): void => {
+			// Kept reports move into the file before the batch is picked, whatever the
+			// batch's state: they are pending Notices from here on, delivered under the
+			// same pacing as any other.
+			drainHeldReports(noticeFile);
 			if (deliveredInRun.length > 0) {return;}
 			const statuses = readStatuses(statusFile);
 			let contents: string;
@@ -464,6 +560,12 @@ export default function notices(pi: ExtensionAPI): void {
 					{continue;}
 				batch.push({ id, text });
 			}
+
+			if (batch.length === 0) {return;}
+
+			// Held while a role has no model: the batch stays pending in the file, unmarked,
+			// until the read after the roles are set sends it (fac-as77.29.4).
+			if (publishedMissingRoles().length > 0) {return;}
 
 			for (const { id, text } of batch) {
 				try {

@@ -20,7 +20,7 @@ Work the tree in rounds. Ask the whole frontier in one round: number each questi
 
 Number the questions across the whole interview, never starting again at Q1: if Round 1 asked Q1 to Q3, Round 2 starts at Q4. Head each round with its number. A question that follows up an earlier one repeats, in plain text, that earlier question and the Human's answer to it before asking the new one. The Human may read the round hours later on a phone, where a bare "following up Q1" means nothing, so only the repeated words are sure to arrive.
 
-Put everything a question needs directly above that question, so the Human reads one question's context, answers it, and moves on to the next. Never gather the context into sections ahead of the questions: the Human starts answering what comes first, then finds the questions further down asking the same things and answers them with "see above" (the Human, 2026-11-18). A question's context is the facts you found for it, your reply to anything the Human said or asked about it, a draft to react to, and, for a follow-up, the repeated earlier question and answer. A fact that two questions rest on goes above the first, and the second repeats it in a sentence. What the Human should know but need not decide goes after the last question, under **For your information**, in a line or two each, so no question comes after it.
+Put everything a question needs directly above that question, so the Human reads one question's context, answers it, and moves on to the next. Never gather the context into sections ahead of the questions: the Human starts answering what comes first, then finds the questions further down asking the same things and answers them with "see above" (the Human, 2026-11-18). A question's context is the facts you found for it, your reply to anything the Human said or asked about it, a draft to react to, and, for a follow-up, the repeated earlier question and answer. A fact that two questions rest on goes above the first, and the second repeats it in a sentence.
 
 Format a round like this:
 
@@ -44,10 +44,6 @@ In Q2 I asked <the earlier question>, and you answered <the Human's answer>. <wh
 <the follow-up question>
 
 ➡️ <your recommended answer>
-
----
-
-**For your information**: <what the Human should know but need not decide>
 ```
 
 Word each question so "yes" accepts your recommended answer. The Human may answer a whole round with one "yes", or question by question ("Q5: no, …"). A question the Human skips stays open for the next round and keeps its number.
@@ -56,7 +52,7 @@ The Human often reads rounds on a phone, so keep each question and its context t
 
 ## Reaching the Human
 
-Find the project's root Bead first: the one Epic labelled `project-root`, which `bd list --all --label project-root --json` holds exactly one of. Then open the Idea's Epic under the project's root Bead before the first round, so each round has a Bead to live on: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into that Epic once the interview ends.
+Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then open the Idea's Epic under the project's root Bead before the first round, so each round has a Bead to live on: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into that Epic once the interview ends.
 
 Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grilling "<the round>"`, which records the round on the Epic. Show the round in full in this pane: the pane is how the Human sees it, from the Mac or from the phone through Heeler. Frame the round so one word answers it, as "yes" accepts every recommendation or "Q20: no, ..." answers question by question, because the Human often reads it hours later on a phone. When the answer comes, record it with `factory answer <epic id> "<the Human's answer>"` before you settle the round, and once you have acted on it remove the `answered` label with `bd label remove <epic id> answered`; the next round is a new Ask on the same Epic.
 

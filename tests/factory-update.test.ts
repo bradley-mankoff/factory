@@ -237,6 +237,26 @@ void test("with a Run paused, factory update refuses, names the Run, and changes
 	}
 });
 
+void test("with a Run pending, factory update refuses, names the Run, and changes nothing", () => {
+	// A pending Run is about to start on a busy checkout, so an update under
+	// it breaks it exactly as an update under a running Run does.
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
+		assert.notEqual(result.status, 0, "a pending Run refuses");
+		assert.match(`${result.stdout}${result.stderr}`, /ghi789 \(pending\)/, "the refusal names the pending Run it waits for");
+		assert.equal(versionRecord(mac), before, "the version record is unchanged");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
 void test("with the newest release already installed, factory update says so and changes nothing", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
@@ -251,6 +271,49 @@ void test("with the newest release already installed, factory update says so and
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /already at the newest release/, "it says the newest is already installed");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, factory update rules out Runs in flight and proceeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		// No project is registered, as on a newcomer's Mac before their first project:
+		// the projects file install left is emptied, and the update runs from the
+		// home folder, which is inside no git repository.
+		installRelease(mac, "1.1", releases);
+		emptyRelease(releases, "1.1");
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /already at the newest release/, "it rules out Runs in flight and reaches the newest-release check");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+		assert.equal(versionRecord(mac), before, "it changes nothing");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, a Run in flight still refuses factory update, naming the Run", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		installRelease(mac, "1.0", releases);
+		// No project is registered either, as in the test above: the projects file is emptied.
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
+		assert.notEqual(result.status, 0, "a Run in flight refuses even with no project registered");
+		assert.match(`${result.stdout}${result.stderr}`, /unregistered1 \(running\)/, "the refusal names the Run it waits for");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+		assert.equal(versionRecord(mac), before, "the version record is unchanged");
 	} finally {
 		cleanUp(mac, releases);
 	}

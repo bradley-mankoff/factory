@@ -73,7 +73,7 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
  * bash timeout, the Beads context, the Bead links and the web search the agents research
  * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
 const neededManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -105,7 +105,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -169,7 +169,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 
 		for (const folder of [runPiFolder(mac.home), managerPiFolder(mac.home)]) {
 			assert.ok(
-				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				commandsFor(log, folder).includes("install git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"),
 				`${folder} installs the fork in its own git folder`,
 			);
 			assert.equal(
@@ -178,7 +178,7 @@ void test("a Mac whose Factory pi folders hold the old npm bridge installs the f
 				`${folder} keeps no npm copy of the bridge`,
 			);
 			assert.ok(
-				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1"),
+				settings(folder).packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"),
 				`${folder} loads the fork`,
 			);
 		}
@@ -270,7 +270,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent"],
+			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -278,14 +278,14 @@ void test("a personal extension in the person's pi folder is not in the folder a
 	}
 });
 
-void test("the Manager folder holds the six extensions that make a Manager a Manager", () => {
+void test("the Manager folder holds the seven extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "model-roles"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -559,7 +559,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "model-roles.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {

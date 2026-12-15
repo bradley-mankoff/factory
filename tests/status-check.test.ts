@@ -317,6 +317,27 @@ void test("/status-check sends a check that lists the project's answered Asks no
 	}
 });
 
+void test("/status-check sends a check that tells a Manager with no ownership statement on its root Bead to write one from the README, code and Beads", async () => {
+	const machine = makeMachine();
+	const pi = startPi(machine);
+
+	try {
+		await pi.request({ type: "prompt", message: "/status-check" });
+		const [request] = await waitForRequests(machine.log, 1);
+		const sent = conversation(request).split("\n");
+		const line = sent.find((each) => each.includes("ownership statement"));
+		assert.ok(line, `the check names the missing ownership statement: ${sent.join("\n")}`);
+		assert.match(line, /three headings are empty/, "the check names the empty-headings case");
+		assert.match(line, /Owns/, "the check names the Owns heading");
+		assert.match(line, /Does not own/, "the check names the Does not own heading");
+		assert.match(line, /Reads from/, "the check names the Reads from heading");
+		assert.match(line, /old boilerplate/, "the check names the old boilerplate case");
+		assert.match(line, /README, code and Beads/, "the check says where the statement comes from");
+	} finally {
+		await pi.stop();
+	}
+});
+
 void test("/status-check sends a check that names other panes' open Asks as one count line per pane, never their text", async () => {
 	// An Epic Manager's questions are its own pane's business: the Project Manager's check
 	// names each asking pane with a count and no question text, so its view stays clean

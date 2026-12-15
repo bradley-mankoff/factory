@@ -33,7 +33,7 @@ nodes:
   # before it changes anything and does not redo work that stands (fac-dl0).
   - id: work
     depends_on: [bead, prompts]
-    model: "@work"
+    model: ["@work", medium]
     # The check runs silently before the turn settles; a loaded full check has taken 9 minutes.
     idle_timeout: 1200000
     prompt: |
@@ -55,6 +55,7 @@ nodes:
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
@@ -82,7 +83,7 @@ nodes:
     # Archon continues the previous AI node's session unless a node says fresh, and a
     # review that inherits the work agent's session is no independent review.
     context: fresh
-    model: "@spec-review"
+    model: ["@spec-review", large]
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -107,7 +108,7 @@ nodes:
     depends_on: [spec, code-map]
     when: "$spec.output.approved == true"
     context: fresh
-    model: "@standards-review"
+    model: ["@standards-review", large]
     idle_timeout: 300000
     prompt: |
       $prompts.output.review_standards
@@ -135,6 +136,7 @@ nodes:
     when: "$standards.output.approved == true"
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status

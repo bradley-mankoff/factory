@@ -13,7 +13,6 @@ import { scratchDir } from "./fixtures/scratch.ts";
 // pi records the Epic Manager's start. The tests read those logs and the scratch repo back
 // through git and bd's log, never the command's internals (fac-as77.1.3, Epic Seam 1).
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const em = path.join(repoRoot, "project-manager", "em");
 
 type Launch = {
 	cwd: string;
@@ -56,6 +55,18 @@ function makeHarness(
 		remote?: boolean;
 		issueType?: string;
 		labels?: Array<string>;
+		// How the stand-in pi's session starts: "started" records its first message at
+		// once (the default), "delayed" records it about two seconds later,
+		// "blocked" writes no session file at all, as a real pi does while the
+		// model-roles block refuses its first message (pi writes a session file only
+		// once it holds a user or assistant message, fac-as77.29.3), "crashed" exits 1
+		// as pi does when its model is not found, running in the pane not at all, and
+		// "header-only" writes the session header and never a first message, which is
+		// the stalled start fac-mre8.34 exists to name. Except when crashed, the
+		// stand-in pi marks itself running in the pane (see PI_RUNNING_MARKER below),
+		// which is how the stand-in herdr comes to list it: a real pi that has exited
+		// is no pane's agent either (fac-as77.29.5).
+		sessionMode?: "started" | "delayed" | "blocked" | "crashed" | "header-only";
 	} = {},
 ) {
 	const root = scratchDir("factory-em-");
@@ -123,14 +134,96 @@ function makeHarness(
 			"ARCHON_HOME=$HOME/.local/share/factory/archon",
 		].join("\n") + "\n",
 	);
+	// The Chains file names every Factory role by default, so a start is not blocked
+	// unless the test says which roles are missing (options.chains): install's blank
+	// or partial file is the blocked case, exercised by the blocked test below.
+	const completeChains: Record<string, Array<{ model: string; thinking: string }>> = {};
+
+	for (const role of ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"]) {
+		completeChains[role] = [{ model: "test-provider/em-chain-model", thinking: "medium" }];
+	}
+
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "chains.json"),
-		`${JSON.stringify(options.chains ?? { em: [{ model: "test-provider/em-chain-model", thinking: "medium" }] }, null, 2)}\n`,
+		`${JSON.stringify(options.chains ?? completeChains, null, 2)}\n`,
 	);
 	const archon = path.join(home, ".local", "share", "factory", "archon", "bin", "archon");
 	fs.mkdirSync(path.dirname(archon), { recursive: true });
 	fs.writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "$ARCHON_LOG"\nexit 0\n`);
 	fs.chmodSync(archon, 0o755);
+
+	// The harness runs a scratch copy of the files em and project-manager/start
+	// read from the Factory folder, so both resolve $factory to the copy: start
+	// names PI_CODING_AGENT_DIR=<copy>/pm-agent whatever the calling shell
+	// holds, and the stand-in pi records its session under the folder start
+	// hands it, exactly as a real pi records one: sessions/--<cwd>--/*.jsonl, a
+	// header first and the first message after it. The caller side instead
+	// names a different, empty folder (see run below), so a pass proves em
+	// watches the folder start uses, not the caller's. Nothing is written into
+	// the real checkout, which install tests rsync whole. Only the files those
+	// two commands read are copied: copying the whole tracked tree took seconds
+	// per harness measured on this Mac, and the check stays fast (AGENTS.md,
+	// Fast checks).
+	const sessionStub = path.join(root, "session-stub.py");
+	fs.writeFileSync(
+		sessionStub,
+		[
+			"import json, os, re, subprocess, sys, uuid",
+			"agent_dir, cwd, mode = sys.argv[1], sys.argv[2], sys.argv[3]",
+			"real = os.path.realpath(cwd)",
+			"safe = '--' + re.sub(r'[/\\\\:]', '-', re.sub(r'^[/\\\\]', '', real)) + '--'",
+			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
+			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
+			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
+			"user = {'type': 'message', 'id': 'stub-first-message', 'parentId': None, 'timestamp': '2026-01-01T00:00:01.000Z', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': '*Epic fac-123: get to work.'}], 'timestamp': 1767225601000}}",
+			"# A blocked start writes no session file, as real pi does: its first message is",
+			"# refused, so it holds no user or assistant message to persist (fac-as77.29.3).",
+			"# A crashed pi writes none either.",
+			"if mode not in ('blocked', 'crashed'):",
+			"    os.makedirs(session_dir, exist_ok=True)",
+			"    with open(path, 'w', encoding='utf8') as f:",
+			"        f.write(json.dumps(header) + '\\n')",
+			"        if mode == 'started':",
+			"            f.write(json.dumps(user) + '\\n')",
+			"if mode == 'delayed':",
+			"    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], \"a\", encoding=\"utf8\").write(sys.argv[2] + \"\\\\n\")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
+			"print(path)",
+			"",
+		].join("\n"),
+	);
+	const factory = path.join(root, "factory");
+	fs.mkdirSync(factory, { recursive: true });
+	// The files em and start read from $factory: em itself and start, the
+	// bin/ helpers they call, and the prompt files start passes to pi. A file
+	// start or em learns to read joins this list, or its absence fails the run
+	// loudly rather than passing against the real checkout.
+	for (const file of [
+		"GLOSSARY.md",
+		"bin/archon-register",
+		"bin/archon-roles",
+		"bin/merge-json",
+		"bin/missing-model-roles",
+		"bin/pm-find-manager",
+		"bin/pm-pane",
+		"project-manager/em",
+		"project-manager/em-preamble.md",
+		"project-manager/instructions.md",
+		"project-manager/start",
+		"project-manager/status-check.md",
+	]) {
+		const source = path.join(repoRoot, file);
+		const copy = path.join(factory, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+	// Install links the Managers' folder's chains.json to the Mac-wide Chains file
+	// the Profile names (scripts/install.sh), and start's EM routes on that file
+	// until a pane file of its own exists: mirror the link, so em's blocked-start
+	// check reads the same file the harness wrote above (fac-as77.29.3).
+	fs.symlinkSync(path.join(home, ".config", "factory", "chains.json"), path.join(factory, "pm-agent", "chains.json"));
+	const em = path.join(factory, "project-manager", "em");
 
 	const pi = path.join(bin, "pi");
 	fs.writeFileSync(
@@ -147,6 +240,11 @@ function makeHarness(
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
+# Running in the pane, as a real pi is while it stays open: the stand-in herdr lists this
+# pane as pi's only once this mark is here, and a crashed pi never makes it (fac-as77.29.5).
+if [ "\${STUB_SESSION_MODE:-started}" != crashed ]; then touch "$PI_RUNNING_MARKER" 2>/dev/null || true; fi
+python3 "$STUB_SESSION_PY" "$PI_CODING_AGENT_DIR" "$PWD" "\${STUB_SESSION_MODE:-started}" >/dev/null 2>&1 || true
+[ "\${STUB_SESSION_MODE:-started}" = crashed ] && exit 1
 exit 0
 `,
 	);
@@ -157,7 +255,21 @@ exit 0
 printf '%s\\n' "$*" >> "$HERDR_LOG"
 case "$1 $2" in
 	"pane list")
-		printf '{"result":{"panes":%s}}\\n' "\${HERDR_PANES:-[]}"
+		# The new pane joins the list as pi's once the stand-in pi runs in it, under the name
+		# start renamed it to; before that (and when pi crashed there) no such pane runs.
+		PI_RUNNING_MARKER="$PI_RUNNING_MARKER" PANE_LABEL_FILE="$PANE_LABEL_FILE" HERDR_PANES="\${HERDR_PANES:-[]}" python3 -c '
+import json, os
+panes = json.loads(os.environ.get("HERDR_PANES") or "[]")
+marker = os.environ.get("PI_RUNNING_MARKER", "")
+if marker and os.path.exists(marker):
+    label_file = os.environ.get("PANE_LABEL_FILE", "")
+    label = open(label_file).read() if label_file and os.path.exists(label_file) else "em-repo-fac-123"
+    panes.append({"label": label, "agent": "pi", "pane_id": "w1:p9", "workspace_id": "w1", "tab_id": "w1:t9"})
+print(json.dumps({"result": {"panes": panes}}))
+'
+		;;
+	"pane rename")
+		printf '%s' "$4" > "$PANE_LABEL_FILE" 2>/dev/null || true
 		;;
 	"workspace list")
 		printf '{"result":{"workspaces":%s}}\\n' "\${HERDR_WORKSPACES:-[]}"
@@ -172,6 +284,9 @@ case "$1 $2" in
 			prev=$arg
 		done
 		printf '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}\\n'
+		;;
+	"pane read")
+		printf '%s\n' "\${HERDR_PANE_READ:-nothing showing}"
 		;;
 	"pane run")
 		pane=$3
@@ -222,6 +337,10 @@ exit 0
 
 	function run({ env = {}, args = ["fac-123"] }: RunOptions = {}): Result {
 		const capture = path.join(root, `capture-${++count}`);
+		// This run's own running-mark, so a pi an earlier run started in the new pane cannot
+		// make this run's pane look running before its own pi has started there.
+		const runningMarker = `${capture}.running`;
+
 		const result = spawnSync(em, args, {
 			cwd: repo,
 			encoding: "utf8",
@@ -235,6 +354,18 @@ exit 0
 				BD_LOG: bdLog,
 				BD_SHOW: bdShow,
 				ARCHON_LOG: archonLog,
+				// The calling shell names a Managers' folder start does not use:
+				// start replaces it with <factory>/pm-agent, so em must watch
+				// that folder too, never this one.
+				PI_CODING_AGENT_DIR: path.join(root, "caller-pm-agent"),
+				STUB_SESSION_PY: sessionStub,
+				STUB_SESSION_MODE: options.sessionMode ?? "started",
+				PI_RUNNING_MARKER: runningMarker,
+				PANE_LABEL_FILE: path.join(root, "pane-label"),
+				// A real pi pane does not end on the line pi stopped at: a trust
+				// question sits above its options, a hint and pi's footer, so the
+				// stall sentence must reach the question, not only the last line.
+				HERDR_PANE_READ: "Trust project folder?\nYes\nNo\n↑160 ↓62k … claude-opus-5-5 • high",
 				HERDR_ENV: "1",
 				HERDR_PANE_ID: "w1:p1",
 				HERDR_PANES: JSON.stringify([pmPane]),
@@ -249,7 +380,7 @@ exit 0
 		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, factory, run, calls };
 }
 
 void test("em opens a tab labelled em-<epic id> in the project's herdr space and starts the EM there", () => {
@@ -287,8 +418,8 @@ void test("em starts pi with a first message naming the Epic, so the EM starts w
 	const firstMessage = launch.args.find((arg) => arg.includes("get to work")) ?? "";
 	assert.equal(
 		firstMessage,
-		"Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.",
-		"pi starts with one first message naming the Epic and telling the EM to get to work on it",
+		"*Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.",
+		"pi starts with one first message naming the Epic and telling the EM to get to work on it, starting with * so a prompt add-on that corrects typing leaves it as written",
 	);
 });
 
@@ -375,7 +506,7 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
-	const instructions = launch.args.indexOf(path.join(repoRoot, "project-manager", "instructions.md"));
+	const instructions = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "instructions.md")));
 	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
 	const preamble = launch.args[instructions + 2] ?? "";
 	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
@@ -395,17 +526,16 @@ void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/em-model"]);
 });
 
-void test("the EM starts on PM_MODEL and prints one line naming the missing em role when the Chains file names no em", () => {
+void test("the EM starts on chain/em with no fallback when the Chains file names no em", () => {
 	const h = makeHarness({ chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = readLaunch(result.capture);
-	assert.equal(launch.env.PM_MODEL, "test-provider/pm-model", "the EM starts on PM_MODEL");
-	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/pm-model"]);
+	assert.equal(launch.env.PM_MODEL, "chain/em", "the EM starts on its own Chain, with no fallback to the Project Manager's model");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
 	const lines = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.includes("em role"));
-	assert.equal(lines.length, 1, "exactly one line names the missing em role");
-	assert.match(lines[0], /names no em role/);
+	assert.equal(lines.length, 0, "no fallback line: the model-roles block warns in the session instead");
 });
 
 void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
@@ -542,4 +672,73 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 	).trim();
 	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
 	assert.match(long, /^em-a+-fac-123$/);
+});
+
+void test("em waits until the new Epic Manager's session records its first message, then prints its pane", () => {
+	const h = makeHarness({ sessionMode: "delayed" });
+	const startedAt = Date.now();
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "10" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(Date.now() - startedAt >= 2000, "em waited for the first message after typing the start command instead of returning at once");
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), "em prints the pane once the first message is recorded");
+});
+
+void test("em prints the pane without waiting when the new Epic Manager opens blocked, no session file being written because its first message is refused", () => {
+	// The Chains file names only pm, so every other role has no model and the EM
+	// opens blocked; the stand-in pi writes no session file, as a real pi does
+	// while its first message is refused (fac-as77.29.3), and the stand-in herdr
+	// lists the pane as pi's, as a real herdr does while pi stays open there.
+	// em decides the blocked start from the Chains file and that running pi, so
+	// it prints the pane at once instead of waiting out the timeout for a first
+	// message that can never be recorded (fac-as77.29.5).
+	const h = makeHarness({ sessionMode: "blocked", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "5" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), "em prints the pane for a blocked EM without waiting out the timeout");
+	assert.ok(!fs.existsSync(path.join(h.factory, "pm-agent", "sessions")), "no session file was written, so the pane came from the Chains file check, not a recorded message");
+});
+
+void test("em does not report a blocked Epic Manager as started when pi exits without running in its pane", () => {
+	// The Chains file names only pm, so the start is blocked, but the stand-in pi
+	// exits 1 as a real pi does when its Chain model is not found, and the
+	// stand-in herdr never lists the pane as pi's, as a real herdr does not once
+	// pi has exited (fac-as77.29.5). The Chains file alone said blocked, so em
+	// once printed the pane as started although no pi was running in it.
+	const h = makeHarness({ sessionMode: "crashed", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "2" } });
+
+	assert.notEqual(result.status, 0, "a blocked start whose pi is not running is a failure, not a started Epic Manager");
+	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
+	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
+	assert.match(lines[0], /not running blocked/, "the sentence says pi is not running blocked in the pane, not merely that no first message arrived");
+	assert.match(lines[0], /Trust project folder\?/, "the sentence names what the pane last shows");
+	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
+	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
+});
+
+void test("em fails naming the pane and what it last shows when the new Epic Manager's session never records its first message", () => {
+	const h = makeHarness({ sessionMode: "header-only" });
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "1" } });
+
+	assert.notEqual(result.status, 0, "a stalled start is a failure, not the success em printed before");
+	// The stand-in pane run lets the started shell's own lines reach em's stderr, as a
+	// real pane's do not, so the one plain sentence is em's own line.
+	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
+	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
+	assert.match(lines[0], /first message/, "the sentence says the first message never arrived");
+	assert.match(lines[0], /Trust project folder\?/, "the sentence names the question the pane shows, not only pi's footer on its last line");
+	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
+	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
+});
+
+void test("em prints the Epic Manager's pane name, so a Manager never builds it by hand", () => {
+	const h = makeHarness();
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), `em printed its pane name: ${result.stdout}`);
 });

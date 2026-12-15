@@ -3,6 +3,8 @@
 #
 #   scripts/install.sh                          install the Factory, then set up again
 #                                               every project in ~/.config/factory/projects
+#   scripts/install.sh --claude                 install the Factory with the Claude bridge,
+#                                               and record that choice in the Profile
 #   scripts/install.sh <repo> ["<check cmd>"]   set up one project and add it to that
 #                                               list; the check command is needed the
 #                                               first time only
@@ -31,7 +33,10 @@
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the Archon home and the Workflow library, and the Chains file. install reads it
 # and follows it, ships config/profile when no Profile exists, and never overwrites one
-# (fac-qpv.6.3).
+# (fac-qpv.6.3). Its CLAUDE key, written by an install given --claude, says whether this Mac
+# uses Claude through the bridge: a plain install ships no bridge, and install ships no
+# models, writing a blank Chains file; a Mac that already holds the bridge in a Factory pi
+# folder counts as having chosen Claude and gains CLAUDE=yes on its next install (fac-as77.19.1).
 #
 # Running either twice gives the same result. It never prints auth.json's contents.
 #
@@ -71,26 +76,26 @@ profile=$config/profile
 # Two version sets. The build set is Archon and the pi it bundles: Run nodes use the pi inside
 # Archon's pi provider, so builds move only when Archon does. build_pi_version is the
 # @earendil-works/pi-coding-agent entry of Archon's bun.lock at the release tag
-# (github.com/coleam00/Archon), 1.7.0 at v0.18.0. It is recorded here and read by the version
+# (github.com/coleam00/Archon), 1.9.0 at v0.19.0. It is recorded here and read by the version
 # set test, not installed separately. Archon, its pi and the bridge still move together, in
 # one commit after a test Run, even when that leaves the Factory behind new pi features (the
 # Human, 2026-10-21; fac-88m.1). The Manager set is the Factory's own pi, which Project
 # Managers run through commands/pi and which moves ahead of the builds' pi, so Managers get
 # pi's fixes without waiting for an Archon release (fac-zz7). install.sh makes this machine
 # match both sets.
-archon_version=0.18.0
-build_pi_version=1.7.0
-manager_pi_version=1.8.0
+archon_version=0.19.0
+build_pi_version=1.9.0
+manager_pi_version=1.10.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.2-factory.1,
-# which is upstream 0.13.2 plus one commit making bundledClaudeExecutable() find the Claude
-# Agent SDK by walking up from its own folder. The fork exists because Archon 0.18.0 runs Run
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.1,
+# which is upstream 0.13.3 plus one commit making bundledClaudeExecutable() find the Claude
+# Agent SDK by walking up from its own folder. The fork exists because Archon 0.19.0 runs Run
 # nodes inside its compiled program, where the stock lookup by bare name fails and every
 # Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.2 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.7.0 and the
-# Managers' 1.8.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.2-factory.1
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.3 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
+# Managers' 1.10.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -102,7 +107,7 @@ web_search=pi-web-access@0.48.0
 bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
-# pi 1.7.0 and the Manager set's pi 1.8.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# pi 1.9.0 and the Manager set's pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4
@@ -122,6 +127,20 @@ archon_web_port=3090
 # different ports.
 hub_port=8794
 
+# The first executable program in a colon-separated list ($1), printed for the caller, or
+# nothing with failure when none of the list is executable. Homebrew and Claude Code are
+# looked for in their candidate folders this way, so a test names stand-in candidates
+# with FACTORY_BREW_CANDIDATES or FACTORY_CLAUDE_CANDIDATES.
+first_executable_in() {
+	old_ifs=$IFS
+	IFS=:
+	for candidate in $1; do
+		if [ -x "$candidate" ]; then printf '%s\n' "$candidate"; IFS=$old_ifs; return 0; fi
+	done
+	IFS=$old_ifs
+	return 1
+}
+
 # Homebrew's bin folder is often not on a new terminal's PATH: its installer leaves
 # adding it as a hand step, and many skip it. When brew is not on PATH, take in the
 # shell lines of the brew at its prefixes, Apple Silicon's then Intel's, so npm, bd, gh
@@ -131,16 +150,8 @@ hub_port=8794
 # instead of dying later with "command not found" (fac-y6zb.11).
 ensure_homebrew_env() {
 	if command -v brew >/dev/null 2>&1; then return 0; fi
-	candidates=${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}
-	old_ifs=$IFS
-	IFS=:
-	for candidate in $candidates; do
-		if [ -x "$candidate" ]; then
-			eval "$("$candidate" shellenv < /dev/null)" || true
-			break
-		fi
-	done
-	IFS=$old_ifs
+	brew_candidate=$(first_executable_in "${FACTORY_BREW_CANDIDATES:-/opt/homebrew/bin/brew:/usr/local/bin/brew}") || brew_candidate=
+	[ -z "$brew_candidate" ] || eval "$("$brew_candidate" shellenv < /dev/null)" || true
 	if command -v brew >/dev/null 2>&1; then return 0; fi
 	echo "Homebrew is needed to install the Factory; get it from https://brew.sh, then run scripts/install.sh again." >&2
 	exit 1
@@ -173,7 +184,9 @@ read_profile() {
 	[ -f "$profile" ] || { echo "error: no Profile at $profile; run scripts/install.sh" >&2; exit 1; }
 	# Clear the old key before reading, so only the Profile itself can trigger the notice
 	# below, never a shell that still carries it from an earlier Manager (fac-as77.1.6).
-	unset WORKSPACE
+	# CLAUDE is cleared the same way, so only the Profile, never the calling shell, says
+	# whether this Mac chose Claude.
+	unset WORKSPACE CLAUDE
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): every Mac runs one Project
@@ -206,6 +219,125 @@ pi_packages() {
 	done
 }
 
+# Whether one Factory pi folder already holds the Claude bridge, as a git copy, as the old
+# npm copy, or named in its settings. A Mac holding the bridge in a Factory pi folder counts
+# as having chosen Claude, so install records CLAUDE=yes the first time it sees one there and
+# keeps the bridge on later installs that name no --claude (fac-as77.19.1).
+bridge_in_folder() {
+	[ -d "$1/git/github.com/bradley-mankoff/pi-claude-bridge" ] && return 0
+	[ -d "$1/npm/node_modules/pi-claude-bridge" ] && return 0
+	[ -f "$1/settings.json" ] && grep -qsF "pi-claude-bridge" "$1/settings.json"
+}
+
+# The Claude Code program this Mac already has: the claude the person's shell finds on
+# PATH first, then the folders Anthropic's installer (~/.local/bin, and ~/.claude/local
+# where an earlier installer put it) and Homebrew (/opt/homebrew/bin on Apple Silicon,
+# /usr/local/bin on Intel) put it in. Prints the found program's path and succeeds, or
+# prints nothing and fails when the Mac has no Claude Code install can find, in which
+# case the caller runs install_claude_code below and looks again (fac-as77.19.3). A test
+# names stand-in Homebrew paths with FACTORY_CLAUDE_CANDIDATES, the way
+# FACTORY_BREW_CANDIDATES names stand-in brew prefixes, so a stand-in Mac can truly
+# have no claude anywhere while the Mac running the test has one at /opt/homebrew/bin.
+find_claude_code() {
+	if command -v claude >/dev/null 2>&1; then
+		claude_on_path=$(command -v claude)
+		if [ -x "$claude_on_path" ]; then printf '%s\n' "$claude_on_path"; return 0; fi
+	fi
+	first_executable_in "$HOME/.local/bin/claude:$HOME/.claude/local/claude:${FACTORY_CLAUDE_CANDIDATES:-/opt/homebrew/bin/claude:/usr/local/bin/claude}"
+}
+
+# Anthropic's official Claude Code installer, the way a person installs Claude Code
+# themselves: curl -fsSL https://claude.ai/install.sh | bash, which puts claude in
+# ~/.local/bin. A failed download or installer never stops the rest of install: the
+# caller looks for claude again and, when it is still missing, says so in one sentence
+# and skips the bridge rather than leaving one with no program behind it.
+install_claude_code() {
+	curl -fsSL https://claude.ai/install.sh | bash || true
+}
+
+# Names the found Claude Code in one folder's bridge settings ($1), which the bridge
+# reads as provider.pathToClaudeCodeExecutable and passes to the Agent SDK in place of
+# its bundled copy. An empty path ($2) takes the setting out instead, for a folder an
+# earlier install left naming a Claude Code this Mac no longer has.
+# The settings file was just merged with the shipped one, so its provider block is the
+# shipped one and no other setting here is touched.
+set_claude_code_path() {
+	python3 - "$1" "${2-}" <<'EOF'
+import json, sys
+path, executable = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+provider = data.setdefault("provider", {})
+if executable:
+    provider["pathToClaudeCodeExecutable"] = executable
+else:
+    provider.pop("pathToClaudeCodeExecutable", None)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+EOF
+}
+
+# Writes one pi folder's bridge settings ($1/claude-bridge.json) for the Claude Code found
+# on this Mac ($2): with one found, the shipped settings are merged and name that program;
+# with none, a settings file an earlier install left naming a missing claude loses that path
+# instead, so no folder loads a bridge with no program behind it (fac-as77.19.3).
+write_claude_bridge_settings() {
+	if [ -n "${2-}" ]; then
+		merge_json "$1/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+		set_claude_code_path "$1/claude-bridge.json" "$2"
+	elif [ -f "$1/claude-bridge.json" ]; then
+		set_claude_code_path "$1/claude-bridge.json" ""
+	fi
+}
+
+# Records this Mac's Claude choice, CLAUDE=yes, in its Profile: the key's line is replaced
+# where the shipped example put it, or appended to a Profile written before the key existed.
+# No other line changes, so a Mac's own Profile stays its own.
+record_claude_choice() {
+	python3 - "$1" <<'EOF'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines()
+hit = [i for i, line in enumerate(lines) if line.startswith("CLAUDE=")]
+if hit:
+    lines[hit[0]] = "CLAUDE=yes"
+else:
+    lines.append("CLAUDE=yes")
+open(path, "w").write("\n".join(lines) + "\n")
+EOF
+}
+
+# Whether a Chains file names any role, so install can tell the blank file a plain install
+# wrote from a Mac's own model lists (fac-as77.19.1). A file that is not a JSON object with
+# at least one role counts as naming none.
+chains_has_roles() {
+	python3 - "$1" <<'EOF'
+import json, sys
+try:
+    chains = json.load(open(sys.argv[1]))
+except Exception:
+    chains = {}
+sys.exit(0 if isinstance(chains, dict) and chains else 1)
+EOF
+}
+
+# Adds the Claude bridge to one pi folder's settings package list, at the front, after the
+# shipped settings merge replaced the list with the shipped one that names no bridge
+# (fac-as77.19.1). The caller runs this only on a Mac that chose Claude and has Claude Code,
+# after install_bridge fetched the fork into the folder; this puts it in the list the
+# sessions there load. Nothing else in the file changes.
+add_bridge_to_settings() {
+	python3 - "$1" "$bridge" <<'EOF'
+import json, os, sys
+path, source = sys.argv[1], sys.argv[2]
+data = json.load(open(path)) if os.path.exists(path) else {}
+packages = data.get("packages", [])
+if source not in packages:
+    data["packages"] = [source, *packages]
+    json.dump(data, open(path, "w"), indent=2)
+    open(path, "a").write("\n")
+EOF
+}
+
 # The Factory's fork of pi-claude-bridge into a pi folder's own git folder, unless that fork
 # is already there at the pinned tag: its folder exists and the folder's settings name the
 # pinned source. Each Factory pi folder gets its own copy, so the Factory borrows nothing
@@ -213,16 +345,67 @@ pi_packages() {
 # claude-bridge model in a Manager's session as it does in a Run's. A folder that still
 # holds the old npm bridge loses its npm copy here, because pi identifies an npm package by
 # name and a git package by its repository URL, so leaving both would load both copies and
-# register the claude-bridge provider twice; its settings entry goes with the settings merge
-# that follows in both folders, which replaces the package list with the shipped one naming
-# the fork. A second install that already has the fork asks pi for nothing again and leaves
+# register the claude-bridge provider twice; its old npm settings entry is cleared by the
+# settings merge below, and the fork is put back in the shipped list after the merge when
+# Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
 # no npm copy behind.
+#
+# For one bridge install under a found Claude Code (fac-as77.19.2), the folder settings'
+# npmCommand is set for that install alone and restored after it: set_bridge_npm_command
+# prints the npmCommand it replaces (empty when the folder had none), and
+# restore_bridge_npm_command puts that one back or takes the key out.
+set_bridge_npm_command() {
+	python3 - "$1" <<'EOF'
+import json, os, sys
+path = sys.argv[1]
+data = json.load(open(path)) if os.path.exists(path) else {}
+previous = data.get("npmCommand")
+print(json.dumps(previous) if previous is not None else "")
+command = previous if isinstance(previous, list) and previous else ["npm"]
+if "--omit=optional" not in command:
+    command = [*command, "--omit=optional"]
+data["npmCommand"] = command
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+EOF
+}
+
+restore_bridge_npm_command() {
+	python3 - "$1" "${2-}" <<'EOF'
+import json, sys
+path, previous = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+if previous:
+    data["npmCommand"] = json.loads(previous)
+else:
+    data.pop("npmCommand", None)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+EOF
+}
+
+# The bridge is installed without its optional bundled copy (fac-as77.19.2): pi installs a
+# git package's dependencies by running its npmCommand setting (plain npm by default) as
+# `npm install --omit=dev ...` in the package's folder, and an --omit on that command
+# line replaces any inherited npm_config_omit, so the environment cannot skip the SDK's
+# optional platform package that carries the bundled Claude Code (about 321 MB). The
+# setting above therefore adds --omit=optional to the command line for this one install
+# (repeated --omit flags add up, leaving pi's own --omit=dev in place) and is restored
+# afterwards, so no later install in the folder inherits it. Any bundled copy an earlier
+# install already put in the folder is removed as well, so the folder's bridge runs the
+# Mac's one Claude Code through the path its settings name. The caller installs the
+# bridge only with a Claude Code found (after Anthropic's installer when the Mac had
+# none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
 	bridge_git_dir="$1/git/github.com/bradley-mankoff/pi-claude-bridge"
 	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$1/settings.json"; then
-		pi_install "$1" "$bridge"
+		previous_npm_command=$(set_bridge_npm_command "$1/settings.json")
+		if pi_install "$1" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
+		restore_bridge_npm_command "$1/settings.json" "$previous_npm_command"
+		[ -n "$bridge_installed" ] || return 1
 	fi
 	rm -rf "$1/npm/node_modules/pi-claude-bridge"
+	rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
@@ -505,10 +688,57 @@ install_factory() {
 	sync_release
 	ship_profile
 	read_profile
-	# The Chains file the Profile names. The Human edits this copy per Mac, and the pi-chains
-	# package reads <agent dir>/chains.json, which install links to it in both pi folders
-	# (fac-qpv.1.1, fac-qpv.8.1).
-	[ -f "$CHAINS" ] || { mkdir -p "$(dirname "$CHAINS")"; cp "$src/config/chains.json" "$CHAINS"; }
+	# Whether this Mac uses Claude, decided once here and read by every step below. A Mac
+	# chose Claude when this install was asked with --claude, when its Profile already says
+	# CLAUDE=yes, or when a Factory pi folder already holds the bridge, which is how a Mac
+	# installed before the choice existed keeps Claude (fac-as77.19.1). The choice is recorded
+	# in the Profile the first time install sees it, so later installs keep the bridge without
+	# the flag. claude_new says this install is the one adding Claude by flag to a Mac that had
+	# not chosen it, which is the case that leaves existing model lists alone with a sentence.
+	claude_chosen=
+	claude_new=
+	if [ "${CLAUDE-}" = yes ] || bridge_in_folder "$pm_dir" || bridge_in_folder "$pi_dir"; then claude_chosen=1; fi
+	if [ "${want_claude-}" = 1 ]; then
+		[ -z "$claude_chosen" ] && claude_new=1
+		claude_chosen=1
+	fi
+	if [ -n "$claude_chosen" ] && [ "${CLAUDE-}" != yes ]; then
+		record_claude_choice "$profile"
+		CLAUDE=yes
+	fi
+	# The Claude Code this Mac has, found once here and passed to every bridge step below:
+	# with one found, both Factory pi folders install the bridge without its bundled copy
+	# and name this program in their bridge settings, so Managers, Runs and the person
+	# share the one Claude Code (fac-as77.19.2). A Mac that chose Claude and has none gets
+	# it from Anthropic's own installer, then is looked for again, so they can sign in with
+	# claude auth login (fac-as77.19.3). Still missing, every bridge step below is skipped,
+	# so no folder loads a bridge with no program behind it, including one an earlier
+	# install left holding a bridge whose bundled copy that install removed.
+	claude_code_path=
+	if [ -n "$claude_chosen" ]; then
+		claude_code_path=$(find_claude_code) || claude_code_path=
+		if [ -z "$claude_code_path" ]; then
+			install_claude_code
+			claude_code_path=$(find_claude_code) || claude_code_path=
+		fi
+		if [ -z "$claude_code_path" ]; then
+			echo "Claude Code was not found after Anthropic's installer ran, so install skipped the Claude bridge; install Claude Code, then run curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh -s -- --claude again."
+		fi
+	fi
+	# The Chains file the Profile names. Install ships no models: a Mac with no file there
+	# gets a blank one, with no roles, and scripts/setup models asks the person for each
+	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
+	# here; adding --claude to a Mac whose file names roles says how to put Claude in its
+	# model lists, while a blank file gets no such sentence. The Human edits this copy per
+	# Mac, and the pi-chains package reads <agent dir>/chains.json, which install links to
+	# it in both pi folders (fac-qpv.1.1, fac-qpv.8.1).
+	if [ -f "$CHAINS" ]; then
+		if [ -n "$claude_new" ] && chains_has_roles "$CHAINS"; then
+			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
+		fi
+	else
+		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
+	fi
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
@@ -646,8 +876,10 @@ WRAPPER
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
-	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder.
-	install_bridge "$pm_dir"
+	# The bridge a Chain's claude-bridge entries need, in this folder's own git folder, on a Mac
+	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
+	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir"; fi
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
 	# keeps a hung command from holding the session, the Beads context that adds the
 	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
@@ -694,13 +926,14 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The six extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The seven extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
-	# the Scout's lookup gate (fac-60v.20.6)
-	# and the recorder that appends each turn to the session activity store (fac-0r6.5),
+	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
+	# session activity store (fac-0r6.5) and the model-roles block that warns at a Manager's
+	# start and refuses its prompts while a Factory role has no model (fac-as77.29.3),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups model-roles; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -735,6 +968,11 @@ WRAPPER
 	# stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
+	# The shipped package lists name no bridge. A Mac that chose Claude and has a Claude Code
+	# gets the bridge in its Manager folder's list here, after the merges above replaced any
+	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
+	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json"; fi
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
 	# They go in after the merge, which would otherwise replace pi's record of them.
@@ -746,8 +984,10 @@ WRAPPER
 	# package carries (fac-0r6.1).
 	link_profile_extensions "$pm_dir" "${PM_EXTENSIONS-}" PM_EXTENSIONS
 	# The bridge's settings, read from PI_CODING_AGENT_DIR, so a Manager's claude-bridge
-	# models start without a notice.
-	merge_json "$pm_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	# models start without a notice, on a Mac that chose Claude and has Claude Code; with
+	# none found, a settings file an earlier install left naming a missing claude loses
+	# that path instead.
+	write_claude_bridge_settings "$pm_dir" "$claude_code_path"
 	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
 	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
 	# rather than shipped as one person's path, so a stranger's Managers trust their own
@@ -825,9 +1065,12 @@ WRAPPER
 	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
 	# The web search a research or task node searches with (fac-691), pinned as above.
 	pi_install "$pi_dir" "npm:$web_search"
-	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, before
-	# the settings merge below replaces the package list with the shipped one.
-	install_bridge "$pi_dir"
+	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
+	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
+	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
+	# The bridge is put back into the settings list after the merge below, which replaces the
+	# list with the shipped one naming no bridge.
+	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
 	# The session activity recorder, the Factory's one extension loaded in both a Project
 	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
 	# in the local store beside the Notices (fac-0r6.5). It is a real file, not a Profile's
@@ -836,10 +1079,15 @@ WRAPPER
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
+	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
+	# gets the bridge in its Run folder's list here, after the merge above replaced any
+	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
+	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"
-	merge_json "$pi_dir/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+	write_claude_bridge_settings "$pi_dir" "$claude_code_path"
 	# Extra pi packages this Mac's Runs load, which the core does not install: the Profile's
 	# RUN_PACKAGES lists sources as pi install takes them, such as
 	# git:github.com/bradley-mankoff/pi-soft-delete, and each goes into this folder alone
@@ -1262,11 +1510,121 @@ if not os.path.exists(path) or text != new:
 EOF
 }
 
+# The providers Archon 0.19.0 dropped. Archon removed its bundled Copilot and OpenCode
+# providers in 0.19.0, and a settings file naming either fails to load there with the
+# removal message, so install removes both entries from the assistants in
+# $ARCHON_HOME/config.yaml as a plain file edit and leaves every other entry and key
+# alone. This runs before install runs any Archon command at all, the version probe
+# included: a Mac whose binary is already the pinned one would otherwise have that
+# probe read the very settings 0.19.0 refuses, and a Mac moving to it would meet them
+# at its first command under the new binary. The edit is harmless under an older Archon, so it
+# lands before the version move. Asking Archon itself to unset them was passed over:
+# that command is an Archon command, so it would read the settings it must remove
+# first. A settings file naming neither is left byte for byte unchanged, so running
+# install twice gives the same file. Archon writes the settings as one flow-style
+# mapping, so the common shape is entries inside assistants: {...}; a block-style
+# assistants: section loses the same two entries with their nested lines. Standard
+# library only, like the retention edit beside it.
+remove_dropped_archon_providers() {
+	python3 - "$ARCHON_HOME/config.yaml" <<'EOF'
+import os, re, sys
+path = sys.argv[1]
+if not os.path.isfile(path):
+    sys.exit(0)
+with open(path) as handle:
+    text = handle.read()
+dropped = {"copilot", "opencode"}
+
+def structural_chars(scanned):
+    """(index, character, bracket depth before it) outside quotes, in order."""
+    characters, depth, quote, i = [], 0, None, 0
+    while i < len(scanned):
+        character = scanned[i]
+        if quote:
+            if character == "\\":
+                i += 1
+            elif character == quote:
+                quote = None
+        elif character in "\"'":
+            quote = character
+        else:
+            characters.append((i, character, depth))
+            if character in "{[":
+                depth += 1
+            elif character in "}]":
+                depth -= 1
+        i += 1
+    return characters
+
+def matching_close(scanned, start):
+    return next(
+        (start + index for index, character, depth in structural_chars(scanned[start:]) if character == "}" and depth == 1),
+        -1,
+    )
+
+def top_level_entries(scanned):
+    entries, last = [], 0
+    for index, character, depth in structural_chars(scanned):
+        if character == "," and depth == 0:
+            entries.append(scanned[last:index])
+            last = index + 1
+    entries.append(scanned[last:])
+    return entries
+
+def entry_key(entry):
+    return next(
+        (entry[:index].strip().strip("\"'") for index, character, depth in structural_chars(entry) if character == ":" and depth == 0),
+        "",
+    )
+
+updated = text
+flow_match = re.search(r"(?<![A-Za-z0-9_-])[\"']?assistants[\"']?\s*:\s*\{", text)
+if flow_match:
+    start = flow_match.end() - 1
+    end = matching_close(text, start)
+    if end != -1:
+        entries = [entry.strip() for entry in top_level_entries(text[start + 1:end]) if entry.strip()]
+        kept = [entry for entry in entries if entry_key(entry) not in dropped]
+        if len(kept) != len(entries):
+            inner = "{ " + ", ".join(kept) + " }" if kept else "{}"
+            updated = text[:start] + inner + text[end + 1:]
+else:
+    lines = text.splitlines()
+    section_at = next((i for i, line in enumerate(lines) if line[:1] not in ("", " ", "\t") and re.match(r"[\"']?assistants[\"']?\s*:\s*$", line.strip())), -1)
+    if section_at != -1:
+        kept_lines, i, removed = lines[:section_at + 1], section_at + 1, False
+        while i < len(lines):
+            line = lines[i]
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip())
+            if stripped and indent == 0:
+                kept_lines.extend(lines[i:])
+                break
+            if stripped and entry_key(stripped) in dropped:
+                removed = True
+                i += 1
+                while i < len(lines):
+                    child = lines[i]
+                    if child.strip() and len(child) - len(child.lstrip()) > indent:
+                        i += 1
+                    else:
+                        break
+                continue
+            kept_lines.append(line)
+            i += 1
+        if removed:
+            updated = "\n".join(kept_lines) + ("\n" if text.endswith("\n") else "")
+if updated != text:
+    with open(path, "w") as handle:
+        handle.write(updated)
+EOF
+}
+
 # Archon's own upgrade notice is switched off by seeding its update cache. The pinned
-# Archon (0.18.0) has no switch for the check: before a workflow run it refetches the
+# Archon (0.19.0) has no switch for the check: before a workflow run it refetches the
 # latest release from GitHub when its cache in $ARCHON_HOME/update-check.json is over an
 # hour old, and announces anything newer, with `brew upgrade archon` advice that breaks a
-# Factory (0.19.0 is breaking for it, fac-as77.15; seen on the test Mac, fac-mre8.25).
+# Factory when the newer Archon is breaking for it (fac-as77.15; seen on the test Mac, fac-mre8.25).
 # The Factory updates Archon itself when the pin moves, so install writes the cache naming
 # the pinned release as the latest. checkedAt sits 36,500 days ahead because a just-now
 # check would only delay the notice: the hourly refetch would learn the newer release
@@ -1292,7 +1650,7 @@ EOF
 }
 
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it
-# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.18.0
+# reads with Photon, whose code loads photon_rs_bg.wasm from its own folder. Archon 0.19.0
 # runs pi nodes inside the compiled program $ARCHON_HOME/plugins/archon-provider-pi, which
 # carries Photon's code with the build machine's folder baked in, so that file is never
 # found and every resize returns nothing. pi then looks for photon_rs_bg.wasm in three
@@ -1328,31 +1686,116 @@ install_photon_wasm() {
 
 # `archon provider add pi` downloads the pi provider plugin from Archon's GitHub release
 # and offers no timeout of its own, so a hung download once held install for half an hour
-# before failing with a bare ECONNRESET (fac-mre8.24). python3, which install already
+# before failing with a bare ECONNRESET (fac-mre8.24). It runs with stdin from /dev/null,
+# never the terminal install itself ran under: under gui-run one attempt hung for its
+# whole timeout when the same command by hand took seconds, suspected to be Archon
+# waiting on a confirmation prompt no one could see, and a command fed /dev/null reaches
+# the end of its input at any prompt instead of waiting (fac-mre8.50). Passing the
+# terminal through was passed over for exactly that wait. python3, which install already
 # relies on, bounds the wait instead: each attempt gets the timeout its caller passes
 # in $1 (1200 seconds from install_versions; a test passes 1), and an attempt that runs
 # out exits 124. 1200 seconds is long on purpose: the plugin is 97 MB, so a slow but working
 # connection (phone tethering, congested Wi-Fi, rural DSL) needs more than a few
 # minutes, and a limit that kills every attempt would make install never finish on
 # such a link, while 1200 seconds still beats the 34-minute hang seen. The download's
-# own output stays on stderr, as before. On a timeout python3 sends SIGTERM first and
-# SIGKILL only after a short grace, so Archon can remove its own partial staging file
-# instead of leaving up to 97 MB behind in $ARCHON_HOME/plugins.
+# own output goes to the file named in $2, which the caller writes to stderr as before:
+# capturing it is what lets install read Archon's own words after a failure and name
+# the plugin lock when Archon said it was locked, instead of blaming every failure on
+# a dropped network (fac-mre8.50); checking only whether a lock directory stands after
+# the failure was passed over, because an attempt that merely timed out leaves one
+# behind too. On a timeout python3 sends SIGTERM first and SIGKILL only after a short
+# grace, so Archon can remove its own partial staging file instead of leaving up to
+# 97 MB behind in $ARCHON_HOME/plugins.
 add_pi_provider() {
 	python3 -c '
 import subprocess, sys
-proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdout=subprocess.DEVNULL)
-try:
-    sys.exit(proc.wait(timeout=int(sys.argv[2])))
-except subprocess.TimeoutExpired:
-    proc.terminate()
+with open(sys.argv[3], "wb") as error_output:
+    proc = subprocess.Popen([sys.argv[1], "provider", "add", "pi"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error_output)
     try:
-        proc.wait(timeout=5)
+        sys.exit(proc.wait(timeout=int(sys.argv[2])))
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-    sys.exit(124)
-' "$ARCHON_HOME/bin/archon" "$1"
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        sys.exit(124)
+' "$ARCHON_HOME/bin/archon" "$1" "$2"
+}
+
+# Whether an Archon plugin command is still running, for the lock check below: 0 when
+# one is, 1 when none is, and 2 when the running commands cannot be read, so the caller
+# leaves the lock alone rather than guess. A command matches when one of its words
+# names an archon program and a later word is plugin, plugins or provider, which
+# names the commands that take the plugin lock; Archon's server and workflow
+# commands, which never take it, match nothing. The checker's own process and its
+# ancestors are skipped, because a shell that launched install with a command string
+# mentioning a plugin command is no plugin command itself, and a live plugin command
+# is never install's ancestor (fac-mre8.50).
+archon_plugin_command_running() {
+	python3 - <<'EOF'
+import os, subprocess, sys
+try:
+    listing = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
+except Exception:
+    sys.exit(2)
+if listing.returncode != 0:
+    sys.exit(2)
+processes = []
+parents = {}
+for line in listing.stdout.splitlines():
+    fields = line.strip().split(None, 2)
+    if len(fields) != 3:
+        continue
+    try:
+        pid, ppid = int(fields[0]), int(fields[1])
+    except ValueError:
+        continue
+    parents[pid] = ppid
+    processes.append((pid, fields[2]))
+own_pids = set()
+ancestor_pid = os.getpid()
+while ancestor_pid and ancestor_pid not in own_pids:
+    own_pids.add(ancestor_pid)
+    ancestor_pid = parents.get(ancestor_pid, 0)
+for pid, command in processes:
+    if pid in own_pids:
+        continue
+    tokens = command.split()
+    if any(
+        token.rsplit("/", 1)[-1] == "archon"
+        and any(word in ("plugin", "plugins", "provider") for word in tokens[index + 1:])
+        for index, token in enumerate(tokens)
+    ):
+        sys.exit(0)
+sys.exit(1)
+EOF
+}
+
+# Remove Archon's plugin lock when nothing still owns it, so a retry can run. An attempt
+# that timed out or was killed cannot remove its own lock, and the empty directory it
+# leaves at $ARCHON_HOME/plugins/.mutation-lock then fails every later plugin command
+# with "Plugin mutation locked" (fac-mre8.50). The lock goes only when it is empty --
+# rmdir refuses a non-empty directory, so a lock holding anything stays -- and only
+# when no Archon plugin command is still running, because removing a live command's
+# lock would let two plugin mutations race. Remove it unconditionally was passed over
+# for that race; leaving it was passed over because the retry could then never succeed.
+clear_stale_plugin_lock() {
+	plugin_lock=$ARCHON_HOME/plugins/.mutation-lock
+	[ -d "$plugin_lock" ] || return 0
+	plugin_command_status=0
+	archon_plugin_command_running || plugin_command_status=$?
+	if [ "$plugin_command_status" -eq 0 ]; then
+		# Confirm the sighting a second later: a plugin command that was only just
+		# finishing when first seen is gone by then, and its lock is stale in fact,
+		# while one truly still running is still there and still blocks the clear.
+		sleep 1
+		plugin_command_status=0
+		archon_plugin_command_running || plugin_command_status=$?
+	fi
+	[ "$plugin_command_status" -eq 1 ] || return 0
+	rmdir "$plugin_lock" 2>/dev/null || true
 }
 
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
@@ -1360,14 +1803,61 @@ except subprocess.TimeoutExpired:
 # the Factory's root and is linked as commands/pi; the person's pi is never installed over or
 # upgraded (fac-amz.1).
 install_versions() {
+	# Before any Archon command runs, version probe included (see the function).
+	remove_dropped_archon_providers
 	os=$(uname -s | tr 'A-Z' 'a-z')
 	arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
 	if ! "$ARCHON_HOME/bin/archon" --version 2>/dev/null | grep -q "v$archon_version\$"; then
 		url=https://github.com/coleam00/Archon/releases/download/v$archon_version
 		mkdir -p "$ARCHON_HOME/bin"
-		curl -fsSL -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch"
-		want=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
-		[ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want" ] || { rm -f "$ARCHON_HOME/bin/archon.new"; echo "error: Archon $archon_version download does not match its checksum" >&2; exit 1; }
+		# The Archon download survives GitHub resetting it partway through: the release
+		# rehearsal saw it die twice with curl (92), HTTP/2 stream not closed cleanly,
+		# after about 30 minutes each (fac-mre8.42). curl -C - resumes from the
+		# archon.new the failed attempt leaves behind, so a retry keeps the half hour
+		# already downloaded instead of starting over; restarting whole on every
+		# retry was passed over for exactly that reason. Three attempts per round,
+		# with a pause a test sets to 0 through FACTORY_ARCHON_DOWNLOAD_PAUSE. A
+		# server that refuses the resume range (curl 33) loses the partial file, so
+		# the next attempt starts over. A resumed file whose checksum does not match
+		# -- a partial left by an older pin, say -- is deleted and downloaded fresh
+		# on the second round. When every attempt fails, archon.new stays in place,
+		# so running install again resumes it; the checksum check below still stands
+		# between any download and the binary that replaces the installed one.
+		archon_download_pause=${FACTORY_ARCHON_DOWNLOAD_PAUSE:-5}
+		archon_checksum_matched=0
+		for round in 1 2; do
+			download_status=0
+			for attempt in 1 2 3; do
+				download_status=0
+				curl -fsSL -C - -o "$ARCHON_HOME/bin/archon.new" "$url/archon-$os-$arch" || download_status=$?
+				if [ "$download_status" -eq 33 ]; then
+					rm -f "$ARCHON_HOME/bin/archon.new"
+					download_status=1
+				fi
+				if [ "$download_status" -eq 0 ]; then break; fi
+				if [ "$attempt" -lt 3 ]; then
+					echo "note: the Archon download from GitHub failed partway through, so install resumes it" >&2
+					sleep "$archon_download_pause"
+				fi
+			done
+			if [ "$download_status" -ne 0 ]; then
+				echo "error: the Archon download from GitHub failed partway through, so run scripts/install.sh again to resume the install." >&2
+				exit 1
+			fi
+			want_checksum=$(curl -fsSL "$url/checksums.txt" | awk -v f="archon-$os-$arch" '$2 == f {print $1}')
+			if [ "$(shasum -a 256 "$ARCHON_HOME/bin/archon.new" | cut -d' ' -f1)" = "$want_checksum" ]; then
+				archon_checksum_matched=1
+				break
+			fi
+			rm -f "$ARCHON_HOME/bin/archon.new"
+			if [ "$round" -eq 1 ]; then
+				echo "note: the Archon download from GitHub did not match its checksum, so install downloads it again from the start" >&2
+			fi
+		done
+		if [ "$archon_checksum_matched" -ne 1 ]; then
+			echo "error: Archon $archon_version download does not match its checksum" >&2
+			exit 1
+		fi
 		chmod +x "$ARCHON_HOME/bin/archon.new" && mv "$ARCHON_HOME/bin/archon.new" "$ARCHON_HOME/bin/archon"
 	fi
 	# The plugin download is one network fetch and the usual failure is a dropped
@@ -1377,32 +1867,48 @@ install_versions() {
 	# that ran out of time (exit 124) gets its own sentence: a slow connection that
 	# needs longer than the limit is not a dropped network, and naming
 	# FACTORY_PROVIDER_ADD_TIMEOUT is the way out, since running install again alone
-	# would hit the same limit. provider_add_timeout and provider_add_pause resolve
+	# would hit the same limit. A retry Archon refused on its plugin lock gets its own
+	# sentence too, naming the lock and its path: install greps the captured words for
+	# .mutation-lock (see the capture above), so a lock merely standing after a failure
+	# does not make install blame the lock for a failure the lock did not cause.
+	# provider_add_timeout and provider_add_pause resolve
 	# those settings once (1200 and 5 seconds by default; a test sets the pause to 0
 	# and the timeout to 1), so the bound an attempt runs under and the bound the
 	# timeout sentence names cannot drift apart.
 	if ! grep -qs "\"tag\": \"v$archon_version\"" "$ARCHON_HOME/plugins/installed/coleam00/Archon/plugins/provider-pi/receipt.json"; then
 		provider_add_timeout=${FACTORY_PROVIDER_ADD_TIMEOUT:-1200}
 		provider_add_pause=${FACTORY_PROVIDER_ADD_PAUSE:-5}
+		provider_add_error_file=$(mktemp)
 		provider_status=0
 		for attempt in 1 2; do
 			provider_status=0
-			add_pi_provider "$provider_add_timeout" || provider_status=$?
+			add_pi_provider "$provider_add_timeout" "$provider_add_error_file" || provider_status=$?
+			cat "$provider_add_error_file" >&2
 			if [ "$provider_status" -eq 0 ]; then
 				break
 			fi
 			if [ "$attempt" -eq 1 ]; then
 				echo "note: the Archon pi plugin download from GitHub failed, so install tries once more" >&2
 				sleep "$provider_add_pause"
+				# The failed attempt may have been killed before it could remove
+				# Archon's plugin lock, and a lock still standing would fail this
+				# retry at once; clear it when empty and unowned (see the function).
+				clear_stale_plugin_lock
 			fi
 		done
-		if [ "$provider_status" -eq 124 ]; then
-			echo "error: the Archon pi plugin download from GitHub failed because it ran out of time after $provider_add_timeout seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts/install.sh again to resume the install." >&2
-			exit 1
-		elif [ "$provider_status" -ne 0 ]; then
-			echo "error: the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts/install.sh again to resume the install." >&2
+		if [ "$provider_status" -ne 0 ]; then
+			if [ "$provider_status" -eq 124 ]; then
+				provider_add_message="error: the Archon pi plugin download from GitHub failed because it ran out of time after $provider_add_timeout seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts/install.sh again to resume the install."
+			elif grep -qsF ".mutation-lock" "$provider_add_error_file"; then
+				provider_add_message="error: the Archon pi plugin download from GitHub failed because Archon's plugin lock is held at $ARCHON_HOME/plugins/.mutation-lock, so if no Archon plugin command is running, remove that lock and run scripts/install.sh again to resume the install."
+			else
+				provider_add_message="error: the Archon pi plugin download from GitHub failed, usually because the network dropped, so run scripts/install.sh again to resume the install."
+			fi
+			echo "$provider_add_message" >&2
+			rm -f "$provider_add_error_file"
 			exit 1
 		fi
+		rm -f "$provider_add_error_file"
 	fi
 	write_archon_retention
 	seed_archon_update_check
@@ -1413,27 +1919,27 @@ install_versions() {
 	install_photon_wasm
 }
 
-# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing.
+# Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing. The merge
+# itself is bin/merge-json's, the one implementation a Manager's start trusts its
+# checkout through too (fac-uf8d.3), so install and the launcher cannot drift apart.
 merge_json() {
-	python3 - "$1" "$2" <<'EOF'
-import json, os, sys
-live, new = sys.argv[1], sys.argv[2]
-data = json.load(open(live)) if os.path.exists(live) else {}
-merged = {**data, **(json.load(open(new)) if os.path.exists(new) else json.loads(new))}
-if merged != data:
-    json.dump(merged, open(live, "w"), indent=2)
-    open(live, "a").write("\n")
-EOF
+	"$src/bin/merge-json" "$1" "$2"
 }
 
 # The project's root Bead (fac-3s1x.1): one Epic in the project's own Beads standing for
-# the project itself, labelled project-root and titled with the project's folder name. The
-# GM reads these to order projects. Made when the project has none, with every open
+# the project itself, labelled project-root with no parent and titled with the project's
+# folder name. A child made under the root by hand inherits the label, so a labelled
+# Epic with a parent is never taken for the root (fac-mre8.31). The
+# GM reads these to order projects, and their descriptions to route an idea to the
+# project that owns what it shows or changes. Made when the project has none, with every open
 # top-level Epic moved under it keeping their ids (bd update --parent keeps an Epic's id
 # and its children); a root the person or the GM already set is never changed, so a
-# second run is safe. "Open" reads as not closed, so paused work still nests while closed
-# history stays top-level. A project whose Beads cannot be read keeps its setup without
-# one, with a note, so one broken project never stops the rest.
+# second run is safe. A new root starts with the three empty headings of the project's
+# ownership statement (Owns; Does not own; Reads from), which the project's own Manager
+# fills in at its status check; an existing description is left alone. "Open" reads as
+# not closed, so paused work still nests while closed history stays top-level. A
+# project whose Beads cannot be read keeps its setup without one, with a note, so one
+# broken project never stops the rest.
 ensure_root_bead() {
 	repo=$1
 	command -v bd >/dev/null 2>&1 || { echo "note: bd is not installed, so $repo keeps no root Bead" >&2; return 0; }
@@ -1455,19 +1961,20 @@ def read_bead_list(args):
         return None
     return parsed if isinstance(parsed, list) else None
 
-roots = read_bead_list(["list", "--all", "--label", label, "--json", "-n", "0"])
+labelled = read_bead_list(["list", "--all", "--label", label, "--json", "-n", "0"])
 top = read_bead_list(["list", "--no-parent", "-t", "epic", "--json", "-n", "0"])
-if roots is None or top is None:
+if labelled is None or top is None:
     sys.stderr.write(f"note: {repo} has no readable Beads database, so it keeps no root Bead\n")
     sys.exit(0)
+# The root Bead is the labelled Epic with no parent: a child that inherited the label
+# carries a parent, so it never counts here (fac-mre8.31).
+roots = [bead for bead in labelled if isinstance(bead, dict) and not bead.get("parent") and bead.get("issue_type") in (None, "epic")]
 if roots:
-    roots.sort(key=lambda bead: bead.get("created_at", ""))
+    roots.sort(key=lambda bead: str(bead.get("created_at", "")))
     root = roots[0]["id"]
 else:
     made = run_bd("create", "--silent", "--type=epic", f"--title={name}", f"--labels={label}",
-               "-d", f"The roadmap entry for the {name} project. It carries the project's priority, "
-               "due date, tags and whether it is active, paused or retired. "
-               "Every Epic of the project sits under it.")
+               "-d", "Owns:\n\nDoes not own:\n\nReads from:")
     if made.returncode != 0:
         sys.stderr.write(f"note: {repo} keeps no root Bead: {(made.stderr or made.stdout).strip()}\n")
         sys.exit(0)
@@ -1490,7 +1997,12 @@ setup_project() {
 	if [ ! -d "$src/workflows/factory" ] && [ -d "$release_dir/workflows/factory" ]; then
 		src=$release_dir
 	fi
-	[ -d "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
+	# A linked worktree (fac-uf8d.1) holds a `.git` file naming its main checkout's git
+	# folder, not a folder of its own, and shares that checkout's one Beads database,
+	# so it is set up like any checkout: `-e` takes both spellings or install would
+	# stop at the first linked worktree a Manager's start put on the projects list,
+	# leaving every later project unset up.
+	[ -e "$repo/.git" ] && [ -d "$repo/.beads" ] || { echo "error: $repo needs git and Beads (bd init --role maintainer) first" >&2; exit 1; }
 	# bd infers the contributor role in a repo that has an `upstream` remote (a fork), then
 	# reads the empty contributor planning store instead of the repo's own .beads, so bd ready
 	# shows no work (fac-3zx). Set on every setup, so the next install repairs a fork made
@@ -1521,12 +2033,26 @@ setup_project() {
 		git_email=
 	fi
 
+	# A Manager started in a linked worktree links the main checkout's `.env` into it
+	# (project-manager/start), so this folder's `.env` can be that link. Writing this
+	# checkout's pane name through it would overwrite the main checkout's
+	# FACTORY_PM_AGENT with pm-<linked folder>, so a linked `.env` keeps the pane
+	# name its main checkout's setup writes, while the settings every checkout of the
+	# project shares (the check command, the pi folder, the demos folder and the
+	# commit identity) still go to the one shared file. A linked worktree with a
+	# `.env` file of its own is set up as its own checkout, pane name included.
+	if [ -L "$repo/.archon/.env" ]; then
+		pane=
+	fi
 	python3 - "$repo/.archon/.env" "$pi_dir" "$pane" "$demos" "${2-}" "$git_name" "$git_email" <<'EOF'
 import os, sys
 path, pi_dir, pane, demos, check, git_name, git_email = sys.argv[1:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 env = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))
-want = {"PI_CODING_AGENT_DIR": pi_dir, "FACTORY_PM_AGENT": pane, "FACTORY_DEMOS": demos}
+want = {"PI_CODING_AGENT_DIR": pi_dir}
+if pane:
+    want["FACTORY_PM_AGENT"] = pane
+want["FACTORY_DEMOS"] = demos
 if check:
     want["FACTORY_CHECK"] = check
 elif "FACTORY_CHECK" not in env:
@@ -1556,8 +2082,10 @@ EOF
 	fi
 	# Kept out of git by the repo's own exclude file, not .gitignore, so setup leaves the
 	# working tree clean: a changed .gitignore and an untracked pack stopped the Project
-	# Manager's git pull --rebase.
-	exclude=$(cd "$repo" && git rev-parse --absolute-git-dir)/info/exclude
+	# Manager's git pull --rebase. The exclude file git reads is the common dir's: a
+	# linked worktree's own git dir is its private folder under the main checkout's
+	# `.git/worktrees/`, whose exclude file git never reads.
+	exclude=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/info/exclude
 	mkdir -p "$(dirname "$exclude")"
 	for p in .archon/.env; do
 		grep -qxF "$p" "$exclude" 2>/dev/null || echo "$p" >> "$exclude"
@@ -1584,6 +2112,20 @@ EOF
 # would mistake the run for a source and exit without installing.
 if return 0 2>/dev/null; then return 0; fi
 
+# --claude, wherever a person puts it on the full install command, asks for Claude on this
+# Mac (fac-as77.19.1): the flag is taken out here, preserving every other argument exactly,
+# and install_factory records the choice in the Profile so later installs keep Claude without
+# it. The per-project form takes no bridge either way, so the flag changes nothing there.
+want_claude=
+args_total=$#
+args_seen=0
+while [ "$args_seen" -lt "$args_total" ]; do
+	arg=$1
+	shift
+	if [ "$arg" = --claude ]; then want_claude=1; else set -- "$@" "$arg"; fi
+	args_seen=$((args_seen + 1))
+done
+
 # A terminal whose PATH lacks Homebrew's bin folder still installs: take in its shell
 # lines, or stop with where to get it, before any step calls a Homebrew tool by name.
 ensure_homebrew_env
@@ -1607,7 +2149,7 @@ if [ $# -eq 0 ]; then
 	while IFS= read -r repo; do
 		if [ -z "$repo" ]; then continue; fi
 		if [ ! -d "$repo" ]; then echo "skipped: $repo is in $config/projects but not on this Mac" >&2; continue; fi
-		if [ -d "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
+		if [ -e "$repo/.git" ] && [ -d "$repo/.beads" ] && ! grep -qs '^FACTORY_CHECK=' "$repo/.archon/.env"; then
 			echo "skipped: $repo has no check command; set it up with: scripts/install.sh $repo '<check>'" >&2
 			continue
 		fi
