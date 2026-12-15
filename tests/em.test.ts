@@ -235,6 +235,8 @@ function makeHarness(
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
 	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
+	printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
+	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.PM_MODEL=%s\\n' "\${PM_MODEL-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
@@ -323,6 +325,12 @@ exit 0
 	delete baseEnv.FACTORY_CHECK;
 	delete baseEnv.FACTORY_EM_EPIC;
 	delete baseEnv.FACTORY_PM_BRANCH;
+	// The calling shell's live Archon home and Notice file never reach em or the
+	// pane it starts start in: the scratch home below is the one a registration
+	// from that start reaches, and start names the scratch pane's Notice file
+	// itself (fac-as77.41.1).
+	delete baseEnv.ARCHON_HOME;
+	delete baseEnv.FACTORY_NOTICES_FILE;
 	delete baseEnv.WORKSPACE;
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
 	delete baseEnv.PM_MODEL;
@@ -355,6 +363,10 @@ exit 0
 				BD_LOG: bdLog,
 				BD_SHOW: bdShow,
 				ARCHON_LOG: archonLog,
+				// The scratch Archon home the Profile names and the stand-in Archon
+				// sits under, named here too so no inherited live home stands when
+				// a Profile names none (fac-as77.41.1).
+				ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
 				// The calling shell names a Managers' folder start does not use:
 				// start replaces it with <factory>/pm-agent, so em must watch
 				// that folder too, never this one.
@@ -381,7 +393,7 @@ exit 0
 		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { home, repo, remote, herdrLog, bdLog, mainTip, developTip, worktree, factory, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, worktree, factory, run, calls };
 }
 
 void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
@@ -516,6 +528,20 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.equal(launch.env.PM_MODEL, "chain/em", "with no EM_MODEL in the Profile, the EM starts on chain/em");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
 	assert.equal(launch.env.WORKSPACE, "<unset>", "the old workspace key is not named: the archon wrapper adds --base from FACTORY_PM_BRANCH alone");
+	assert.equal(
+		launch.env.ARCHON_HOME,
+		path.join(h.home, ".local", "share", "factory", "archon"),
+		"the EM carries the scratch Archon home, where its registration goes, never the calling shell's live one",
+	);
+	assert.equal(
+		launch.env.FACTORY_NOTICES_FILE,
+		path.join(h.home, ".local", "share", "factory", "notices", "em-repo-fac-123.md"),
+		"the EM's Notice file is its scratch pane's, never an inherited live one",
+	);
+	assert.ok(
+		h.calls(h.archonLog).some((line) => line.includes("workflow run factory-register")),
+		"the EM's start registers its repo with the scratch Archon stand-in",
+	);
 	const link = path.join(h.worktree, ".archon", ".env");
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));

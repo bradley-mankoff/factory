@@ -72,7 +72,13 @@ function standInHerdr(bin: string): void {
  * The child environment for running project-manager/start: no inherited HERDR_ variables
  * and the stand-in herdr first on PATH. A Run started from a Project Manager's pane inherits
  * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
- * with through the real herdr (fac-v8yg).
+ * with through the real herdr (fac-v8yg). The Archon home is a scratch one inside the
+ * test's temporary HOME, and the Manager launch variables are cleared: a shell in a live
+ * Epic Manager pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC and
+ * FACTORY_PM_BRANCH, and start would take the throwaway repo for that Epic and register
+ * it in the live Archon through bin/archon-register (fac-as77.41.1). A test that means
+ * to start an Epic Manager names those variables itself, over this environment, exactly
+ * as project-manager/em names them in its pane.
  */
 function startEnv(home: string, bin: string, capture: string, herdrLog: string): NodeJS.ProcessEnv {
 	const base: NodeJS.ProcessEnv = { ...process.env };
@@ -81,7 +87,18 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 		if (key.startsWith("HERDR_")) {delete base[key];}
 	}
 
-	return { ...base, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, CAPTURE: capture, HERDR_LOG: herdrLog };
+	delete base.FACTORY_EM_EPIC;
+	delete base.FACTORY_PM_BRANCH;
+	delete base.FACTORY_NOTICES_FILE;
+
+	return {
+		...base,
+		HOME: home,
+		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		CAPTURE: capture,
+		HERDR_LOG: herdrLog,
+		ARCHON_HOME: join(home, ".local", "share", "factory", "archon"),
+	};
 }
 
 void test("the installed archon-cli still parses with pi's own frontmatter reader", async () => {
@@ -322,6 +339,200 @@ void test("a missing PM_SKILLS_DIR starts a Manager as before", () => {
 		assert.deepEqual(existsSync(missingHerdrLog) ? readFileSync(missingHerdrLog, "utf8").split("\n").filter(Boolean) : [], ["pane list"], "the guard lists panes but no inherited pane id is renamed");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+/**
+ * A throwaway Mac, repo and pair of Archon homes for running project-manager/start:
+ * one Archon stand-in under the scratch home startEnv names, and one under a
+ * live-like home the calling shell is made to name, each logging to its own file.
+ * The pi stand-in records the Archon home and Manager launch variables it was
+ * started with, so a test reads the child environment start handed pi.
+ */
+function managerStartFixture(prefix: string): {
+	root: string;
+	home: string;
+	repo: string;
+	bin: string;
+	capture: string;
+	herdrLog: string;
+	liveHome: string;
+	scratchArchonHome: string;
+	liveArchonHome: string;
+	scratchLog: string;
+	liveLog: string;
+} {
+	const root = scratchDir(prefix);
+	const home = join(root, "home");
+	const repo = join(root, "repo");
+	const bin = join(root, "bin");
+	const liveHome = join(root, "live-home");
+	const scratchArchonHome = join(home, ".local", "share", "factory", "archon");
+	const liveArchonHome = join(liveHome, ".local", "share", "factory", "archon");
+	const scratchLog = join(root, "scratch-archon.log");
+	const liveLog = join(root, "live-archon.log");
+	const capture = join(root, "capture");
+	const herdrLog = join(root, "herdr.log");
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	mkdirSync(join(liveHome, ".config", "factory"), { recursive: true });
+	mkdirSync(repo, { recursive: true });
+	mkdirSync(bin, { recursive: true });
+	spawnSync("git", ["init", "-q", "-b", "main", repo]);
+	const pi = join(bin, "pi");
+	writeFileSync(
+		pi,
+		[
+			"#!/bin/sh",
+			"{",
+			"printf 'archon_home=%s\\n' \"${ARCHON_HOME-<unset>}\"",
+			"printf 'em_epic=%s\\n' \"${FACTORY_EM_EPIC-<unset>}\"",
+			"printf 'pm_branch=%s\\n' \"${FACTORY_PM_BRANCH-<unset>}\"",
+			"printf 'notices_file=%s\\n' \"${FACTORY_NOTICES_FILE-<unset>}\"",
+			"} > \"$CAPTURE\"",
+			"exit 0",
+			"",
+		].join("\n"),
+	);
+	chmodSync(pi, 0o755);
+	for (const [archonHome, log] of [[scratchArchonHome, scratchLog], [liveArchonHome, liveLog]] as const) {
+		mkdirSync(join(archonHome, "bin"), { recursive: true });
+		const archon = join(archonHome, "bin", "archon");
+		writeFileSync(archon, `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "${log}"\nexit 0\n`);
+		chmodSync(archon, 0o755);
+	}
+	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=test-provider/chosen-model\n");
+	standInHerdr(bin);
+
+	return { root, home, repo, bin, capture, herdrLog, liveHome, scratchArchonHome, liveArchonHome, scratchLog, liveLog };
+}
+
+/** The environment project-manager/start handed its pi stand-in, as key=value lines. */
+const readStartCapture = (capture: string): Record<string, string> =>
+	Object.fromEntries(
+		readFileSync(capture, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => {
+				const at = line.indexOf("=");
+				return [line.slice(0, at), line.slice(at + 1)];
+			}),
+	);
+
+/**
+ * Sets the live-like Archon home and Manager launch variables in this process, so
+ * startEnv is handed them exactly as a shell in a live Manager pane hands them to a
+ * test run. Returns the restore that puts the saved values back.
+ */
+function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () => void {
+	const saved: Record<string, string | undefined> = {
+		HOME: process.env.HOME,
+		ARCHON_HOME: process.env.ARCHON_HOME,
+		FACTORY_EM_EPIC: process.env.FACTORY_EM_EPIC,
+		FACTORY_PM_BRANCH: process.env.FACTORY_PM_BRANCH,
+		FACTORY_NOTICES_FILE: process.env.FACTORY_NOTICES_FILE,
+	};
+	process.env.HOME = fixture.liveHome;
+	process.env.ARCHON_HOME = fixture.liveArchonHome;
+	process.env.FACTORY_EM_EPIC = "fac-live-canary";
+	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
+	process.env.FACTORY_NOTICES_FILE = join(fixture.liveHome, "live-notices.md");
+
+	return (): void => {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) {delete process.env[key];}
+			else {process.env[key] = value;}
+		}
+	};
+}
+
+/**
+ * Runs project-manager/start in the fixture repo with the live-like Manager
+ * environment set in this process, restoring it straight after the spawn, and
+ * returns the spawn result. Extra variables name what a test means to start its
+ * Manager as, over startEnv, exactly as a launcher names them for its pane.
+ */
+function runManagerStart(fixture: ReturnType<typeof managerStartFixture>, extraEnv: Record<string, string> = {}): ReturnType<typeof spawnSync> {
+	const restore = setLiveManagerEnv(fixture);
+	try {
+		return spawnSync(join(repoRoot, "project-manager", "start"), [], {
+			cwd: fixture.repo,
+			encoding: "utf8",
+			env: { ...startEnv(fixture.home, fixture.bin, fixture.capture, fixture.herdrLog), ...extraEnv },
+		});
+	} finally {
+		restore();
+	}
+}
+
+void test("a Manager start through startEnv carries no live Archon home or Manager launch variables from the calling shell", () => {
+	// The seam is the fixture's child environment and the archon-register call a
+	// start makes (fac-as77.41.1): run from a shell naming the live Archon home and
+	// an Epic Manager's launch variables, start must run as a plain Project Manager
+	// against a scratch Archon home, or it registers the throwaway repo in the live
+	// Archon. The Profile names no Archon home, so only startEnv can name the scratch
+	// one. This fails before the fixture change: the child inherits the canary home
+	// and Epic, and the canary Archon stand-in logs the registration.
+	const fixture = managerStartFixture("factory-pm-start-isolated-");
+	mkdirSync(join(fixture.repo, ".beads"), { recursive: true });
+	writeFileSync(join(fixture.liveHome, ".config", "factory", "projects"), "/live/project\n");
+
+	try {
+		const result = runManagerStart(fixture);
+		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
+		const env = readStartCapture(fixture.capture);
+		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
+		assert.equal(env["em_epic"], "<unset>", "no inherited Epic Manager identity reaches the child");
+		assert.equal(env["pm_branch"], "<unset>", "no inherited branch reaches the child");
+		assert.equal(
+			env["notices_file"],
+			join(fixture.home, ".local", "share", "factory", "notices", "pm-repo.md"),
+			"the Notice file is the scratch pane's, never the inherited live one",
+		);
+		assert.equal(existsSync(fixture.liveLog), false, "no registration reaches the live-like Archon");
+		assert.equal(existsSync(fixture.scratchLog), false, "a Project Manager start registers nothing, so the scratch Archon is not called either");
+		assert.equal(
+			readFileSync(join(fixture.liveHome, ".config", "factory", "projects"), "utf8"),
+			"/live/project\n",
+			"no temp path is written into the live-like projects list",
+		);
+		assert.equal(
+			readFileSync(join(fixture.home, ".config", "factory", "projects"), "utf8"),
+			`${realpathSync(fixture.repo)}\n`,
+			"the temp repo joins only the scratch projects list",
+		);
+	} finally {
+		rmSync(fixture.root, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic Manager start through startEnv registers only with the scratch Archon home, never the calling shell's live one", () => {
+	// The other half of the same seam (fac-as77.41.1): an Epic the test means to
+	// start, named the way project-manager/em names it for its pane, still
+	// registers its repo with Archon, but the registration goes to the scratch
+	// Archon home startEnv names. This fails before the fixture change: the
+	// registration goes to the canary Archon stand-in instead.
+	const fixture = managerStartFixture("factory-pm-start-em-isolated-");
+
+	try {
+		const result = runManagerStart(fixture, { FACTORY_EM_EPIC: "fac-test-epic" });
+		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
+		assert.equal(existsSync(fixture.liveLog), false, "no registration reaches the live-like Archon");
+		assert.match(
+			readFileSync(fixture.scratchLog, "utf8"),
+			/workflow run factory-register --no-worktree --no-wait --base-branch main register/,
+			"the registration goes only to the scratch Archon home",
+		);
+		const env = readStartCapture(fixture.capture);
+		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
+		assert.equal(env["em_epic"], "fac-test-epic", "the Epic the test means to start stands, the inherited canary does not");
+		assert.equal(env["pm_branch"], "main", "the branch is the repo's own, never the inherited canary branch");
+		assert.equal(
+			env["notices_file"],
+			join(fixture.home, ".local", "share", "factory", "notices", "em-repo-fac-test-epic.md"),
+			"the Notice file is the scratch Epic Manager pane's, never the inherited live one",
+		);
+	} finally {
+		rmSync(fixture.root, { recursive: true, force: true });
 	}
 });
 
