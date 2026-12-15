@@ -324,29 +324,90 @@ PREFIXES = {
 REQUIRED_FIELDS = tuple(field for field in PREFIXES if field != "asking_pane")
 
 
-def read_timeout(hard_deadline):
-    """Seconds left until a monotonic hard deadline, or None when no deadline bounds the read.
+# How long `factory quiet` runs before it stops starting a new Ask read, and the hard
+# deadline at which a read still running is cut off, both measured from the process's
+# start (_PROCESS_STARTED_AT). pi-herdr-ding kills the hold check at 2 seconds and plays
+# the sound whatever the answers were, so the check answers itself ahead of the kill
+# when several Asks arrive together: a bd comments read takes about 0.4 seconds on this
+# Mac, so a turn whose opening lists are quick reads several Asks inside the budget, and
+# a later read that would run past the hard deadline is cut off and counts as a read
+# that could not answer — the Asks read before it stay remembered and its Ask waits for
+# the next turn. The turn's first new read is the exception: it is not cut off, because
+# under load the label read alone can take over a second, and cutting the first comments
+# read off at the hard deadline then threw it away on every turn — nothing saved,
+# nothing sounded, though label and comments together still finish inside the kill.
+# Progress is saved as each read answers, so letting that first read run costs at most
+# the sound pi-herdr-ding plays if it kills the turn while that one read is still
+# running, while a cut-off first read costs the Ask every turn (fac-as77.37.4).
+# The 0.35 seconds between the hard deadline and pi-herdr-ding's kill covers this
+# process's start before _PROCESS_STARTED_AT and its exit after the deadline
+# (fac-as77.37.4).
+QUIET_READ_BUDGET_SECONDS = 1.2
+QUIET_HARD_DEADLINE_SECONDS = 1.65
 
-    The quiet check passes its hard deadline so a read already running when the budget
-    ends is cut off — a bd that could not answer, like any other failed read — instead
-    of carrying the check past pi-herdr-ding's 2-second kill (fac-as77.37.4). A value
-    at or below zero means the hard deadline has already passed and no read should start.
+
+class ReadBudget:
+    """One ask reader's share of a quiet turn's read budget: the one owner of its rule.
+
+    Both moments are measured from the turn's start: no new Ask read starts after the
+    budget end, and a read still running at the hard deadline is cut off. The turn's
+    first new read is the exception — it always starts and is not cut off — because
+    cutting it off at the hard deadline threw the same Ask away on every turn under
+    load, so it was never remembered and never sounded (fac-as77.37.4). Each reader
+    owns one budget, claimed from that reader's own thread: the Bead and gate readers
+    run side by side, and each one's first new read is its unbounded one. The opening
+    lists and the presence read take `hard_deadline` whole, without claiming. Both
+    readers and the JSON, workflow and presence helpers read their timeouts from here
+    and from `run_bounded`, so the rule changes in this one place.
     """
-    if hard_deadline is None:
+
+    def __init__(self, started_at):
+        self.hard_deadline = started_at + QUIET_HARD_DEADLINE_SECONDS
+        self._starts_until = started_at + QUIET_READ_BUDGET_SECONDS
+        self._first_new_read = True
+
+    def claim_new_read(self):
+        """Whether a new Ask read may start this turn, and the deadline it must stop by.
+
+        The turn's first claimed read answers (True, None): it starts however slow the
+        opening lists were and no deadline cuts it off. A later read answers
+        (True, the hard deadline) while the budget has not passed, and (False, None)
+        once it has, so the caller leaves the unread Asks for the next turn. Claiming
+        spends the first-read allowance whether the read answers or not: a failed
+        first read is incomplete for this turn, and the next turn claims afresh.
+        """
+        if self._first_new_read:
+            self._first_new_read = False
+            return True, None
+        if time.monotonic() >= self._starts_until:
+            return False, None
+        return True, self.hard_deadline
+
+
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
+    """Runs one external read, cut off at a hard deadline, or None when it does not answer.
+
+    The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
+    Run's Bead read and a presence read alike: a deadline already passed answers None
+    without starting the read, and a read still running at the deadline is cut off and
+    answers None, a read that could not answer, instead of carrying its caller past
+    pi-herdr-ding's 2-second kill (fac-as77.37.4). With no hard deadline, the read runs
+    under `default_timeout` instead, and `default_timeout` is ignored when a hard
+    deadline is given. An OSError propagates: the caller words its own refusal for the
+    command it ran.
+    """
+    if hard_deadline is not None:
+        timeout = hard_deadline - time.monotonic()
+        if timeout <= 0:
+            return None
+    else:
+        timeout = default_timeout
+    try:
+        return subprocess.run(
+            command, cwd=cwd, capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
         return None
-    return hard_deadline - time.monotonic()
-
-
-def deadline_passed(deadline):
-    """True when a monotonic moment has passed; False when no moment bounds the read.
-
-    One place answers for every bounded read — an Ask read cut off at the hard
-    deadline, a presence read likewise, and the quiet check's budget end for
-    starting no new read — so a caller never repeats the None check beside the
-    clock read (fac-as77.37.4).
-    """
-    timeout = read_timeout(deadline)
-    return timeout is not None and timeout <= 0
 
 
 def run_bd(*args, timeout=None):
@@ -355,10 +416,10 @@ def run_bd(*args, timeout=None):
     A read cut off at its timeout hands back a failure with nothing answered, the same
     shape as a refusal, so callers that read JSON report a bd that could not answer.
     """
-    try:
-        return subprocess.run(["bd", *args], capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
+    result = run_bounded(["bd", *args], default_timeout=timeout)
+    if result is None:
         return subprocess.CompletedProcess(["bd", *args], 1, "", "")
+    return result
 
 
 def bd_write(bead, *args):
@@ -381,10 +442,9 @@ def bd_json(*args, hard_deadline=None):
     `hard_deadline` already passed answers None without starting the read, and a read the
     hard deadline cuts off is None too (fac-as77.37.4).
     """
-    if deadline_passed(hard_deadline):
+    result = run_bounded(["bd", *args], hard_deadline=hard_deadline)
+    if result is None:
         return None
-    timeout = read_timeout(hard_deadline)
-    result = run_bd(*args, timeout=timeout)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         return None
@@ -403,17 +463,12 @@ def archon_json(repo, *args, hard_deadline=None):
     already passed answers None without starting the read, and a read the hard deadline
     cuts off is None too (fac-as77.37.4).
     """
-    if deadline_passed(hard_deadline):
-        return None
-    timeout = read_timeout(hard_deadline)
     try:
-        result = subprocess.run(
-            ["archon", *args], cwd=repo, capture_output=True, text=True, timeout=timeout
-        )
-    except subprocess.TimeoutExpired:
-        return None
+        result = run_bounded(["archon", *args], hard_deadline=hard_deadline, cwd=repo)
     except OSError as error:
         sys.stderr.write(f"factory: could not run archon: {error}\n")
+        return None
+    if result is None:
         return None
     try:
         return json.loads(result.stdout)
@@ -446,15 +501,13 @@ def run_details(repo, run, hard_deadline=None):
     message = run_row.get("user_message", "") if isinstance(run_row, dict) else ""
     if not message:
         return None, None
-    if deadline_passed(hard_deadline):
-        return None, None
-    timeout = read_timeout(hard_deadline)
     try:
-        result = subprocess.run(
-            [os.path.join(BIN, "bead"), "--id", message],
-            capture_output=True, text=True, timeout=timeout,
+        result = run_bounded(
+            [os.path.join(BIN, "bead"), "--id", message], hard_deadline=hard_deadline
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
+        return None, None
+    if result is None:
         return None, None
     bead = result.stdout.strip()
     if result.returncode != 0 or not bead:
@@ -713,7 +766,7 @@ def project_asks(repo):
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            fields, readable, _index, _count = latest_ask_fields(repo, bead["id"])
+            fields, readable, _index = latest_ask_fields(repo, bead["id"])
             if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
@@ -919,44 +972,7 @@ def has_beads_project(repo):
     return main != repo and os.path.isdir(os.path.join(main, ".beads"))
 
 
-# How long `factory quiet` runs before it stops starting a new Ask read, and the hard
-# deadline at which a read still running is cut off, both measured from the process's
-# start (_PROCESS_STARTED_AT). pi-herdr-ding kills the hold check at 2 seconds and plays
-# the sound whatever the answers were, so the check answers itself ahead of the kill
-# when several Asks arrive together: a bd comments read takes about 0.4 seconds on this
-# Mac, so a turn
-# whose opening lists are quick reads several Asks inside the budget, and a later read that
-# would run past the hard deadline is cut off and counts as a read that could not
-# answer — the Asks read before it stay remembered and its Ask waits for the next turn.
-# The turn's first new read is the exception: it is not cut off, because under load the
-# label read alone can take over a second, and cutting the first comments read off at
-# the hard deadline then threw it away on every turn — nothing saved, nothing sounded,
-# though label and comments together still finish inside the kill. Progress is saved
-# as each read answers, so letting that first read run costs at most the sound
-# pi-herdr-ding plays if it kills the turn while that one read is still running,
-# while a cut-off first read costs the Ask every turn (fac-as77.37.4).
-# The 0.35 seconds between the hard deadline and pi-herdr-ding's kill covers this
-# process's start before _PROCESS_STARTED_AT and its exit after the deadline
-# (fac-as77.37.4).
-QUIET_READ_BUDGET_SECONDS = 1.2
-QUIET_HARD_DEADLINE_SECONDS = 1.65
-
-
-def cutoff_for_new_read(first_new_read, hard_deadline):
-    """When a new Ask read must stop by: no cutoff for the turn's first new read, the hard deadline after.
-
-    The first new read of a turn is left unbounded however slow the opening lists
-    were, because cutting it off at the hard deadline threw the same Ask away on
-    every turn under load, so it was never remembered and never sounded; later
-    new reads keep the hard deadline, so a hung later read still ends this turn
-    inside its budget (fac-as77.37.4). None means no cutoff bounds the read.
-    """
-    return None if first_new_read else hard_deadline
-
-
-def bead_ask_keys(
-    repo, manager_pane, recorded, remember_entry=None, starts_until=None, hard_deadline=None
-):
+def bead_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     """One project's open Bead Asks as (key, asking pane, record entry) triples, and whether the read completed.
 
     The label read names the waiting Beads and each Bead's latest Ask comment names the pane
@@ -975,15 +991,15 @@ def bead_ask_keys(
     remembered, which pi-herdr-ding's 2-second limit on the hold check needs
     (fac-as77.37.4). Each Ask whose comments are read is handed to `remember_entry` as soon as
     its read answers, so the caller can remember it before the next read starts. No new comments
-    read starts once `starts_until` (the caller's budget end, a monotonic timestamp) has
+    read starts once the budget (`budget`, the one owner of the turn's read budget) has
     passed, except the turn's first new read, which always starts so a turn makes
-    progress even when the label read used the budget, and is not bounded by
-    `hard_deadline` either: cutting that first read off when a slow label read left
+    progress even when the label read used the budget, and is not bounded by the hard
+    deadline either: cutting that first read off when a slow label read left
     no room before it threw the same Ask away on every turn, so it was never
     remembered and never sounded. The Asks this turn reached stay
     remembered, the rest are left unread for the next turn, and the read returns
     incomplete so the caller forgets nothing it could not see. A later comments read still
-    running at `hard_deadline` (the caller's hard budget end) is cut off and is
+    running at the hard deadline is cut off and is
     incomplete the same way (fac-as77.37.4). That is what keeps a batch arriving together
     from running past pi-herdr-ding's 2-second
     kill and sounding on every turn. The comments reads run one after another, not
@@ -993,7 +1009,7 @@ def bead_ask_keys(
     Bead's comments, so a caller remembering Asks keeps the ones it cannot see this turn
     instead of forgetting them.
     """
-    listed = labelled_beads(repo, LABEL, hard_deadline=hard_deadline)
+    listed = labelled_beads(repo, LABEL, hard_deadline=budget.hard_deadline)
     if listed is None:
         return [], False
     remembered_by_bead = {}
@@ -1002,7 +1018,6 @@ def bead_ask_keys(
             remembered_by_bead.setdefault(key.split(":", 2)[1], []).append(entry)
     found = []
     complete = True
-    first_new_read = True
     for bead in listed:
         bead_id = bead.get("id") if isinstance(bead, dict) else None
         if not bead_id:
@@ -1021,16 +1036,16 @@ def bead_ask_keys(
         if unchanged is not None:
             found.append((unchanged["key"], unchanged.get("pane"), unchanged))
             continue
-        if not first_new_read and deadline_passed(starts_until):
+        may_start, read_deadline = budget.claim_new_read()
+        if not may_start:
             # The budget is spent: start no new read this turn. The Asks already read
             # stay remembered through remember_entry; the rest wait for the next turn, and
             # the incomplete answer keeps the caller from forgetting Asks it cannot see.
             complete = False
             break
-        fields, readable, index, comments_count = latest_ask_fields(
-            repo, bead_id, hard_deadline=cutoff_for_new_read(first_new_read, hard_deadline)
+        fields, readable, index, comments_count = latest_ask_occurrence(
+            repo, bead_id, hard_deadline=read_deadline
         )
-        first_new_read = False
         if not readable:
             complete = False
             continue
@@ -1050,9 +1065,7 @@ def bead_ask_keys(
     return found, complete
 
 
-def gate_ask_keys(
-    repo, manager_pane, recorded, remember_entry=None, starts_until=None, hard_deadline=None
-):
+def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     """One project's Human gates as (key, asking pane, record entry) triples, and whether the read completed.
 
     A gate is asked by the pane heading its Run's message, or by the project's Manager pane
@@ -1071,19 +1084,19 @@ def gate_ask_keys(
     Archon's server answers them side by side: several gates arriving together cost
     about one Run read's time per wave, not one per gate (fac-as77.37.4). Each gate is
     handed to `remember_entry` as soon as its Run answers, for the same reason a Bead Ask
-    is. No wave after the first starts once `starts_until` (the caller's budget end) has
+    is. No wave after the first starts once the budget (`budget`) has
     passed — the first wave always starts, so a turn makes progress even when the queue
-    read used the budget, and its reads are not bounded by `hard_deadline` either,
+    read used the budget, and its reads are not bounded by the hard deadline either,
     for the same reason the first new Bead comments read is not: a slow queue read
     that left no room before the deadline would otherwise throw the same gates away
     on every turn and they would never sound. The read returns incomplete then,
     leaving the unread gates for the next turn. A Run read in a later wave still running at
-    `hard_deadline` is cut off and incomplete the same way (fac-as77.37.4). The read is incomplete when Archon's queue could not answer or a
+    the hard deadline is cut off and incomplete the same way (fac-as77.37.4). The read is incomplete when Archon's queue could not answer or a
     gate's Run could not be read, for the same reason incomplete Bead reads are: a caller
     must not forget a gate it cannot see this turn, so a gate already remembered does not
     sound when the read recovers.
     """
-    queue = archon_list(repo, "items", "workflow", "attention", "--json", hard_deadline=hard_deadline)
+    queue = archon_list(repo, "items", "workflow", "attention", "--json", hard_deadline=budget.hard_deadline)
     if queue is None:
         return [], False
     order = []
@@ -1103,22 +1116,21 @@ def gate_ask_keys(
     complete = True
 
     def read_run(waiting, read_deadline):
+        # run_details already turns every failure it meets into (None, None), so a Run
+        # that cannot be read needs no second guard here.
         key, run = waiting
-        try:
-            bead, started_pane = run_details(repo, run, hard_deadline=read_deadline) if run else (None, None)
-        except Exception:
-            bead, started_pane = None, None
+        bead, started_pane = run_details(repo, run, hard_deadline=read_deadline) if run else (None, None)
         return key, bead, started_pane
 
     pending_at = 0
     while pending_at < len(pending):
-        if pending_at and deadline_passed(starts_until):
+        may_start, read_deadline = budget.claim_new_read()
+        if not may_start:
             # The budget is spent: start no new wave this turn. Waves already read
             # stay remembered through remember_entry; the rest wait for the next turn.
             complete = False
             break
         wave = pending[pending_at : pending_at + 6]
-        read_deadline = cutoff_for_new_read(pending_at == 0, hard_deadline)
         with ThreadPoolExecutor(max_workers=6) as pool:
             for future in as_completed(
                 [pool.submit(read_run, waiting, read_deadline) for waiting in wave]
@@ -1181,21 +1193,19 @@ def at_computer(window_seconds, hard_deadline=None):
     read the deadline cuts off counts as away (fac-as77.37.4).
     """
     try:
-        if deadline_passed(hard_deadline):
-            return False
-        timeout = read_timeout(hard_deadline)
-        hid = subprocess.run(
+        hid = run_bounded(
             ["ioreg", "-c", "IOHIDSystem", "-d", "4"],
-            capture_output=True, text=True, timeout=2 if timeout is None else timeout,
+            hard_deadline=hard_deadline, default_timeout=2,
         )
-        if deadline_passed(hard_deadline):
+        if hid is None:
             return False
-        timeout = read_timeout(hard_deadline)
-        root = subprocess.run(
+        root = run_bounded(
             ["ioreg", "-n", "Root", "-d", "1"],
-            capture_output=True, text=True, timeout=2 if timeout is None else timeout,
+            hard_deadline=hard_deadline, default_timeout=2,
         )
-    except (OSError, subprocess.TimeoutExpired):
+        if root is None:
+            return False
+    except OSError:
         return False
     if hid.returncode != 0 or root.returncode != 0:
         return False
@@ -1225,10 +1235,7 @@ def remembered_asks(pane):
 
     Each entry holds its Ask's key and what a later turn needs to answer for that Ask
     without reading it again: for a gate, the pane that asked it; for a Bead Ask, that
-    pane and how many comments the Bead held when they were last read. A record written
-    before entries carried those fields is a plain list of keys, and each such key
-    becomes an entry holding only its key: the next turn reads that Ask once, rewrites
-    its entry in full, and does not sound for it again, because its key is already here.
+    pane and how many comments the Bead held when they were last read.
     A missing or unreadable record reads as none remembered: the next new Ask for the
     pane sounds at the computer, and the record is written again, rather than the check
     failing on its own state.
@@ -1241,9 +1248,7 @@ def remembered_asks(pane):
     entries = {}
     if isinstance(recorded, list):
         for item in recorded:
-            if isinstance(item, str):
-                entries[item] = {"key": item}
-            elif isinstance(item, dict) and isinstance(item.get("key"), str):
+            if isinstance(item, dict) and isinstance(item.get("key"), str):
                 entries[item["key"]] = item
     return entries
 
@@ -1320,11 +1325,12 @@ def quiet(argv):
     # Presence is read first, before any Ask read starts: pi-herdr-ding plays the sound
     # when it kills this check at 2 seconds, so a check that read presence only at the
     # end sounds while the person is away whenever its Ask reads ran over (fac-as77.37.4).
-    # starts_until and the hard deadline bound new Ask reads from the same start moment.
+    # Each reader owns one ReadBudget from the same start moment, so the two readers'
+    # first new reads are each the unbounded one while both budgets end together.
     started_at = _PROCESS_STARTED_AT
-    starts_until = started_at + QUIET_READ_BUDGET_SECONDS
-    hard_deadline = started_at + QUIET_HARD_DEADLINE_SECONDS
-    present = at_computer(quiet_window_seconds(), hard_deadline)
+    bead_budget = ReadBudget(started_at)
+    gate_budget = ReadBudget(started_at)
+    present = at_computer(quiet_window_seconds(), bead_budget.hard_deadline)
     manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     # The record is read next: an Ask it already holds is answered for from its entry,
     # so this turn reads only the Asks that are new or changed (fac-as77.37.4). The Bead
@@ -1349,12 +1355,10 @@ def quiet(argv):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         bead_read = pool.submit(
-            bead_ask_keys, repo, manager_pane, recorded, remember_entry,
-            starts_until=starts_until, hard_deadline=hard_deadline,
+            bead_ask_keys, repo, manager_pane, recorded, bead_budget, remember_entry
         )
         gate_read = pool.submit(
-            gate_ask_keys, repo, manager_pane, recorded, remember_entry,
-            starts_until=starts_until, hard_deadline=hard_deadline,
+            gate_ask_keys, repo, manager_pane, recorded, gate_budget, remember_entry
         )
         bead_asks, beads_complete = bead_read.result()
         gate_asks, gates_complete = gate_read.result()
@@ -1719,23 +1723,21 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_fields(repo, bead, hard_deadline=None):
-    """The latest Ask on the Bead: its fields, whether bd could read its comments, its place and the comment count.
+def latest_ask_occurrence(repo, bead, hard_deadline=None):
+    """The latest Ask as the quiet check reads it: its fields, whether bd could read
+    its comments, its place among the Bead's comments and how many comments the Bead holds.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
     comment is not one, so the scan runs backwards to the last Ask-shaped comment.
     Readable is False only when bd could not answer; a readable Bead carrying no Ask
-    answers (None, True, None, the count). The index is that comment's position among
-    the Bead's comments, or None when the Bead carries no Ask: a caller naming one Ask
-    occurrence, as the quiet check's remembered record does, keys on it, so the same
-    Bead asked again is a fresh occurrence even within the same minute and with the
-    same kind and question, which the minute the comment records cannot tell apart.
-    The count is how many comments the Bead holds, which the quiet check records beside
-    the occurrence so a later turn can tell an unchanged Ask from a changed Bead from
-    the label list alone, without reading the comments again (fac-as77.37.4). The one
-    scan serves every Ask read (fac-as77.34.2): a caller listing Asks reports an
-    unreadable Bead skipped, while a caller that only needs the asking pane falls back
-    to the project's Project Manager rather than losing the answer (fac-as77.1.1).
+    answers (None, True, None, the count). The quiet check keys an Ask by where its
+    comment sits among the Bead's comments, so the same Bead asked again is a fresh
+    occurrence even within the same minute and with the same kind and question, which
+    the minute the comment records cannot tell apart; and it records the Bead's
+    comment count beside the key, so a later turn can tell an unchanged Ask from a
+    changed Bead from the label list alone, without reading the comments again
+    (fac-as77.37.4). Callers that need only the fields, whether bd could read and the
+    index keep `latest_ask_fields`, which drops the count.
     """
     comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
     if not isinstance(comments, list):
@@ -1745,6 +1747,21 @@ def latest_ask_fields(repo, bead, hard_deadline=None):
         if fields:
             return fields, True, index, len(comments)
     return None, True, None, len(comments)
+
+
+def latest_ask_fields(repo, bead, hard_deadline=None):
+    """The latest Ask on the Bead: its fields, whether bd could read its comments, and its place.
+
+    The same scan as `latest_ask_occurrence` above, in the 3-value shape that predated
+    the comment count: a caller listing Asks reports an
+    unreadable Bead skipped, while a caller that only needs the asking pane falls back
+    to the project's Project Manager rather than losing the answer (fac-as77.34.2,
+    fac-as77.1.1). A readable Bead carrying no Ask answers (None, True, None).
+    """
+    fields, readable, index, _count = latest_ask_occurrence(
+        repo, bead, hard_deadline=hard_deadline
+    )
+    return fields, readable, index
 
 
 def pane_named_by_pm_pane(main, *extra):
@@ -2181,7 +2198,7 @@ def answer(argv):
     if LABEL not in labels:
         sys.exit(f"factory: {ask_id} carries no open Ask, so nothing was recorded")
     # The asking pane is read before the answer is written, from the Ask as it was put in.
-    fields, _readable, _index, _count = latest_ask_fields(os.getcwd(), ask_id)
+    fields, _readable, _index = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
@@ -2980,7 +2997,7 @@ def bead_under_epic(repo, bead_id, epic):
 
 def open_ask_kind(repo, bead):
     """The kind of a Bead's latest Ask, or None when it carries none bd could read."""
-    fields, _readable, _index, _count = latest_ask_fields(repo, bead)
+    fields, _readable, _index = latest_ask_fields(repo, bead)
     return fields.get("kind") if fields else None
 
 

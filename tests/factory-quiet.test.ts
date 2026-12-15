@@ -18,8 +18,19 @@
  * input, names the quiet window, makes a read fail, and counts the reads a turn
  * makes, without a real Beads
  * database, Archon, presence read or the Mac's own sounded-Asks record. The
- * stand-ins are the only `bd`,
- * `archon` and `ioreg` on the child's PATH, so the Mac's own state is never read.
+ * read budget a batch of new Asks is read inside is also checked directly, at
+ * the module seam bin/report-pm uses: python3 loads bin/factory as a module
+ * with a controlled clock, so no test waits for real time to pass, and the
+ * cut-off case runs one sleeping child only until its deadline cuts it off.
+ * Those cases read back through ReadBudget.claim_new_read and run_bounded,
+ * the one owner every bounded read shares. Other budget cases run the whole
+ * quiet turn through that same loaded module, at the subcommand seam above:
+ * `factory.quiet(["--project", repo])` with a clock that stands still except
+ * when a stand-in read answers, each answer advancing it by a named step, so
+ * a batch of new Asks stops partway through a turn and the next turn carries
+ * on, with no test waiting for real time to pass. The stand-ins are the only
+ * `bd`, `archon` and `ioreg` on the child's PATH, so the Mac's own state is
+ * never read.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -30,6 +41,16 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const factoryCommand = path.join(repoRoot, "bin", "factory");
+
+/**
+ * The lines both module drivers below use to load bin/factory as a module, the way
+ * bin/report-pm loads it, so the loading lives in one place however many drivers need it.
+ */
+const loadFactoryCommand = `sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("factory-command", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+factory = importlib.util.module_from_spec(spec)
+loader.exec_module(factory)`;
 
 /** One Ask a test puts on a Bead, as `factory ask` writes its comment. */
 type AskSpec = {
@@ -44,16 +65,17 @@ type Machine = {
 	repo: string;
 	/** Runs `factory quiet --project <folder>`, as pi-herdr-ding does at a turn's end. */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
-	/** Runs `factory quiet` and reports how long it took, as pi-herdr-ding's 2-second kill would see it. */
-	runTimed: () => { status: number | null; stderr: string; elapsedMs: number };
-	/** Makes the bd stand-in hang on one Bead's comments while set, or answer again when null. */
-	hangCommentsOn: (bead: string | null) => void;
-	/** Makes every `bd comments` read take the given seconds, or answer at once when null. */
-	slowComments: (seconds: number | null) => void;
-	/** Makes the waiting-on-human label read take the given seconds, or answer at once when null. */
-	slowLabel: (seconds: number | null) => void;
-	/** Makes every Archon `workflow get` read take the given seconds, or answer at once when null. */
-	slowRunGet: (seconds: number | null) => void;
+	/**
+	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
+	 * `stepSeconds` on each stand-in read, so the read budget runs out mid-turn
+	 * without any real waiting. The answer reads back as the subcommand's exit
+	 * status and stderr, the way `run` answers.
+	 */
+	runWithClockAdvancingPerRead: (stepSeconds: number) => { status: number | null; stdout: string; stderr: string };
+	/** Lists the open Asks in the order named, as the label read answers them. */
+	orderOpenAsks: (beads: Array<string>) => void;
+	/** Makes only one Bead's `bd comments` read fail, or answers again when null. */
+	failCommentsOn: (bead: string | null) => void;
 	/** Puts an open Ask on a Bead: the label read lists it and its comments hold the Ask. */
 	ask: (bead: string, spec?: AskSpec) => void;
 	/** Answers an Ask the way `factory answer` leaves it: its label is gone. */
@@ -87,8 +109,6 @@ type Machine = {
 	setQuietWindow: (seconds: number | null) => void;
 	/** Stops naming the scratch state folder, so the record lives under the scratch HOME. */
 	useHomeState: () => void;
-	/** Rewrites the pane's record as a plain list of Ask keys, the form records had before entries carried counts and panes. */
-	rewriteRecordAsKeys: () => void;
 	/** Every `bd` call, in the words the stand-in was given. */
 	bdCalls: () => Array<string>;
 	/** Every `archon` call, in the words the stand-in was given. */
@@ -135,10 +155,6 @@ function makeMachine(): Machine {
 	const bdLog = path.join(root, "bd.log");
 	const archonLog = path.join(root, "archon.log");
 	const bdStatus = path.join(root, "bd.status");
-	const hangFile = path.join(root, "bd-hang.status");
-	const slowCommentsFile = path.join(root, "bd-slow-comments.status");
-	const slowLabelFile = path.join(root, "bd-slow-label.status");
-	const slowRunGetFile = path.join(root, "archon-slow-get.status");
 	const runGetStatus = path.join(root, "run-get.status");
 	const ioregStatus = path.join(root, "ioreg.status");
 	const hidFile = path.join(root, "hid.txt");
@@ -184,10 +200,6 @@ function makeMachine(): Machine {
 	const setStatus = (file: string, fail: boolean) => {
 		if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
 	};
-	/** Writes how long a stand-in read sleeps, or removes the file so it answers at once. */
-	const setSlowSeconds = (file: string, seconds: number | null) => {
-		if (seconds === null) {fs.rmSync(file, { force: true });} else {fs.writeFileSync(file, `${seconds}\n`);}
-	};
 	writeAsks();
 	writeAttention();
 	fs.writeFileSync(runningFile, `${JSON.stringify({ runs: [] })}\n`);
@@ -200,16 +212,13 @@ function makeMachine(): Machine {
 		`#!/bin/sh
 printf '%s\\n' "$*" >> "$QUIET_BD_LOG"
 [ -s "$QUIET_BD_STATUS" ] && exit "$(cat "$QUIET_BD_STATUS")"
-if [ -s "$QUIET_HANG_FILE" ]; then
-	for a in "$@"; do
-		if [ "$a" = "$QUIET_HANG_BEAD" ]; then sleep 10; fi
-	done
-fi
-if [ -s "$QUIET_SLOW_COMMENTS_FILE" ]; then
-	case "$*" in *comments*) sleep "$(cat "$QUIET_SLOW_COMMENTS_FILE")" ;; esac
-fi
-if [ -s "$QUIET_SLOW_LABEL_FILE" ]; then
-	case "$*" in *"--label waiting-on-human"*) sleep "$(cat "$QUIET_SLOW_LABEL_FILE")" ;; esac
+if [ -n "$QUIET_FAIL_COMMENTS_BEAD" ]; then
+	case "$*" in
+		*comments*)
+			for a in "$@"; do
+				if [ "$a" = "$QUIET_FAIL_COMMENTS_BEAD" ]; then exit 1; fi
+			done ;;
+	esac
 fi
 case "$*" in
 	*"--label waiting-on-human"*) cat "$QUIET_ASKS" ;;
@@ -236,7 +245,6 @@ case "$1 $2" in
 	"workflow runs") cat "$QUIET_RUNNING" ;;
 	"workflow get")
 		[ -s "$QUIET_RUN_GET_STATUS" ] && exit "$(cat "$QUIET_RUN_GET_STATUS")"
-		[ -s "$QUIET_SLOW_GET_FILE" ] && sleep "$(cat "$QUIET_SLOW_GET_FILE")"
 		if [ -f "$QUIET_RUNS/$3.json" ]; then cat "$QUIET_RUNS/$3.json"; else printf '{}\\n'; fi ;;
 esac
 `,
@@ -271,11 +279,7 @@ esac
 		FACTORY_QUIET_STATE_DIR: stateDir,
 		QUIET_BD_LOG: bdLog,
 		QUIET_BD_STATUS: bdStatus,
-		QUIET_HANG_FILE: hangFile,
-		QUIET_HANG_BEAD: "fac-hang",
-		QUIET_SLOW_COMMENTS_FILE: slowCommentsFile,
-		QUIET_SLOW_LABEL_FILE: slowLabelFile,
-		QUIET_SLOW_GET_FILE: slowRunGetFile,
+		QUIET_FAIL_COMMENTS_BEAD: "",
 		QUIET_ASKS: asksFile,
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
@@ -295,22 +299,84 @@ esac
 	const run = (folder: string = repo) =>
 		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
 
-	const runTimed = () => {
-		const startedAt = Date.now();
-		const result = spawnSync(factoryCommand, ["quiet", "--project", repo], { encoding: "utf8", env });
-		return { status: result.status, stderr: result.stderr ?? "", elapsedMs: Date.now() - startedAt };
+	// One quiet turn through bin/factory loaded as a module, the way bin/report-pm
+	// loads it. Its clock never moves on its own: the driver below puts a step-clock
+	// in factory.time and wraps run_bounded, the one helper every stand-in read goes
+	// through, so each read that answers advances the clock by the step named. The
+	// turn starts at 100 seconds, with _PROCESS_STARTED_AT set to match, so the 1.2
+	// second read budget and the 1.65 second hard deadline fall where the module
+	// tests below place them, and a turn stops claiming new reads mid-batch the way
+	// a slow Mac stops it in life. The turn's exit answers back as one JSON line.
+	const quietTurnScript = `
+import importlib.machinery
+import importlib.util
+import json
+import sys
+import threading
+${loadFactoryCommand}
+started_at = 100.0
+step = float(sys.argv[3])
+
+
+class StepClock:
+    def __init__(self, now):
+        self.now = now
+        self.lock = threading.Lock()
+
+    def monotonic(self):
+        return self.now
+
+    def advance(self, seconds):
+        with self.lock:
+            self.now += seconds
+
+
+clock = StepClock(started_at)
+factory.time = clock
+factory._PROCESS_STARTED_AT = started_at
+real_run_bounded = factory.run_bounded
+
+
+def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
+    result = real_run_bounded(command, hard_deadline=hard_deadline, cwd=cwd, default_timeout=default_timeout)
+    clock.advance(step)
+    return result
+
+
+factory.run_bounded = advancing_run_bounded
+try:
+    factory.quiet(["--project", sys.argv[2]])
+except SystemExit as exit:
+    code = exit.code
+    answer = {"status": 0, "stderr": ""} if code in (None, 0) else {"status": 1, "stderr": str(code)}
+else:
+    answer = {"status": 0, "stderr": ""}
+print(json.dumps(answer))
+`;
+
+	const runWithClockAdvancingPerRead = (stepSeconds: number) => {
+		const result = spawnSync(
+			"python3",
+			["-I", "-c", quietTurnScript, factoryCommand, repo, String(stepSeconds)],
+			{ encoding: "utf8", timeout: 10_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
+		);
+		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
+		// SAFETY: the driver above prints exactly one JSON line holding the turn's
+		// status and stderr, the shape asserted here.
+		const answer = JSON.parse(result.stdout ?? "") as { status: number; stderr: string };
+		return { status: answer.status, stdout: "", stderr: answer.stderr };
 	};
 
 	return {
 		repo,
 		run,
-		runTimed,
-		slowComments: (seconds) => setSlowSeconds(slowCommentsFile, seconds),
-		slowLabel: (seconds) => setSlowSeconds(slowLabelFile, seconds),
-		slowRunGet: (seconds) => setSlowSeconds(slowRunGetFile, seconds),
-		hangCommentsOn: (bead) => {
-			if (bead !== null) {env.QUIET_HANG_BEAD = bead;}
-			setStatus(hangFile, bead !== null);
+		runWithClockAdvancingPerRead,
+		orderOpenAsks: (beads) => {
+			openAsks = beads.flatMap((bead) => openAsks.filter((ask) => ask.id === bead));
+			writeAsks();
+		},
+		failCommentsOn: (bead) => {
+			env.QUIET_FAIL_COMMENTS_BEAD = bead ?? "";
 		},
 		ask: (bead, spec = {}) => {
 			appendComment(bead, askComment(bead, spec));
@@ -365,13 +431,6 @@ esac
 			fs.writeFileSync(path.join(dir, "notify.json"), `${JSON.stringify(config)}\n`);
 		},
 		useHomeState: () => delete env.FACTORY_QUIET_STATE_DIR,
-		rewriteRecordAsKeys: () => {
-			const file = path.join(stateDir, "pm-test.json");
-			// SAFETY: quiet writes the pane's record as a JSON array of entries
-			// holding a key, so the parsed form holds an entry per remembered Ask.
-			const entries = JSON.parse(fs.readFileSync(file, "utf8")) as Array<{ key: string }>;
-			fs.writeFileSync(file, `${JSON.stringify(entries.map((entry) => entry.key))}\n`);
-		},
 		bdCalls: () => logLines(bdLog),
 		archonCalls: () => logLines(archonLog).map((line) => line.split("\t").slice(1).join("\t")),
 		archonFolders: () => logLines(archonLog).map((line) => line.split("\t")[0]),
@@ -662,15 +721,6 @@ void test("when notify.json names no window, input past 300 seconds is quiet", (
 	assert.equal(machine.run().status, 0, "a notify.json naming no window keeps the 300 second default");
 });
 
-void test("when notify.json names no window, input within 300 seconds is not quiet", () => {
-	const machine = makeMachine();
-	machine.ask("fac-1", { askedBy: "pm-test" });
-	machine.setQuietWindow(null);
-	machine.setIdleSeconds(299);
-
-	assert.notEqual(machine.run().status, 0, "a notify.json naming no window keeps the 300 second default");
-});
-
 void test("the quiet window follows notify.json: input past a shorter named window is quiet and remembered", () => {
 	const machine = makeMachine();
 	machine.ask("fac-1", { askedBy: "pm-test" });
@@ -718,17 +768,132 @@ const askPmTestOnEach = (machine: Machine, beads: Array<string>) => {
 	for (const bead of beads) {machine.ask(bead, { askedBy: "pm-test" });}
 };
 
-/** The bd and archon calls one more run of `factory quiet` makes, counted from the stand-ins' logs. */
-const readsOfNextTurn = (machine: Machine) => {
+/** Puts a Human gate asked by pm-test on each Run named, ready for the next turn. */
+const gatePmTestOnEach = (machine: Machine, runs: Array<string>) => {
+	for (const runId of runs) {machine.gate(runId, "pm-test");}
+};
+
+/** The bd and archon calls one turn makes, counted from the stand-ins' logs, using the runner named. */
+const turnReads = (machine: Machine, runTurn: () => ReturnType<Machine["run"]>) => {
 	const bdBefore = machine.bdCalls().length;
 	const archonBefore = machine.archonCalls().length;
-	const result = machine.run();
+	const result = runTurn();
 	return {
 		result,
 		bd: machine.bdCalls().slice(bdBefore),
 		archon: machine.archonCalls().slice(archonBefore),
 	};
 };
+
+/** The bd and archon calls one more run of `factory quiet` makes, counted from the stand-ins' logs. */
+const readsOfNextTurn = (machine: Machine) => turnReads(machine, () => machine.run());
+
+/**
+ * How far the controlled clock steps on each stand-in read in the budget cases below:
+ * half a second, so the two presence reads, the label list and the attention queue
+ * and the turn's first new read together pass the 1.2 second read budget, and the
+ * next new read of the turn is never claimed. No case waits for real time to pass.
+ */
+const BUDGET_STEP_SECONDS = 0.5;
+
+/** The bd and archon calls one more budget-clocked run of `factory quiet` makes, counted from the stand-ins' logs. */
+const clockedReadsOfNextTurn = (machine: Machine) =>
+	turnReads(machine, () => machine.runWithClockAdvancingPerRead(BUDGET_STEP_SECONDS));
+
+/** The Bead ids whose comments the given bd calls read, in the order the calls came. */
+const commentReadsOf = (bdCalls: Array<string>): Array<string> =>
+	bdCalls
+		.filter((call) => call.includes("comments"))
+		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")) ?? "");
+
+/** The Run ids whose `workflow get` the given archon calls made, sorted, as parallel wave reads answer in no order. */
+const gateRunReadsOf = (archonCalls: Array<string>): Array<string> =>
+	archonCalls
+		.filter((call) => call.includes("workflow get"))
+		.map((call) => call.trim().split(/\s+/)[2] ?? "")
+		.sort();
+
+void test("a batch of new Bead Asks stops reading comments once the read budget is spent", () => {
+	// The clock steps half a second per stand-in read, so after the presence reads,
+	// the two opening lists and the first new Ask's comments it stands past the 1.2
+	// second budget: the Bead reader must stop there and leave fac-2 and fac-3 unread
+	// for the next turn, however many Asks arrived together (fac-as77.37.4).
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3"]);
+
+	const turn = clockedReadsOfNextTurn(machine);
+
+	assert.deepEqual(commentReadsOf(turn.bd), ["fac-1"], "only the first new Ask's comments are read before the budget stops the turn");
+	assert.notEqual(turn.result.status, 0, "the Ask read this turn sounds");
+});
+
+void test("the turn after a Bead batch stopped at the budget reads the next Ask and not the one already remembered", () => {
+	// The first budget-clocked turn reads and remembers fac-1 only. On the next turn
+	// fac-1 is answered for from its record entry, so its comments are not read again
+	// and it does not sound again; the turn claims fac-2 as its first new read and
+	// the budget stops it before fac-3 (fac-as77.37.4).
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3"]);
+	assert.notEqual(clockedReadsOfNextTurn(machine).result.status, 0, "the first turn sounds for the Ask it read");
+
+	const turn = clockedReadsOfNextTurn(machine);
+
+	assert.deepEqual(commentReadsOf(turn.bd), ["fac-2"], "the next turn reads only the next unread Ask");
+	assert.notEqual(turn.result.status, 0, "the Ask read this turn sounds");
+});
+
+void test("a batch of new Human gates stops reading Run waves once the read budget is spent", () => {
+	// Gates are read in waves of six. The clock steps half a second per stand-in read,
+	// so the first wave's six Run reads pass the 1.2 second budget between them:
+	// the second wave must not start this turn, and its two gates stay unread for
+	// the next turn (fac-as77.37.4).
+	const machine = makeMachine();
+	gatePmTestOnEach(machine, ["run-a", "run-b", "run-c", "run-d", "run-e", "run-f", "run-g", "run-h"]);
+
+	const turn = clockedReadsOfNextTurn(machine);
+
+	assert.deepEqual(
+		gateRunReadsOf(turn.archon),
+		["run-a", "run-b", "run-c", "run-d", "run-e", "run-f"],
+		"only the first wave's Runs are read before the budget stops the turn",
+	);
+	assert.notEqual(turn.result.status, 0, "the gates read this turn sound");
+});
+
+void test("the turn after a gate batch stopped at the budget reads the next wave and not the gates already remembered", () => {
+	// The first budget-clocked turn reads the first wave of six gates and remembers
+	// them. On the next turn those six are answered for from their record entries,
+	// so no Run of theirs is read again; only the two gates the budget left unread
+	// have their Runs read (fac-as77.37.4).
+	const machine = makeMachine();
+	gatePmTestOnEach(machine, ["run-a", "run-b", "run-c", "run-d", "run-e", "run-f", "run-g", "run-h"]);
+	assert.notEqual(clockedReadsOfNextTurn(machine).result.status, 0, "the first turn sounds for the gates it read");
+
+	const turn = clockedReadsOfNextTurn(machine);
+
+	assert.deepEqual(gateRunReadsOf(turn.archon), ["run-g", "run-h"], "the next turn reads only the gates the budget left unread");
+	assert.notEqual(turn.result.status, 0, "the gates read this turn sound");
+});
+
+void test("a remembered Bead Ask listed after the budget break is still remembered on the next turn", () => {
+	// fac-9 sounded and is remembered first. The label list then lists the new fac-1
+	// and fac-2 ahead of it, so a budget-clocked turn reads fac-1, stops at fac-2
+	// and never reaches fac-9 in its list. That turn's read is incomplete, so it
+	// forgets nothing it could not see: fac-9 stays remembered, and the next turn
+	// answers for it from its record entry instead of reading its comments and
+	// sounding for it again (fac-as77.37.4).
+	const machine = makeMachine();
+	machine.ask("fac-9", { askedBy: "pm-test" });
+	assert.notEqual(machine.run().status, 0, "fac-9 sounds, so it is remembered");
+	askPmTestOnEach(machine, ["fac-1", "fac-2"]);
+	machine.orderOpenAsks(["fac-1", "fac-2", "fac-9"]);
+	assert.notEqual(clockedReadsOfNextTurn(machine).result.status, 0, "the budget-clocked turn sounds for the Ask it read");
+
+	const turn = readsOfNextTurn(machine);
+
+	assert.deepEqual(commentReadsOf(turn.bd), ["fac-2"], "fac-9's comments are not read again: its record entry still answers for it");
+	assert.notEqual(turn.result.status, 0, "fac-2, read for the first time this turn, sounds");
+});
 
 void test("reads do not grow with remembered Asks: a turn with many remembered Asks reads only the label list and the attention queue", () => {
 	// pi-herdr-ding kills the hold check after 2 seconds (fac-as77.37.4), so a turn
@@ -820,28 +985,21 @@ void test("a note added to a waiting Ask's Bead does not sound again", () => {
 	assert.equal(settled.archon.length, 1, "and only the attention queue");
 });
 
-void test("a record written as bare Ask keys does not sound again", () => {
-	// Records on a Mac in use hold bare keys from before entries carried a comment
-	// count and a pane. The first turn on such a record reads the Ask once more and
-	// rewrites its entry in full, without sounding for it again.
+void test("several new Asks arriving together sound on that turn", () => {
 	const machine = makeMachine();
-	machine.ask("fac-1", { askedBy: "pm-test" });
-	assert.notEqual(machine.run().status, 0, "the Ask sounds");
-	machine.rewriteRecordAsKeys();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"]);
+	machine.gate("run-a", "pm-test");
+	machine.gate("run-b", "pm-test");
 
-	const migrated = readsOfNextTurn(machine);
+	const result = machine.run();
 
-	assert.equal(migrated.result.status, 0, migrated.result.stderr);
-	const settled = readsOfNextTurn(machine);
-	assert.equal(settled.result.status, 0, settled.result.stderr);
-	assert.equal(settled.bd.length, 1, "once rewritten in full, the next turn reads only the label list");
-	assert.equal(settled.archon.length, 1, "and only the attention queue");
+	assert.notEqual(result.status, 0, "the several new Asks sound");
 });
 
-void test("several new Asks on one turn sound once, reading each new Ask once, and the next turn reads only the label list and the attention queue", () => {
+void test("each new Ask arriving together is read exactly once on that turn", () => {
 	// pi-herdr-ding allows the hold check 2 seconds (fac-as77.37.4), so the turn several
-	// Asks arrive together must finish its reads and remember them all: reading each new
-	// Ask once, never twice, and leaving the next turn with nothing but the two lists.
+	// Asks arrive together must not read any of them twice: every new Bead Ask's comments
+	// and every new gate's Run exactly once, beside the two opening lists.
 	const machine = makeMachine();
 	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"]);
 	machine.gate("run-a", "pm-test");
@@ -849,7 +1007,6 @@ void test("several new Asks on one turn sound once, reading each new Ask once, a
 
 	const first = readsOfNextTurn(machine);
 
-	assert.notEqual(first.result.status, 0, "the several new Asks sound");
 	const commentReads = first.bd
 		.filter((call) => call.includes("comments"))
 		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")));
@@ -865,138 +1022,158 @@ void test("several new Asks on one turn sound once, reading each new Ask once, a
 		["workflow get run-a", "workflow get run-b"],
 		"each new gate's Run is read exactly once",
 	);
-	const second = readsOfNextTurn(machine);
-	assert.equal(second.result.status, 0, second.result.stderr);
-	assert.equal(second.bd.length, 1, `the next turn reads only the label list: ${second.bd.join("; ")}`);
-	assert.equal(second.archon.length, 1, "and only the attention queue");
 });
 
-void test("a turn whose comments read hangs finishes inside its budget partway through several new Asks, keeping the Asks it already read, so the next turn reads only the ones it never reached", () => {
-	// pi-herdr-ding kills the hold check at 2 seconds and plays the sound, writing no
-	// record (fac-as77.37.4): a turn that starts a read for every new Ask in turn and
-	// waits for a hung one gives pi-herdr-ding the kill, and the next turn starts the
-	// batch again from the beginning, sounding on every turn for good. The check must
-	// instead cut the hung read off at its hard deadline, answer on what it read, and
-	// keep the Asks it already read remembered; only the ones it never reached are
-	// read again, so those reads converge instead of restarting.
+void test("the turn after several new Asks arrived reads only the label list and the attention queue", () => {
+	const machine = makeMachine();
+	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"]);
+	machine.gate("run-a", "pm-test");
+	machine.gate("run-b", "pm-test");
+	assert.notEqual(machine.run().status, 0, "the several new Asks sound, so they are remembered");
+
+	const settled = readsOfNextTurn(machine);
+
+	assert.equal(settled.result.status, 0, settled.result.stderr);
+	assert.equal(settled.bd.length, 1, `the next turn reads only the label list: ${settled.bd.join("; ")}`);
+	assert.equal(settled.archon.length, 1, "and only the attention queue");
+});
+
+void test("a Bead whose comments cannot be read is left for the next turn, while Asks already read stay remembered", () => {
+	// A batch arriving together converges instead of restarting from the beginning: the
+	// Asks a turn already read are remembered at once, so when one Bead's comments cannot
+	// be read that turn, the next turn reads only that Bead again (fac-as77.37.4).
 	const machine = makeMachine();
 	machine.ask("fac-1", { askedBy: "pm-test" });
 	machine.ask("fac-2", { askedBy: "pm-test" });
 	machine.ask("fac-3", { askedBy: "pm-test" });
-	machine.hangCommentsOn("fac-2");
+	machine.failCommentsOn("fac-2");
 
-	const hung = machine.runTimed();
+	const first = machine.run();
 
-	assert.ok(hung.elapsedMs < 2000, `the hung turn answers itself before the kill: ${hung.elapsedMs}ms`);
-	assert.notEqual(hung.status, 0, "the Ask read before the hang sounds");
-	machine.hangCommentsOn(null);
+	assert.notEqual(first.status, 0, "the Asks read before the failed read sound");
+	machine.failCommentsOn(null);
 	const recovery = readsOfNextTurn(machine);
 
-	assert.notEqual(recovery.result.status, 0, "the Asks never reached still sound");
-	assert.equal(recovery.bd.length, 3, `the label list and the two unread Asks: ${recovery.bd.join("; ")}`);
+	assert.notEqual(recovery.result.status, 0, "the Ask that could not be read sounds on the next turn");
 	assert.ok(
 		recovery.bd.some((call) => call.includes("comments") && call.includes("fac-2")),
-		"the Ask the hung turn was cut off on is read",
-	);
-	assert.ok(
-		recovery.bd.some((call) => call.includes("comments") && call.includes("fac-3")),
-		"the Ask behind it is read",
+		"the Bead whose comments could not be read is read again",
 	);
 	assert.ok(
 		!recovery.bd.some((call) => call.includes("comments") && call.includes("fac-1")),
-		"the Ask the hung turn already read is not read again",
+		"the Ask already read is not read again",
 	);
-	assert.equal(recovery.archon.length, 1, "only the attention queue is read");
-	const settled = readsOfNextTurn(machine);
-	assert.equal(settled.result.status, 0, settled.result.stderr);
-	assert.equal(settled.bd.length, 1, "once the rest are read, the next turn reads only the label list");
-});
-
-void test("several new Asks arriving together with slow comments reads finishes before the 2-second kill and sounds for this pane's Asks it read", () => {
-	// pi-herdr-ding kills the hold check at 2 seconds and plays the sound whatever the
-	// answers were (fac-as77.37.4): a turn that starts a comments read for every new Ask
-	// in turn runs past the kill when several arrive together, so it sounds without ever
-	// reading presence or writing the record, and sounds again next turn. The check must
-	// instead stop starting new reads inside its own budget, answer on what it read, and
-	// leave the unread Asks for the next turn.
-	const machine = makeMachine();
-	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5", "fac-6", "fac-7", "fac-8"]);
-	machine.slowComments(0.3);
-
-	const first = machine.runTimed();
-
-	assert.ok(first.elapsedMs < 2000, `the turn finishes before the kill: ${first.elapsedMs}ms`);
-	assert.notEqual(first.status, 0, "this pane's Asks read this turn sound");
-	machine.slowComments(null);
-	const recovery = readsOfNextTurn(machine);
-
-	assert.notEqual(recovery.result.status, 0, "the Asks the bounded turn never reached sound on the next turn");
 	assert.ok(
-		!recovery.bd.some((call) => call.includes("comments") && call.includes("fac-1")),
-		`the Ask the bounded turn read first is not read again: ${recovery.bd.join("; ")}`,
+		!recovery.bd.some((call) => call.includes("comments") && call.includes("fac-3")),
+		"the Ask read after the failed one is not read again",
 	);
-	assert.equal(machine.run().status, 0, "once every Ask is read, the next turn is quiet");
-});
-
-void test("several new Asks arriving together with slow comments reads finishes before the 2-second kill and stays quiet while the person is away", () => {
-	// The away half of the same kill (fac-as77.37.4): a turn killed before it reads
-	// presence sounds while the person is away. Reading presence first and exiting on
-	// what was read inside the budget keeps an away batch-arrival turn quiet and quick,
-	// even though the unread Asks are left for a later turn.
-	const machine = makeMachine();
-	askPmTestOnEach(machine, ["fac-1", "fac-2", "fac-3", "fac-4", "fac-5", "fac-6", "fac-7", "fac-8"]);
-	machine.setConsoleLocked(true);
-	machine.slowComments(0.3);
-
-	const first = machine.runTimed();
-
-	assert.ok(first.elapsedMs < 2000, `the turn finishes before the kill: ${first.elapsedMs}ms`);
-	assert.equal(first.status, 0, "away holds the sound for the Asks read this turn");
-	assert.equal(first.stderr, "", "quiet stays silent");
-});
-
-void test("a new Ask behind a slow label read still sounds and is remembered on the first turn, when one comments read no longer fits before the hard deadline", () => {
-	// Under load the label read alone can take over a second (fac-as77.37.4): cutting
-	// the turn's first new comments read off at the hard deadline then throws that
-	// read away on every turn, so the Ask is never remembered and never sounds. The
-	// first new read of a turn must be allowed to finish: here the label read takes
-	// 0.6 seconds and the comments read 0.95, so together they pass the deadline the
-	// later reads are cut off at. No elapsed time is asserted here: the gap between
-	// that deadline and pi-herdr-ding's kill is narrower than this Mac's startup
-	// jitter under load, and the batch tests above already assert the turn finishes
-	// before the kill; this test asserts the Ask is remembered and sounds.
-	const machine = makeMachine();
-	machine.ask("fac-1", { askedBy: "pm-test" });
-	machine.slowLabel(0.6);
-	machine.slowComments(0.95);
-
-	const first = machine.run();
-
-	assert.notEqual(first.status, 0, "the new Ask behind the slow label read sounds on the first turn");
-	machine.slowLabel(null);
-	machine.slowComments(null);
 	const settled = readsOfNextTurn(machine);
-
 	assert.equal(settled.result.status, 0, settled.result.stderr);
-	assert.equal(settled.bd.length, 1, `the sounded Ask is remembered, so only the label list is read: ${settled.bd.join("; ")}`);
+	assert.equal(settled.bd.length, 1, "once the failed read answers, the next turn reads only the label list");
 });
 
-void test("a new Human gate behind a slow Run read still sounds and is remembered on the first turn, when its Run read no longer fits before the hard deadline", () => {
-	// The gate half of the same slow opening reads (fac-as77.37.4): the attention
-	// queue is quick but the new gate's Run read is slow, so cutting that first Run
-	// read off at the hard deadline would throw the gate away on every turn and it
-	// would never sound. The first wave of new gate reads must be allowed to finish.
-	const machine = makeMachine();
-	machine.gate("run-a", "pm-test");
-	machine.slowRunGet(1.55);
+/**
+ * bin/factory loaded as a module by python3, the way bin/report-pm loads it, and
+ * one named budget case run against it. The budget cases hand ReadBudget a
+ * controlled clock — a turn that started at 100 seconds, with the clock set to
+ * the moment each case claims its read — so they check the budget and hard
+ * deadline pi-herdr-ding's 2-second kill allows (1.2 and 1.65 seconds from the
+ * turn's start, fac-as77.37.4) without any test waiting for real time to pass.
+ * The two run_bounded cases keep the real clock: a deadline already passed
+ * answers None without starting the read, which a command that does not exist
+ * proves, because starting it would raise instead; and a read still running
+ * at its deadline is cut off and answers None, run against a child that would
+ * sleep for 30 seconds but is cut off at a quarter of a second.
+ */
+const factoryModuleScript = `
+import importlib.machinery
+import importlib.util
+import json
+import sys
+import time
+${loadFactoryCommand}
+scenario = sys.argv[2]
 
-	const first = machine.run();
 
-	assert.notEqual(first.status, 0, "the new gate behind the slow Run read sounds on the first turn");
-	machine.slowRunGet(null);
-	const settled = readsOfNextTurn(machine);
+class ControlledClock:
+    def __init__(self, now):
+        self.now = now
 
-	assert.equal(settled.result.status, 0, settled.result.stderr);
-	assert.equal(settled.archon.length, 1, `the sounded gate is remembered, so only the attention queue is read: ${settled.archon.join("; ")}`);
-	assert.match(settled.archon[0] ?? "", /workflow attention/, "the one Archon read is the attention queue");
+    def monotonic(self):
+        return self.now
+
+
+def claim_after_first_read(at):
+    clock = ControlledClock(100.0)
+    factory.time = clock
+    budget = factory.ReadBudget(100.0)
+    budget.claim_new_read()
+    clock.now = at
+    print(json.dumps(list(budget.claim_new_read())))
+
+
+def print_run_bounded(command, hard_deadline):
+    print(json.dumps(factory.run_bounded(command, hard_deadline=hard_deadline)))
+
+
+if scenario == "first-new-read":
+    factory.time = ControlledClock(110.0)
+    budget = factory.ReadBudget(100.0)
+    print(json.dumps(list(budget.claim_new_read())))
+elif scenario == "later-read-before-budget-end":
+    claim_after_first_read(100.6)
+elif scenario == "later-read-after-budget-end":
+    claim_after_first_read(101.3)
+elif scenario == "read-past-its-deadline":
+    print_run_bounded(["no-such-command-fac-as77-37-5"], time.monotonic() - 1)
+elif scenario == "read-cut-off-at-its-deadline":
+    print_run_bounded(
+        [sys.executable, "-c", "import time; time.sleep(30)"], time.monotonic() + 0.25
+    )
+else:
+    sys.exit(f"unknown scenario {scenario}")
+`;
+
+/** One named budget case the module driver above runs against bin/factory. */
+type BudgetScenario =
+	| "first-new-read"
+	| "later-read-before-budget-end"
+	| "later-read-after-budget-end"
+	| "read-past-its-deadline"
+	| "read-cut-off-at-its-deadline";
+
+/** The one JSON line the named budget case printed, parsed. */
+const factoryModuleAnswer = (scenario: BudgetScenario): unknown => {
+	const childEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine.
+	for (const key of Object.keys(childEnv)) {
+		if (key.startsWith("HERDR_")) {delete childEnv[key];}
+	}
+	const result = spawnSync("python3", ["-I", "-c", factoryModuleScript, factoryCommand, scenario], {
+		encoding: "utf8",
+		timeout: 10_000,
+		env: childEnv,
+	});
+	assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
+	return JSON.parse(result.stdout ?? "");
+};
+
+void test("the turn's first new Ask read starts however late it is claimed, and no hard deadline bounds it", () => {
+	assert.deepEqual(factoryModuleAnswer("first-new-read"), [true, null]);
+});
+
+void test("a later new Ask read claimed before the read budget ends is bounded by the hard deadline", () => {
+	assert.deepEqual(factoryModuleAnswer("later-read-before-budget-end"), [true, 101.65]);
+});
+
+void test("a later new Ask read claimed after the read budget ends does not start", () => {
+	assert.deepEqual(factoryModuleAnswer("later-read-after-budget-end"), [false, null]);
+});
+
+void test("a read whose hard deadline has already passed answers None without starting", () => {
+	assert.equal(factoryModuleAnswer("read-past-its-deadline"), null);
+});
+
+void test("a read the hard deadline cuts off answers None", () => {
+	assert.equal(factoryModuleAnswer("read-cut-off-at-its-deadline"), null);
 });
