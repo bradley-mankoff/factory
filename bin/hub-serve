@@ -1729,7 +1729,8 @@ details details details { margin-left: 1.5rem; }
 .ask a { overflow-wrap: anywhere; }
 .ask video { max-width: 100%; }
 .demo-video-gone { font-style: italic; }
-.ask button, .ask input { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
+.ask button { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
+.ask textarea { font-size: 1rem; margin: 0.25rem 0; width: 100%; box-sizing: border-box; display: block; }
 .ask-message:empty { display: none; }
 .grilling-heading { font-weight: 600; }
 .grilling-question { border-top: 1px solid #ddd; padding: 0.4rem 0; margin-top: 0.4rem; }
@@ -1742,6 +1743,9 @@ details details details { margin-left: 1.5rem; }
 #global { margin: 0.5rem 0 1rem; }
 #global button, #global select { font-size: 1rem; margin-left: 0.5rem; }
 summary select, summary button { font-size: 1rem; margin-left: 0.5rem; }
+@media (min-width: 721px) {
+body { margin: 1rem auto; padding: 0 1rem; box-sizing: border-box; max-width: 1200px; }
+}
 </style>
 </head>
 <body>
@@ -2114,6 +2118,16 @@ function composeGrillingAnswer(round, cards) {
   if (everyRecommendation) { return 'yes'; }
   return entries.map((entry) => /[.?!]$/.test(entry) ? entry : entry + '.').join(' ');
 }
+// One box for a typed answer, on a plain Ask and on each grilling card alike:
+// a textarea holding several lines, so a long answer is typed and read over
+// more than one line. The caller sets any kept words on it and reads them
+// back exactly as typed.
+function typedAnswerBox(placeholder) {
+  const typed = document.createElement('textarea');
+  typed.rows = 4;
+  typed.placeholder = placeholder;
+  return typed;
+}
 // One parsed round as cards under its Ask block: one card per question with its
 // own Yes button and answer box, and one Yes to all and one submit for the
 // round. The round's For your information part is not shown at all. Choosing
@@ -2162,8 +2176,7 @@ function grillingRoundView(entry, round) {
       card.accepted = !card.accepted;
       showChosenYes();
     };
-    const typed = document.createElement('input');
-    typed.placeholder = 'Type an answer for Q' + question.number;
+    const typed = typedAnswerBox('Type an answer for Q' + question.number);
     if (kept) { typed.value = kept.typed.value; }
     card.typed = typed;
     controls.appendChild(yes);
@@ -2411,8 +2424,7 @@ function showAskBody(entry, ask) {
     const yes = document.createElement('button');
     yes.textContent = 'Yes';
     yes.onclick = async () => { await sendAnswer(entry, 'yes'); };
-    const typed = document.createElement('input');
-    typed.placeholder = 'Type an answer';
+    const typed = typedAnswerBox('Type an answer');
     typed.value = keptTyped;
     const send = document.createElement('button');
     send.textContent = 'Answer';

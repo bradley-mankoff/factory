@@ -164,7 +164,7 @@ const buttonIn = (root: PageElement, label: string): PageElement => {
 };
 /** The answer box in a part of the page, as the stand-in browser holds it. */
 const boxIn = (root: PageElement, message = "the part carries a box for its own answer"): PageElement => {
-	const found = walkPage(root).find((each) => each.tagName === "input");
+	const found = walkPage(root).find((each) => each.tagName === "textarea");
 	assert.ok(found, message);
 
 	return found;
@@ -214,6 +214,8 @@ type PageElement = {
 	/** The stand-in browser's focus marker: set by a test as a browser would focus this element, and dropped by remove() from the page, the way a browser moves focus away from a node taken out (or moved within) the document. */
 	focused: boolean;
 	value: string;
+	/** A textarea's visible lines, as the page sets them; a browser's default for one it never sets is 2. */
+	rows: number;
 	href: string;
 	disabled: boolean;
 	onclick: (() => Promise<void>) | null;
@@ -290,6 +292,7 @@ const pageElement = (tagName = "div"): PageElement => {
 		},
 		focused: false,
 		value: "",
+		rows: 2,
 		get href() {
 			return resolved(rawHref);
 		},
@@ -1732,12 +1735,47 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	assert.equal(page.sentToServer.length, 1, "tapping Yes sent one answer");
 	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "alpha", bead: "alpha-1", run: "run-gate-1", answer: "yes" });
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
-	const typed = walkPage(emAskBlock).find((each) => each.tagName === "input");
-	assert.ok(typed, "the Epic Manager's Ask carries a box for a typed answer");
+	const typed = boxIn(emAskBlock, "the Epic Manager's Ask carries a box for a typed answer");
 	typed.value = "Start it Tuesday.";
 	await buttonIn(emAskBlock, "Answer").onclick?.();
 	assert.equal(page.sentToServer.length, 2, "answering in the box sent a second answer");
 	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { project: "alpha", bead: "fac-99", run: null, answer: "Start it Tuesday." });
+});
+
+void test("on the page a plain Ask and each grilling card takes its answer in a multi-line box holding several lines", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const plainPage = await runPage(answer.body, () => grillingData({ ...grillingAsk, question: "Which feed ships first?" }));
+	const plainBlock = askBlockOf(plainPage, "Which feed ships first?");
+	const plainBox = boxIn(plainBlock, "the plain Ask carries its box for a typed answer");
+	assert.equal(plainBox.tagName, "textarea", "the plain Ask's answer box is a multi-line textarea, not a single-line input");
+	assert.ok(plainBox.rows >= 3, "and it holds several lines at once");
+	assert.equal(walkPage(plainBlock).filter((each) => each.tagName === "input").length, 0, "and no single-line input remains for the typed answer");
+
+	const { block } = await grillingPage(hub);
+	const cards = withClass(block, "grilling-question");
+	assert.equal(cards.length, 3, "the round shows its three cards");
+	for (const card of cards) {
+		const cardBox = boxIn(card, "each grilling card carries its box for its own answer");
+		assert.equal(cardBox.tagName, "textarea", "each grilling card's answer box is a multi-line textarea");
+		assert.ok(cardBox.rows >= 3, "and it holds several lines at once");
+	}
+	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 0, "and no single-line input remains on any card");
+});
+
+void test("on a wide screen the page grows beyond the phone cap, and its answer boxes grow with it", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	assert.match(answer.body, /body\s*\{[^}]*max-width:\s*720px/, "a narrow screen keeps the 720px phone cap");
+	const wideRule = /@media \(min-width:\s*(\d+)px\)[\s\S]*?body\s*\{[^}]*max-width:\s*(\d+)px/.exec(answer.body);
+	assert.ok(wideRule, "a wide-screen rule widens the page");
+	assert.ok(Number(wideRule[1]) > 720, "and it asks for a screen wider than the phone cap before it widens");
+	assert.ok(Number(wideRule[2]) > 720, "and the widened page uses room beyond the 720px cap");
+	assert.match(answer.body, /\.ask textarea\s*\{[^}]*width:\s*100%/, "and an answer box fills the page's width, so it grows wider with the page on a wide screen");
 });
 
 void test("a gate and a landing Ask each play their demo video on the page, with the link kept under the player", async (t) => {
@@ -1771,7 +1809,7 @@ void test("a gate and a landing Ask each play their demo video on the page, with
 		const questionAt = elements.findIndex((each) => each.tagName === "p" && each.textContent === question);
 		assert.ok(questionAt >= 0 && questionAt < elements.indexOf(player), "the player stands under the question");
 		assert.ok(elements.indexOf(player) < elements.indexOf(link), "and the link stands under the player");
-		assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "input"), "and the player stands under the question, before the box for typed words");
+		assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "textarea"), "and the player stands under the question, before the box for typed words");
 	}
 });
 
@@ -1980,7 +2018,7 @@ void test("a landing Ask shows its Epic's closed Beads one line each, the change
 	const elements = walkPage(block);
 	assert.ok(elements.indexOf(lines[0] as PageElement) < elements.indexOf(changeLink), "the closed Beads stand ahead of the change's address");
 	assert.ok(elements.indexOf(changeLink) < elements.indexOf(player), "and the change's address ahead of the video");
-	assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "input"), "and the video ahead of the box for typed words");
+	assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "textarea"), "and the video ahead of the box for typed words");
 	buttonIn(block, "Yes");
 	boxIn(block, "the landing Ask still carries its box for typed words");
 });
@@ -2131,7 +2169,7 @@ void test("an Ask of another kind shows as today, with no Spec and no closed Bea
 	assert.ok(!shownText(block).includes("Closed work only a landing Ask shows"), "and none of the closed Beads' titles show");
 	buttonIn(block, "Yes");
 	buttonIn(block, "Answer");
-	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and its one box for typed words, as today");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "textarea").length, 1, "and its one box for typed words, as today");
 	await buttonIn(block, "Yes").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "answering it sends one answer, through the same path as any Ask");
 	assert.deepEqual(
@@ -2257,7 +2295,7 @@ void test("a grilling Ask whose text is not a round shows as an ordinary Ask", a
 	assert.equal(withClass(block, "grilling-question").length, 0, "and no question cards");
 	buttonIn(block, "Yes");
 	buttonIn(block, "Answer");
-	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and its one box");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "textarea").length, 1, "and its one box");
 	assert.ok(!walkPage(block).some((each) => each.textContent === "Yes to all"), "and no yes-to-all button");
 });
 
@@ -2272,7 +2310,7 @@ void test("a grilling round the parser cannot split shows as an ordinary Ask, ne
 	assert.equal(withClass(block, "grilling-question").length, 0, "no cards are made from a round that cannot be split");
 	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === brokenRound), "the whole text shows word for word instead");
 	buttonIn(block, "Yes");
-	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 1, "and the ordinary one box");
+	assert.equal(walkPage(block).filter((each) => each.tagName === "textarea").length, 1, "and the ordinary one box");
 });
 
 void test("typed words and a chosen Yes in a grilling round survive a refresh", async (t) => {
@@ -2339,8 +2377,7 @@ void test("a typed answer survives a refresh with its box still focused, a refus
 	assert.equal(projectSection.open, true, "the section holding the Ask starts open");
 	const askBlock = Array.from(projectSection.children).find((child) => child.tagName === "div" && child.textContent.includes(gateQuestion1));
 	assert.ok(askBlock, "the Ask block sits directly in the project section");
-	const typed = walkPage(askBlock).find((each) => each.tagName === "input");
-	assert.ok(typed, "the Ask carries a box for typed words");
+	const typed = boxIn(askBlock, "the Ask carries a box for typed words");
 	typed.value = "half-typed answer";
 	// The person is typing in the box: the stand-in browser's focus marker sits on it,
 	// as the phone's keyboard focus would.
@@ -2352,7 +2389,7 @@ void test("a typed answer survives a refresh with its box still focused, a refus
 	assert.equal(projectSection.open, false, "the person's own closed choice is kept after the first load");
 	const askBlockAfterRefresh = Array.from(projectSection.children).find((child) => child.tagName === "div" && child.textContent.includes(gateQuestion1));
 	assert.equal(askBlockAfterRefresh, askBlock, "the Ask block itself is kept across the refresh, not rebuilt");
-	const typedAfterRefresh = walkPage(askBlock).find((each) => each.tagName === "input");
+	const typedAfterRefresh = boxIn(askBlock, "the Ask block still carries its typed box after the refresh");
 	assert.equal(typedAfterRefresh, typed, "and so is its typed box");
 	assert.equal(typed.value, "half-typed answer", "the typed words are still there");
 	assert.equal(typed.focused, true, "and the box still has focus after the refresh, so typing carries on without tapping back in — a refresh that moves the section drops it");
@@ -2443,8 +2480,7 @@ void test("projects follow the data's priority order on a refresh while the page
 	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
 	const askBlock = Array.from(alphaSection.children).find((child) => child.tagName === "div" && child.textContent.includes(gateQuestion1));
 	assert.ok(askBlock, "alpha's Ask block sits directly in its section");
-	const typed = walkPage(askBlock).find((each) => each.tagName === "input");
-	assert.ok(typed, "alpha's Ask carries a box for typed words");
+	const typed = boxIn(askBlock, "alpha's Ask carries a box for typed words");
 	typed.value = "half-typed answer";
 	typed.focused = true;
 
@@ -2527,6 +2563,47 @@ void test("answering from the page with typed words records the answer exactly a
 		new RegExp(`The Human answered Ask ${id} in alpha: Yes, from the page\\.`),
 		"the Epic Manager that asked gets its Notice",
 	);
+});
+
+void test("a multi-line answer typed into the page's box reaches factory answer whole, on its Bead and in the asking Manager's Notice", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const question = "Answer me from the page in several lines?";
+	const id = freshAsk(machine, machine.repos.alpha, question, "em-alpha-fac-99");
+	const pageBody = await hub.ask("/");
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{
+			project: "alpha",
+			priority: 2,
+			em_count: 0,
+			run_count: 0,
+			asks: [{ bead: id, run: null, kind: "decision", question, video: null, asking_pane: "em-alpha-fac-99" }],
+			epic_managers: [],
+		}],
+	};
+	const page = await runPage(pageBody.body, () => data);
+	const block = askBlockOf(page, question);
+	const typed = boxIn(block, "the Ask carries its box for a typed answer");
+	assert.equal(typed.tagName, "textarea", "the answer is typed into a multi-line textarea");
+	assert.ok(typed.rows >= 3, "holding several lines");
+	const multiLine = "No, not yet.\nChange the Spec's second line first.\nThen it can ship on Tuesday.";
+	typed.value = multiLine;
+	await buttonIn(block, "Answer").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "answering sent one answer");
+	const sent = page.sentToServer[0] as { path: string; headers: Record<string, string>; body: string };
+	assert.equal((JSON.parse(sent.body) as { answer: string }).answer, multiLine, "with every line of the typed answer in what the page sends");
+	// The exact body the page sent, carried to the hub server the way the page's own fetch carries it.
+	const reply = await hub.ask("/answer", "POST", sent.body, { "Content-Type": "application/json", "X-Hub-Key": sent.headers["X-Hub-Key"] as string });
+	assert.equal(reply.status, 200, reply.body);
+	assert.ok(!openAsksOf(machine, machine.repos.alpha).some((ask) => ask.bead === id), "the Ask is no longer open");
+	assert.ok(
+		commentsOn(machine.repos.alpha, id).some((text) => text.includes(`: ${multiLine}`)),
+		"the Bead carries the dated answer with every line whole, exactly as typed",
+	);
+	assert.ok(noticeFor(machine, "em-alpha-fac-99").includes("Then it can ship on Tuesday."), "the asking Epic Manager's Notice carries the answer's last line too");
 });
 
 void test("answering a gate with 'Yes, looks good' from the page approves it in Archon, records it on its Bead and tells the asking pane", async (t) => {

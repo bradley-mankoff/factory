@@ -248,6 +248,14 @@ void test("the GM offers to tidy herdr spaces whenever factory spaces shows a sp
   assert.match(mayDo, /offer to tidy up in your next message to the person/i, "it offers to tidy up in its next message to the person");
 });
 
+void test("the GM's tidying-spaces duty is stated once, in the one bullet that carries it whole", () => {
+  const mayDo = text().split("What you may do:")[1]?.split("What you never do:")[0] ?? "";
+  const tidyingBullets = mayDo.split("\n- ").filter((bullet) => /tidy/i.test(bullet));
+  assert.equal(tidyingBullets.length, 1, "exactly one bullet in what the GM may do states the tidying-spaces duty");
+  assert.match(tidyingBullets[0] ?? "", /tidy the person's herdr spaces when the person asks you to tidy up/i, "the one statement is the bullet that says when, how and what it offers");
+  assert.match(tidyingBullets[0] ?? "", /run `factory spaces --close`/, "and it names the command that does it");
+});
+
 void test("the GM proposes and dispatches only projects at or above the priority floor, in roadmap order, including after keep them going", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /propose which Managers to set going/i, "it still proposes which Managers to set going");
