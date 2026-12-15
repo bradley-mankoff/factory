@@ -13,7 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -966,6 +967,295 @@ void test("the Scout looks code structure up with code-review-graph, which insta
 	assert.match(scout, /`code-review-graph`/, "code structure is looked up with code-review-graph");
 	assert.doesNotMatch(scout, /gitnexus/, "the retired GitNexus name is gone");
 });
+
+void test("the Spec checker has no write or edit tool: it reads through bd with bash", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const tools = lineMatching(checker, /^tools: /).slice("tools: ".length).split(", ");
+
+	for (const name of ["read", "bash", "grep", "find", "ls"]) {
+		assert.ok(tools.includes(name), `the Spec checker can use ${name}: ${tools.join(", ")}`);
+	}
+	for (const name of ["write", "edit", "web_search", "fetch_content"]) {
+		assert.ok(!tools.includes(name), `the Spec checker has no ${name}: ${tools.join(", ")}`);
+	}
+});
+
+void test("the Spec checker runs on the spec-review Chain, and the shipped Chains file names that role", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const model = /^model:\s*(\S+)\s*$/m.exec(checker)?.[1];
+	assert.equal(model, "chain/spec-review", "the Spec checker's agent definition names the spec-review Chain, not a model");
+	const chains: unknown = JSON.parse(readFileSync(join(root, "config", "chains.json"), "utf8"));
+	assert.ok(chains !== null && typeof chains === "object" && "spec-review" in chains, "the Chains file install copies has the spec-review role");
+});
+
+void test("the Spec checker reads the Spec and the recorded rounds and answers from the Epic the task names, and nothing else", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(checker, /name: spec-checker/, "the agent is named spec-checker, as the GM's file sends it");
+	assert.match(flat, /the task names the project folder and the Epic/i, "the task names the project folder and the Epic");
+	assert.match(flat, /`bd show <epic>`/, "the checker reads the Spec as the Epic's description with bd show");
+	assert.match(flat, /`bd comments <epic>`/, "the checker reads the grilling rounds and answers recorded on the Epic with bd comments");
+	assert.match(flat, /read only the grilling rounds and the person's answer comments/i, "the checker reads only the grilling rounds and the person's answer comments on the Epic");
+	assert.match(flat, /ignore every other comment on the Epic, such as a comment carrying an earlier failed check's reasons, and take no round or answer from it/i, "the checker ignores other Epic comments, such as the GM's earlier failed-check reasons, and takes no round or answer from them");
+	assert.match(flat, /read no other Epic, project or file/i, "the checker reads no other Epic, project or file");
+});
+
+void test("the Spec checker returns pass only when every answer is in the Spec and nothing unasked is promised, and fail naming each other case", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(flat, /begin your final message with `pass` or `fail`/, "the verdict opens the final message");
+	assert.match(flat, /`pass` only when every recorded answer is reflected in the Spec and the Spec promises nothing the person was not asked about/, "pass requires every answer reflected and no unasked promise");
+	assert.match(flat, /missing answer:/, "each fail reason names a missing answer as such");
+	assert.match(flat, /unasked promise:/, "each fail reason names an unasked promise as such");
+	assert.match(flat, /where you cannot tell/i, "a case the checker cannot tell fails for the person to decide");
+});
+
+void test("the Spec checker decides nothing and writes nothing", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(flat, /change no file and write nothing/i, "the checker changes no file and writes nothing");
+	assert.match(flat, /no comment, no answer, no Bead edit and no memory/, "the checker leaves no comment, answer, edit or memory");
+	assert.match(flat, /never run `bd comments add`, `bd update` or `factory answer`/i, "the checker is told by name never to run the write commands its bash could run");
+	assert.match(flat, /you decide nothing/i, "the checker decides nothing: the GM decides from its verdict");
+});
+
+/** Runs one command in a folder, failing the test with its output when the command fails. */
+const runIn = (cwd: string, command: string, args: Array<string>): string => {
+	const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout;
+};
+
+/** The grilling rounds both fixture Epics record: two questions, two answers. */
+const fixtureRounds = "Round 1\nQ1: When should the digest go out? A1: at 7am.\nQ2: What ships first? A2: the plain list first.";
+
+/** A GM comment carrying an earlier failed check's reasons, as a re-check would find on the Epic. */
+const gmFailComment = "missing answer: the digest goes out at 7am\nunasked promise: the read-aloud button";
+
+/** A fixture Spec that keeps every recorded answer. */
+const specKeepingEveryAnswer = "## Spec\nThe digest goes out at 7am. The plain list ships first.";
+
+/** A fixture Spec that drops the 7am answer and promises a read-aloud button nobody was asked about. */
+const specDroppingTheSevenAmAnswer =
+	"## Spec\nThe digest goes out in the morning. The plain list ships first. It also includes a read-aloud button that reads the digest aloud.";
+
+/** How many comments `bd comments` prints for an Epic: one header line per comment. */
+const commentCount = (repo: string, id: string): number =>
+	runIn(repo, "bd", ["comments", id])
+		.split("\n")
+		.filter((line) => line.startsWith("["))
+		.length;
+
+/**
+ * One fixture Epic in a scratch Beads repo, read back with the plain `bd show <epic>` and
+ * `bd comments <epic>` its checker prompt names: the Spec as the description the first
+ * prints, the recorded grilling rounds as the comment the second prints, then any further
+ * comments the test hands it. The scratch folder is removed when this file ends.
+ */
+const fixtureEpic = (spec: string, furtherComments: Array<string> = []): { repo: string; id: string; comments: number } => {
+	const dir = scratchDir("factory-spec-checker-fixture-");
+	const repo = join(dir, "repo");
+
+	runIn(dir, "git", ["init", "-q", repo]);
+	runIn(repo, "bd", ["init", "--role", "maintainer", "-q"]);
+	const id = runIn(repo, "bd", ["create", "--silent", "--type=epic", "--title=Digest", `--description=${spec}`]).trim();
+	runIn(repo, "bd", ["comments", "add", id, fixtureRounds]);
+	for (const comment of furtherComments) {
+		runIn(repo, "bd", ["comments", "add", id, comment]);
+	}
+
+	const shown = runIn(repo, "bd", ["show", id]);
+
+	assert.match(shown, /DESCRIPTION/, "bd show prints the fixture Epic with its Spec as its description");
+	assert.match(runIn(repo, "bd", ["comments", id]), /A1: at 7am\./, "bd comments prints the recorded grilling rounds");
+
+	return { repo, id, comments: commentCount(repo, id) };
+};
+
+/** pi itself, found on the test's own PATH, as the Scout lookup tests find it. */
+const piOnPath = (): string => {
+	const found = (process.env.PATH ?? "")
+		.split(":")
+		.map((entry) => join(entry, "pi"))
+		.find((file) => existsSync(file));
+
+	assert.ok(found, "the Spec checker tests need pi on PATH");
+
+	return found;
+};
+
+/** The Spec checker's own system prompt body and tool list, as its agent file states them. */
+const specCheckerPrompt = (): { body: string; tools: string } => {
+	const text = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const frontmatterEnd = text.indexOf("\n---\n");
+
+	assert.ok(frontmatterEnd >= 0, "the Spec checker agent file has frontmatter pi can read");
+
+	return { body: text.slice(frontmatterEnd + "\n---\n".length), tools: lineMatching(text, /^tools: /).slice("tools: ".length) };
+};
+
+/** The environment a Spec checker run through pi inherits, with pi's own phone-home off. */
+const specCheckerEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" });
+
+/**
+ * One Spec checker run through pi against a fixture Epic: pi with the checker's own system
+ * prompt body and tools, in the Epic's project folder, given the folder and the Epic as the
+ * GM gives them. The caller names the model, the rest of pi's arguments and the environment
+ * for the run it wants: offline through the spec-check test provider, or live on the
+ * chain/spec-review model. Returns pi's final message and, when the run logged them, the
+ * text of every request the test provider was sent, system prompt included.
+ */
+const runPiSpecChecker = (
+	repo: string,
+	id: string,
+	modelArgs: Array<string>,
+	env: NodeJS.ProcessEnv,
+	timeout: number,
+	logFile?: string,
+): { output: string; requests: string } => {
+	const dir = scratchDir("factory-spec-checker-run-");
+	const { body, tools } = specCheckerPrompt();
+	const promptFile = join(dir, "spec-checker-prompt.md");
+
+	writeFileSync(promptFile, body);
+	const task = `Task: Project folder: ${repo}\nEpic: ${id}\nCheck this Epic's Spec against the grilling rounds and the person's answers recorded on it.`;
+	const args = ["-p", "--no-session", "-nc", "--append-system-prompt", promptFile, "--tools", tools, ...modelArgs, task];
+	const result = spawnSync(piOnPath(), args, { cwd: repo, encoding: "utf8", env, timeout });
+
+	assert.equal(result.status, 0, `pi ran the Spec checker to its end\n${result.stderr}\n${result.stdout}`);
+
+	const requests =
+		logFile !== undefined && existsSync(logFile)
+			? readFileSync(logFile, "utf8")
+					.split("\n")
+					.filter((line) => line !== "")
+					.flatMap((line) => {
+						const parsed: unknown = JSON.parse(line);
+
+						return isStringRecord(parsed) && Array.isArray(parsed.messages) ? parsed.messages.filter((m): m is string => typeof m === "string") : [];
+					})
+					.join("\n")
+			: "";
+
+	return { output: result.stdout, requests };
+};
+
+/**
+ * One offline Spec checker run through pi: the model is the spec-check test provider in a
+ * scratch agent folder, so scripts/check calls no live model. Returns pi's final message
+ * and the text of every request the provider was sent, system prompt included.
+ */
+const runOfflineSpecChecker = (repo: string, id: string): { output: string; requests: string } => {
+	const dir = scratchDir("factory-spec-checker-offline-");
+	const agentDir = join(dir, "pi-agent");
+	const home = join(dir, "home");
+	const logFile = join(dir, "requests.jsonl");
+
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(home, { recursive: true });
+
+	const env = specCheckerEnv();
+
+	env.HOME = home;
+	env.PI_CODING_AGENT_DIR = agentDir;
+	env.PI_OFFLINE = "1";
+	env.SPEC_CHECK_LOG = logFile;
+
+	return runPiSpecChecker(repo, id, ["-ne", "-ns", "-np", "--no-mcp", "-e", join(root, "tests", "fixtures", "spec-check-provider.ts"), "--model", "spec-check-test/checker"], env, 60_000, logFile);
+};
+
+/**
+ * One live Spec checker run through pi on the chain/spec-review model the agent file names,
+ * resolved in the Managers' pi folder when this Mac has one (the folder a GM's sub-agent
+ * spawns from), else in the pi folder this session inherited. Returns pi's final message.
+ */
+const runLiveSpecChecker = (repo: string, id: string): string => {
+	const env = specCheckerEnv();
+	const managerAgentDir = join(homedir(), ".local", "share", "factory", "pm-agent");
+
+	if (existsSync(join(managerAgentDir, "chains.json"))) {
+		env.PI_CODING_AGENT_DIR = managerAgentDir;
+		delete env.PI_CHAINS_FILE;
+	}
+
+	return runPiSpecChecker(repo, id, ["--model", "chain/spec-review"], env, 180_000).output;
+};
+
+/** The verdict word opening a Spec checker run's final message. */
+const verdictWord = (output: string): string => output.trim().split("\n")[0]!.trim();
+
+void test("a fixture Epic that keeps every recorded answer passes the Spec check run through pi", () => {
+	const { repo, id, comments } = fixtureEpic(specKeepingEveryAnswer);
+	const { output, requests } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "pass", "the Spec check passes a Spec that keeps every recorded answer");
+	assert.match(requests, /Ignore every other comment on the Epic/, "pi sent the model the narrowed reading rule");
+	assert.match(requests, new RegExp(`bd show ${id}`), "the checker read the Spec with bd show on the Epic");
+	assert.doesNotMatch(requests, /bd show \S+ --json/, "the checker read the Spec with the plain bd show its prompt names, not bd show --json");
+	assert.match(requests, new RegExp(`bd comments ${id}`), "the checker read the recorded rounds with bd comments on the Epic");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+void test("a fixture Epic that drops a recorded answer fails the Spec check run through pi, naming the missing answer and the unasked promise", () => {
+	const { repo, id, comments } = fixtureEpic(specDroppingTheSevenAmAnswer, [gmFailComment]);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "fail", "the Spec check fails a Spec that drops a recorded answer");
+	assert.match(output, /missing answer:.*7am/, "the fail names the missing 7am answer");
+	assert.match(output, /unasked promise:.*read-aloud button/, "the fail names the unasked read-aloud promise, though an earlier GM comment already named it");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+void test("a revised Spec that keeps every answer passes a re-check that ignores the GM's earlier failed-check comment", () => {
+	const { repo, id, comments } = fixtureEpic(specKeepingEveryAnswer, [gmFailComment]);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "pass", "the re-check passes the revised Spec and takes no answer from the earlier failed-check comment");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+/** The live Spec checker tests run only when the caller asks for a real model; scripts/check never calls one. */
+const liveSpecCheckerOnly = {
+	skip: process.env.FACTORY_SPEC_CHECKER_LIVE
+		? false
+		: "set FACTORY_SPEC_CHECKER_LIVE=1 to run the Spec checker on the real chain/spec-review model; scripts/check never calls a live model",
+	timeout: 600_000,
+};
+
+void test("live (opt-in): the real spec-review model passes a Spec that keeps every recorded answer", liveSpecCheckerOnly, () => {
+	const keeps = fixtureEpic(specKeepingEveryAnswer);
+	const keptOutput = runLiveSpecChecker(keeps.repo, keeps.id);
+
+	assert.equal(verdictWord(keptOutput), "pass", "the real model passes a Spec that keeps every recorded answer");
+	assert.equal(commentCount(keeps.repo, keeps.id), keeps.comments, "the real checker wrote no comment on the keeps fixture Epic");
+});
+
+void test(
+	"live (opt-in): the real spec-review model fails a Spec that drops a recorded answer, naming the missing answer and the unasked promise",
+	liveSpecCheckerOnly,
+	() => {
+		const drops = fixtureEpic(specDroppingTheSevenAmAnswer, [gmFailComment]);
+		const droppedOutput = runLiveSpecChecker(drops.repo, drops.id);
+
+		assert.equal(verdictWord(droppedOutput), "fail", "the real model fails a Spec that drops a recorded answer");
+		assert.match(droppedOutput, /missing answer:.*7am/is, "the real model's fail names the missing 7am answer");
+		assert.match(droppedOutput, /unasked promise:.*read-aloud/is, "the real model's fail names the unasked read-aloud promise");
+		assert.equal(commentCount(drops.repo, drops.id), drops.comments, "the real checker wrote no comment on the drops fixture Epic");
+	},
+);
+
+void test(
+	"live (opt-in): the real spec-review model passes a revised Spec on a re-check that ignores the GM's earlier failed-check comment",
+	liveSpecCheckerOnly,
+	() => {
+		const revised = fixtureEpic(specKeepingEveryAnswer, [gmFailComment]);
+		const revisedOutput = runLiveSpecChecker(revised.repo, revised.id);
+
+		assert.equal(verdictWord(revisedOutput), "pass", "the real model passes the revised Spec, ignoring the GM's earlier failed-check comment");
+		assert.equal(commentCount(revised.repo, revised.id), revised.comments, "the real checker wrote no comment on the revised fixture Epic");
+	},
+);
 
 void test("the instructions send a blocking question to a Scout and a waiting question to factory-research", () => {
 	const research = part("## Research");

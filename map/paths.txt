@@ -168,6 +168,7 @@
     claude-bridge.json
     README.md
     agents/scout.md  — The Scout: on the Scout Chain, chain/scout, for the subagent tool; copied into the Run and Manager folders, where the subagent extension reads it
+    agents/spec-checker.md  — The Spec checker: on the spec-review Chain, chain/spec-review, with no write or edit tool, for the subagent tool; copied into the Run and Manager folders, where the subagent extension reads it (fac-as77.31.8)
   demo/trim-idle  — Cuts idle stretches out of demo videos
   config/profile  — The one shipped example Profile, neutral and explained: pull-request landing, no protected targets, no phone (PHONE=none) so a fresh setup installs nothing outside the Factory's folders, one Project Manager per project, no commit identity until scripts/setup github --yes writes the account's private address, the Chains file, PROJECTS_DIR as ~/Projects, no add-on ticked and no vetted extension (install.sh acts on the ticked commands, login-jobs and archon-web at the next install, while archon-bar stays recorded for its own installer), no extra pi extensions or packages for either pi folder until the Profile names one, PM_SKILLS_DIR unset with a Mac's own skills folder explained, DEMOS_URL and DEMOS_SERVE commented out with a placeholder tailnet address, the Archon home and Workflow library under ~/.local/share/factory with LIBRARY_REPO unset so a fresh Mac starts its own library repo (fac-gk3q); every key states its default and the setup command or hand edit that changes it, and its comments give the other choices generically, with placeholder repo names such as myrepo; copied to ~/.config/factory/profile when missing and never overwritten (fac-qpv.6.3, fac-qpv.6.7, fac-0r6.1, fac-amz.3, fac-amz.5)
   config/chains.json  — Default Chains (the personal Mac's): Opus at medium then Muse Spark at xhigh for chain/pm and chain/spec-review, DeepSeek at max for chain/work and chain/scout; copied to the Chains file the Profile names when missing (fac-qpv.1.1, fac-qpv.1.4, fac-qpv.6.3)
@@ -216,6 +217,7 @@
     extensions/  — activity.ts, the session activity recorder, and a link to each extension file the Profile's RUN_EXTENSIONS names (fac-pbg, fac-qpv.8.1, fac-0r6.5)
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here, so every Run node runs on its Chain (fac-qpv.8.1)
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
+    agents/spec-checker.md  — The Spec checker, copied from the repo; the subagent tool reads agents/ (fac-as77.31.8)
     git/github.com/bradley-mankoff/  — The pi-claude-bridge fork at v0.13.3-factory.1 (upstream 0.13.3 plus the SDK walk-up fix; upstream issue #308), the pi-chains, pi-flows and pi-bash-timeout packages, installed with pi install, and any package source the Profile's RUN_PACKAGES names (fac-qpv.8.1, fac-rh9, fac-iaw.3); pi-web-access 0.48.0 is installed from npm by its pinned source into this folder's npm/ (fac-691)
     auth.json  — Link to ~/.pi/agent/auth.json, so one login serves both  [secret]
     sessions/  — Run sessions  [runtime]
@@ -229,6 +231,7 @@
     prompts/worktree-check.md  — Link to project-manager/worktree-check.md, which pi loads as /worktree-check (fac-cnb.2)
     prompts/chains.md  — Link to project-manager/chains.md, which pi loads as /chains (fac-tue.1, fac-tue.2)
     agents/scout.md  — The Scout, copied from the repo; the subagent tool reads agents/
+    agents/spec-checker.md  — The Spec checker, copied from the repo; the subagent tool reads agents/ (fac-as77.31.8)
     chains.json  — Link to the Chains file the Profile names; the pi-chains package reads it here as the fallback, so a Manager with no pane file starts on its Chain (fac-qpv.1.4)
     chains/  — One real file per pane, named by project-manager/start as PI_CHAINS_FILE; a scoped /chains save lands here, so the edit reaches only that pane, and install keeps real files here (fac-tue.2)
     git/github.com/bradley-mankoff/  — The pi-claude-bridge fork at v0.13.3-factory.1 (upstream 0.13.3 plus the SDK walk-up fix; upstream issue #308), because a Chain may name a claude-bridge model, the pi-chains, pi-flows, pi-bash-timeout, pi-beads and pi-links packages, installed with pi install, and any package source the Profile's PM_PACKAGES names (fac-qpv.8.1, fac-iaw.3); pi-web-access 0.48.0 is installed from npm by its pinned source into this folder's npm/ (fac-691)

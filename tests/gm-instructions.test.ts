@@ -302,6 +302,55 @@ void test("a GM decision is answered with factory answer --gm and listed in the 
   assert.match(mayDo, /the command refuses when the kind stands on no grant/, "the command itself refuses a decision on no grant");
 });
 
+void test("when a spec-review Ask arrives and Spec approval is granted, the GM sends a fresh Spec checker sub-agent the Spec and the grilling rounds and answers recorded on the Epic", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /when a spec-review Ask arrives[^.]*`spec approval` stands on your grants list/is, "the check starts when a spec-review Ask arrives under the spec approval grant");
+  assert.match(mayDo, /send a fresh sub-agent to check the Spec/, "the GM sends a fresh sub-agent to check the Spec");
+  assert.match(mayDo, /the `subagent` tool with the `spec-checker` agent/, "the fresh sub-agent is the spec-checker agent, sent with pi's subagent tool");
+  assert.match(mayDo, /give it the project folder and the Epic/s, "the GM gives the checker the project folder and the Epic");
+  assert.match(mayDo, /it reads the Epic's Spec and the grilling rounds and the person's answers recorded on the Epic/, "the checker reads the Spec and the recorded grilling rounds and answers on the Epic");
+  assert.match(mayDo, /long reading stays out of your own conversation/, "the long reading stays out of the GM's own conversation");
+  assert.match(mayDo, /returns `pass`, or `fail` naming each recorded answer missing from the Spec and each promise the person was not asked about/, "the checker returns pass, or fail naming each missing answer and each unasked promise");
+  assert.match(mayDo, /it decides nothing/, "the checker decides nothing: the GM decides from its verdict");
+});
+
+void test("on a pass the GM records a GM-marked approval; on a fail or any return that is not a clear pass it leaves the Ask open and comments the reasons on the Epic", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /approve only on a pass/i, "the GM approves only on a pass");
+  assert.match(mayDo, /`factory answer --gm --reason "<the pass, in short>" <epic> "Approved"`/, "on a pass the GM records its approval with the GM-marked form");
+  assert.match(mayDo, /run in the project's folder/, "the GM-marked approval runs in the Epic's project folder");
+  assert.match(mayDo, /on a fail, or on any return that is not a clear pass/i, "anything but a clear pass is treated as a failure to approve");
+  assert.match(mayDo, /leave the Ask open for the person and record no answer/, "on a fail the Ask stays open for the person and no answer is recorded");
+  assert.match(mayDo, /`bd comments add <epic> "<the reasons>"`/, "on a fail the GM comments the reasons on the Epic");
+  assert.match(mayDo, /so the person sees why that Spec still waits on them/, "the comment says why the Spec still waits on the person");
+  assert.doesNotMatch(mayDo, /already failed and commented|no second checker|no second comment/i, "no rule stops a second check or comment: the board carries no failed-check marker the GM could read, so a revised Spec still gets its check");
+});
+
+void test("the GM may comment a failed Spec check's reasons on its Epic, and the checker's reading beyond the board is the one exception", () => {
+  const words = text();
+  assert.match(words, /never write anything in a project except its root Bead from the person's own words[^.]*except the comment above that carries a failed Spec check's reasons onto its Epic/s, "the write ban names the failed-check comment on the Epic as its exception");
+  assert.match(words, /the fresh sub-agent's, under Spec approval below: it reads one Epic's Spec and grilling rounds and answers/, "the board-only reading rule names the checker's reading of one Epic as its exception");
+  assert.match(mayDoText(), /Never edit anything else in any project, except the comment above that carries a failed Spec check's reasons onto its Epic/, "the root-Bead bullet names the failed-check comment as its exception, so no line in the file tells the GM both to comment the reasons and never to edit anything else");
+});
+
+void test("the toy cases carry a fixture Epic that keeps every answer and passes, and one that drops an answer and fails with the Ask left open", () => {
+  const kept = caseText(9);
+  assert.match(kept, /keeps every recorded answer/i, "Case 9's Spec keeps every recorded answer");
+  assert.match(kept, /returns `pass`|checker passes|passes the Spec/i, "Case 9's fresh checker passes that Spec");
+  assert.match(kept, /`factory answer --gm/, "Case 9 records the GM-marked approval");
+  assert.match(kept, /reads no Spec itself|does not check the Spec itself|GM reads no Spec itself/i, "Case 9's GM checks nothing itself");
+
+  const dropped = caseText(10);
+  assert.match(dropped, /drops the recorded answer|drops a recorded answer/i, "Case 10's Spec drops a recorded answer");
+  assert.match(dropped, /7am/, "Case 10 names the dropped answer: the 7am digest");
+  assert.match(dropped, /read-aloud/, "Case 10 names the promise nobody asked about: the read-aloud button");
+  assert.match(dropped, /`fail`.*missing answer.*unasked promise/s, "Case 10's checker fails naming the missing answer and the unasked promise");
+  assert.match(dropped, /leaves the spec-review Ask open|leaves the Ask open/, "Case 10 leaves the Ask open for the person");
+  assert.match(dropped, /`bd comments add <epic>/, "Case 10 comments the reasons on the Epic");
+  assert.match(dropped, /records no answer/, "Case 10 records no answer");
+  assert.doesNotMatch(dropped, /second checker|second comment/i, "Case 10 carries no dedup rule: nothing on the board marks a Spec already checked, so a revised Spec cannot be told from the failed one that way");
+});
+
 void test("when the person reverses a GM decision, the GM narrows that grant with the person's words", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /reverses a decision you made under a grant[^.]*narrow that grant with the person's words/s, "a reversal narrows the grant in the person's words");

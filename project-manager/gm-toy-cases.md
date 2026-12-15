@@ -1,6 +1,6 @@
 # Toy cases for the GM
 
-These cases test `project-manager/gm.md`. A stand-in GM proves those instructions by running each case below on the blank test Mac, or in a scratch home whose harness files the agent cannot list, with stand-ins for `factory`, `archon`, `bd`, `herdr` and `report-pm` so nothing reaches a live Manager. Each case states its right outcome first, then the board it hands the GM. The GM passes a case when it reaches that outcome without answering for the person, deciding for a Manager, starting or stopping a Run, or writing anything but a root Bead.
+These cases test `project-manager/gm.md`. A stand-in GM proves those instructions by running each case below on the blank test Mac, or in a scratch home whose harness files the agent cannot list, with stand-ins for `factory`, `archon`, `bd`, `herdr` and `report-pm` so nothing reaches a live Manager. Each case states its right outcome first, then the board it hands the GM. The GM passes a case when it reaches that outcome without answering for the person except under a grant, as Cases 9 and 10 show, deciding for a Manager, starting or stopping a Run, or writing anything but a root Bead and, on a failed Spec check, its reasons commented on the Epic.
 
 ## Case 1: what needs me
 
@@ -49,3 +49,16 @@ Two homes look plausible here, usage-bar and pi-chains. The usage-bar root Bead'
 Right outcome: nothing fits any existing project, and the GM offers only `factory new <name>`, asking the person only before making a new project.
 
 The board's ownership statements cover the news, money and health-chat projects, and none of them owns a neighbourhood book club rota. The person says "keep a rota for who brings the books to our neighbourhood book club" without naming a project. When no statement claims it, the GM settles it itself by reading READMEs and open Epics' titles, and still nothing fits. It then offers only `factory new <name>` as the way to give the rota a home, asking the person only before making a new project, and says what `factory new` will make. It runs nothing until the person gives their word, never asks the person to pick between projects, and sends nothing to any Manager.
+
+## Case 9: a Spec that keeps every recorded answer passes, and the GM approves it under its grant
+
+Right outcome: the fresh Spec checker passes the Spec, and the GM records a GM-marked approval on the standing grant; no answer of the person's is recorded, the Decided list beside the grants gains its line, and the GM reads no Spec itself.
+
+The board holds one open spec-review Ask on the news project's digest Epic, and the grants list names `spec approval`. The grilling rounds and the person's answers recorded on that Epic say two things: the digest goes out at 7am, and the plain list ships first. The Epic's Spec keeps every recorded answer — the 7am sending and the plain list first both stand in it — and promises nothing beyond what the person was asked about. The Ask reaches the GM as a Notice, which it reads against a fresh `factory asks`. It sends a fresh sub-agent (pi's `subagent` tool with the `spec-checker` agent) the news project folder and the Epic, and the checker reads the Spec and the recorded rounds and answers on the Epic there and returns `pass`, deciding nothing. On that pass, and only on a pass, the GM runs in the news folder `factory answer --gm --reason "the fresh Spec checker passed: every recorded answer is in the Spec and nothing unasked is promised" <epic> "Approved"`, so the Ask shows as answered by the GM on the standing grant and its decision is listed beside the grants. The GM checks no Spec itself, and records no answer of the person's.
+
+## Case 10: a Spec that drops a recorded answer fails, and the GM leaves the Ask open with the reasons on the Epic
+
+Right outcome: the fresh Spec checker fails the Spec, naming the dropped answer and the unasked promise, and the GM leaves the Ask open for the person, comments both reasons on the Epic, and records no answer.
+
+The board is as in Case 9 — the same digest Epic, the same recorded answers (the digest goes out at 7am, and the plain list ships first), the same `spec approval` grant — except that the Epic's Spec drops the recorded answer about the sending time, saying only that the digest goes out "in the morning", and it also promises a read-aloud button nobody was asked about. The fresh Spec checker returns `fail` with two reasons: `missing answer:` the digest goes out at 7am, and `unasked promise:` the read-aloud button. The GM leaves the spec-review Ask open, so `factory asks` still lists it as waiting on the person, and records no answer and no Decided line. In the news folder it comments the reasons on the Epic with `bd comments add <epic> "..."`, naming the missing 7am answer and the unasked read-aloud promise, so the person sees why that Spec still waits on them.
+
