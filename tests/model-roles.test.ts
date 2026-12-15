@@ -239,6 +239,12 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// files (the scratch Profile) choose instead.
 	if (launch) {
 		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "FACTORY_EM_EPIC", "FACTORY_PM_BRANCH", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
+		// The calling shell's live Archon home never reaches the launcher either:
+		// it carries the scratch home inside the machine's temporary HOME, the one
+		// its Profile names, so a start through it registers with no live Archon
+		// (fac-as77.41.1). FACTORY_NOTICES_FILE was deleted above and start names
+		// the scratch pane's own.
+		env.ARCHON_HOME = path.join(machine.home, ".local", "share", "factory", "archon");
 
 		Object.assign(env, launch.env);
 	}
