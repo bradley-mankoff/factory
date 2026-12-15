@@ -17,18 +17,22 @@
  * Asks and gates, names the pane quiet asks for, locks the console, ages the last
  * input, names the quiet window, makes a read fail, and counts the reads a turn
  * makes, without a real Beads
- * database, Archon, presence read or the Mac's own sounded-Asks record. The
- * read budget a batch of new Asks is read inside is also checked directly, at
- * the module seam bin/report-pm uses: python3 loads bin/factory as a module
- * with a controlled clock, so no test waits for real time to pass, and the
- * cut-off case runs one sleeping child only until its deadline cuts it off.
- * Those cases read back through ReadBudget.claim_new_read and run_bounded,
- * the one owner every bounded read shares. Other budget cases run the whole
- * quiet turn through that same loaded module, at the subcommand seam above:
- * `factory.quiet(["--project", repo])` with a clock that stands still except
- * when a stand-in read answers, each answer advancing it by a named step, so
+ * database, Archon, presence read or the Mac's own sounded-Asks record. Every
+ * turn in this file runs through bin/factory loaded as a module, the way
+ * bin/report-pm loads it, with a controlled clock: python3 loads the module
+ * with a step-clock in factory.time, so no test waits for real time to pass
+ * and no turn's read budget is spent by wall-clock load. An ordinary turn's
+ * clock never advances (a zero step per read), so the 1.2 second budget and
+ * 1.65 second hard deadline never cut a read off merely because the parallel
+ * suite slowed that read down — quiet's own deadline is set by
+ * pi-herdr-ding's 2 second kill in life, and a turn that only failed to
+ * finish reading inside it would flake between sounding and forgetting an
+ * Ask from run to run. The budget cases name a half-second step instead, so
  * a batch of new Asks stops partway through a turn and the next turn carries
- * on, with no test waiting for real time to pass. The stand-ins are the only
+ * on, choreographed by the step rather than the load. The cut-off case runs
+ * one sleeping child only until its deadline cuts it off. Those cases read
+ * back through ReadBudget.claim_new_read and run_bounded, the one owner
+ * every bounded read shares. The stand-ins are the only
  * `bd`, `archon` and `ioreg` on the child's PATH, so the Mac's own state is
  * never read.
  */
@@ -63,7 +67,13 @@ type AskSpec = {
 
 type Machine = {
 	repo: string;
-	/** Runs `factory quiet --project <folder>`, as pi-herdr-ding does at a turn's end. */
+	/**
+	 * Runs one quiet turn for `folder` through bin/factory loaded as a module, as
+	 * pi-herdr-ding's hold check runs it at a turn's end, with a clock that never
+	 * advances: every stand-in read still runs, but the read budget and hard
+	 * deadline cannot cut one off because parallel-suite load slowed it. The
+	 * answer reads back as the subcommand's exit status and stderr.
+	 */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
@@ -71,7 +81,7 @@ type Machine = {
 	 * without any real waiting. The answer reads back as the subcommand's exit
 	 * status and stderr, the way `run` answers.
 	 */
-	runWithClockAdvancingPerRead: (stepSeconds: number) => { status: number | null; stdout: string; stderr: string };
+	runWithClockAdvancingPerRead: (stepSeconds: number, folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/** Lists the open Asks in the order named, as the label read answers them. */
 	orderOpenAsks: (beads: Array<string>) => void;
 	/** Makes only one Bead's `bd comments` read fail, or answers again when null. */
@@ -296,9 +306,6 @@ esac
 		if (key.startsWith("HERDR_")) {delete env[key];}
 	}
 
-	const run = (folder: string = repo) =>
-		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
-
 	// One quiet turn through bin/factory loaded as a module, the way bin/report-pm
 	// loads it. Its clock never moves on its own: the driver below puts a step-clock
 	// in factory.time and wraps run_bounded, the one helper every stand-in read goes
@@ -354,10 +361,10 @@ else:
 print(json.dumps(answer))
 `;
 
-	const runWithClockAdvancingPerRead = (stepSeconds: number) => {
+	const runWithClockAdvancingPerRead = (stepSeconds: number, folder: string = repo) => {
 		const result = spawnSync(
 			"python3",
-			["-I", "-c", quietTurnScript, factoryCommand, repo, String(stepSeconds)],
+			["-I", "-c", quietTurnScript, factoryCommand, folder, String(stepSeconds)],
 			{ encoding: "utf8", timeout: 10_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
 		);
 		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
@@ -366,6 +373,14 @@ print(json.dumps(answer))
 		const answer = JSON.parse(result.stdout ?? "") as { status: number; stderr: string };
 		return { status: answer.status, stdout: "", stderr: answer.stderr };
 	};
+
+	// An ordinary turn, through the same loaded module with a zero step: the clock
+	// stands still, so the turn reads every Ask it means to read however long a
+	// stand-in read takes under the parallel suite's load, and the budget cases
+	// below are the only ones whose clock advances. This file's subject is what a
+	// turn reads, remembers and sounds for, at the module seam bin/report-pm
+	// loads; no case here runs bin/factory as a real process.
+	const run = (folder: string = repo) => runWithClockAdvancingPerRead(0, folder);
 
 	return {
 		repo,

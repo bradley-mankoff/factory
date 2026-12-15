@@ -93,6 +93,8 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
 	printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
 	printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
+	printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
+	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
@@ -151,6 +153,12 @@ exit 0
 	// A Run an EM started carries the Epic it leads: start would take this test's PM for
 	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
 	delete baseEnv.FACTORY_EM_EPIC;
+	// The calling shell's live Archon home and Notice file are a Manager's launch
+	// settings, not this test's: start exports the Archon home it inherits when the
+	// Profile names none and registers an Epic's repo there, so the child carries
+	// the scratch home below and no inherited Notice file (fac-as77.41.1).
+	delete baseEnv.ARCHON_HOME;
+	delete baseEnv.FACTORY_NOTICES_FILE;
 	// A Run's shell may carry a hold command of its own; a test reads what start set, and
 	// never one inherited from the Run that runs it, unless the test names one itself.
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
@@ -167,6 +175,11 @@ exit 0
 			PATH: `${bin}:${process.env.PATH}`,
 			HERDR_LOG: herdrLog,
 			ARCHON_LOG: archonLog,
+			// The scratch Archon home inside the test's temporary HOME, where the
+			// stand-in Archon above sits: a Profile naming another home overwrites
+			// it as start reads the Profile, and a Profile naming none leaves this
+			// scratch one standing, never the calling shell's live home (fac-as77.41.1).
+			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
 			// The launcher must replace this, not pass an inherited one through: a Project
 			// Manager runs in the Factory's own pi folder (fac-0r6.1).
 			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
@@ -428,6 +441,51 @@ void test("an inherited live pane id never reaches herdr", () => {
 		else {process.env.HERDR_PANE_ID = savedPane;}
 		if (savedEnv === undefined) {delete process.env.HERDR_ENV;}
 		else {process.env.HERDR_ENV = savedEnv;}
+	}
+});
+
+void test("a Manager start inherits no live Archon home or Manager launch variables from the calling shell", () => {
+	// The seam is this harness's child environment (fac-as77.41.1): a check run from
+	// an Epic Manager's pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC,
+	// FACTORY_PM_BRANCH and FACTORY_NOTICES_FILE, and start would take the throwaway
+	// repo for that Epic and register it in the live Archon. The Profile here names
+	// no Archon home, so only the harness can name the scratch one. This fails
+	// before the harness change: the child carries the canary Archon home.
+	const saved: Record<string, string | undefined> = {
+		ARCHON_HOME: process.env.ARCHON_HOME,
+		FACTORY_EM_EPIC: process.env.FACTORY_EM_EPIC,
+		FACTORY_PM_BRANCH: process.env.FACTORY_PM_BRANCH,
+		FACTORY_NOTICES_FILE: process.env.FACTORY_NOTICES_FILE,
+	};
+	process.env.ARCHON_HOME = "/live/canary/archon-home";
+	process.env.FACTORY_EM_EPIC = "fac-live-canary";
+	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
+	process.env.FACTORY_NOTICES_FILE = "/live/canary/notices.md";
+
+	try {
+		const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\n" });
+		const result = h.run(path.join(repoRoot, "project-manager", "start"));
+
+		assert.equal(result.status, 0, result.stderr);
+		const launch = h.readLaunch(result.capture);
+		assert.equal(
+			launch.env.ARCHON_HOME,
+			path.join(h.home, ".local", "share", "factory", "archon"),
+			"the child carries the scratch Archon home, never the calling shell's live one",
+		);
+		assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the child");
+		assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no inherited branch reaches the child");
+		assert.equal(
+			launch.env.FACTORY_NOTICES_FILE,
+			path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md"),
+			"the Notice file is the scratch pane's, never the inherited live one",
+		);
+		assert.deepEqual(archonCalls(h.archonLog), [], "a Project Manager start registers nothing with Archon");
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) {delete process.env[key];}
+			else {process.env[key] = value;}
+		}
 	}
 });
 
@@ -900,17 +958,13 @@ void test("pm starts as today when herdr is missing", () => {
 	fs.mkdirSync(onlyPi, { recursive: true });
 	fs.copyFileSync(path.join(h.root, "bin", "pi"), path.join(onlyPi, "pi"));
 	const capture = path.join(h.root, "capture-missing");
+	// The harness's own child environment, with only the PATH narrowed: spreading
+	// process.env here would hand the start the calling shell's live Archon home
+	// and Manager launch variables again (fac-as77.41.1).
 	const result = spawnSync(path.join(repoRoot, "project-manager", "pm"), [], {
 		cwd: h.repo,
 		encoding: "utf8",
-		env: {
-			...process.env,
-			HOME: h.home,
-			PATH: `${onlyPi}:/usr/bin:/bin`,
-			CAPTURE: capture,
-			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
-			FACTORY_DEMOS: "/inherited/demos",
-		},
+		env: h.childEnv({ PATH: `${onlyPi}:/usr/bin:/bin`, CAPTURE: capture }),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
