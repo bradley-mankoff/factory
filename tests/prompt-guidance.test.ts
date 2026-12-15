@@ -627,6 +627,13 @@ void test("the EM preamble puts the EM's questions to the Human on its Epic's Be
 	assert.match(flat, /Ask the Human yourself about your Epic's Beads/);
 	assert.match(flat, /put each question on the Bead it concerns with `factory ask`/);
 	assert.match(flat, /show the question in full in your own tab/);
+	assert.match(flat, /taste, a Decision inside your Epic from a Run that landed, a gate on one of its Beads — stay with you/, "taste, landed-Run Decisions and gates stay with the Epic Manager");
+});
+
+void test("the EM preamble sends a question a Bead's Run that ended without landing leaves to the Human through its Project Manager's answer, not from the Epic Manager itself", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /except for a question a Bead's Run that ended without landing leaves/, "the rule telling the Epic Manager to ask the Human itself names the unlanded-Run exception first");
+	assert.match(flat, /When a Bead's Run ended without landing leaves a question, that question reaches the Human through your Project Manager's answer, not from you/, "a question from a Run that ended without landing reaches the Human through the Project Manager's answer");
 });
 
 void test("the EM preamble sends its Project Manager a Notice in three cases, by who owns what an answer would change", () => {
@@ -654,9 +661,9 @@ void test("the EM preamble says the EM records an unlanded Run, sends one Notice
 	assert.match(flat, /When that answer Notice arrives, do the next step it names/);
 });
 
-void test("the EM preamble states the Epic-to-Project-Manager Notice form explicitly, so the EM sends its ready Notice to its Project Manager and not back to itself", () => {
+void test("the EM preamble states the Epic-to-Project-Manager Notice form explicitly, so the EM sends any of its Notices to its Project Manager and not back to itself", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /To send either Notice, run `~\/\.local\/share\/factory\/bin\/tell-pm "<epic id>" "<one line>"`/, "the preamble names the tell-pm Epic-id form the EM sends its Project Manager a Notice with");
+	assert.match(flat, /To send any of these Notices, run `~\/\.local\/share\/factory\/bin\/tell-pm "<epic id>" "<one line>"`/, "the preamble names the tell-pm Epic-id form the EM sends its Project Manager a Notice with");
 	assert.match(flat, /From this Epic Manager pane that Epic-id form reaches your Project Manager instead of coming back to you/, "the preamble says that form reaches the Project Manager from the EM's own pane");
 	assert.match(flat, /FACTORY_PM_AGENT names this Epic's own Epic Manager pane/, "the preamble names why: the sender's pane is this Epic's own Epic Manager pane");
 	assert.match(flat, /The same form from your Project Manager's pane reaches you/, "the preamble says the same form from the Project Manager reaches this Epic Manager");
