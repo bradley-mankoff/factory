@@ -299,23 +299,33 @@ open(path, "w").write("\n".join(lines) + "\n")
 EOF
 }
 
-# Takes the Claude bridge out of one pi folder's settings file: its package entry and the
-# thinking levels the shipped settings name for claude-bridge models. A plain install merges
-# the shipped settings, which name the bridge for a Mac that chose Claude, so a Mac that did
-# not keeps no bridge in the list a session there loads. Nothing else in the file changes.
-remove_bridge_from_settings() {
-	[ -f "$1" ] || return 0
+# Whether a Chains file names any role, so install can tell the blank file a plain install
+# wrote from a Mac's own model lists (fac-as77.19.1). A file that is not a JSON object with
+# at least one role counts as naming none.
+chains_has_roles() {
 	python3 - "$1" <<'EOF'
 import json, sys
-path = sys.argv[1]
-data = json.load(open(path))
-packages = [source for source in data.get("packages", []) if "pi-claude-bridge" not in source]
-levels = {model: level for model, level in data.get("modelThinkingLevels", {}).items() if not model.startswith("claude-bridge/")}
-if packages != data.get("packages", []) or levels != data.get("modelThinkingLevels", {}):
-    if "packages" in data:
-        data["packages"] = packages
-    if "modelThinkingLevels" in data:
-        data["modelThinkingLevels"] = levels
+try:
+    chains = json.load(open(sys.argv[1]))
+except Exception:
+    chains = {}
+sys.exit(0 if isinstance(chains, dict) and chains else 1)
+EOF
+}
+
+# Adds the Claude bridge to one pi folder's settings package list, at the front, after the
+# shipped settings merge replaced the list with the shipped one that names no bridge
+# (fac-as77.19.1). The caller runs this only on a Mac that chose Claude and has Claude Code,
+# after install_bridge fetched the fork into the folder; this puts it in the list the
+# sessions there load. Nothing else in the file changes.
+add_bridge_to_settings() {
+	python3 - "$1" "$bridge" <<'EOF'
+import json, os, sys
+path, source = sys.argv[1], sys.argv[2]
+data = json.load(open(path)) if os.path.exists(path) else {}
+packages = data.get("packages", [])
+if source not in packages:
+    data["packages"] = [source, *packages]
     json.dump(data, open(path, "w"), indent=2)
     open(path, "a").write("\n")
 EOF
@@ -328,9 +338,9 @@ EOF
 # claude-bridge model in a Manager's session as it does in a Run's. A folder that still
 # holds the old npm bridge loses its npm copy here, because pi identifies an npm package by
 # name and a git package by its repository URL, so leaving both would load both copies and
-# register the claude-bridge provider twice; its settings entry goes with the settings merge
-# that follows in both folders, which replaces the package list with the shipped one naming
-# the fork. A second install that already has the fork asks pi for nothing again and leaves
+# register the claude-bridge provider twice; its old npm settings entry is cleared by the
+# settings merge below, and the fork is put back in the shipped list after the merge when
+# Claude is chosen. A second install that already has the fork asks pi for nothing again and leaves
 # no npm copy behind.
 #
 # For one bridge install under a found Claude Code (fac-as77.19.2), the folder settings'
@@ -694,10 +704,9 @@ install_factory() {
 	# and name this program in their bridge settings, so Managers, Runs and the person
 	# share the one Claude Code (fac-as77.19.2). A Mac that chose Claude and has none gets
 	# it from Anthropic's own installer, then is looked for again, so they can sign in with
-	# claude auth login (fac-as77.19.3). Still missing, every bridge step below is skipped
-	# and the shipped settings' bridge entry is taken out instead, so no folder loads a
-	# bridge with no program behind it, including one an earlier install left holding a
-	# bridge whose bundled copy that install removed.
+	# claude auth login (fac-as77.19.3). Still missing, every bridge step below is skipped,
+	# so no folder loads a bridge with no program behind it, including one an earlier
+	# install left holding a bridge whose bundled copy that install removed.
 	claude_code_path=
 	if [ -n "$claude_chosen" ]; then
 		claude_code_path=$(find_claude_code) || claude_code_path=
@@ -712,12 +721,12 @@ install_factory() {
 	# The Chains file the Profile names. Install ships no models: a Mac with no file there
 	# gets a blank one, with no roles, and scripts/setup models asks the person for each
 	# role's models (fac-as77.29.2). An existing file is the Mac's own and is never changed
-	# here; adding --claude to such a Mac says how to put Claude in its model lists. The
-	# Human edits this copy per Mac, and the pi-chains package reads
-	# <agent dir>/chains.json, which install links to it in both pi folders
-	# (fac-qpv.1.1, fac-qpv.8.1).
+	# here; adding --claude to a Mac whose file names roles says how to put Claude in its
+	# model lists, while a blank file gets no such sentence. The Human edits this copy per
+	# Mac, and the pi-chains package reads <agent dir>/chains.json, which install links to
+	# it in both pi folders (fac-qpv.1.1, fac-qpv.8.1).
 	if [ -f "$CHAINS" ]; then
-		if [ -n "$claude_new" ]; then
+		if [ -n "$claude_new" ] && chains_has_roles "$CHAINS"; then
 			echo "Your model lists already exist, so install left them unchanged; run $src/scripts/setup models --yes --edit to put Claude in them."
 		fi
 	else
@@ -952,8 +961,11 @@ WRAPPER
 	# stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
-	# A Mac with no Claude Code found loads no bridge, so the shipped settings' bridge entry goes.
-	if [ -z "$claude_code_path" ]; then remove_bridge_from_settings "$pm_dir/settings.json"; fi
+	# The shipped package lists name no bridge. A Mac that chose Claude and has a Claude Code
+	# gets the bridge in its Manager folder's list here, after the merges above replaced any
+	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
+	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json"; fi
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
 	# They go in after the merge, which would otherwise replace pi's record of them.
@@ -1046,10 +1058,11 @@ WRAPPER
 	pi_packages "$pi_dir" pi-chains pi-flows pi-bash-timeout
 	# The web search a research or task node searches with (fac-691), pinned as above.
 	pi_install "$pi_dir" "npm:$web_search"
-	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, before
-	# the settings merge below replaces the package list with the shipped one, on a Mac that
-	# chose Claude and has a Claude Code found; a plain install, and one whose Claude
+	# The bridge a Run's claude-bridge entries need, in this folder's own git folder, on a Mac
+	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
+	# The bridge is put back into the settings list after the merge below, which replaces the
+	# list with the shipped one naming no bridge.
 	if [ -n "$claude_code_path" ]; then install_bridge "$pi_dir"; fi
 	# The session activity recorder, the Factory's one extension loaded in both a Project
 	# Manager's session and every Run node's, so each Manager turn and each Run's nodes land
@@ -1059,8 +1072,11 @@ WRAPPER
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
-	# A Mac with no Claude Code found loads no bridge, so the shipped settings' bridge entry goes.
-	if [ -z "$claude_code_path" ]; then remove_bridge_from_settings "$pi_dir/settings.json"; fi
+	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
+	# gets the bridge in its Run folder's list here, after the merge above replaced any
+	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
+	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"

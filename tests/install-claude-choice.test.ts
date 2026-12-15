@@ -106,6 +106,28 @@ void test("install with --claude records the choice in the Profile, installs the
 	}
 });
 
+void test("a plain install then --claude adds the bridge without claiming a blank model list already exists", () => {
+	const mac = makeMac({ bare: true });
+
+	try {
+		installOk(mac);
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "a plain install writes a blank Chains file");
+		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "", "a plain install records no Claude choice");
+
+		const result = installOk(mac, ["--claude"]);
+		const out = `${result.stdout}\n${result.stderr}`;
+		assert.equal(profileValue(mac.home, mac.profile, "CLAUDE"), "yes", "--claude on a plain-installed Mac records the choice");
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.ok(packagesOf(mac.home, agent).includes(bridge), `the ${agent} package list names the bridge`);
+			assert.ok(existsSync(bridgeGitFolder(mac.home, agent)), `the ${agent} git folder holds the bridge`);
+		}
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the blank Chains file stays blank");
+		assert.doesNotMatch(out, /model lists already exist|left them unchanged/, "install does not claim blank model lists already exist");
+	} finally {
+		removeMac(mac);
+	}
+});
+
 void test("a later install without --claude keeps the bridge on a Mac that chose Claude", () => {
 	const mac = makeMac({ bare: true });
 
