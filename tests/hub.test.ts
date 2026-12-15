@@ -50,8 +50,11 @@ type HubAsk = {
 	video_gone?: boolean;
 	asking_pane: string | null;
 };
+type HubProposal = { project: string; priority: number | null; due: string | null };
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
+	/** The dispatch proposal (fac-ook.7): the projects to set going next, in the order they are proposed. Older page fixtures without one read as no proposal. */
+	proposal?: Array<HubProposal>;
 	projects: Array<{
 		project: string;
 		priority: number | null;
@@ -388,8 +391,8 @@ const scratchMac = (): Mac => {
 	// alpha (P2) is the project in motion: an EM pane is up and two of its six Runs below
 	// are running or paused; the rest count for nothing in motion.
 	const alpha = project("alpha", 2);
-	// beta (P0) has only an open Epic; gamma (P1, due) only an open Ask. Both still get a
-	// section, ahead of alpha in roadmap order.
+	// beta (P0) has an open Epic, partly done (below); gamma (P1, due) only an open Ask.
+	// Both still get a section, ahead of alpha in roadmap order.
 	const beta = project("beta", 0, "2099-01-01");
 	const gamma = project("gamma", 1, "2099-06-01");
 	// delta (P0) has nothing open, up or running, so it gets no section at all.
@@ -398,6 +401,12 @@ const scratchMac = (): Mac => {
 	// open Ask. It still gets a section, behind beta on the due-date tiebreak between
 	// two P0 projects and ahead of every P1 project.
 	const epsilon = project("epsilon", 0, "2099-03-01");
+	// zeta (P2, no due date) carries only a claimed Bead whose Run ended without
+	// landing (its Run fixture is below): a loose end with the weakest roadmap
+	// place of the projects the proposal test ranks, so the test can show a
+	// loose end outranking a better-placed project with no loose end. It has no
+	// open Epic, Epic Manager, Run in motion or open Ask, so it gets no section.
+	const zeta = project("zeta", 2);
 	// socratic-dialogue-facilitator (P1, no due date) is in motion only because its Epic
 	// Manager is up. Its 29-character name is over the line bin/pm-pane draws: the EM
 	// pane name stops at 32 characters by shortening the project part and keeping the
@@ -440,12 +449,19 @@ const scratchMac = (): Mac => {
 	// Epic id — never with the id itself.
 	const alphaEpic = bead(alpha.repo, ["--type=epic", "--title=Alpha Epic Title", `--parent=${alpha.rootId}`]);
 
-	bead(beta.repo, ["--type=epic", "--title=Beta Epic", `--parent=${beta.rootId}`]);
+	const betaEpic = bead(beta.repo, ["--type=epic", "--title=Beta Epic", `--parent=${beta.rootId}`]);
+	// Beta's Epic is partly done: one of its Beads is closed and one is still open.
+	const betaDoneBead = bead(beta.repo, ["--type=task", "--title=Beta done bead", `--parent=${betaEpic}`]);
+	runOrFail(beta.repo, "bd", ["close", betaDoneBead]);
+	bead(beta.repo, ["--type=task", "--title=Beta open bead", `--parent=${betaEpic}`]);
 	const closedEpic = bead(delta.repo, ["--type=epic", "--title=Delta Epic", `--parent=${delta.rootId}`]);
 	runOrFail(delta.repo, "bd", ["close", closedEpic]);
 
 	const gammaBead = bead(gamma.repo, ["--type=task", "--title=Ship the list"]);
-	const allRepos = [alpha.repo, beta.repo, gamma.repo, delta.repo, epsilon.repo, socratic.repo, plainVoice.repo, autocorrect.repo];
+	// Zeta's claimed Bead: its Run below ends without landing, leaving it claimed.
+	const zetaBead = bead(zeta.repo, ["--type=task", "--title=Zeta stalled bead", "--description=Stalled zeta work."]);
+	runOrFail(zeta.repo, "bd", ["update", zetaBead, "--claim"]);
+	const allRepos = [alpha.repo, beta.repo, gamma.repo, delta.repo, epsilon.repo, socratic.repo, plainVoice.repo, autocorrect.repo, zeta.repo];
 	writeFileSync(join(home, ".config", "factory", "projects"), allRepos.map((repo) => `${repo}\n`).join(""));
 
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: [standin, process.env.PATH ?? ""].join(":") };
@@ -482,10 +498,27 @@ const scratchMac = (): Mac => {
 		env,
 	});
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
+	// Delta's Ask has been answered and its Project Manager has not acted on
+	// the answer yet: the answered label is still on its Bead, so delta is a
+	// loose end with no open Ask, Epic Manager, Run in motion or open Epic.
+	const deltaBead = bead(delta.repo, ["--type=task", "--title=Delta answered Ask bead"]);
+	const deltaAsked = spawnSync(factoryCommand, ["ask", deltaBead, "decision", "Should delta start its next Epic?"], {
+		cwd: delta.repo,
+		encoding: "utf8",
+		env: { ...env, FACTORY_PM_AGENT: "pm-delta" },
+	});
+	assert.equal(deltaAsked.status, 0, deltaAsked.stderr || deltaAsked.stdout);
+	const deltaAnswered = spawnSync(factoryCommand, ["answer", deltaBead, "yes, start it"], {
+		cwd: delta.repo,
+		encoding: "utf8",
+		env,
+	});
+	assert.equal(deltaAnswered.status, 0, deltaAnswered.stderr || deltaAnswered.stdout);
 
 	// The stand-in herdr: alpha's, socratic-dialogue-facilitator's and both pi-*
 	// projects' EMs are up with an agent in them, beta's EM pane is stopped (no
-	// agent, so it counts for nothing), and alpha's PM pane is no EM at all. Each
+	// agent, so it counts for nothing), alpha's and beta's PM panes are no EMs at all,
+	// and beta's PM is up with an agent in it, so a "go" for beta finds it running. Each
 	// EM pane stands in its Epic Manager folder, epics/<project>/<epic id> under
 	// the scratch home, the way bin/factory starts it.
 	const panes = join(root, "panes.json");
@@ -496,6 +529,7 @@ const scratchMac = (): Mac => {
 		{ label: autocorrectEm, agent: "pi", pane_id: "w1:p5", cwd: emCwd("pi-prompt-autocorrect", "pi-prompt-autocorrect-9na") },
 		{ label: "em-beta-fac-88", pane_id: "w1:p8", cwd: emCwd("beta", "fac-88") },
 		{ label: "pm-alpha", agent: "pi", pane_id: "w1:p1", cwd: alpha.repo },
+		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
 	] } })}\n`);
 	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") cat "$HUB_PANES" ;;\nesac\n`, { mode: 0o755 });
 
@@ -528,8 +562,9 @@ const scratchMac = (): Mac => {
 		runFor("alpha", { id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
 	];
 	const epsilonRuns = [runFor("epsilon", { id: "run-4", status: "running" })];
-	const runsByProject: Record<string, Array<Record<string, string>>> = { alpha: alphaRuns, epsilon: epsilonRuns };
-	const allRuns = [...alphaRuns, ...epsilonRuns];
+	const zetaRuns = [runFor("zeta", { id: "run-zeta-stalled", status: "failed", user_message: message("pm-zeta", zetaBead), started_at: daysAgo(3), completed_at: daysAgo(2) })];
+	const runsByProject: Record<string, Array<Record<string, string>>> = { alpha: alphaRuns, epsilon: epsilonRuns, zeta: zetaRuns };
+	const allRuns = [...alphaRuns, ...epsilonRuns, ...zetaRuns];
 	for (const repo of allRepos) {
 		const name = basename(repo);
 		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? allRuns })}\n`);
@@ -578,6 +613,15 @@ const scratchMac = (): Mac => {
 	getFor("run-stalled", {
 		workflow_name: "factory-build-gated",
 		working_path: alpha.repo,
+		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
+		nodes: [
+			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "land", state: "skipped" },
+		],
+	});
+	getFor("run-zeta-stalled", {
+		workflow_name: "factory-build-gated",
+		working_path: zeta.repo,
 		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
 		nodes: [
 			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
@@ -849,6 +893,64 @@ void test("the page's data counts what is in motion and lists each active projec
 	);
 });
 
+void test("the proposal ranks projects with loose ends first, then by roadmap priority and due date, leaves out projects already in motion, and stops at two when the Profile names no PARALLEL_PROJECTS", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	// Beta's Epic is partly done and delta carries an answered Ask its Project
+	// Manager has not acted on: both loose ends outrank every project without
+	// one, in roadmap order between themselves (beta's due date puts it ahead
+	// of the due-less delta at the same P0). The proposal stops at two, the
+	// default when the Profile names no PARALLEL_PROJECTS, so zeta's claimed
+	// Bead whose Run ended without landing is third — still ahead of gamma,
+	// whose better roadmap place (P1, due) carries no loose end — and gamma
+	// follows it. Alpha, epsilon, socratic-dialogue-facilitator and both pi-*
+	// projects are already in motion, so none of them is proposed.
+	assert.deepEqual(
+		data.proposal?.map((each) => each.project),
+		["beta", "delta"],
+		"the two loose-end projects in roadmap order, and no project already in motion",
+	);
+});
+
+void test("building the data sends nothing: the proposal only proposes, and nothing starts until the person taps", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	await hub.ask("/data.json");
+	assert.equal(noticeFor(machine, "pm-beta"), "", "no get-to-work Notice was left for beta's Project Manager by building the data");
+});
+
+void test("the proposal stops at the Profile's PARALLEL_PROJECTS when the person sets it", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const profilePath = join(machine.home, ".config", "factory", "profile");
+	const profileAsInstalled = readFileSync(profilePath, "utf8");
+	t.after(() => writeFileSync(profilePath, profileAsInstalled));
+	writeFileSync(profilePath, `${profileAsInstalled}PARALLEL_PROJECTS=4\n`);
+
+	// The next builds read the setting: every loose end first (zeta's claimed
+	// stalled Bead ahead of gamma, though gamma's P1 outranks zeta's P2),
+	// then gamma by roadmap place, four in all and no fifth project.
+	const deadline = Date.now() + 30000;
+	let proposed: Array<string> = [];
+	while (Date.now() < deadline) {
+		const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+		proposed = (data.proposal ?? []).map((each) => each.project);
+		if (proposed.length === 4) {break;}
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+	assert.deepEqual(
+		proposed,
+		["beta", "delta", "zeta", "gamma"],
+		"four proposed: the three loose ends in roadmap order, then gamma, stopping at the person's PARALLEL_PROJECTS",
+	);
+});
+
 void test("a Run counts once, under the project it belongs to, when Archon lists it for a project it does not know", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
@@ -1024,13 +1126,14 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 		const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(opened.reply.body);
 		assert.ok(scriptMatch, "the page carries its script");
 		const counts = pageElement();
+		const proposal = pageElement();
 		const projects = pageElement();
 		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
 		const sandbox = {
 			location: { pathname, href: pageUrl.href },
 			document: {
 				createElement: (tag: string) => pageElement(tag),
-				getElementById: (id: string) => (id === "counts" ? counts : projects),
+				getElementById: (id: string) => (id === "counts" ? counts : id === "proposal" ? proposal : projects),
 			},
 			fetch: async (asked: string) => {
 				const { reply } = await getThrough(new URL(asked, pageUrl));
@@ -1070,6 +1173,7 @@ void test("a write to the hub server is refused", async (t) => {
  */
 const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }): Promise<{
 	counts: PageElement;
+	proposal: PageElement;
 	projects: PageElement;
 	sectionUnder: (parent: PageElement, prefix: string) => PageElement;
 	refreshPage: () => Promise<void>;
@@ -1079,6 +1183,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(body);
 	assert.ok(scriptMatch, "the page carries its script");
 	const counts = pageElement();
+	const proposal = pageElement();
 	const projects = pageElement();
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
@@ -1086,7 +1191,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 		location: { pathname: "/" },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
-			getElementById: (id: string) => (id === "counts" ? counts : projects),
+			getElementById: (id: string) => (id === "counts" ? counts : id === "proposal" ? proposal : projects),
 		},
 		fetch: async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
 			if (options?.method === "POST") {
@@ -1117,6 +1222,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 
 	return {
 		counts,
+		proposal,
 		projects,
 		sentToServer,
 		sectionUnder: (parent, prefix) => {
@@ -1361,6 +1467,10 @@ const answerViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Recor
 /** One priority change sent to the hub server the way the page sends it, with the headers given. */
 const priorityViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/priority", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
+
+/** One "go" sent to the hub server the way the page sends it, with the headers given. */
+const goViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+	hub.ask("/go", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
 /** A root Bead's priority as bd reads it back in a scratch repo. */
 const priorityOfRoot = (repo: string, rootId: string): number => {
@@ -2314,4 +2424,76 @@ void test("a project with no root Bead shows a disabled P\u2014 in its header, n
 	await page.refreshPage();
 	assert.equal(control().value, "1", "once the project has a root Bead priority, the control shows it");
 	assert.equal(control().disabled, false, "and the control can be used again");
+});
+
+void test("at the top of the page each proposed project stands with a go beside it, and the go is sent only when the person taps it", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const current: HubData = {
+		counts: { projects: 0, ems: 0, runs: 0 },
+		proposal: [
+			{ project: "beta", priority: 0, due: "2099-01-01" },
+			{ project: "gamma", priority: 1, due: "2099-06-01" },
+		],
+		projects: [],
+	};
+	const page = await runPage(answer.body, () => current);
+	const rows = Array.from(page.proposal.children).filter((child) => child.tagName === "div");
+	assert.equal(rows.length, 2, "one row at the top of the page for each proposed project");
+	assert.match(rows[0]?.textContent ?? "", /beta/, "the first proposed project stands first");
+	assert.match(rows[1]?.textContent ?? "", /gamma/, "and the second stands second");
+	assert.equal(page.sentToServer.length, 0, "showing the proposal sent nothing by itself");
+	await buttonIn(rows[0] as PageElement, "go").onclick?.();
+	assert.equal(page.sentToServer.length, 1, "tapping go sent one request");
+	assert.equal(page.sentToServer[0]?.path, "/go", "to the go endpoint, at the page's own address");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "beta" }, "for the project beside the tapped go");
+	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
+});
+
+void test("when nothing is proposed, the top of the page says so plainly instead of standing empty", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const dataWithNothingProposed: HubData = { counts: { projects: 0, ems: 0, runs: 0 }, proposal: [], projects: [] };
+	const page = await runPage(answer.body, () => dataWithNothingProposed);
+	assert.equal(Array.from(page.proposal.children).filter((child) => child.tagName === "div").length, 0, "no proposed project stands at the top of the page");
+	assert.match(page.proposal.textContent, /Nothing to set going/, "a plain line says there is nothing to set going");
+});
+
+void test("\"go\" beside a proposed project leaves its Project Manager the get-to-work Notice through report-pm", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const reply = await goViaHub(hub, { project: "beta" }, { "X-Hub-Key": pageKey(page.body) });
+	assert.equal(reply.status, 200, reply.body);
+	assert.match(
+		noticeFor(machine, "pm-beta"),
+		/From the hub page, on the person's word: get to work/,
+		"beta's Project Manager has the get-to-work Notice report-pm left for it",
+	);
+});
+
+void test("\"go\" without the person's key or identity is refused and leaves no Notice", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const before = noticeFor(machine, "pm-beta");
+	for (const headers of [
+		{},
+		{ "X-Hub-Key": "not-the-page-key" },
+		{ "Tailscale-User-Login": personLogin, Host: `${personTailscaleName}:${hub.port}` },
+		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": "other@example.com", Host: `${personTailscaleName}:${hub.port}` },
+		{ "X-Hub-Key": pageKey(page.body), Host: `evil.example.com:${hub.port}` },
+	] as Array<Record<string, string>>) {
+		const reply = await goViaHub(hub, { project: "beta" }, headers);
+		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
+	}
+	assert.equal(noticeFor(machine, "pm-beta"), before, "no get-to-work Notice was left for beta's Project Manager");
 });

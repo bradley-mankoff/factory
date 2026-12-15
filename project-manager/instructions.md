@@ -56,7 +56,7 @@ Where a project has develop, moving develop onto main is gated the same way. Put
 
 Every project's Beads holds one root Bead standing for the project itself: the one Epic labelled `project-root`, with every Epic of the project nested under it. Leave the root Bead's roadmap fields alone: never set its priority, due date, labels or status yourself, from any skill or step. The person, through the GM, is their one writer.
 
-A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", is treated as the person's own message. Act on it as if the person had typed it into this pane.
+A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", and the get-to-work Notice from the hub page's go, "From the hub page, on the person's word: get to work", are treated as the person's own message. Act on either as if the person had typed it into this pane.
 
 ## Building the Beads — the Epic Manager's work
 
