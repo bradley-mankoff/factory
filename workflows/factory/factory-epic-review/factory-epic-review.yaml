@@ -6,7 +6,9 @@ description: >-
   as in factory-build. A withheld review ends the Run with its findings on the Epic. On
   both approvals the Run records the approval of the Epic branch head it reviewed and
   lands the Epic through `factory land <epic id> --onto <base branch>`, on the base it
-  judged. The Project Manager starts it when the
+  judged — unless the base is one the Profile's `PROTECTED_TARGETS` protects, in which
+  case it records its verdict and approval, lands nothing, and ends as a recorded
+  verdict. The Project Manager starts it when the
   Epic Manager says its Epic is ready to land, from the Epic branch with its landing
   target as base:
   `archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach "<pane> · <epic id>"`.
@@ -316,8 +318,25 @@ nodes:
       fi
       bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: approved. Standards review: approved. $conclusion" || exit $?
 
-  # The landing itself, through `factory land --onto` with the base epic-target saved
-  # for the reviews, so the review lands on the branch it judged even where factory
+  # Whether this review lands at all is decided here, before any `factory land` call,
+  # by whether the base it judged is one the Profile's PROTECTED_TARGETS protects for
+  # this repo: there is no setting that turns landing off — a Mac that must never land
+  # on a branch protects it. The stop must live in this node and never inside
+  # `factory land` itself, which a Project Manager running it by hand still needs.
+  # The Profile is a plain shell file `bin/land` sources the same way, read here with
+  # PROTECTED_TARGETS cleared first so only the Profile itself can set it: no Profile,
+  # or no entry protecting this base, lands as before. The protection is read exactly
+  # as bin/land reads it — the bare repo name protecting no branch and
+  # `<repo>:<branch>,<branch>` naming the branches no landing may move — because a
+  # protected base must end as a recorded verdict, never as a failed landing refused
+  # by bin/land after both reviews passed. A review-only ending leaves the reason in
+  # the `review-only` note bin/finish reads, prints that nothing was landed and exits
+  # 0, so the Run completes: no branch moves, nothing is pushed and no pull request
+  # opens. The verdict comment and approval labels record-verdict and approve-epic
+  # already wrote stand untouched.
+  #
+  # Otherwise the landing itself, through `factory land --onto` with the base epic-target
+  # saved for the reviews, so the review lands on the branch it judged even where factory
   # land's by-hand develop-else-main choice would pick another. It lands the Epic
   # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
   # its reason, closes the Epic Manager's tab and removes its worktree. Its last line,
@@ -330,6 +349,39 @@ nodes:
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
       [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      protected_targets=
+      profile="$HOME/.config/factory/profile"
+      if [ -f "$profile" ]; then
+        unset PROTECTED_TARGETS
+        . "$profile"
+        protected_targets=${PROTECTED_TARGETS:-}
+      fi
+      protected_base=
+      repo_name=
+      common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+      if [ -n "$common" ]; then
+        repo_name=$(basename "$(dirname "$common")")
+        entry=
+        for candidate in $protected_targets; do
+          case $candidate in
+          "$repo_name" | "$repo_name:"*) entry=$candidate ;;
+          esac
+        done
+        protected_branches=
+        if [ -n "$entry" ]; then
+          protected_branches=${entry#"$repo_name"}
+          protected_branches=${protected_branches#:}
+        fi
+        case ",$protected_branches," in
+        *",$base_branch,"*) protected_base=1 ;;
+        esac
+      fi
+      if [ -n "$protected_base" ]; then
+        reason="the Profile protects $repo_name's $base_branch in PROTECTED_TARGETS"
+        printf '%s\n' "$reason" >"$ARTIFACTS_DIR/review-only"
+        printf 'factory-epic-review: review-only ending: %s, so no factory land runs and nothing was landed\n' "$reason"
+        exit 0
+      fi
       out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"

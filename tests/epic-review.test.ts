@@ -30,7 +30,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -229,6 +229,42 @@ const assertVerdictComment = (
 	assert.match(comment, new RegExp(`Check: ${expected.checkResult}`), "the comment names the check result");
 	assert.match(comment, new RegExp(`spec review: ${expected.specVerdict}`, "i"), "the comment names the spec review's verdict");
 	assert.match(comment, new RegExp(`standards review: ${expected.standardsVerdict}`, "i"), "the comment names the standards review's verdict");
+};
+
+/** The Profile land-epic reads, at $HOME/.config/factory/profile in this Run's home. */
+const writeProfile = (run: Run, profile: string): void => {
+	const dir = join(run.dir, "home", ".config", "factory");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "profile"), profile);
+};
+
+/**
+ * `factory land` at the edge, recording each call it receives in $FACTORY_CALLS: a test
+ * reads that file back to tell a landing that ran from one that never did, which is also
+ * what proves no pull request was opened, since only a factory land call opens one.
+ */
+const recordFactoryCalls = (run: Run): void => {
+	writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FACTORY_CALLS\"\nprintf 'factory: landed %s\\n' \"$*\"\n", { mode: 0o755 });
+};
+
+/**
+ * One approved review of a fresh base branch, run node by node as Archon runs them up to
+ * and through record-verdict: both reviews approved and both checks passed, so the Epic
+ * carries its approval labels and its one verdict comment when the landing node is next.
+ */
+const runApprovedReview = (run: Run, baseBranch: string): { baseCommit: string; joinedTree: string } => {
+	addBranchWithFile(run.repo, baseBranch, "named.txt", "from the named base\n");
+	const baseCommit = git(run.repo, ["rev-parse", `refs/heads/${baseBranch}`]).trim();
+	assert.equal(run.node("bead").status, 0);
+	assert.equal(run.node("epic-target", { BASE_BRANCH: baseBranch }).status, 0);
+	const joinedTree = readFileSync(join(run.artifacts, "epic-joined-tree"), "utf8").trim();
+	assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+	assert.equal(run.node("git-config").status, 0);
+	assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+	assert.equal(run.node("approve-epic").status, 0);
+	assert.equal(run.node("record-verdict").status, 0);
+
+	return { baseCommit, joinedTree };
 };
 
 void test("epic-target saves the branch, target and head together for the reviews and the approval node", () => {
@@ -768,6 +804,73 @@ void test("approve-epic refuses to label an Epic when no head was saved for it",
 
 		assert.notEqual(result.status, 0, "an empty head earns no approval");
 		assert.equal(run.labels().some((label) => label.startsWith("epic-review-approved:")), false, "no approval label, empty or not, is written");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a base PROTECTED_TARGETS protects ends as a recorded verdict that lands nothing: no factory land, no moved ref, Run not failed", () => {
+	const run = makeRun();
+
+	try {
+		// This scratch repo's name is `repo`, the name its PROTECTED_TARGETS entry carries.
+		writeProfile(run, 'PROTECTED_TARGETS="repo:review-base"\n');
+		const { baseCommit, joinedTree } = runApprovedReview(run, "review-base");
+		recordFactoryCalls(run);
+		const callsFile = join(run.dir, "factory-calls");
+		const before = refsSnapshot(run.repo);
+
+		const result = run.node("land-epic", { FACTORY_CALLS: callsFile });
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(existsSync(callsFile), false, "factory land was never attempted against the protected base, so no pull request was opened");
+		assert.equal(refsSnapshot(run.repo), before, "no branch or remote ref moved");
+		assert.ok(run.labels().includes(`epic-review-approved:${run.head()}`), "the approval is still recorded");
+		assert.ok(run.labels().includes(`epic-review-approved-on:review-base:${run.head()}`), "the approval still names the base it compared against");
+		assert.equal(run.comments().length, 1, "the verdict is still the one comment on the Epic");
+		assertVerdictComment(run.comments()[0], {
+			baseBranch: "review-base",
+			baseCommit,
+			epicHead: run.head(),
+			joinedTree,
+			checkResult: "PASSED",
+			specVerdict: "approved",
+			standardsVerdict: "approved",
+		});
+		assert.match(readFileSync(join(run.artifacts, "review-only"), "utf8"), /protects/, "the review-only note bin/finish reads names the protection that stopped the landing");
+		assert.match(result.stdout, /nothing was landed/, "the landing node says nothing was landed");
+		assert.equal(existsSync(join(run.artifacts, "landing")), false, "no landing note stands for bin/finish to report a landing");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("with a base no Profile entry protects the review lands as before, through factory land onto the reviewed base", () => {
+	const run = makeRun();
+
+	try {
+		writeProfile(run, "LANDING=pull-request\n");
+		const { baseCommit, joinedTree } = runApprovedReview(run, "review-base");
+		recordFactoryCalls(run);
+		const callsFile = join(run.dir, "factory-calls");
+
+		const result = run.node("land-epic", { FACTORY_CALLS: callsFile });
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(callsFile, "utf8"), "land fac-9 --onto review-base\n", "factory land ran with the reviewed base as its destination");
+		assert.equal(readFileSync(join(run.artifacts, "landing"), "utf8"), "landed land fac-9 --onto review-base\n", "the landing note bin/finish reads names the landing");
+		assert.equal(existsSync(join(run.artifacts, "review-only")), false, "no review-only note stands beside a landing");
+		assert.ok(run.labels().includes(`epic-review-approved:${run.head()}`), "the approval the landing spent is recorded");
+		assert.equal(run.comments().length, 1, "the verdict is still the one comment on the Epic");
+		assertVerdictComment(run.comments()[0], {
+			baseBranch: "review-base",
+			baseCommit,
+			epicHead: run.head(),
+			joinedTree,
+			checkResult: "PASSED",
+			specVerdict: "approved",
+			standardsVerdict: "approved",
+		});
 	} finally {
 		run.remove();
 	}
