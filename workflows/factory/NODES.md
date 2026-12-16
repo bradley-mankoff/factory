@@ -425,7 +425,7 @@ an earlier Run on the same head and base may have left standing, and never a fai
 output, which Archon refuses to splice, so no ending comments twice. `land-epic` then
 lands the Epic through `factory land <epic id> --onto <base branch>`, on the base
 `epic-target` saved and the reviews judged — so a review started with `--base main` lands
-on main, never on factory land's by-hand develop-else-main choice — which closes the Epic
+on main, never on factory land's by-hand landing-branch choice — which closes the Epic
 Bead, the Epic Manager's tab and its worktree; its last line, without its `factory:` prefix,
 is left in the `landing` note `bin/finish` reads, since `factory land`'s own `bin/land`
 calls keep their notes in a folder of their own. No

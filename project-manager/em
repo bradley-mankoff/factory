@@ -10,9 +10,12 @@
 # Run in a project, by its Project Manager or the person. The EM leads a worktree under
 # the Factory's root, ~/.local/share/factory/epics/<project>/<epic id>, never in the
 # projects folder, on the Epic's own branch: a new branch <epic id>-<short slug of the
-# Epic's title> cut from develop where the project has one, otherwise from main, and
-# pushed so Archon can cut Runs from it; --branch <name> adopts an existing branch
-# instead. An explicit --branch is honoured before any branch a standing worktree or an
+# Epic's title> cut from the project's landing branch (its FACTORY_LANDING_BRANCH in
+# .archon/.env where it names one, answered by bin/landing-branch, else develop where
+# the project has one, otherwise main), and pushed so Archon can cut Runs from it;
+# --branch <name> adopts an existing branch instead. A landing branch the Profile's
+# PROTECTED_TARGETS protects is refused by name before any worktree or branch is made.
+# An explicit --branch is honoured before any branch a standing worktree or an
 # earlier em's label names: a worktree standing on another branch refuses it by name
 # rather than starting the EM on the wrong branch. The Epic is labelled
 # epic-branch:<name>, so every command finds its branch. Only a Bead bd calls an epic
@@ -239,9 +242,10 @@ add_worktree() {
 	fi
 }
 
-# Fresh remote refs choose the base: a develop the project has is the base, else main.
-# The origin check above has already refused a project with none, so the fetch and the
-# push below can name origin plainly.
+# Fresh remote refs choose the base through bin/landing-branch, the one reader of a
+# project's landing branch: the branch its .archon/.env names, else develop where the
+# project has one, else main. The origin check above has already refused a project
+# with none, so the fetch and the push below can name origin plainly.
 git -C "$main" fetch -q origin 2>/dev/null || true
 
 worktree=$HOME/.local/share/factory/epics/$project/$epic
@@ -266,18 +270,22 @@ elif [ -n "$branch" ]; then
 		exit 1
 	}
 else
-	# A new Epic branch, cut from develop where the project has one, otherwise main,
-	# and named for the Epic: <epic id>-<short slug of its title>.
-	if has_ref "refs/remotes/origin/develop"; then
-		base=origin/develop
-	elif has_ref "refs/heads/develop"; then
-		base=develop
-	elif has_ref "refs/remotes/origin/main"; then
-		base=origin/main
-	elif has_ref "refs/heads/main"; then
-		base=main
+	# A new Epic branch, cut from the project's landing branch (bin/landing-branch
+	# answers it, and refuses a landing branch the Profile protects by name here,
+	# before any worktree or branch is made), and named for the Epic:
+	# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
+	# as a fresh fetch just made it current; a named landing branch that exists
+	# nowhere is refused by name rather than falling back to develop or main.
+	landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
+		echo "em: $landing_branch" >&2
+		exit 1
+	}
+	if has_ref "refs/remotes/origin/$landing_branch"; then
+		base=origin/$landing_branch
+	elif has_ref "refs/heads/$landing_branch"; then
+		base=$landing_branch
 	else
-		echo "em: $project has neither develop nor main to cut $epic from" >&2
+		echo "em: $project has no $landing_branch branch, its landing branch, to cut $epic from" >&2
 		exit 1
 	fi
 	slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')

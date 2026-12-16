@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Answers one project's landing branch: the branch its Epics start from and land on.
+
+    landing-branch [<repo>]
+
+With no argument the repo is the current folder's repo. It prints the branch name alone
+on stdout. The branch is the project's own `FACTORY_LANDING_BRANCH` in its
+`.archon/.env` when that names one, else `develop` where the project has one (a local
+branch or origin's), else `main`. An empty `FACTORY_LANDING_BRANCH` names none, exactly
+as an absent one does.
+
+This is the one reader of that choice, so `em` (which cuts a new Epic branch from the
+landing branch) and `factory land` (which lands on it when no destination is named)
+cannot disagree about it. Deleting it would put the `.archon/.env` read, the
+develop-else-main fallback and the protected check back into each caller.
+
+When the Profile's `PROTECTED_TARGETS` protects the landing branch for this repo, it
+prints nothing and ends nonzero with one sentence on stderr naming the branch, the
+repo and `PROTECTED_TARGETS`: a landing branch no landing may move cannot be started
+from or landed on, and the caller repeats that sentence as its own refusal before it
+makes or moves anything.
+"""
+import os
+import subprocess
+import sys
+
+
+def file_value(path, key):
+    """One value from a KEY=value file, or None when the file or key is absent.
+
+    As bin/factory reads one: the first line, unquoted when the whole value is
+    quoted, so a project's `.archon/.env` and the Profile read the same way everywhere.
+    """
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if line.startswith(key + "="):
+            value = line[len(key) + 1 :]
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            return value
+    return None
+
+
+def main_checkout(folder):
+    """The main checkout of the repo a folder belongs to, or the folder itself.
+
+    A folder handed in from a linked worktree resolves to its main checkout, so its
+    `.archon/.env` and the repo name the Profile uses are the project's own.
+    """
+    folder = os.path.expanduser(folder)
+    try:
+        listed = subprocess.run(
+            ["git", "-C", folder, "worktree", "list", "--porcelain"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return folder
+    if listed.returncode != 0:
+        return folder
+    for line in listed.stdout.splitlines():
+        if line.startswith("worktree "):
+            return line[len("worktree ") :]
+    return folder
+
+
+def has_branch(repo, branch):
+    """True when the repo names the branch locally or on origin."""
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        done = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "--verify", "-q", ref],
+            capture_output=True,
+            text=True,
+        )
+        if done.returncode == 0 and done.stdout.strip():
+            return True
+    return False
+
+
+def protected_branches(project):
+    """The branches PROTECTED_TARGETS protects for this repo, as bin/land reads them.
+
+    The last entry naming the repo wins: the bare repo name protects no branch, and
+    `<repo>:<branch>,<branch>` names the branches it protects.
+    """
+    profile = os.path.join(os.path.expanduser("~"), ".config", "factory", "profile")
+    protected = file_value(profile, "PROTECTED_TARGETS") or ""
+    entry = ""
+    for candidate in protected.split():
+        if candidate == project or candidate.startswith(project + ":"):
+            entry = candidate
+    if entry.startswith(project + ":"):
+        return [branch for branch in entry[len(project) + 1 :].split(",") if branch]
+    return []
+
+
+def landing_branch(repo):
+    """The project's landing branch, as the module docstring states the choice."""
+    named = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH")
+    if named:
+        return named
+    return "develop" if has_branch(repo, "develop") else "main"
+
+
+def main(argv):
+    if len(argv) > 2:
+        sys.stderr.write("usage: landing-branch [<repo>]\n")
+        return 2
+    repo = main_checkout(argv[1] if len(argv) == 2 else os.getcwd())
+    project = os.path.basename(os.path.realpath(repo))
+    branch = landing_branch(repo)
+    if branch in protected_branches(project):
+        sys.stderr.write(
+            f"the Profile protects {project}'s {branch} in PROTECTED_TARGETS, "
+            f"so {branch} cannot be {project}'s landing branch\n"
+        )
+        return 1
+    print(branch)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

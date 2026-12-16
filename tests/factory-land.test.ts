@@ -82,7 +82,9 @@ const fileAt = (mac: Mac, branch: string, path: string): string =>
  * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
-const makeMac = (options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean } = {}): Mac => {
+const makeMac = (
+	options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string } = {},
+): Mac => {
 	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
@@ -243,6 +245,15 @@ if (args[1] === "create") {
 		git(repo, "commit", "-qm", "develop work");
 		git(repo, "checkout", "-q", "main");
 	}
+	if (options.landingBranch) {
+		// The project's named landing branch: its own work on main's history, pushed
+		// to the remote, named in .archon/.env below the way a project names it.
+		git(repo, "checkout", "-q", "-b", options.landingBranch, "main");
+		writeFileSync(join(repo, "landing.txt"), "from the landing branch\n");
+		git(repo, "add", "landing.txt");
+		git(repo, "commit", "-qm", "landing branch work");
+		git(repo, "checkout", "-q", "main");
+	}
 	const base = options.develop ?? true ? "develop" : "main";
 	git(repo, "checkout", "-q", "-b", epicBranch, base);
 	writeFileSync(join(repo, "epic.txt"), "the Epic's work\n");
@@ -258,10 +269,12 @@ if (args[1] === "create") {
 	git(repo, "remote", "add", "origin", remote);
 	git(repo, "push", "-q", "origin", "main", epicBranch);
 	if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+	if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(
 		join(repo, ".archon", ".env"),
-		options.pullRequest ? "FACTORY_PM_AGENT=pm-repo\n" : "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=squash\n",
+		(options.pullRequest ? "FACTORY_PM_AGENT=pm-repo\n" : "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=squash\n") +
+			(options.landingBranch ? `FACTORY_LANDING_BRANCH=${options.landingBranch}\n` : ""),
 	);
 
 	mkdirSync(join(epicWorktree, ".."), { recursive: true });
@@ -679,6 +692,69 @@ void test("factory land --onto refuses a branch the Profile protects, moves noth
 	}
 });
 
+void test("factory land with no --onto lands on the project's landing branch when it names one", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		const before = { landing: ref(mac, "owner/poc"), develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "owner/poc"), before.landing, "the landing branch moved: it is the landing target");
+		assert.equal(fileAt(mac, "owner/poc", "epic.txt"), "the Epic's work\n", "the Epic's work reached the landing branch");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land with no --onto refuses a landing branch the Profile protects, by name, moves nothing and leaves the approval unused", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:owner/poc"\n`);
+		const before = { landing: ref(mac, "owner/poc"), develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "a protected landing branch is refused");
+		assert.match(result.stderr, /owner\/poc/, "the refusal names the landing branch");
+		assert.match(result.stderr, /PROTECTED_TARGETS/, "the refusal names the setting that protects it");
+		assert.equal(ref(mac, "owner/poc"), before.landing, "the landing branch does not move");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land with no --onto lands on a protected landing branch once the Profile no longer protects it, on the approval the refusal left unused", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:owner/poc"\n`);
+		const refused = mac.run(["land", epic]);
+		assert.notEqual(refused.status, 0, "a protected landing branch is refused first, leaving the approval unused");
+
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo"\n`);
+		const landed = mac.run(["land", epic]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(fileAt(mac, "owner/poc", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic on the landing branch once it is unprotected");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land --onto reads a recorded base branch carrying a slash whole", () => {
 	const mac = makeMac();
 
@@ -958,7 +1034,9 @@ void test("a refused landing leaves the Epic Bead open", () => {
 
 	try {
 		mac.approveEpicReview();
-		// The landing itself refuses: the Profile now protects develop, so bin/land lands nothing.
+		// The landing itself refuses: the Profile now protects develop, which is this
+		// project's landing branch, so bin/landing-branch refuses it by name and
+		// nothing lands (bin/land's own protected check stands behind that).
 		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:develop"\n`);
 		const before = ref(mac, "develop");
 

@@ -34,7 +34,7 @@ nodes:
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
 
   # The Epic branch its `epic-branch:` label names, the base branch the Run was started
-  # with ($BASE_BRANCH from --base, not a develop-else-main guess), that base's commit
+  # with ($BASE_BRANCH from --base, not a landing-branch guess), that base's commit
   # (origin's tip where the repo has an origin, so a stale local branch is never joined
   # by mistake) and the Epic branch's head, joined with `git merge-tree --write-tree` into the tree the
   # Epic makes once joined with its base. A local commit of that tree, named by no branch,
@@ -337,7 +337,7 @@ nodes:
   #
   # Otherwise the landing itself, through `factory land --onto` with the base epic-target
   # saved for the reviews, so the review lands on the branch it judged even where factory
-  # land's by-hand develop-else-main choice would pick another. It lands the Epic
+  # land's by-hand landing-branch choice would pick another. It lands the Epic
   # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
   # its reason, closes the Epic Manager's tab and removes its worktree. Its last line,
   # without its `factory:` prefix, is left in the `landing` note bin/finish reads,

@@ -56,6 +56,15 @@ function makeHarness(
 		issueType?: string;
 		title?: string;
 		labels?: Array<string>;
+		// A landing branch the project names in FACTORY_LANDING_BRANCH: a branch cut
+		// from main with its own work and pushed to origin, named in the project's
+		// .archon/.env the way a project names it for real.
+		landingBranch?: string;
+		// The FACTORY_LANDING_BRANCH value written to .archon/.env, named apart from
+		// landingBranch so a test can write an empty value and name no branch.
+		landingBranchSetting?: string;
+		// The Profile's PROTECTED_TARGETS value, quoted as a Profile line carries it.
+		protectedTargets?: string;
 		// How the stand-in pi's session starts: "started" records its first message at
 		// once (the default), "delayed" records it about two seconds later,
 		// "blocked" writes no session file at all, as a real pi does while the
@@ -98,6 +107,15 @@ function makeHarness(
 		git(repo, "checkout", "-q", "main");
 	}
 	const mainTip = git(repo, "rev-parse", "HEAD");
+	let landingTip = "";
+	if (options.landingBranch) {
+		git(repo, "checkout", "-q", "-b", options.landingBranch);
+		fs.writeFileSync(path.join(repo, "landing.txt"), "from the landing branch\n");
+		git(repo, "add", "landing.txt");
+		git(repo, "commit", "-q", "-m", "landing branch work");
+		landingTip = git(repo, "rev-parse", "HEAD");
+		git(repo, "checkout", "-q", "main");
+	}
 	if (options.existingBranch) {
 		git(repo, "checkout", "-q", "-b", options.existingBranch);
 		fs.writeFileSync(path.join(repo, "feature.txt"), "from the branch\n");
@@ -111,9 +129,19 @@ function makeHarness(
 		git(repo, "push", "-q", "-u", "origin", "main");
 		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
 		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
+		if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
 	}
 	fs.mkdirSync(path.join(repo, ".archon"));
-	fs.writeFileSync(path.join(repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
+	const landingBranchLine =
+		options.landingBranchSetting !== undefined
+			? `FACTORY_LANDING_BRANCH=${options.landingBranchSetting}\n`
+			: options.landingBranch
+				? `FACTORY_LANDING_BRANCH=${options.landingBranch}\n`
+				: "";
+	fs.writeFileSync(
+		path.join(repo, ".archon", ".env"),
+		"FACTORY_CHECK=make-check\n" + landingBranchLine,
+	);
 	fs.writeFileSync(
 		bdShow,
 		JSON.stringify([
@@ -133,6 +161,7 @@ function makeHarness(
 			...(options.emModel ? [`EM_MODEL=${options.emModel}`] : []),
 			"LIBRARY=$HOME/.local/share/factory/archon/workflows",
 			"ARCHON_HOME=$HOME/.local/share/factory/archon",
+			...(options.protectedTargets ? [`PROTECTED_TARGETS=${options.protectedTargets}`] : []),
 		].join("\n") + "\n",
 	);
 	// The Chains file names every Factory role by default, so a start is not blocked
@@ -203,6 +232,7 @@ function makeHarness(
 		"bin/archon-register",
 		"bin/archon-roles",
 		"bin/merge-json",
+		"bin/landing-branch",
 		"bin/missing-model-roles",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
@@ -393,7 +423,7 @@ exit 0
 		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, worktree, factory, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, calls };
 }
 
 void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
@@ -500,6 +530,48 @@ void test("em cuts the Epic branch from main when the project has no develop", (
 	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.mainTip, "the branch is cut from main");
 	assert.ok(!fs.existsSync(path.join(h.worktree, "dev.txt")));
+});
+
+void test("em cuts a new Epic branch from the project's landing branch origin tip when the project names one", () => {
+	const h = makeHarness({ landingBranch: "owner/poc" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.landingTip, "the branch is cut from the landing branch's origin tip, not develop");
+	assert.ok(fs.existsSync(path.join(h.worktree, "landing.txt")), "the landing branch's work is in the worktree");
+	const pushed = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/fac-123-build-the-epic-manager"], {
+		encoding: "utf8",
+	}).trim();
+	assert.equal(pushed, h.landingTip, "the new branch is pushed at the landing branch tip");
+});
+
+void test("em cuts from develop when the project's landing branch setting is empty", () => {
+	const h = makeHarness({ landingBranchSetting: "" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.developTip, "an empty FACTORY_LANDING_BRANCH names none, so develop is the base as today");
+});
+
+void test("em refuses a landing branch the Profile protects, by name, before any worktree, branch or label is made", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", protectedTargets: '"repo:owner/poc"' });
+	const landingOnRemote = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/owner/poc"], { encoding: "utf8" }).trim();
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a protected landing branch is refused");
+	assert.match(result.stderr, /owner\/poc/, "the refusal names the landing branch");
+	assert.match(result.stderr, /PROTECTED_TARGETS/, "the refusal names the setting that protects it");
+	assert.ok(!fs.existsSync(h.worktree), "no worktree is made");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	const remoteBranches = execFileSync("git", ["--git-dir", h.remote, "branch", "--format=%(refname:short)"], { encoding: "utf8" });
+	assert.ok(!remoteBranches.includes("fac-123-"), "no Epic branch reaches the remote");
+	assert.equal(
+		execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/owner/poc"], { encoding: "utf8" }).trim(),
+		landingOnRemote,
+		"the landing branch on the remote does not move",
+	);
 });
 
 void test("em --branch adopts the existing branch instead of cutting one", () => {
