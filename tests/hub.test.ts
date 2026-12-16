@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { Server } from "node:net";
@@ -381,6 +381,15 @@ const addToProfile = (machine: Mac, lines: Array<string>): (() => void) => {
 	return () => writeFileSync(profilePath, asInstalled);
 };
 
+/** Adds a repo to the scratch Mac's projects file, handing back the restore that writes it back as built. */
+const addToProjects = (machine: Mac, repo: string): (() => void) => {
+	const projectsPath = join(machine.home, ".config", "factory", "projects");
+	const asBuilt = readFileSync(projectsPath, "utf8");
+	writeFileSync(projectsPath, `${asBuilt}${repo}\n`);
+
+	return () => writeFileSync(projectsPath, asBuilt);
+};
+
 /** The scratch Mac's projects by name, as its projects file lists them. */
 const reposByName = (machine: Mac): Map<string, string> =>
 	new Map(readFileSync(join(machine.home, ".config", "factory", "projects"), "utf8").split("\n").filter(Boolean).map((repo) => [basename(repo), repo]));
@@ -400,14 +409,21 @@ const addProjectManagerPanes = (machine: Mac, names: Array<string>): (() => void
 	return () => writeFileSync(machine.panes, panesAsBuilt);
 };
 
-/** One scratch project under a parent folder: a git repo with real Beads and a root Bead at the priority given. */
-const scratchProject = (parent: string, name: string, priority: number, due?: string): { repo: string; rootId: string } => {
+/** One scratch repo under a parent folder: a git repo with a real Beads database and no Beads in it yet. */
+const scratchRepo = (parent: string, name: string): string => {
 	const repo = join(parent, name);
 	mkdirSync(repo, { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);
 	execFileSync("git", ["-C", repo, "config", "user.name", "Factory Test"]);
 	execFileSync("git", ["-C", repo, "config", "user.email", "factory-test@example.com"]);
 	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
+
+	return repo;
+};
+
+/** One scratch project under a parent folder: a git repo with real Beads and a root Bead at the priority given. */
+const scratchProject = (parent: string, name: string, priority: number, due?: string): { repo: string; rootId: string } => {
+	const repo = scratchRepo(parent, name);
 	const args = ["--type=epic", `--title=${name}`, "--labels=project-root", `-p=${priority}`];
 	if (due) {args.push(`--due=${due}`);}
 	const rootId = bead(repo, args);
@@ -804,14 +820,14 @@ const listening = (port: number): Promise<void> =>
 	});
 
 /** The hub server, started on a free port over the scratch Mac. */
-const start = async (): Promise<{
+const start = async (command = hubServe, env?: NodeJS.ProcessEnv): Promise<{
 	port: number;
 	ask: (path: string, method?: string, body?: string, headers?: Record<string, string>) => Promise<Reply>;
 	stop: () => void;
 }> => {
 	const machine = scratchMac();
 	const port = await freePort();
-	const server = spawn(hubServe, [String(port)], { stdio: "ignore", env: machine.env });
+	const server = spawn(command, [String(port)], { stdio: "ignore", env: env ?? machine.env });
 	await listening(port);
 
 	return {
@@ -958,10 +974,7 @@ void test("sections at the same priority stand A to Z by their letters, whatever
 	const zuluDir = scratchDir("factory-hub-zulu-");
 	const { repo: zuluRepo, rootId: zuluRoot } = scratchProject(zuluDir, "Zulu", 0);
 	bead(zuluRepo, ["--type=epic", "--title=Zulu Epic", `--parent=${zuluRoot}`]);
-	const projectsPath = join(machine.home, ".config", "factory", "projects");
-	const projectsAsBuilt = readFileSync(projectsPath, "utf8");
-	t.after(() => writeFileSync(projectsPath, projectsAsBuilt));
-	writeFileSync(projectsPath, `${projectsAsBuilt}${zuluRepo}\n`);
+	t.after(addToProjects(machine, zuluRepo));
 	const hub = await start();
 	t.after(hub.stop);
 
@@ -970,6 +983,50 @@ void test("sections at the same priority stand A to Z by their letters, whatever
 		data.projects.filter((project) => project.priority === 0).map((project) => project.project),
 		["beta", "epsilon", "Zulu"],
 		"at P0 the sections run beta, epsilon, then Zulu: A to Z by letter, so a capital Z stands with the z's and not ahead of every lowercase name",
+	);
+});
+
+void test("page order, go eligibility and the priority write pick the same root Bead: the Epic with no parent, never an earlier labelled task under another Bead", async (t) => {
+	const machine = scratchMac();
+	t.after(addToProfile(machine, ["PRIORITY_FLOOR=P1"]));
+	// Omega joins the scratch Mac for this test only. Its earliest Bead carrying the
+	// project-root label is a task hanging under a holder Epic, at P0: the label
+	// alone would pick it, but bin/factory's root Bead is the later Epic with no
+	// parent, at P3. Page order, the floor a go is judged against and the priority
+	// write must all read that one Epic, or they disagree about the project.
+	const omegaDir = scratchDir("factory-hub-omega-");
+	const repo = scratchRepo(omegaDir, "omega");
+	const holderId = bead(repo, ["--type=epic", "--title=Omega holder"]);
+	const decoyId = bead(repo, ["--type=task", "--title=Omega labelled task", `--parent=${holderId}`, "--labels=project-root", "-p=0"]);
+	// bd stamps a Bead's creation to the second, so the decoy is made more than a
+	// second before the true root: earliest by time, not by a tie.
+	await new Promise((resolve) => setTimeout(resolve, 1100));
+	const trueRootId = bead(repo, ["--type=epic", "--title=omega", "--labels=project-root", "-p=3"]);
+	bead(repo, ["--type=epic", "--title=Omega Epic", `--parent=${trueRootId}`]);
+	t.after(addToProjects(machine, repo));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const before = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	assert.equal(before.projects.find((each) => each.project === "omega")?.priority, 3, "the page shows the true root Bead's P3, not the earlier labelled task's P0");
+	assert.deepEqual(
+		before.projects.map((project) => project.project),
+		["beta", "epsilon", "gamma", "pi-plain-voice", "pi-prompt-autocorrect", "socratic-dialogue-facilitator", "alpha", "omega"],
+		"omega stands last, at the true root Bead's P3 behind alpha's P2, not first at the labelled task's P0",
+	);
+	// At P3 omega stands below this test's P1 floor, so its go is refused: the
+	// go eligibility reads the same root Bead the page order just showed.
+	await assertBelowFloorGoRefused(machine, hub, "omega");
+	const page = await hub.ask("/");
+	const reply = await priorityViaHub(hub, { project: "omega", priority: 1 }, { "X-Hub-Key": pageKey(page.body) });
+	assert.equal(reply.status, 200, reply.body);
+	assert.equal(priorityOfRoot(repo, trueRootId), 1, "the priority write landed on the true root Bead");
+	assert.equal(priorityOfRoot(repo, decoyId), 0, "and the earlier labelled task kept its P0, written by nobody");
+	const after = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	assert.deepEqual(
+		after.projects.map((project) => project.project),
+		["beta", "epsilon", "gamma", "omega", "pi-plain-voice", "pi-prompt-autocorrect", "socratic-dialogue-facilitator", "alpha"],
+		"at its new P1 omega stands among the P1 projects by name, where the true root Bead's priority places it",
 	);
 });
 
@@ -2833,6 +2890,47 @@ void test("a background rebuild that started before a priority change does not w
 	assert.equal(result.first.priority, 2, "the build before the change read P2");
 	assert.equal(result.after_change.priority, 0, "the poll after the change built fresh and read P0");
 	assert.equal(result.later.priority, 0, "a later poll still reads P0, not the old rebuild's P2 written back over it");
+});
+
+/** A scratch copy of this repo's bin folder, so a bytecode cache beside the copy shows without dirtying this repo's bin folder. */
+const copiedBin = (): string => {
+	const binCopy = join(scratchDir("factory-hub-bin-"), "bin");
+	mkdirSync(binCopy, { recursive: true });
+	for (const name of readdirSync(join(repoRoot, "bin"))) {
+		const from = join(repoRoot, "bin", name);
+		if (!statSync(from).isFile()) {continue;}
+		const to = join(binCopy, name);
+		copyFileSync(from, to);
+		chmodSync(to, 0o755);
+	}
+
+	return binCopy;
+};
+
+/** The scratch Mac's server environment with no inherited bytecode flag: a runner that sets PYTHONDONTWRITEBYTECODE would hide a bytecode cache the server writes itself. */
+const envWithoutBytecodeFlag = (): NodeJS.ProcessEnv => {
+	const env = { ...scratchMac().env };
+	delete env.PYTHONDONTWRITEBYTECODE;
+
+	return env;
+};
+
+void test("starting the page server writes no __pycache__ beside the bin/factory it loads", async (t) => {
+	const binCopy = copiedBin();
+	const hub = await start(join(binCopy, "hub-serve"), envWithoutBytecodeFlag());
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/data.json");
+	assert.equal(answer.status, 200, "the copied server answers the page's data");
+	assert.equal(existsSync(join(binCopy, "__pycache__")), false, "loading bin/factory as a module writes no bytecode cache beside the copy");
+});
+
+void test("loading the hub server through the cache race fixture writes no __pycache__ beside the copy it loads", () => {
+	const binCopy = copiedBin();
+	const output = execFileSync("python3", [join(repoRoot, "tests", "fixtures", "hub-cache-race.py"), join(binCopy, "hub-serve")], { encoding: "utf8", env: envWithoutBytecodeFlag() });
+	const result = JSON.parse(output.trim().split("\n").at(-1) ?? "") as { later: { priority: number } };
+	assert.equal(result.later.priority, 0, "the fixture ran the copied server through the race");
+	assert.equal(existsSync(join(binCopy, "__pycache__")), false, "loading bin/hub-serve and the bin/factory it loads writes no bytecode cache beside the copy");
 });
 
 void test("a project with no root Bead shows a disabled P\u2014 in its header, never a made-up priority", async (t) => {

@@ -19,8 +19,10 @@ default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
 running in the background while polls keep serving the last answer: the page
 polling every few seconds then costs about one build a minute, not one a
 poll. The page's own order is priority, then name A to Z, read from each
-project's root Bead priority — the earliest Bead carrying the `project-root`
-label, the way the roadmap finds it, P2 when the root names none. Inside each
+project's root Bead priority — the earliest Bead bin/factory recognises as
+the root (the Epic carrying the `project-root` label with no parent) among
+the Beads this build already read, the same pick the roadmap makes, P2 when
+the root names none. Inside each
 project, one
 section per Epic Manager whose pane is up — its project and Epic read from the
 pane's working folder, its heading the Epic Bead's title read from the project's
@@ -145,7 +147,6 @@ PARALLEL_LIMIT = 8
 IN_MOTION = ("running", "paused")
 ENDED = ("completed", "failed", "cancelled")
 STALLED_DAYS = 7
-ROOT_LABEL = "project-root"
 # A Bead's state as the page shows it: plain words, never Beads' raw value
 # ("in_progress"). A state with no known form has its underscores read as spaces.
 READABLE_STATES = {
@@ -314,21 +315,22 @@ def project_beads(repo):
     return beads if isinstance(beads, list) else []
 
 
-def root_bead(beads):
-    """A project's root Bead: the earliest Bead carrying the `project-root` label.
+def earliest_root_bead(beads):
+    """A project's root Bead among Beads already read, or None when none is the root.
 
-    The label alone cannot name it — a child Epic inherits the label from the
-    root it hangs under — so the earliest one wins, the way `factory roadmap`
-    finds it, and its id is what tells the root from its Epics.
+    The pick is bin/factory's own: FACTORY.is_root_bead — the Epic carrying the
+    `project-root` label with no parent, never a labelled Bead hanging under
+    another one or a labelled Bead of another type — and the earliest such
+    Bead wins, the sort FACTORY.root_beads makes, so the page's order and
+    shown priority, the priority write below and `factory roadmap` (through
+    FACTORY.project_roadmap, which a go reads) all name the one root Bead.
+    Filtering the Beads this build already read keeps the pick to that one
+    read instead of asking bd again for every project.
     """
-    roots = [
-        bead
-        for bead in beads
-        if isinstance(bead, dict) and ROOT_LABEL in (bead.get("labels") or [])
-    ]
+    roots = [bead for bead in beads if FACTORY.is_root_bead(bead)]
     if not roots:
         return None
-    roots.sort(key=lambda bead: bead.get("created_at") or "")
+    roots.sort(key=lambda bead: str(bead.get("created_at", "")))
     return roots[0]
 
 
@@ -415,11 +417,7 @@ def ask_context(asks, beads):
             ask["closed_beads"] = closed_beads_under(beads, ask["bead"])
             epic = by_id.get(ask["bead"])
             ask["change_branch"] = epic_branch_of(epic)
-            if (
-                not ask["change_branch"]
-                and isinstance(epic, dict)
-                and ROOT_LABEL in (epic.get("labels") or [])
-            ):
+            if not ask["change_branch"] and FACTORY.is_root_bead(epic):
                 ask["change_branch"] = "develop"
     return asks
 
@@ -532,17 +530,6 @@ def run_message_parts(run):
     return parts[0].strip(), parts[-1].strip()
 
 
-def parse_time(text):
-    """A moment Archon wrote, as an aware datetime, or None when it cannot be read."""
-    if not isinstance(text, str) or not text:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
 def elapsed_text(seconds):
     """A length in whole seconds as archon-bar shows it: "42s", "4m", "1h4m", "2h"."""
     length = max(0, int(seconds))
@@ -608,27 +595,19 @@ def em_panes(repos):
     return total, by_project
 
 
-def profile_values():
-    """The Factory Profile's settings, as KEY=value with $HOME read as this home.
+def profile_value(key):
+    """One value from the Factory Profile, read through bin/factory's file_value.
 
-    A value no line names is simply absent: the caller takes its default.
+    FACTORY.file_value is the one Profile reading — the first line naming the
+    key wins, as `factory floor` and the roadmap read it — with $HOME in the
+    value read as this home, as this server's CHAINS and ARCHON_HOME lines
+    are written. A key no line names is None: the caller takes its default.
     """
     home = os.path.expanduser("~")
-    path = os.path.join(home, ".config", "factory", "profile")
-    values = {}
-    try:
-        with open(path) as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return values
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip().strip("\"'")
-        values[key.strip()] = value.replace("${HOME}", home).replace("$HOME", home)
-    return values
+    value = FACTORY.file_value(FACTORY.PROFILE, key)
+    if value is None:
+        return None
+    return value.strip().replace("${HOME}", home).replace("$HOME", home)
 
 
 @dataclass
@@ -654,9 +633,8 @@ def model_files():
     nothing, so the node shows no model rather than a guess.
     """
     home = os.path.expanduser("~")
-    profile = profile_values()
-    archon_home = profile.get("ARCHON_HOME") or os.path.join(home, ".local", "share", "factory", "archon")
-    chains_path = profile.get("CHAINS") or os.path.join(home, ".config", "factory", "chains.json")
+    archon_home = profile_value("ARCHON_HOME") or os.path.join(home, ".local", "share", "factory", "archon")
+    chains_path = profile_value("CHAINS") or os.path.join(home, ".config", "factory", "chains.json")
     try:
         with open(chains_path) as handle:
             chains = json.load(handle)
@@ -675,8 +653,8 @@ def model_files():
     return ModelFiles(
         chains=chains,
         aliases=aliases,
-        library=profile.get("LIBRARY") or os.path.join(archon_home, "workflows"),
-        pi_agent=profile.get("PI_AGENT_DIR") or os.path.join(home, ".local", "share", "factory", "pi-agent"),
+        library=profile_value("LIBRARY") or os.path.join(archon_home, "workflows"),
+        pi_agent=profile_value("PI_AGENT_DIR") or os.path.join(home, ".local", "share", "factory", "pi-agent"),
     )
 
 
@@ -899,7 +877,7 @@ def run_nodes(run_id, repo, loaded_model_files):
             if state in ("completed", "failed") and isinstance(listed_node.get("durationMs"), (int, float)):
                 duration = elapsed_text(listed_node["durationMs"] / 1000)
             elif state == "running":
-                started = parse_time(listed_node.get("startedAt"))
+                started = FACTORY.due_moment(listed_node.get("startedAt"))
                 if started is not None:
                     duration = elapsed_text((now - started).total_seconds())
         nodes.append({
@@ -967,7 +945,7 @@ def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
         if status in ENDED:
             if bead.get("status") == "closed":
                 continue
-            ended_at = parse_time(run_activity(run))
+            ended_at = FACTORY.due_moment(run_activity(run))
             if ended_at is None or ended_at < cutoff:
                 continue
         nodes, landed = run_nodes(run.get("id"), repo, loaded_model_files) if isinstance(run.get("id"), str) else ([], False)
@@ -986,7 +964,7 @@ def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
     # the order is the Runs', so it does not shuffle between refreshes.
     def activity_key(item):
         activity, bead = item
-        moment = parse_time(activity)
+        moment = FACTORY.due_moment(activity)
         when = -moment.timestamp() if moment is not None else 0
         return (0 if bead["run"]["status"] in IN_MOTION else 1, when, bead["id"])
 
@@ -1055,12 +1033,14 @@ def project_state(repo, em_panes, registration):
     (codebase id and name, or None when Archon has not registered it), which
     tells this project's Runs from the Runs Archon lists for its folder.
 
-    The priority is the root Bead's, read the way `factory roadmap` reads it:
-    P2 when the root names none, None when the project has no root Bead at all.
-    The caller settles the page's order from it: priority, then name A to Z.
+    The priority is the root Bead's, read the way `factory roadmap` reads it
+    (earliest_root_bead, through FACTORY.is_root_bead on the Beads already
+    read here): P2 when the root names none, None when the project has no
+    root Bead at all. The caller settles the page's order from it: priority,
+    then name A to Z.
     """
     beads = project_beads(repo)
-    root = root_bead(beads)
+    root = earliest_root_bead(beads)
     if root is None:
         priority, due = None, None
     else:
@@ -1297,6 +1277,10 @@ HUB_PORT = None
 # a gate would then approve or reject on words a pane answer reads the other way.
 def _load_factory_command():
     """The factory command as a module, loaded from the bin/factory beside this server."""
+    # Loading the sibling factory command must write no bytecode: the loader
+    # would otherwise leave a __pycache__ folder beside bin/factory, dirtying
+    # every checkout, Run worktree and installed copy that runs this server.
+    sys.dont_write_bytecode = True
     # bin/factory carries no .py ending, so its loader is named rather than guessed.
     path = os.path.join(BIN, "factory")
     loader = importlib.machinery.SourceFileLoader("factory_command", path)
@@ -1316,8 +1300,7 @@ def recorded_tailscale_identity():
     Both are read from the Profile install wrote beside each other
     (HUB_TAILSCALE_LOGIN and HUB_TAILSCALE_NAME); a value no line names is None.
     """
-    values = profile_values()
-    return text_or_none(values.get("HUB_TAILSCALE_LOGIN")), text_or_none(values.get("HUB_TAILSCALE_NAME"))
+    return text_or_none(profile_value("HUB_TAILSCALE_LOGIN")), text_or_none(profile_value("HUB_TAILSCALE_NAME"))
 
 
 def host_parts(host):
@@ -1511,8 +1494,9 @@ def set_priority(payload):
 
     The payload names the project and the new priority, P0 to P4 as Beads
     holds it (0 highest). The project's root Bead — the earliest Bead
-    carrying the `project-root` label, the same one the roadmap and this
-    server's own ordering read — is the one record updated, through
+    bin/factory recognises as the root (earliest_root_bead, through
+    FACTORY.is_root_bead), the same one the roadmap, a go and this server's
+    own ordering read — is the one record updated, through
     `bd update` in the project's folder, so every reader of priority sees
     the same change and the next data build lists the project in its new
     place. A project with no root Bead has nothing to hold a priority and
@@ -1530,7 +1514,7 @@ def set_priority(payload):
     repo = repo_named(project)
     if repo is None:
         return 404, f"no project named {project} is on this Mac's project list"
-    root = root_bead(project_beads(repo))
+    root = earliest_root_bead(project_beads(repo))
     root_id = root.get("id") if root else None
     if not isinstance(root_id, str) or not root_id:
         return 404, f"{project} has no root Bead to hold its priority"

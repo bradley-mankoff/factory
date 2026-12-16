@@ -18,6 +18,10 @@ import sys
 import threading
 import time
 
+# Loading the hub server must write no bytecode beside it: the loader would
+# otherwise leave a __pycache__ folder in the bin folder it loads from,
+# dirtying every checkout, Run worktree and installed copy that runs this driver.
+sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("hub", sys.argv[1])
 spec = importlib.util.spec_from_loader("hub", loader)
 hub = importlib.util.module_from_spec(spec)
