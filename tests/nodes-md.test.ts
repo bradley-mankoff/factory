@@ -186,6 +186,27 @@ void test("each standards review names @standards-review", () => {
 	}
 });
 
+void test("the router and NODES.md describe a build's check_command as the scoped check, with recheck and the landing on the full check", () => {
+	const router = readFileSync(join(coreGroup, "README.md"), "utf8").replaceAll(/\s+/g, " ");
+	const nodes = readFileSync(nodesMd, "utf8").replaceAll(/\s+/g, " ");
+	for (const [where, text] of [["the router", router], ["NODES.md", nodes]] as const) {
+		assert.match(text, /check_command/, `${where} names check_command`);
+		assert.match(text, /scoped check/, `${where} calls check_command the scoped check`);
+		assert.match(text, /recheck[^.]*landing[^.]*FACTORY_CHECK/i, `${where} puts recheck and the landing on the full FACTORY_CHECK`);
+	}
+});
+
+void test("NODES.md's prompts snippet passes the Run's scoped check to bin/node-prompts, as factory-build's prompts node does", () => {
+	const snippet = snippets().find((candidate) => candidate.ids.includes("bead") && candidate.ids.includes("prompts"));
+	assert.ok(snippet, "NODES.md has a bead and prompts snippet");
+	const snippetBash = snippet.yaml.split("\n").find((line) => line.includes("bin/node-prompts"))?.trim();
+	const workflowBash = readFileSync(workflowFile("factory-build"), "utf8")
+		.split("\n")
+		.find((line) => line.includes("bin/node-prompts"))
+		?.trim();
+	assert.equal(snippetBash, workflowBash, "the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs");
+});
+
 void test("the router and the Project Manager's instructions point to the node library", () => {
 	assert.match(readFileSync(join(coreGroup, "README.md"), "utf8"), /NODES\.md/, "the router names NODES.md");
 	assert.match(

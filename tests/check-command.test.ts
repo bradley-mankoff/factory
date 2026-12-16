@@ -1,7 +1,11 @@
 /**
- * A Run can be given a check scoped to its Bead with `--input check_command='<command>'`,
- * and every check site then runs that command instead of the project's ambient
- * `FACTORY_CHECK` (fac-1tw). The seam is the Run's shell nodes as the Workflow file writes
+ * A build Run can be given a check scoped to its Bead with `--input check_command='<command>'`:
+ * the work node's `check-passes` Flow check (named in its marker) and the checks node then run
+ * that scoped command, while recheck and the landing through bin/land always run the project's
+ * full ambient `FACTORY_CHECK`, never the scoped one (fac-as77.44.1). A build Run given no
+ * `check_command` runs the full check at every site, as it did before. `factory-task` keeps its
+ * one check, as does `factory-epic-review` for now: at every site the scoped command replaces
+ * `FACTORY_CHECK` there (fac-1tw). The seam is the Run's shell nodes as the Workflow file writes
  * them: the test reads each node's `bash:` out of the real YAML, passes the Run the inputs
  * that YAML's `inputs:` block declares, the way Archon does, and runs the node in a real
  * repository with the real bin/land. The marker is not enough on its own: a Workflow that
@@ -189,44 +193,81 @@ const makeRun = (): Run => {
 	};
 };
 
-/** Every core Workflow's shell nodes that run the check: the checks node, and the recheck after the reviews. */
-const checkNodes = {
+/** A build's checks node, which runs the Run's scoped check when one is given. */
+const buildScopedCheckNodes = {
+	"factory-build": ["checks"],
+	"factory-build-gated": ["checks"],
+} satisfies Record<string, Array<string>>;
+
+/** A build's recheck node, which always runs the project's full check. */
+const buildFullCheckNodes = {
+	"factory-build": ["recheck"],
+	"factory-build-gated": ["recheck"],
+} satisfies Record<string, Array<string>>;
+
+/**
+ * The check sites of the Workflows that keep their one check: `factory-task`, and
+ * `factory-epic-review` until its own Bead scopes it. At each, a scoped `check_command`
+ * stands in for `FACTORY_CHECK`.
+ */
+const scopedCheckNodes = {
 	"factory-task": ["checks"],
-	"factory-build": ["checks", "recheck"],
-	"factory-build-gated": ["checks", "recheck"],
 	"factory-epic-review": ["checks", "recheck"],
 } satisfies Record<string, Array<string>>;
 
 /**
- * One check site of one core Workflow, run for a Run given both an ambient check and the
- * scoped input: the scoped command must be the one that ran. Nothing looks inside the node
- * or bin/land: each check command writes its word to the Run's log.
+ * One check or landing site, run in a fresh Run whose env the caller builds from the Run's
+ * check log: the word the log holds is the command that ran. Nothing looks inside the node
+ * or bin/land: each check command writes its word to the log.
  */
-const assertScopedCheckRuns = (workflow: string, node: string) => {
+const ranCheck = (workflow: string, node: string, given: (log: string) => Record<string, string>): string => {
 	const run = makeRun();
 
 	try {
-		const ambient = checkCommand("ambient", run.checkLog);
-		const result = run.node(workflow, node, { FACTORY_CHECK: ambient, ...scopedCheckEnv(workflow, checkCommand("scoped", run.checkLog)) });
+		const result = run.node(workflow, node, given(run.checkLog));
 		assert.equal(result.status, 0, `${workflow}'s ${node}: ${result.stderr}`);
-		assert.equal(run.ran(), "scoped", `${workflow}'s ${node} ran the scoped check, not FACTORY_CHECK`);
+
+		return run.ran();
 	} finally {
 		run.remove();
 	}
 };
 
-void test("every core Workflow's check nodes run the command --input check_command gives it, not FACTORY_CHECK", () => {
-	for (const [workflow, nodes] of Object.entries(checkNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
+/** One check site, run for a Run given both an ambient check and the scoped input. */
+const ranWithBothChecks = (workflow: string, node: string): string =>
+	ranCheck(workflow, node, (log) => ({ FACTORY_CHECK: checkCommand("ambient", log), ...scopedCheckEnv(workflow, checkCommand("scoped", log)) }));
+
+/** A site where the scoped command must be the one that ran, not the ambient FACTORY_CHECK. */
+const assertScopedCheckRuns = (workflow: string, node: string) => {
+	assert.equal(ranWithBothChecks(workflow, node), "scoped", `${workflow}'s ${node} ran the scoped check, not FACTORY_CHECK`);
+};
+
+/** A build's full-check site, where the ambient command must be the one that ran, never the scoped one. */
+const assertAmbientCheckRuns = (workflow: string, node: string) => {
+	assert.equal(ranWithBothChecks(workflow, node), "ambient", `${workflow}'s ${node} ran FACTORY_CHECK, never the scoped check_command`);
+};
+
+void test("a build's checks node runs the scoped check --input check_command gives it, not FACTORY_CHECK", () => {
+	for (const [workflow, nodes] of Object.entries(buildScopedCheckNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
+});
+
+void test("a build's recheck runs FACTORY_CHECK, never the scoped check_command --input gives the Run", () => {
+	for (const [workflow, nodes] of Object.entries(buildFullCheckNodes)) {for (const node of nodes) {assertAmbientCheckRuns(workflow, node);}}
+});
+
+void test("factory-task and factory-epic-review keep their one check: their check nodes run the scoped command, not FACTORY_CHECK", () => {
+	for (const [workflow, nodes] of Object.entries(scopedCheckNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
 });
 
 /**
- * An empty check must fail, not pass: `sh -c ""` exits 0, so a project with no
- * `FACTORY_CHECK` in `.archon/.env` and a Run given no `check_command` would
- * otherwise print a pass for a check that never ran. Every node that runs the
- * check exits nonzero and names the missing `FACTORY_CHECK` (fac-as77.27.1).
+ * One check site of one core Workflow, run with FACTORY_CHECK and check_command both empty:
+ * it must fail, naming the missing FACTORY_CHECK (fac-as77.27.1), because an empty check
+ * command would otherwise pass without running anything (`sh -c ""` exits 0). A site where a
+ * scoped check_command could still fill the check names that missing input too; a build's
+ * recheck, which a scoped check_command never fills, names no check_command for the agent to
+ * reach for in vain.
  */
-/** One check site of one core Workflow, run with FACTORY_CHECK and check_command both empty: it must fail, naming each missing one. */
-const assertEmptyCheckFails = (workflow: string, node: string) => {
+const assertEmptyCheckFails = (workflow: string, node: string, scopedCheckMayFillIt: boolean) => {
 	const run = makeRun();
 
 	try {
@@ -234,14 +275,22 @@ const assertEmptyCheckFails = (workflow: string, node: string) => {
 		const output = result.stdout + result.stderr;
 		assert.notEqual(result.status, 0, `${workflow}'s ${node} fails when the check command is empty`);
 		assert.match(output, /no FACTORY_CHECK in \.archon\/\.env/, `${workflow}'s ${node} names the missing FACTORY_CHECK`);
-		assert.match(output, /check_command/, `${workflow}'s ${node} names the missing check_command input`);
+		if (scopedCheckMayFillIt) {
+			assert.match(output, /check_command/, `${workflow}'s ${node} names the missing check_command input`);
+		} else {
+			assert.doesNotMatch(output, /check_command/, `${workflow}'s ${node} does not name check_command: a scoped check never fills the full check there`);
+		}
 	} finally {
 		run.remove();
 	}
 };
 
-void test("every core Workflow's check nodes fail on an empty check, naming the missing FACTORY_CHECK", () => {
-	for (const [workflow, nodes] of Object.entries(checkNodes)) {for (const node of nodes) {assertEmptyCheckFails(workflow, node);}}
+void test("a check node a scoped check_command may fill fails on an empty check, naming the missing FACTORY_CHECK and check_command", () => {
+	for (const [workflow, nodes] of Object.entries({ ...buildScopedCheckNodes, ...scopedCheckNodes })) {for (const node of nodes) {assertEmptyCheckFails(workflow, node, true);}}
+});
+
+void test("a build's recheck fails on an empty FACTORY_CHECK, naming it and no check_command", () => {
+	for (const [workflow, nodes] of Object.entries(buildFullCheckNodes)) {for (const node of nodes) {assertEmptyCheckFails(workflow, node, false);}}
 });
 
 /** The checked node whose prompt carries the marker a Workflow's flows file feeds. */
@@ -268,44 +317,59 @@ void test("every core Workflow's prompts node names the command --input check_co
 	}
 });
 
-/** Every core Workflow's landing nodes, which check the change again before it lands. */
-const landingNodes = {
-	"factory-task": ["land"],
+/** A build's landing nodes: `land`, and the gated build's held landing before its gate. Each runs bin/land. */
+const buildLandingNodes = {
 	"factory-build": ["land"],
 	"factory-build-gated": ["land-hold", "land"],
 } satisfies Record<string, Array<string>>;
 
-void test("every core Workflow's landing checks the command --input check_command gives it, not FACTORY_CHECK", () => {
-	for (const [workflow, nodes] of Object.entries(landingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
+/** `factory-task`'s landing node, which keeps that Workflow's one check. */
+const taskLandingNodes = {
+	"factory-task": ["land"],
+} satisfies Record<string, Array<string>>;
+
+void test("a build's landing runs FACTORY_CHECK on the squash through bin/land, never the scoped check_command the Run was given", () => {
+	for (const [workflow, nodes] of Object.entries(buildLandingNodes)) {for (const node of nodes) {assertAmbientCheckRuns(workflow, node);}}
 });
 
-void test("a factory-task Run with no check_command input uses the ambient FACTORY_CHECK at every check site", () => {
-	const run = makeRun();
+void test("factory-task keeps its one check at the landing: it runs the scoped command, not FACTORY_CHECK", () => {
+	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
+});
 
-	try {
-		const result = run.node("factory-task", "prompts", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "" });
-		assert.equal(result.status, 0, result.stderr);
-		const parsed: unknown = JSON.parse(result.stdout);
+/** One check or landing site of one core Workflow, run with no scoped input: the ambient check must be the one that ran. */
+const assertAmbientCheckRunsWithNoInput = (workflow: string, node: string) => {
+	assert.equal(
+		ranCheck(workflow, node, (log) => ({ FACTORY_CHECK: checkCommand("ambient", log), INPUTS_CHECK_COMMAND: "" })),
+		"ambient",
+		`${workflow}'s ${node} ran the ambient FACTORY_CHECK when no input scopes it`,
+	);
+};
 
-		if (!isStringRecord(parsed)) {
-			throw new Error("the prompts did not print a prompt map");
-		}
-
-		const prompts = parsed;
-		assert.equal(markerCheck(prompts, "task"), "printf ambient", "the marker names the ambient check when no input scopes it");
-	} finally {
-		run.remove();
-	}
-
-	for (const node of ["checks", "land"]) {
+void test("a Run given no check_command names the ambient FACTORY_CHECK in its checked node's marker", () => {
+	for (const [workflow, node] of Object.entries(markerNodes)) {
 		const run = makeRun();
 
 		try {
-			const result = run.node("factory-task", node, { FACTORY_CHECK: checkCommand("ambient", run.checkLog), INPUTS_CHECK_COMMAND: "" });
-			assert.equal(result.status, 0, `${node}: ${result.stderr}`);
-			assert.equal(run.ran(), "ambient", `${node} ran the ambient FACTORY_CHECK when no input scopes it`);
+			const result = run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "" });
+			assert.equal(result.status, 0, `${workflow}'s prompts: ${result.stderr}`);
+			const parsed: unknown = JSON.parse(result.stdout);
+
+			if (!isStringRecord(parsed)) {
+				throw new Error(`${workflow}'s prompts did not print a prompt map`);
+			}
+
+			const prompts = parsed;
+			assert.equal(markerCheck(prompts, node), "printf ambient", `${workflow}'s marker names the ambient check when no input scopes it`);
 		} finally {
 			run.remove();
 		}
 	}
+});
+
+void test("a Run given no check_command runs the ambient FACTORY_CHECK at every check and landing site, as before", () => {
+	for (const [workflow, nodes] of Object.entries(buildScopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+	for (const [workflow, nodes] of Object.entries(buildFullCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+	for (const [workflow, nodes] of Object.entries(scopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+	for (const [workflow, nodes] of Object.entries(buildLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
 });

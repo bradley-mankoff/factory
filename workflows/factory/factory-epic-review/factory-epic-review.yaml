@@ -13,7 +13,7 @@ description: >-
   that piece, and this review is the whole Epic's validation.
 provider: pi
 # An Epic review whose honest check is narrower than the project's passes it with
-# --input check_command='<command>'; every check and the landing then use it, as the builds do.
+# --input check_command='<command>'; every check and the landing then use it.
 inputs:
   check_command:
     default: ""

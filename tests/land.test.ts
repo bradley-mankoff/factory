@@ -662,18 +662,34 @@ void test("under the squash landing a failing check is reported and the base bra
 	}
 });
 
-void test("bin/land refuses to land with an empty check, naming the missing FACTORY_CHECK instead of running true", () => {
+void test("bin/land refuses to land with an empty check even when the Run carries a scoped check_command, naming the missing FACTORY_CHECK instead of running true", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "" });
 
 	try {
 		const before = ref(mac, "pm/branch");
 
-		const result = mac.land();
+		// A scoped check_command in the Run's environment fills no FACTORY_CHECK here: bin/land
+		// runs the full check, so an empty one refuses however the Run was scoped.
+		const result = mac.land([], { INPUTS_CHECK_COMMAND: "printf scoped" });
 		assert.notEqual(result.status, 0, "an empty check stops the landing");
 		assert.match(result.stderr, /no FACTORY_CHECK in \.archon\/\.env/, "the refusal names the missing FACTORY_CHECK");
-		assert.match(result.stderr, /check_command/, "the refusal names the missing check_command input");
+		assert.doesNotMatch(result.stderr, /check_command/, "the refusal does not say a scoped check_command could fill the full check");
 		assert.match(landingNote(mac), /^refused to land: .*no FACTORY_CHECK/, "the landing note names the cause");
 		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("bin/land runs FACTORY_CHECK on the squash even when the Run's environment carries a scoped check_command", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "printf '%s' ambient >> \"$CHECK_LOG\"" });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		const result = mac.land([], { CHECK_LOG: log, INPUTS_CHECK_COMMAND: "printf '%s' scoped >> \"$CHECK_LOG\"" });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(log, "utf8"), "ambient", "the squash ran FACTORY_CHECK, never the scoped check_command");
+		assert.match(landingNote(mac), /^squashed onto pm\/branch and pushed it/, "the landing happened on the full check");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
