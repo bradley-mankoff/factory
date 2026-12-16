@@ -709,12 +709,12 @@ void test("the Project Manager's instructions say to start factory-epic-review w
 void test("the Project Manager's instructions say the epic review Run lands the Epic through factory land and sends withheld findings back to the Epic Manager", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /On both approvals the Run itself lands the Epic: it records its approval of the Epic branch head/);
-	assert.match(flat, /runs `factory land <epic id>`/);
-	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
+	assert.match(flat, /runs `factory land <epic id> --onto <landing target>`/);
+	assert.match(flat, /lands the Epic's branch on the base the Run judged/);
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
-	assert.match(flat, /You do not run `factory land <epic id>` yourself\./);
-	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; a refused landing leaves the Epic open/);
+	assert.match(flat, /You do not run `factory land <epic id>` yourself after a review that lands\./);
+	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; with --onto it likewise refuses, in one plain sentence each and leaving the approval unused, a branch the recorded approval did not compare against, a head the approval did not review, and a branch the Profile protects; a refused landing leaves the Epic open/);
 	assert.match(flat, /One approval lands once: `factory land` marks it used when the landing happens, so landing again needs a fresh epic review approving the new head\./);
 	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
 });

@@ -5,7 +5,8 @@ description: >-
   Epic's Spec and every Bead under it in its own node and a standards review in another,
   as in factory-build. A withheld review ends the Run with its findings on the Epic. On
   both approvals the Run records the approval of the Epic branch head it reviewed and
-  lands the Epic through `factory land <epic id>`. The Project Manager starts it when the
+  lands the Epic through `factory land <epic id> --onto <base branch>`, on the base it
+  judged. The Project Manager starts it when the
   Epic Manager says its Epic is ready to land, from the Epic branch with its landing
   target as base:
   `archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach "<pane> · <epic id>"`.
@@ -315,16 +316,21 @@ nodes:
       fi
       bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: approved. Standards review: approved. $conclusion" || exit $?
 
-  # The landing itself, through `factory land`, which lands the Epic Manager's worktree's
-  # branch on the target, closes the Epic Bead with the landing as its reason, closes the
-  # Epic Manager's tab and removes its worktree. Its last line, without its `factory:`
-  # prefix, is left in the `landing` note bin/finish reads, since `factory land`'s own
-  # bin/land calls keep their notes in a folder of their own.
+  # The landing itself, through `factory land --onto` with the base epic-target saved
+  # for the reviews, so the review lands on the branch it judged even where factory
+  # land's by-hand develop-else-main choice would pick another. It lands the Epic
+  # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
+  # its reason, closes the Epic Manager's tab and removes its worktree. Its last line,
+  # without its `factory:` prefix, is left in the `landing` note bin/finish reads,
+  # since `factory land`'s own bin/land calls keep their notes in a folder of their own.
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
+      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 

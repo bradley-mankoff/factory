@@ -423,9 +423,12 @@ written before the restore, so it stands beside a git-config failure. It reads o
 artifacts and the `approved` note `approve-epic` wrote in this Run, never the approval labels
 an earlier Run on the same head and base may have left standing, and never a failed node's
 output, which Archon refuses to splice, so no ending comments twice. `land-epic` then
-lands the Epic through `factory land`, which closes the Epic Bead, the Epic Manager's tab and its
-worktree; its last line, without its `factory:` prefix, is left in the `landing` note `bin/finish`
-reads, since `factory land`'s own `bin/land` calls keep their notes in a folder of their own. No
+lands the Epic through `factory land <epic id> --onto <base branch>`, on the base
+`epic-target` saved and the reviews judged — so a review started with `--base main` lands
+on main, never on factory land's by-hand develop-else-main choice — which closes the Epic
+Bead, the Epic Manager's tab and its worktree; its last line, without its `factory:` prefix,
+is left in the `landing` note `bin/finish` reads, since `factory land`'s own `bin/land`
+calls keep their notes in a folder of their own. No
 landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
@@ -529,7 +532,10 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
+      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 ```

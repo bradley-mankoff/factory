@@ -319,6 +319,26 @@ void test("land-epic passes the check --input check_command gives it to factory 
 	}
 });
 
+void test("land-epic passes the base epic-target saved to factory land as --onto, so the review lands on the branch it judged", () => {
+	const run = makeRun();
+
+	try {
+		addBranchWithFile(run.repo, "review-base", "named.txt", "from the named base\n");
+		assert.equal(run.node("epic-target", { BASE_BRANCH: "review-base" }).status, 0);
+		// `factory land` at the edge: it prints the arguments it was given, so the test
+		// reads back the call land-epic made without landing anything.
+		writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf 'factory: landed args %s\\n' \"$*\"\n", { mode: 0o755 });
+
+		const result = run.node("land-epic");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /land fac-9 --onto review-base/, "factory land is asked to land the Epic onto the reviewed base, not its develop-else-main choice");
+		assert.equal(readFileSync(join(run.artifacts, "landing"), "utf8"), "landed args land fac-9 --onto review-base\n", "the landing note bin/finish reads names the same call");
+	} finally {
+		run.remove();
+	}
+});
+
 void test("epic-target saves the named base and its commit rather than develop when both exist", () => {
 	const run = makeRun();
 
