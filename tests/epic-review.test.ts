@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -190,6 +190,87 @@ void test("epic-target fails when the Epic branch label names a branch the repo 
 	}
 });
 
+/**
+ * Stand on the Epic branch, the tree this Run's `--from` cut stands on, with the real
+ * bin/full-check where the Workflow finds it, so its checks node records a pass the way a
+ * Run's do.
+ */
+const standOnEpicTree = (run: Run): void => {
+	symlinkSync(join(root, "bin", "full-check"), join(run.factoryBin, "full-check"));
+	git(run.repo, ["checkout", "-q", epicBranch]);
+};
+
+/** What a stub check command wrote to its log, or nothing when it never ran. */
+const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
+
+void test("factory-epic-review's recheck skips the full check when the tree and command match the checks node's pass, so the joined tree is checked once", () => {
+	const run = makeRun();
+
+	try {
+		standOnEpicTree(run);
+		const log = join(run.dir, "check.log");
+		const env = { FACTORY_CHECK: 'printf ran >> "$CHECK_LOG"', CHECK_LOG: log };
+
+		const checks = run.node("checks", env);
+		assert.equal(checks.status, 0, checks.stderr);
+		assert.match(checks.stdout, /CHECKS PASSED/, "the checks node ran the full check on the joined tree");
+		assert.equal(checkLog(log), "ran", "the full check ran once, at the checks node");
+
+		const recheck = run.node("recheck", env);
+		assert.equal(recheck.status, 0, recheck.stderr);
+		assert.match(recheck.stdout, /skipping the full check because this tree and check command already passed/, "the recheck says it skipped for that reason");
+		assert.equal(checkLog(log), "ran", "the recheck did not run the full check again on the same tree and command");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("factory-epic-review's recheck runs the full check when the command differs from the one the checks node passed", () => {
+	const run = makeRun();
+
+	try {
+		standOnEpicTree(run);
+		const log = join(run.dir, "check.log");
+
+		const checks = run.node("checks", { FACTORY_CHECK: 'printf one >> "$CHECK_LOG"', CHECK_LOG: log });
+		assert.equal(checks.status, 0, checks.stderr);
+		assert.equal(checkLog(log), "one", "the checks node passed its command");
+
+		const recheck = run.node("recheck", { FACTORY_CHECK: 'printf two >> "$CHECK_LOG"', CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr);
+		assert.equal(checkLog(log), "onetwo", "the recheck ran its different command instead of skipping");
+		assert.doesNotMatch(recheck.stdout, /skipping the full check/, "nothing was skipped");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("factory-epic-review's recheck runs the full check when the tree differs from the tree the checks node passed", () => {
+	const run = makeRun();
+
+	try {
+		standOnEpicTree(run);
+		const log = join(run.dir, "check.log");
+		const env = { FACTORY_CHECK: 'printf ran >> "$CHECK_LOG"', CHECK_LOG: log };
+
+		const checks = run.node("checks", env);
+		assert.equal(checks.status, 0, checks.stderr);
+		assert.equal(checkLog(log), "ran", "the checks node passed the tree then standing");
+
+		// The tree moves after the checks node, as a change between the reviews would move it.
+		writeFileSync(join(run.repo, "late.txt"), "a later change\n");
+		git(run.repo, ["add", "late.txt"]);
+		git(run.repo, ["commit", "-qm", "late work"]);
+
+		const recheck = run.node("recheck", env);
+		assert.equal(recheck.status, 0, recheck.stderr);
+		assert.equal(checkLog(log), "ranran", "the recheck ran the full check on the new tree");
+		assert.doesNotMatch(recheck.stdout, /skipping the full check/, "nothing was skipped");
+	} finally {
+		run.remove();
+	}
+});
+
 void test("approve-epic labels the head epic-target saved and comments it on the Epic", () => {
 	const run = makeRun();
 
@@ -238,6 +319,25 @@ void test("land-epic passes the check --input check_command gives it to factory 
 		assert.equal(result.status, 0, result.stderr);
 		assert.match(result.stdout, /landed with check printf scoped/, "factory land received the scoped check");
 		assert.doesNotMatch(result.stdout, /ambient/, "factory land did not receive the ambient FACTORY_CHECK");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("land-epic names this Run's full-check pass record to factory land, so its squash check skips on the checks node's pass", () => {
+	const run = makeRun();
+
+	try {
+		// `factory land` at the edge, as the test above stands it in: it prints the pass
+		// record its environment names, so the test reads back what land-epic handed it.
+		// `factory land` passes that record to its bin/land call, whose own seam
+		// (tests/factory-land.test.ts) proves the squash check then skips.
+		writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf 'factory: landed with record %s\\n' \"${FULL_CHECK_PASSED_FILE-<unset>}\"\n", { mode: 0o755 });
+
+		const result = run.node("land-epic", { FACTORY_CHECK: "printf ambient" });
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(result.stdout.includes(`landed with record ${join(run.artifacts, "full-check-passed")}`), "factory land received the Run's pass record, the one its checks node wrote");
 	} finally {
 		run.remove();
 	}

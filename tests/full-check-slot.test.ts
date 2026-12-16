@@ -12,7 +12,7 @@
  * to a log, never the real suite. Each test's scratch folder is removed when the file ends.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -45,10 +45,10 @@ const makeMac = (profile: string | null): Mac => {
 type Outcome = { status: number | null; stdout: string; stderr: string };
 
 /** Run bin/full-check with a label and a stub check command, the way a shell node runs it. */
-const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}): Promise<Outcome> =>
+const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): Promise<Outcome> =>
 	new Promise((resolve, reject) => {
 		const child = spawn(helper, [label, command], {
-			cwd: mac.dir,
+			cwd,
 			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, ...env },
 		});
 		let stdout = "";
@@ -179,6 +179,70 @@ void test("a full check's own output and exit status pass through the slot helpe
 		const failed = await runFullCheck(mac, "failing check", "printf 'the check says no\\n' >&2; exit 7");
 		assert.equal(failed.status, 7, "the helper exits with the check's own status, so a node that reads it fails as the check failed");
 		assert.match(failed.stderr, /the check says no/, "the check's output reaches the caller");
+	} finally {
+		mac.remove();
+	}
+});
+
+/** A git repository under the temporary Mac, with one committed file, whose tree is the tree a check there passes. */
+const gitRepo = (mac: Mac): string => {
+	const repo = join(mac.dir, "repo");
+	mkdirSync(repo, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	execFileSync("git", ["-C", repo, "config", "user.email", "run@example.com"]);
+	execFileSync("git", ["-C", repo, "config", "user.name", "A Run"]);
+	writeFileSync(join(repo, "one.txt"), "one\n");
+	execFileSync("git", ["-C", repo, "add", "one.txt"]);
+	execFileSync("git", ["-C", repo, "commit", "-qm", "one"]);
+
+	return repo;
+};
+
+/** The git tree of a repository's HEAD, read back through git. */
+const headTree = (repo: string): string => execFileSync("git", ["-C", repo, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
+
+void test("a passed full check records the tree and command it passed in the Run's artifacts", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const repo = gitRepo(mac);
+		const command = "printf checked";
+		const passed = await runFullCheck(mac, "recheck", command, {}, repo);
+		assert.equal(passed.status, 0, passed.stderr);
+
+		const record = readFileSync(join(mac.artifacts, "full-check-passed"), "utf8");
+		assert.equal(record, `${headTree(repo)}\n${command}\n`, "the record names the tree the check passed and the command it ran");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a passed full check in a dirty worktree records nothing in the Run's artifacts", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const repo = gitRepo(mac);
+		// An untracked file the check depends on: the check passes on the working folder
+		// as it stands, but HEAD's tree does not contain helper.sh, so naming that tree
+		// would let a landing skip checking a squash that lacks it (fac-as77.44.3).
+		writeFileSync(join(repo, "helper.sh"), "printf helper\n");
+		const passed = await runFullCheck(mac, "recheck", "test -f helper.sh", {}, repo);
+		assert.equal(passed.status, 0, passed.stderr);
+
+		assert.equal(existsSync(join(mac.artifacts, "full-check-passed")), false, "a check that passed only with uncommitted work standing leaves no pass naming HEAD's tree");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a failed full check records nothing in the Run's artifacts", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const repo = gitRepo(mac);
+		const failed = await runFullCheck(mac, "recheck", "printf nope >&2; exit 3", {}, repo);
+		assert.notEqual(failed.status, 0, "the failed check fails as before");
+		assert.equal(existsSync(join(mac.artifacts, "full-check-passed")), false, "a check that did not pass leaves no pass for a landing to trust");
 	} finally {
 		mac.remove();
 	}

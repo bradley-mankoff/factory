@@ -14,7 +14,10 @@ provider: pi
 # run of that full check — this checks node when none is given, recheck, and bin/land's
 # squash check — goes through bin/full-check, which holds one of the Mac's full-check slots
 # (two unless the Profile's FULL_CHECKS names another) while it runs; a scoped check takes
-# no slot (fac-as77.44.2).
+# no slot (fac-as77.44.2). A passed full check records its tree and command in the Run's
+# artifacts, and the landing skips its squash check when the squash tree and command are
+# exactly that pass (the base has not moved since recheck), running it otherwise, so the
+# tree recheck passed is not checked twice and no other tree lands unchecked (fac-as77.44.3).
 inputs:
   check_command:
     default: ""

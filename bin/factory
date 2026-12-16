@@ -3135,7 +3135,11 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     merged pull request or the squash — or (False, '') when bin/land refused. The
     note is the wording a Run's Bead record and an Epic's close reason share, read
     from the place bin/land writes it for a reader, not scraped from what it prints
-    for a person.
+    for a person. A caller that names a passed full check's record in
+    `FULL_CHECK_PASSED_FILE` — the epic review's landing node, naming the pass its
+    checks node recorded in that Run's artifacts — has the record copied into the
+    folder given to bin/land, the one place bin/land reads a pass from, so its
+    squash check skips exactly as a Run's own landing does (fac-as77.44.3).
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -3146,6 +3150,16 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
         env["FACTORY_LANDING"] = landing
     landing_note_dir = tempfile.mkdtemp(prefix="factory-land-")
     env["ARTIFACTS_DIR"] = landing_note_dir
+    # The caller's pass record, when one is named, is copied into bin/land's folder
+    # rather than bin/land learning a second place to look for it; the name itself
+    # does not ride along. A record that cannot be read copies nothing, and bin/land
+    # then checks the squash as it always did.
+    passed_record = env.pop("FULL_CHECK_PASSED_FILE", "")
+    if passed_record:
+        try:
+            shutil.copyfile(passed_record, os.path.join(landing_note_dir, "full-check-passed"))
+        except OSError:
+            pass
     try:
         done = subprocess.run(
             [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],

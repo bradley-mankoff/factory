@@ -14,12 +14,15 @@
 #                 (GitHub serving the previous head for a short while after a force-push)
 #                 and refuses when the two are still apart once the wait passes.
 #   squash        squash the Run's commits onto the base branch, run the check again on
-#                 that tree and push the branch, as the work Mac lands: it opens no pull
-#                 request, so only the Human opens one into an engineering branch. The
-#                 squash is built on origin's tip for the base branch, fetched fresh, so a
-#                 main checkout nobody pulled since the last landing cannot strand it on a
-#                 stale local branch and have the push refused; a repo with no origin has
-#                 no such tip, so its local base branch is the one.
+#                 that tree and push the branch — unless this Run already passed that
+#                 tree with that check command, in which case it skips the check and
+#                 says so in its landing note (fac-as77.44.3) — as the work Mac lands:
+#                 it opens no pull request, so only the Human opens one into an
+#                 engineering branch. The squash is built on origin's tip for the base
+#                 branch, fetched fresh, so a main checkout nobody pulled since the last
+#                 landing cannot strand it on a stale local branch and have the push
+#                 refused; a repo with no origin has no such tip, so its local base
+#                 branch is the one.
 #   epic branch   when the base branch is the branch some open Epic names in its
 #                 epic-branch label, the Run lands by squash onto that branch and pushes
 #                 it, whatever the project's own landing is, and never through a pull
@@ -383,34 +386,64 @@ squash)
 		refuse "the Run's commits add nothing to $base that is not already there, so nothing is pushed"
 	fi
 	git -C "$tmp/tree" commit -q -m "$message"
-	# A check that exits 127 never ran: its command is not on this shell's PATH, so the
-	# landing note says the check could not run and names the command, rather than reading
-	# as the change failing a check it never faced (fac-mre8.40). The command is read out of
-	# the shell's own `command not found` line; when no line names one, the note says a
-	# command the check needs, which is still that the check could not run. The check runs
-	# through bin/full-check, so the squash check holds one of the Mac's full-check slots
-	# while it runs, as every other run of a project's full check does (fac-as77.44.2).
-	out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
-	if [ "$check_status" -ne 0 ]; then
-		if [ "$check_status" -eq 127 ]; then
-			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
-			# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
-			# prefix ending in a colon and reads the name just before `command not found`.
-			missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
-			[ -n "$missing" ] || missing="a command the check needs"
-			fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
+	# The squash is not checked again when this Run already passed this very tree with this
+	# very check command: bin/full-check records a passed check's tree and command in the
+	# Run's artifacts, and the squash tree is that tree exactly when the base has not moved
+	# since the recheck that passed it (fac-as77.44.3). `factory land` copies the record its
+	# caller names into the folder it gives this landing for its note, so an epic review
+	# landing through it skips on the same match. Any other squash — the base moved, so
+	# its tree differs, or no check passed this tree and command here — is checked in full
+	# below, so nothing lands unchecked; a gate inside the project's check therefore still
+	# runs on every tree that can land.
+	squash_tree=$(git -C "$tmp/tree" rev-parse 'HEAD^{tree}')
+	skipped_check=
+	if [ -n "${ARTIFACTS_DIR:-}" ] && [ -f "$ARTIFACTS_DIR/full-check-passed" ]; then
+		passed_tree=$(sed -n '1p' "$ARTIFACTS_DIR/full-check-passed")
+		passed_command=$(tail -n +2 "$ARTIFACTS_DIR/full-check-passed")
+		if [ "$passed_tree" = "$squash_tree" ] && [ "$passed_command" = "$FACTORY_CHECK" ]; then
+			skipped_check=1
 		fi
-		fail "$out" "the check failed on the squashed tree, so $base is not pushed"
+	fi
+	# The words a skipped check adds to a landing note, in one place: the hold note
+	# and the pushed note below both carry them, and a wording change edits one line.
+	skipped_words=
+	if [ -n "$skipped_check" ]; then
+		skipped_words=", skipping the full check because this tree and check command already passed in this Run"
+	fi
+	if [ -z "$skipped_check" ]; then
+		# A check that exits 127 never ran: its command is not on this shell's PATH, so the
+		# landing note says the check could not run and names the command, rather than reading
+		# as the change failing a check it never faced (fac-mre8.40). The command is read out of
+		# the shell's own `command not found` line; when no line names one, the note says a
+		# command the check needs, which is still that the check could not run. The check runs
+		# through bin/full-check, so the squash check holds one of the Mac's full-check slots
+		# while it runs, as every other run of a project's full check does (fac-as77.44.2).
+		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+		if [ "$check_status" -ne 0 ]; then
+			if [ "$check_status" -eq 127 ]; then
+				# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
+				# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
+				# prefix ending in a colon and reads the name just before `command not found`.
+				missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
+				[ -n "$missing" ] || missing="a command the check needs"
+				fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
+			fi
+			fail "$out" "the check failed on the squashed tree, so $base is not pushed"
+		fi
 	fi
 	if [ -n "$hold" ]; then
 		held="the squash onto $base, held for the gate"
 		note held "$held"
-		note landing "squashed onto $base and checked it, and holds it for the gate"
+		if [ -n "$skipped_check" ]; then
+			note landing "squashed onto $base$skipped_words, and holds it for the gate"
+		else
+			note landing "squashed onto $base and checked it, and holds it for the gate"
+		fi
 		printf '%s\n' "$held"
 		exit 0
 	fi
 	git -C "$tmp/tree" push -q origin "HEAD:refs/heads/$base"
-	note landing "squashed onto $base and pushed it"
-	printf 'squashed onto %s and pushed it\n' "$base"
+	note landing "squashed onto $base and pushed it$skipped_words"
+	printf 'squashed onto %s and pushed it%s\n' "$base" "$skipped_words"
 	;;
 esac

@@ -387,6 +387,21 @@ const noteIn = (mac: Mac, name: string): string => {
 
 const landingNote = (mac: Mac): string => noteIn(mac, "landing");
 
+/**
+ * The Run's recheck, as its Workflow node runs it: bin/full-check with the full check as its
+ * command, in the Run's worktree, so a pass records the tree and command in the Run's artifacts
+ * the way a real recheck does (fac-as77.44.3).
+ */
+const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) =>
+	spawnSync(join(root, "bin", "full-check"), ["recheck", check], {
+		cwd: mac.run,
+		encoding: "utf8",
+		env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, WORKFLOW_ID: "run-123", ...env },
+	});
+
+/** What a stub check command wrote to its log, or nothing when it never ran. */
+const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
+
 void test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
@@ -690,6 +705,114 @@ void test("bin/land runs FACTORY_CHECK on the squash even when the Run's environ
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(readFileSync(log, "utf8"), "ambient", "the squash ran FACTORY_CHECK, never the scoped check_command");
 		assert.match(landingNote(mac), /^squashed onto pm\/branch and pushed it/, "the landing happened on the full check");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("bin/land skips the full check when the squash tree and check command are exactly the tree and command the Run's recheck passed, and its landing note says so", () => {
+	const check = 'printf ran >> "$CHECK_LOG"';
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		const recheck = recheckPasses(mac, check, { CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr || recheck.stdout);
+		assert.equal(checkLog(log), "ran", "the recheck ran the full check once");
+		writeFileSync(log, "");
+
+		const result = mac.land([], { CHECK_LOG: log });
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(checkLog(log), "", "the landing did not run the full check again on the tree the recheck passed");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the squash still lands");
+		assert.equal(
+			landingNote(mac),
+			"squashed onto pm/branch and pushed it, skipping the full check because this tree and check command already passed in this Run\n",
+			"the landing note says the check was skipped for that reason",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("bin/land runs the full check when the check command differs from the one the Run's recheck passed, even on the same tree", () => {
+	const checked = 'printf ran >> "$CHECK_LOG"';
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: checked });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		const recheck = recheckPasses(mac, checked, { CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr || recheck.stdout);
+		writeFileSync(log, "");
+
+		// The landing's check is a different command from the one that passed, on the same tree:
+		// only a tree and command that match exactly may skip.
+		const result = mac.land([], { CHECK_LOG: log, FACTORY_CHECK: 'printf other >> "$CHECK_LOG"' });
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "other", "the landing ran its own check command, not the recheck's");
+		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n", "nothing was skipped, so the note says so by its usual words");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("bin/land runs the full check when the squash tree differs from the rechecked tree because the base moved, and refuses on failure", () => {
+	// The same command passes at the recheck and fails on the squash, so the landing can only
+	// refuse by running it on the new tree: a check it skipped would have pushed.
+	const check = 'printf ran >> "$CHECK_LOG"; if [ "$(cat "$CHECK_LOG")" = "ranran" ]; then echo "the moved base fails the check" >&2; exit 1; fi';
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		const recheck = recheckPasses(mac, check, { CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr || recheck.stdout);
+		assert.equal(checkLog(log), "ran", "the recheck passed the tree then standing");
+
+		// The base moves after the recheck, as another landing onto it would move it: the squash
+		// bin/land builds on its new tip is a different tree from the one that passed.
+		const mainCheckout = join(mac.dir, "myrepo");
+		execFileSync("git", ["-C", mainCheckout, "checkout", "-q", "pm/branch"]);
+		writeFileSync(join(mainCheckout, "base-moved.txt"), "the base moved after the recheck\n");
+		execFileSync("git", ["-C", mainCheckout, "add", "base-moved.txt"]);
+		execFileSync("git", ["-C", mainCheckout, "commit", "-qm", "Move the base"]);
+		execFileSync("git", ["-C", mainCheckout, "push", "-q", "origin", "pm/branch"]);
+		const movedTip = ref(mac, "pm/branch");
+
+		const result = mac.land([], { CHECK_LOG: log });
+		assert.notEqual(result.status, 0, "a failing check on the new tree stops the landing");
+		assert.match(result.stderr, /the moved base fails the check/, "the check's output is shown");
+		assert.match(result.stderr, /check failed on the squashed tree/, "the refusal says the check failed as today");
+		assert.equal(checkLog(log), "ranran", "the landing ran the full check on the squash tree that differs");
+		assert.equal(ref(mac, "pm/branch"), movedTip, "the base branch is not pushed");
+		assert.match(landingNote(mac), /^refused to land: the check failed on the squashed tree/, "the landing note refuses as today");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("bin/land still checks the squash when the Run's recheck passed only with an untracked file standing in its worktree", () => {
+	// The check needs helper.sh, which stands untracked in the Run's worktree and is in no
+	// commit: the recheck passes on the working folder, but HEAD's tree — the squash tree —
+	// does not contain it, so no pass may be recorded for that tree and the landing must
+	// check the clean squash, where the check fails (fac-as77.44.3).
+	const check = 'printf ran >> "$CHECK_LOG"; test -f helper.sh';
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check });
+
+	try {
+		const log = join(mac.dir, "check.log");
+		writeFileSync(join(mac.run, "helper.sh"), "printf helper\n");
+		const recheck = recheckPasses(mac, check, { CHECK_LOG: log });
+		assert.equal(recheck.status, 0, recheck.stderr || recheck.stdout);
+		assert.equal(checkLog(log), "ran", "the recheck passed with the untracked helper standing");
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { CHECK_LOG: log });
+		assert.notEqual(result.status, 0, "the squash is checked in its clean tree, where the check fails without helper.sh");
+		assert.match(result.stderr, /check failed on the squashed tree/, "the refusal says the check failed as today");
+		assert.equal(checkLog(log), "ranran", "the landing ran the full check on the squash instead of trusting the recheck");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch is not pushed");
+		assert.match(landingNote(mac), /^refused to land: the check failed on the squashed tree/, "the landing note refuses as today");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

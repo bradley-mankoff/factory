@@ -374,13 +374,25 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
 ### The landing (`land`)
 
 Lands the Run's commits the way the Mac's Profile says: a pull request into the base branch and its
-squash merge, or the commits squashed onto the base branch, checked again and pushed. It refuses a
+squash merge, or the commits squashed onto the base branch, checked again on that tree
+(unless this Run's recheck already passed it, as above) and pushed. It refuses a
 protected target before any git command moves a branch, and is the pull request, the merge and the
 push in one node. A build's landing node gives it only the ambient `FACTORY_CHECK`, never the
 Run's scoped check_command, so the squash it checks is judged by the full check even on a Run
 scoped for the work and reviews. That squash check runs through `bin/full-check` inside
 `bin/land`, holding one of the Mac's full-check slots like every other full check
-(fac-as77.44.2). The base is `--base`, or, when the Run adopts an earlier one, the base the chain
+(fac-as77.44.2). A passed full check records the tree it passed and the command it ran in
+the Run's artifacts (`full-check-passed`), so when the squash tree and the check command are
+exactly the tree and command this Run's recheck already passed — the base has not moved
+since — `bin/land` skips the squash check and its landing note says it skipped it for that
+reason; any other squash tree is checked in full as before, refusing on failure, so nothing
+lands unchecked (fac-as77.44.3). A passed check records nothing while uncommitted or
+untracked work stands in the folder it ran in, since that work is not in the tree a record
+would name; such a Run's squash is therefore still checked in full. The epic review's
+recheck follows the same rule against its checks node's pass, its standards node changing
+nothing, and its landing node names that same pass record to `factory land`, which hands
+it to its `bin/land` call, whose squash check then skips on the same match — so the joined
+tree gets one full check and not two, not three. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
 of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`: Archon refuses
 `--base` with `--adopt`, so an adopting Run's own `$BASE_BRANCH` is the project's default branch
 (fac-02k).

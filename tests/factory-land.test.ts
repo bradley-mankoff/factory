@@ -51,7 +51,7 @@ type Mac = {
 	remote: string;
 	epicWorktree: string;
 	herdrLog: string;
-	run: (args: Array<string>, options?: { pmAgent?: string | null }) => { status: number | null; stdout: string; stderr: string };
+	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string> }) => { status: number | null; stdout: string; stderr: string };
 	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named. */
 	addBead: (id: string, parent?: string) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
@@ -299,10 +299,11 @@ if (args[1] === "create") {
 		TZ: "UTC",
 	};
 
-	const run = (args: Array<string>, runOptions: { pmAgent?: string | null } = {}) => {
+	const run = (args: Array<string>, runOptions: { pmAgent?: string | null; env?: Record<string, string> } = {}) => {
 		const childEnv = { ...env };
 		if (runOptions.pmAgent === null) {delete childEnv.FACTORY_PM_AGENT;}
 		else if (runOptions.pmAgent) {childEnv.FACTORY_PM_AGENT = runOptions.pmAgent;}
+		if (runOptions.env) {Object.assign(childEnv, runOptions.env);}
 		const result = spawnSync(factoryCommand, args, { cwd: repo, encoding: "utf8", env: childEnv });
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	};
@@ -780,6 +781,46 @@ void test("a landing that happened closes the Epic Bead with the squash in its r
 		const bead = mac.bead(epic);
 		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing, with no hand close left for the PM");
 		assert.match(bead.close_reason ?? "", /squashed onto develop and pushed it/, "the close reason names the squash landing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land skips the squash check when the caller names a pass record for exactly the squash tree and check command", () => {
+	// The epic review's land-epic node names the pass its checks node recorded in the
+	// Run's artifacts: `factory land` gives bin/land an artifacts folder of its own for
+	// the landing note, so the record must be handed through to that call or the joined
+	// tree is checked again there (fac-as77.44.3).
+	const mac = makeMac();
+
+	try {
+		const check = 'printf ran >> "$CHECK_LOG"';
+		const log = join(mac.dir, "check.log");
+		const runArtifacts = join(mac.dir, "run-artifacts");
+		mkdirSync(runArtifacts, { recursive: true });
+		const record = join(runArtifacts, "full-check-passed");
+		// The record this test hands to factory land is the one bin/full-check writes,
+		// produced the way a checks node produces it in the Epic worktree: the test does
+		// not write the record's format itself, so it cannot pass on a record the
+		// recorder never wrote (fac-as77.44.3).
+		const checks = spawnSync(join(root, "bin", "full-check"), ["checks", check], {
+			cwd: mac.epicWorktree,
+			encoding: "utf8",
+			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: runArtifacts, CHECK_LOG: log },
+		});
+		assert.equal(checks.status, 0, checks.stderr || checks.stdout);
+		assert.equal(existsSync(record), true, "the checks node's pass recorded the tree and command it passed");
+		writeFileSync(log, "");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: check, CHECK_LOG: log, FULL_CHECK_PASSED_FILE: record } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", "", "the squash check did not run again on the tree the record names");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic still lands");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n");
+		assert.match(mac.bead(epic).close_reason ?? "", /skipping the full check because this tree and check command already passed in this Run/, "the landing note carried to the close reason says the check was skipped for that reason");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
