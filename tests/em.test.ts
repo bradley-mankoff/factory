@@ -46,6 +46,14 @@ function git(repo: string, ...args: Array<string>): string {
 	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
 }
 
+function remoteRef(remote: string, ref: string): string {
+	return execFileSync("git", ["--git-dir", remote, "rev-parse", ref], { encoding: "utf8" }).trim();
+}
+
+function isAncestor(repo: string, ancestor: string, descendant: string): boolean {
+	return spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", ancestor, descendant]).status === 0;
+}
+
 function makeHarness(
 	options: {
 		develop?: boolean;
@@ -65,6 +73,19 @@ function makeHarness(
 		landingBranchSetting?: string;
 		// The Profile's PROTECTED_TARGETS value, quoted as a Profile line carries it.
 		protectedTargets?: string;
+		// The FACTORY_LANDING_BRANCH_FOLLOWS value written to .archon/.env, named
+		// apart from landingBranch so a test can name a followed branch where the
+		// project names no landing branch.
+		landingFollows?: string;
+		// The landing branch is cut from develop, so it already contains the
+		// followed branch (develop, as these tests name it), tip for tip.
+		landingContainsFollows?: boolean;
+		// develop and the landing branch both write shared.txt differently from
+		// their common ancestor, so merging develop into the landing branch conflicts.
+		followsConflicts?: boolean;
+		// After the setup pushes, the scratch origin refuses every push to the
+		// landing branch, through a pre-receive hook in the bare remote.
+		landingPushRefused?: boolean;
 		// How the stand-in pi's session starts: "started" records its first message at
 		// once (the default), "delayed" records it about two seconds later,
 		// "blocked" writes no session file at all, as a real pi does while the
@@ -97,10 +118,18 @@ function makeHarness(
 	fs.writeFileSync(path.join(repo, "README.md"), "the repo\n");
 	git(repo, "add", "README.md");
 	git(repo, "commit", "-q", "-m", "first");
+
+	const stageSharedTxt = (contents: string): void => {
+		if (!options.followsConflicts) {return;}
+		fs.writeFileSync(path.join(repo, "shared.txt"), contents);
+		git(repo, "add", "shared.txt");
+	};
+
 	let developTip = "";
 	if (options.develop ?? true) {
 		git(repo, "checkout", "-q", "-b", "develop");
 		fs.writeFileSync(path.join(repo, "dev.txt"), "from develop\n");
+		stageSharedTxt("from develop\n");
 		git(repo, "add", "dev.txt");
 		git(repo, "commit", "-q", "-m", "develop work");
 		developTip = git(repo, "rev-parse", "HEAD");
@@ -109,8 +138,10 @@ function makeHarness(
 	const mainTip = git(repo, "rev-parse", "HEAD");
 	let landingTip = "";
 	if (options.landingBranch) {
+		if (options.landingContainsFollows) {git(repo, "checkout", "-q", "develop");}
 		git(repo, "checkout", "-q", "-b", options.landingBranch);
 		fs.writeFileSync(path.join(repo, "landing.txt"), "from the landing branch\n");
+		stageSharedTxt("from the landing branch\n");
 		git(repo, "add", "landing.txt");
 		git(repo, "commit", "-q", "-m", "landing branch work");
 		landingTip = git(repo, "rev-parse", "HEAD");
@@ -130,6 +161,21 @@ function makeHarness(
 		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
 		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
 		if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
+		if (options.landingPushRefused && options.landingBranch) {
+			const hook = path.join(remote, "hooks", "pre-receive");
+			fs.writeFileSync(
+				hook,
+				`#!/bin/sh
+while read -r old new ref; do
+	case "$ref" in
+	"refs/heads/${options.landingBranch}") echo "the landing branch is not accepting pushes in this test" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+			);
+			fs.chmodSync(hook, 0o755);
+		}
 	}
 	fs.mkdirSync(path.join(repo, ".archon"));
 	const landingBranchLine =
@@ -138,9 +184,11 @@ function makeHarness(
 			: options.landingBranch
 				? `FACTORY_LANDING_BRANCH=${options.landingBranch}\n`
 				: "";
+	const landingFollowsLine =
+		options.landingFollows !== undefined ? `FACTORY_LANDING_BRANCH_FOLLOWS=${options.landingFollows}\n` : "";
 	fs.writeFileSync(
 		path.join(repo, ".archon", ".env"),
-		"FACTORY_CHECK=make-check\n" + landingBranchLine,
+		"FACTORY_CHECK=make-check\n" + landingBranchLine + landingFollowsLine,
 	);
 	fs.writeFileSync(
 		bdShow,
@@ -426,6 +474,17 @@ exit 0
 	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, calls };
 }
 
+function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: string, followsBefore: string): void {
+	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
+	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	assert.ok(!git(h.repo, "branch", "--format=%(refname:short)").split("\n").includes("fac-123-build-the-epic-manager"), "no Epic branch is made");
+	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), landingBefore, "the landing branch is unmoved");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the followed branch's ref never moves");
+	const worktrees = git(h.repo, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree "));
+	assert.equal(worktrees.length, 1, "no temporary merge worktree is left behind");
+}
+
 void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
@@ -572,6 +631,128 @@ void test("em refuses a landing branch the Profile protects, by name, before any
 		landingOnRemote,
 		"the landing branch on the remote does not move",
 	);
+});
+
+void test("em merges the followed branch into the landing branch and cuts the new Epic branch from the merged result", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop" });
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const head = git(h.worktree, "rev-parse", "HEAD");
+	assert.ok(isAncestor(h.worktree, followsBefore, "HEAD"), "the new Epic branch contains the followed branch's tip");
+	assert.ok(isAncestor(h.worktree, landingBefore, "HEAD"), "the new Epic branch contains the landing branch's own tip");
+	const parents = git(h.worktree, "rev-list", "--parents", "-n", "1", "HEAD").split(/\s+/).slice(1).sort();
+	assert.deepEqual(parents, [followsBefore, landingBefore].sort(), "the landing branch's new tip is a merge commit of its own tip and the followed tip");
+	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), head, "the landing branch was pushed at the merged result the Epic branch was cut from");
+	assert.notEqual(head, landingBefore, "the landing branch moved by the merge");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the followed branch's ref never moves");
+	assert.ok(fs.existsSync(path.join(h.worktree, "dev.txt")), "the followed branch's work is in the Epic worktree");
+	assert.ok(fs.existsSync(path.join(h.worktree, "landing.txt")), "the landing branch's own work is in the Epic worktree");
+});
+
+void test("em does not push a landing branch that already contains the branch it follows", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", landingContainsFollows: true });
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	assert.ok(isAncestor(h.repo, followsBefore, landingBefore), "the setup landing branch already contains the followed branch");
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), landingBefore, "the Epic branch is cut from the landing branch as it stood");
+	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), landingBefore, "the landing branch is not pushed, so its ref does not move");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the followed branch's ref never moves");
+});
+
+void test("em merges a followed branch the Profile protects, reading it and never moving it", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", protectedTargets: '"repo:develop"' });
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(isAncestor(h.worktree, followsBefore, "HEAD"), "the Epic branch still contains the protected followed branch's tip");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the protected followed branch's ref never moves");
+	assert.equal(git(h.repo, "rev-parse", "develop"), followsBefore, "the followed branch's local ref never moves either");
+});
+
+void test("em reads no followed branch for a project that names no landing branch", () => {
+	const h = makeHarness({ existingBranch: "feature-already-under-way", landingFollows: "feature-already-under-way" });
+	const developBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.developTip, "the Epic branch is cut from develop exactly as a project naming no followed branch is");
+	assert.ok(!fs.existsSync(path.join(h.worktree, "feature.txt")), "the followed branch's work is not merged into develop");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), developBefore, "develop is not pushed");
+});
+
+void test("em adopting a branch merges nothing into the landing branch", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", existingBranch: "feature-already-under-way" });
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the named branch is adopted");
+	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), landingBefore, "the landing branch is unmoved and unpushed");
+	assert.ok(!isAncestor(h.repo, followsBefore, landingBefore), "the followed branch was not merged into the landing branch");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the followed branch's ref never moves");
+});
+
+void test("em restarting on a standing worktree merges nothing, though the followed branch has moved", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop" });
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const landingTipAfterFirst = remoteRef(h.remote, "refs/heads/owner/poc");
+	const epicHead = git(h.worktree, "rev-parse", "HEAD");
+	// The followed branch moves after the first start, the way develop moves
+	// while an Epic Manager stands stopped on its worktree.
+	git(h.repo, "checkout", "-q", "develop");
+	fs.writeFileSync(path.join(h.repo, "later.txt"), "later develop work\n");
+	git(h.repo, "add", "later.txt");
+	git(h.repo, "commit", "-q", "-m", "later develop work");
+	const laterFollowsTip = git(h.repo, "rev-parse", "HEAD");
+	git(h.repo, "push", "-q", "origin", "develop");
+	git(h.repo, "checkout", "-q", "main");
+
+	const second = h.run();
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), epicHead, "the standing worktree leads the same Epic branch");
+	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), landingTipAfterFirst, "the landing branch is unmoved and unpushed on the restart");
+	assert.ok(!isAncestor(h.repo, laterFollowsTip, landingTipAfterFirst), "the followed branch's new tip was not merged on the restart");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), laterFollowsTip, "the followed branch's ref is where the setup pushed it, unmoved by em");
+});
+
+void test("em ends in one sentence naming the conflicting paths when merging the followed branch conflicts, and makes nothing", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", followsConflicts: true });
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a conflicting merge ends em");
+	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
+	assert.match(lines[0], /shared\.txt/, "the sentence names the conflicting path");
+	assert.match(lines[0], /develop/, "the sentence names the followed branch");
+	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
+	assertEmMadeNothing(h, landingBefore, followsBefore);
+});
+
+void test("em ends in one sentence naming origin's refusal when the landing branch push is refused, and makes nothing", () => {
+	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", landingPushRefused: true });
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a refused landing push ends em");
+	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
+	assert.match(lines[0], /refused/, "the sentence says origin refused the push");
+	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
+	assert.match(lines[0], /develop/, "the sentence names the followed branch");
+	assertEmMadeNothing(h, landingBefore, followsBefore);
 });
 
 void test("em --branch adopts the existing branch instead of cutting one", () => {

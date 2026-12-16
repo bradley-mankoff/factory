@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """Answers one project's landing branch: the branch its Epics start from and land on.
 
-    landing-branch [<repo>]
+    landing-branch [--follows] [<repo>]
 
 With no argument the repo is the current folder's repo. It prints the branch name alone
 on stdout. The branch is the project's own `FACTORY_LANDING_BRANCH` in its
 `.archon/.env` when that names one, else `develop` where the project has one (a local
 branch or origin's), else `main`. An empty `FACTORY_LANDING_BRANCH` names none, exactly
 as an absent one does.
+
+With `--follows` it prints the branch the landing branch follows instead: the
+project's own `FACTORY_LANDING_BRANCH_FOLLOWS` in its `.archon/.env`, the one
+`em` merges into the landing branch before it cuts a new Epic branch. That
+setting is read only when `FACTORY_LANDING_BRANCH` itself names a landing
+branch, so a project that names no landing branch has no followed branch
+either, and an empty `FACTORY_LANDING_BRANCH_FOLLOWS` names none exactly as
+an absent one does. With no followed branch to name it prints nothing and
+still ends 0: no followed branch is the ordinary case, not a refusal. The
+protected check below governs `--follows` too, so a caller reads the followed
+branch from a landing branch it may use.
 
 This is the one reader of that choice, so `em` (which cuts a new Epic branch from the
 landing branch) and `factory land` (which lands on it when no destination is named)
@@ -99,19 +110,47 @@ def protected_branches(project):
     return []
 
 
+def project_setting(repo, key):
+    """One value from the project's own `.archon/.env`, or None when absent."""
+    return file_value(os.path.join(repo, ".archon", ".env"), key)
+
+
 def landing_branch(repo):
     """The project's landing branch, as the module docstring states the choice."""
-    named = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_LANDING_BRANCH")
+    named = project_setting(repo, "FACTORY_LANDING_BRANCH")
     if named:
         return named
     return "develop" if has_branch(repo, "develop") else "main"
 
 
+def followed_branch(repo):
+    """The branch the landing branch follows, or "" when the project names none.
+
+    Read only when `FACTORY_LANDING_BRANCH` itself names a landing branch, as
+    the module docstring states: a followed branch for a landing branch the
+    project never named would merge into develop-or-main by fallback, which
+    no setting asked for.
+    """
+    if not project_setting(repo, "FACTORY_LANDING_BRANCH"):
+        return ""
+    return project_setting(repo, "FACTORY_LANDING_BRANCH_FOLLOWS") or ""
+
+
 def main(argv):
-    if len(argv) > 2:
-        sys.stderr.write("usage: landing-branch [<repo>]\n")
+    wants_follows = False
+    usage_error = False
+    repos = []
+    for arg in argv[1:]:
+        if arg == "--follows" and not wants_follows:
+            wants_follows = True
+        elif arg.startswith("-"):
+            usage_error = True
+        else:
+            repos.append(arg)
+    if usage_error or len(repos) > 1:
+        sys.stderr.write("usage: landing-branch [--follows] [<repo>]\n")
         return 2
-    repo = main_checkout(argv[1] if len(argv) == 2 else os.getcwd())
+    repo = main_checkout(repos[0] if repos else os.getcwd())
     project = os.path.basename(os.path.realpath(repo))
     branch = landing_branch(repo)
     if branch in protected_branches(project):
@@ -120,6 +159,11 @@ def main(argv):
             f"so {branch} cannot be {project}'s landing branch\n"
         )
         return 1
+    if wants_follows:
+        follows = followed_branch(repo)
+        if follows:
+            print(follows)
+        return 0
     print(branch)
     return 0
 
