@@ -2,7 +2,7 @@
 
 ## What sets this Factory apart
 
-1. **Several ways in, for different ways of working.** You can work over time on one project, or across many projects at once, and you choose how engaged to be at each moment. A GM sits over all your projects, a PM (Project Manager) leads each project, and an EM leads each Epic inside a project. Talk to the GM to see everything that waits on you across projects, to a PM to work on one project, or to an EM to work on one Epic.
+1. **Several ways in, for different ways of working.** You can work over time on one project, or across many projects at once, and you choose how engaged to be at each moment. A GM sits over all your projects, a PM (Project Manager) leads each project, and an EM leads each Epic inside a project. Open the live page to see everything that waits on you across projects and what is in motion. Talk to the GM, who keeps only conversation — how the Factory works and what state it is in, priority changes in words, and project admin — to work across projects, to a PM to work on one project, or to an EM to work on one Epic.
 2. **It is customizable.** Each Mac's Profile says how its Factory behaves, each role runs on its own Chain of models, and you can add your own Workflows beside the core ones. One Mac's choices never overwrite another's.
 3. **It scales with intelligence.** The judgment lives in models, not in fixed scripts, so agents write their own Archon Workflows for the work at hand instead of forcing every job through one hard-coded path. A stronger model gets a better Workflow, a better review, and a better result.
 4. **It is lean but structured, predictable and consistent.** The Factory is built on tools that already exist — pi, Archon, Beads and herdr — with a small core of its own on top. Every project has the same shape: a PM, Beads for the work, and Runs that build, check and review each Bead before it lands.
@@ -44,12 +44,10 @@ flowchart TD
         EM -->|"Epic ready to land, Epic wrong, or Run ended without landing"| PM
         EM -->|"questions to the Human in its own pane"| Human
         PM -->|"questions to the Human in its own pane"| Human
-        GM -.->|"reads every open question"| PM
-        GM -.->|"reads every open question"| EM
     end
 ```
 
-Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane, and the answer goes back to the one that asked. When you prompt it, the GM gathers every open question across projects so you can see them in one place. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing.
+Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane or on the live page in place, and the answer goes back to the one that asked. The live page shows every open question where its project sits, so you see everything that waits on you across projects in one place without visiting panes; the GM keeps only conversation, and points you to the page for what waits on you. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing.
 
 ## What you need
 

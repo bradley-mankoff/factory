@@ -80,14 +80,18 @@ PROJECTS_DIR=$HOME/Projects
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
 # checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
 # names none, and setup writes the person's ticks here, so the two agree once setup runs.
-# install.sh acts on three of the Factory's own at the next install: `commands` links the
+# install.sh acts on four of the Factory's own at the next install: `commands` links the
 # Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
 # install left in the shared skills folder, `login-jobs` writes the launchd jobs that
-# start the herdr server and the Beads board at login, and `archon-web` writes the launchd
+# start the herdr server and the Beads board at login, `archon-web` writes the launchd
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16). `archon-bar` is recorded here for its own installer, which install.sh
-# neither builds nor writes.
+# (fac-mre8.16), and `hub` writes the launchd job factory.hub that runs the hub page's
+# server (bin/hub-serve) at login on the loopback address at the port install.sh pins
+# and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
+# path of this Mac's Tailscale address to it, so the phone reaches the page from
+# anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
+# `archon-bar` is recorded here for its own installer, which install.sh neither builds nor writes.
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
@@ -191,7 +195,18 @@ PROTECTED_TARGETS=
 # before it plays an mp4. Without this key install starts no server and publishes nothing to
 # the tailnet. Hand-edited; no setup step writes it.
 # DEMOS_SERVE=tailscale
-
+#
+# The person's Tailscale login and this Mac's own Tailscale name, recorded by install when
+# it forwards the hub page to the tailnet as above: install reads both from
+# `tailscale status --json` and writes these two lines, replacing any an earlier install
+# recorded. The hub page's server accepts an answer sent over Tailscale only at this Mac's
+# name, only when the identity Tailscale passes with the request is this login, and only
+# carrying the key the page itself carries, as every answer must; on the Mac alone the
+# loopback address at the hub port is the name that counts. No lines here when
+# Tailscale cannot say who owns this Mac, and then no answer is taken over Tailscale.
+# HUB_TAILSCALE_LOGIN='you@example.com'
+# HUB_TAILSCALE_NAME='your-mac.your-tailnet.ts.net'
+#
 # Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
 # own folders below. The library holds the core group factory/ that install writes, and
 # the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own
