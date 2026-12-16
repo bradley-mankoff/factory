@@ -215,6 +215,19 @@ inside the budget and leaves the rest for the next — instead of running past
 pi-herdr-ding's 2-second kill on the arrival turn and sounding without ever reading
 presence (fac-as77.37.4).
 
+`factory gm-send "<line>"` sends one line to the other Mac's GM (fac-as77.48.1): the two-
+computer link of fac-as77.48, beside the single-Mac Factory above, which needs no peer and
+works unchanged without one. The peer is the Profile's GM_PEER line, the other Mac's ssh
+host or user@host; missing or empty, the command refuses, sends nothing and calls no ssh.
+Otherwise it runs the peer's receiving helper, bin/gm-receive, over ssh without prompts,
+naming this Mac and the line, each quoted so nothing in the line is read as a command.
+The helper checks its own Mac's GM is running and reads Notices, then leaves the line as
+one Notice for its GM through its own tell-pm; this command prints its confirmation and
+exits 0 only once the peer confirms, and waits for nothing further. Any failure -- ssh
+unreachable, the helper absent, the peer GM not running or not reading Notices -- prints
+one clear error, sends nothing and exits nonzero. Nothing is ever typed into a pane, on
+either Mac. A reply from the other GM is another `factory gm-send` from there.
+
 Everything here is mechanical: a comment, a label, a list and a yes-or-no answer, with no
 model call.
 """
@@ -230,7 +243,9 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -298,7 +313,7 @@ USAGE = (
     "| factory spaces [--close] "
     "| factory land <epic id> | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
-    " | factory version | factory update [--extensions]"
+    " | factory gm-send \"<line>\" | factory version | factory update [--extensions]"
 )
 NEW_USAGE = "usage: factory new <name>"
 UPDATE_USAGE = "usage: factory update [--extensions]"
@@ -583,6 +598,73 @@ def ask_comment(record):
         lines.append(PREFIXES["how_to_answer"] + record["how_to_answer"])
     lines.append(PREFIXES["question"] + record["question"])
     return "\n".join(lines)
+
+
+def sending_mac():
+    """This Mac's name as the other Mac's GM will read it in its Notice: the hostname.
+
+    The `hostname` command answers it, as it does on any Mac's terminal; a Mac with no
+    hostname command falls back to the name this process was given.
+    """
+    try:
+        result = subprocess.run(["hostname"], capture_output=True, text=True)
+        name = result.stdout.strip().split(".")[0]
+    except OSError:
+        name = ""
+    return name or socket.gethostname().split(".")[0] or "the other Mac"
+
+
+def gm_send(argv):
+    """Sends one line to the peer Mac's GM, or sends nothing and says why, in one line.
+
+    The peer is GM_PEER in this Mac's Profile. The line crosses ssh as quoted arguments
+    to the peer's own bin/gm-receive, so words in the line reach the peer as the words
+    they are and cannot run as commands on either Mac; the helper's path keeps its
+    $HOME double-quoted so the peer's shell names its own installed Factory, whatever
+    this Mac's home is. The ssh call allows ten seconds to connect, so a peer that
+    silently drops packets fails in seconds with the one clear error below instead of
+    hanging. Success is the peer confirming over ssh that its Notice is written; a
+    failure at any step, this side or the peer's, is one `factory: gm-send:` line on
+    stderr and an exit of 1, and nothing copied or left anywhere (fac-as77.48.1). When
+    the peer's shell answers 127 — its own "no such file or directory" for the helper
+    itself — the error says plainly that the other Mac has no gm-receive, not the
+    shell's message.
+    """
+    words = " ".join(argv)
+    line = " ".join(words.splitlines()).strip()
+    if not line:
+        sys.exit(f"factory: gm-send needs the line to send\n{USAGE}")
+    peer = (file_value(PROFILE, "GM_PEER") or "").strip()
+    if not peer:
+        sys.exit(
+            "factory: gm-send: no peer Mac is named: set GM_PEER in "
+            "~/.config/factory/profile to the other Mac's ssh host (or user@host), "
+            "then try again; nothing was sent"
+        )
+    remote = (
+        '"$HOME/.local/share/factory/bin/gm-receive" '
+        + shlex.quote(sending_mac())
+        + " "
+        + shlex.quote(line)
+    )
+    try:
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer, remote],
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        sys.exit(f"factory: gm-send: could not run ssh to {peer}: {error}; nothing was sent")
+    if result.returncode != 0:
+        if result.returncode == 127:
+            sys.exit(
+                f"factory: gm-send: the other Mac at {peer} has no gm-receive helper "
+                "installed, so nothing was sent"
+            )
+        answered = [text.strip() for text in (result.stderr or result.stdout).splitlines() if text.strip()]
+        detail = answered[-1] if answered else f"ssh to {peer} failed"
+        sys.exit(f"factory: gm-send: the GM at {peer} did not take the line: {detail}; nothing was sent")
+    print(f"factory: gm-send: sent to the GM at {peer}: {line}")
 
 
 def ask(argv):
@@ -3766,6 +3848,8 @@ def main(argv):
         version(rest)
     elif verb == "update":
         update(rest)
+    elif verb == "gm-send":
+        gm_send(rest)
     elif verb == "sessions":
         # The store's own command holds the schema and the query, so the timeline a person
         # reads and the one the extensions write are one file; this verb only gives it the

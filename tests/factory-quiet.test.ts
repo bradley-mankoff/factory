@@ -9,7 +9,9 @@
  * Heeler quiet path's presence rule. An Ask seen while away is remembered, so
  * returning to the Mac does not sound for it. A Human gate in Archon's attention
  * queue counts as this pane's Ask when the Run's message names this pane. The seam
- * is the subcommand, run against a temporary project with stand-ins for `bd`,
+ * is one quiet turn through the subcommand's own dispatch, run by python3 loading
+ * bin/factory as a module the way bin/report-pm loads it, against a temporary
+ * project with stand-ins for `bd`,
  * `archon` and the presence read `ioreg` first on PATH, a temporary HOME holding a
  * fixture Heeler notify.json when a test writes one, and a scratch state folder:
  * each stand-in answers its reads from a fixture a test can rewrite between runs,
@@ -17,15 +19,20 @@
  * Asks and gates, names the pane quiet asks for, locks the console, ages the last
  * input, names the quiet window, makes a read fail, and counts the reads a turn
  * makes, without a real Beads
- * database, Archon, presence read or the Mac's own sounded-Asks record. The
- * read budget a batch of new Asks is read inside is also checked directly, at
+ * database, Archon, presence read or the Mac's own sounded-Asks record. A turn's
+ * clock stands still unless a test steps it (below), so no turn's outcome depends
+ * on how loaded the Mac is: through a real subprocess clock, one turn's reads
+ * share the 1.65-second hard deadline, and under load — several Runs checking
+ * at once — the opening reads were cut off there and the same new Ask was
+ * deferred turn after turn in tests whose asserted behaviour had not changed.
+ * The read budget a batch of new Asks is read inside is also checked directly, at
  * the module seam bin/report-pm uses: python3 loads bin/factory as a module
  * with a controlled clock, so no test waits for real time to pass, and the
  * cut-off case runs one sleeping child only until its deadline cuts it off.
  * Those cases read back through ReadBudget.claim_new_read and run_bounded,
  * the one owner every bounded read shares. Other budget cases run the whole
- * quiet turn through that same loaded module, at the subcommand seam above:
- * `factory.quiet(["--project", repo])` with a clock that stands still except
+ * quiet turn through that same loaded module:
+ * `factory.main(["quiet", "--project", repo])` with a clock that stands still except
  * when a stand-in read answers, each answer advancing it by a named step, so
  * a batch of new Asks stops partway through a turn and the next turn carries
  * on, with no test waiting for real time to pass. The stand-ins are the only
@@ -63,7 +70,7 @@ type AskSpec = {
 
 type Machine = {
 	repo: string;
-	/** Runs `factory quiet --project <folder>`, as pi-herdr-ding does at a turn's end. */
+	/** Runs one quiet turn for <folder> through the loaded module with its clock standing still, so the turn reads every Ask it reaches whatever the Mac's load. */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
@@ -296,9 +303,6 @@ esac
 		if (key.startsWith("HERDR_")) {delete env[key];}
 	}
 
-	const run = (folder: string = repo) =>
-		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
-
 	// One quiet turn through bin/factory loaded as a module, the way bin/report-pm
 	// loads it. Its clock never moves on its own: the driver below puts a step-clock
 	// in factory.time and wraps run_bounded, the one helper every stand-in read goes
@@ -345,7 +349,7 @@ def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout
 
 factory.run_bounded = advancing_run_bounded
 try:
-    factory.quiet(["--project", sys.argv[2]])
+    factory.main(["quiet", "--project", sys.argv[2]])
 except SystemExit as exit:
     code = exit.code
     answer = {"status": 0, "stderr": ""} if code in (None, 0) else {"status": 1, "stderr": str(code)}
@@ -354,11 +358,13 @@ else:
 print(json.dumps(answer))
 `;
 
-	const runWithClockAdvancingPerRead = (stepSeconds: number) => {
+	const runWithClockAdvancingPerRead = (stepSeconds: number, folder: string = repo) => {
 		const result = spawnSync(
 			"python3",
-			["-I", "-c", quietTurnScript, factoryCommand, repo, String(stepSeconds)],
-			{ encoding: "utf8", timeout: 10_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
+			["-I", "-c", quietTurnScript, factoryCommand, folder, String(stepSeconds)],
+			// Half a minute for the driver: a loaded Mac answers each stand-in read
+			// slowly, and each read keeps its own bound inside the turn.
+			{ encoding: "utf8", timeout: 30_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
 		);
 		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
 		// SAFETY: the driver above prints exactly one JSON line holding the turn's
@@ -366,6 +372,12 @@ print(json.dumps(answer))
 		const answer = JSON.parse(result.stdout ?? "") as { status: number; stderr: string };
 		return { status: answer.status, stdout: "", stderr: answer.stderr };
 	};
+
+	// One turn with the clock standing still: each stand-in read answers without
+	// advancing it, so the 1.2-second budget never passes mid-turn and every read
+	// keeps its own time to answer. That is the fast, unloaded turn the behaviour
+	// cases below assert; a budget case steps the clock instead, above.
+	const run = (folder: string = repo) => runWithClockAdvancingPerRead(0, folder);
 
 	return {
 		repo,

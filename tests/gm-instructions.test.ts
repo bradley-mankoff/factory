@@ -43,6 +43,8 @@ void test("the instructions say what the GM may do, naming each writer", () => {
   assert.match(words, /show .* question in full/i, "it shows a question in full");
   assert.match(words, /factory answer/, "it records an answer with factory answer");
   assert.match(words, /report-pm/, "it passes words to a Manager with report-pm");
+  assert.match(words, /factory gm-send/, "it sends a line to the other Mac's GM with factory gm-send");
+  assert.match(words, /GM_PEER/, "it names the Profile line that names the other Mac");
   assert.match(words, /open a Manager|open the .* Manager/i, "it opens a Manager with no session");
   assert.match(words, /factory new/, "it runs factory new on the person's word");
   assert.match(words, /get to work/, "it sends each Manager its get to work");

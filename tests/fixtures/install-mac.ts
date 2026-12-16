@@ -127,6 +127,7 @@ const profileKeys = [
 	"WORKSPACE",
 	"DEMOS_URL",
 	"DEMOS_SERVE",
+	"GM_PEER",
 	"LIBRARY_REPO",
 	"CLAUDE",
 ];

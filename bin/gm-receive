@@ -1,0 +1,72 @@
+#!/bin/sh
+# Receives one line from the other Mac's GM and leaves it as a Notice for this Mac's GM:
+# the receiving half of `factory gm-send` (fac-as77.48.1). The sender runs this helper
+# over ssh on this Mac, naming its own Mac and the line:
+#
+#   gm-receive "<sending Mac>" "<line>"
+#
+# This helper arrives over ssh, and a non-interactive ssh shell reads only ~/.zshenv, so
+# the PATH it hands this helper is the bare one — the person's ~/.cargo/bin, then the
+# standard folders — and holds none of the folders a Mac installs herdr in, Homebrew's
+# /opt/homebrew/bin among them, which is where herdr sits on this Mac and the folder the
+# factory.herdr login job names it from. So this Mac's own tool folders follow the PATH
+# this shell already has, as bin/land finds gh after PATH: a herdr the PATH already
+# holds still wins, and bin/pm-find-manager, which asks herdr by name, finds this Mac's.
+#
+# It writes nothing until this Mac is ready to take the line. It checks, in order, that
+# this Mac's installed GM launcher runs the Notice reader — the line that names the GM's
+# Notice file, `FACTORY_NOTICES_FILE=...notices/$pane.md` — and that a GM pane is
+# running, through bin/pm-find-manager, the one running-Manager test the launchers make.
+# A Mac on a different Factory version passes both checks when it has this helper and
+# that launcher line: the capability is what this Mac can do, not a version match.
+#
+# Only then does it leave the Notice, through this Mac's own bin/tell-pm with --known,
+# because gm is a pane name this helper derived from its own Mac's state. The line names
+# the sending Mac and folds every line break to a space, the one line a Notice is.
+# Nothing is typed into a pane: herdr prompt and send-keys are never called, here or by
+# the sender. When a check fails it prints one plain error, writes nothing and exits
+# nonzero, so the sender can say nothing was sent.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+factory_root=$(cd "$here/.." && pwd)
+PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
+[ "$#" -eq 2 ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || {
+	echo "usage: gm-receive \"<sending Mac>\" \"<line>\"" >&2
+	exit 2
+}
+sender=$1
+line=$(printf '%s' "$2" | tr '\n\r' '  ' | sed 's/ *$//')
+
+launcher=$factory_root/project-manager/gm
+if [ ! -f "$launcher" ] || ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?FACTORY_NOTICES_FILE=' "$launcher"; then
+	echo "gm-receive: this Mac's GM does not read Notices (its gm launcher names no Notice file), so no Notice was left." >&2
+	exit 1
+fi
+
+[ -x "$here/pm-find-manager" ] || {
+	echo "gm-receive: this Mac cannot confirm its GM is running (no pm-find-manager beside this helper), so no Notice was left." >&2
+	exit 1
+}
+"$here/pm-find-manager" gm >/dev/null 2>&1
+find_status=$?
+if [ "$find_status" -eq 2 ]; then
+	echo "gm-receive: this Mac cannot confirm its GM is running (herdr answered nothing usable), so no Notice was left." >&2
+	exit 1
+fi
+[ "$find_status" -eq 0 ] || {
+	echo "gm-receive: no running GM on this Mac (no gm pane with an agent in it), so no Notice was left." >&2
+	exit 1
+}
+
+[ -x "$here/tell-pm" ] || {
+	echo "gm-receive: no tell-pm beside this helper on this Mac, so no Notice was left." >&2
+	exit 1
+}
+"$here/tell-pm" --known gm "From the GM on $sender: $line" || {
+	echo "gm-receive: this Mac's tell-pm could not leave the Notice for gm, so nothing was sent." >&2
+	exit 1
+}
+
+printf 'Notice left for gm from %s: %s\n' "$sender" "$line"
