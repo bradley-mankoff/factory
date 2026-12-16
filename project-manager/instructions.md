@@ -79,7 +79,7 @@ Every project's Beads holds one root Bead standing for the project itself: the E
 
 The root Bead's description is the project's ownership statement, and its Manager keeps it, with three parts: Owns; Does not own, each line naming the project that does; and Reads from — what the project owns, what it does not own, and what it reads from other projects, written for routing and triage. When a change moves something this project owns in or out, update the statement in the same change, so it never goes stale. The same holds for every document: a change that alters a fact updates, in the same change, every document that states it, the project's ownership statement included, so no document is left stating something the change made false. Writing the statement is yours; it never touches the roadmap fields above, which stay the person's through the GM. If the root Bead has no statement at a status check — its three headings are empty, or its description is still the old boilerplate sentence — write one then, from the project's README, code and Beads.
 
-A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", is treated as the person's own message. Act on it as if the person had typed it into this pane.
+A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", and the get-to-work Notice from the hub page's go, "From the hub page, on the person's word: get to work", are treated as the person's own message. Act on either as if the person had typed it into this pane.
 
 ## Building the Beads — the Epic Manager's work
 
