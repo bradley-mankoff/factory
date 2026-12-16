@@ -26,8 +26,9 @@ type Options = {
 	helperPresent?: boolean;
 	gmRunning?: boolean;
 	noticeReading?: boolean;
-	// A version label the peer fixture carries, to prove the capability check is not a
-	// version match against the sender's Factory.
+	// The version the peer fixture's readable version record carries, to prove the
+	// capability check is not a version match against the sender's Factory: a
+	// version-gating check would read this record and see a different version.
 	peerVersion?: string;
 	// A bare ssh-style PATH on the peer, as a non-interactive ssh shell has one: only the
 	// standard folders, none of the folders a Mac installs herdr in. The peer's herdr
@@ -52,6 +53,34 @@ function oneErrorLine(stderr: string): string {
 	const lines = stderr.split("\n").filter(Boolean);
 	assert.equal(lines.length, 1, `one clear error, in: ${stderr}`);
 	return lines[0];
+}
+
+/**
+ * A tar carrying exactly these members, under exactly these names. The system's
+ * tar is not used for this: on a Mac it folds a real `._name` file on disk into
+ * the entry it shadows (its metadata, never a member of its own), so a tar made
+ * from a folder on disk can never put a `._` member in front of the helper, and
+ * a test built that way would pass whether or not the helper skips such
+ * entries. Python's tarfile writes the member names it is given, so the helper
+ * here really is handed a `._` entry to skip or to place.
+ */
+function tarWithMembers(members: Array<[string, string]>): Buffer {
+	const script = [
+		"import io, sys, tarfile",
+		"arguments = sys.argv[1:]",
+		"buffer = io.BytesIO()",
+		"with tarfile.open(fileobj=buffer, mode='w') as archive:",
+		"    for index in range(0, len(arguments), 2):",
+		"        data = arguments[index + 1].encode()",
+		"        info = tarfile.TarInfo(arguments[index])",
+		"        info.size = len(data)",
+		"        archive.addfile(info, io.BytesIO(data))",
+		"sys.stdout.buffer.write(buffer.getvalue())",
+	].join("\n");
+	const memberNamesAndContents = members.flatMap(([name, content]) => [name, content]);
+	const result = spawnSync("python3", ["-c", script, ...memberNamesAndContents]);
+	assert.equal(result.status, 0, `building a tar with python tarfile failed: ${result.stderr}`);
+	return result.stdout;
 }
 
 function makeHarness(options: Options = {}) {
@@ -152,11 +181,24 @@ exit 0
 		path.join(peerLauncherDir, "gm"),
 		[
 			"#!/bin/sh",
-			`# The peer GM launcher, Factory ${options.peerVersion ?? "0.10.0"}, as this test wrote it.`,
+			"# The peer GM launcher, as this test wrote it.",
 			...(noticeReading ? ["FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/gm.md"] : []),
 			"",
 		].join("\n"),
 	);
+
+	// The peer's readable version record, in the Factory root beside its bin folder
+	// (`version.json` at `factory_root` in bin/gm-receive, the record `factory
+	// version` reads): a check that gated on the peer's Factory version would read
+	// this mismatched version and refuse, so the different-version tests below
+	// would fail if such gating appeared. A launcher comment, which no code reads
+	// for gating, could never do that.
+	if (options.peerVersion !== undefined) {
+		fs.writeFileSync(
+			path.join(path.dirname(peerInstalledBin), "version.json"),
+			`${JSON.stringify({ version: options.peerVersion, source: "the peer fixture in this test" }, null, 2)}\n`,
+		);
+	}
 
 	if (options.peerDownloadsFile) {
 		fs.writeFileSync(path.join(peerHome, "Downloads"), "not a folder\n");
@@ -647,7 +689,11 @@ void test("factory gm-send with files to a peer whose GM is not running copies n
 
 	assert.notEqual(result.status, 0, "an unready peer is a failed send");
 	const errorLine = oneErrorLine(result.stderr);
-	assert.match(errorLine, /gm-send/);
+	assert.equal(
+		errorLine,
+		"factory: gm-send: the GM at peer-mac did not take the line and files (the peer is not ready): gm-receive: no running GM on this Mac (no gm pane with an agent in it), so no Notice was left",
+		"the one error is clean: no doubled period and the peer's 'no Notice was left' is not repeated as 'nothing was sent'",
+	);
 	assert.equal(fs.existsSync(h.downloadsDir), false, "no Downloads folder was created on the peer");
 	assert.equal(h.noticeLines().length, 0, "no Notice was left");
 	assert.equal(h.logShowsTyping(h.sshLog()), false, "the ssh call never asks herdr to type");
@@ -735,7 +781,11 @@ void test("factory gm-send with files when the peer's Downloads is not a folder 
 
 	assert.notEqual(result.status, 0, "a Downloads that is not a folder is a failed send");
 	const errorLine = oneErrorLine(result.stderr);
-	assert.match(errorLine, /gm-send/);
+	assert.equal(
+		errorLine,
+		"factory: gm-send: the GM at peer-mac did not take the line and files (the peer is not ready): gm-receive: ~/Downloads on this Mac exists but is not a folder, so nothing was sent",
+		"the one error is clean: no doubled period and no doubled 'nothing was sent'",
+	);
 	assert.equal(fs.readFileSync(h.downloadsDir, "utf8"), "not a folder\n", "the peer's Downloads file is untouched");
 	assert.equal(h.noticeLines().length, 0, "no Notice was left");
 });
@@ -781,6 +831,58 @@ void test("the receiving helper removes the files it already placed when its tel
 	assert.deepEqual(h.listDownloads(), [], "every placed copy and the staging folder were removed from Downloads");
 	assert.equal(fs.existsSync(h.noticeFile), false, "no Notice file was written");
 	assert.deepEqual(h.peerFilesOutsideDownloads(), peerBefore, "nothing was written anywhere on the peer outside its ~/Downloads");
+});
+
+void test("the receiving helper skips a nested AppleDouble entry inside a sent folder rather than placing it as content", () => {
+	const h = makeHarness();
+	// The tar carries a real `._inner.txt` member beside inner.txt, the AppleDouble
+	// entry a macOS tar makes for inner.txt's metadata. The helper must skip it at
+	// that nested depth, not place it in Downloads as content the sender sent.
+	const tar = tarWithMembers([
+		["handoff/inner.txt", "inside the folder\n"],
+		["handoff/._inner.txt", "AppleDouble metadata, not content\n"],
+	]);
+
+	const result = h.receiveWithInput("sender-mac", "here is the folder", ["handoff"], tar);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readDownload(path.join("handoff", "inner.txt")), "inside the folder\n");
+	assert.deepEqual(
+		fs.readdirSync(path.join(h.downloadsDir, "handoff")),
+		["inner.txt"],
+		"the nested AppleDouble entry was skipped, not placed beside the file it shadows",
+	);
+});
+
+void test("the receiving helper refuses a sent file really named ._... at the top level, placing nothing and leaving no Notice", () => {
+	const h = makeHarness();
+	const tar = tarWithMembers([["._notes.txt", "a file really named as AppleDouble metadata\n"]]);
+
+	const result = h.receiveWithInput("sender-mac", "here is the file", ["._notes.txt"], tar);
+
+	assert.notEqual(result.status, 0, "a top-level file skipped as AppleDouble metadata names no placed item, so the send fails");
+	assert.match(result.stderr, /did not name the expected items/, "the refusal says why");
+	assert.deepEqual(h.listDownloads(), [], "no copies and no staging remain in Downloads");
+	assert.equal(fs.existsSync(h.noticeFile), false, "no Notice file was written");
+});
+
+void test("factory gm-send with a top-level file really named ._... prints the peer's refusal as one clean line, placing nothing and leaving no Notice", () => {
+	const h = makeHarness();
+	const source = scratchDir("factory-gm-send-appledouble-");
+	const named = path.join(source, "._notes.txt");
+	fs.writeFileSync(named, "a file really named as AppleDouble metadata\n");
+
+	const result = h.gmSend("here is the file", [named]);
+
+	assert.notEqual(result.status, 0, "a top-level file the peer skips as AppleDouble metadata names no placed item, so the send fails");
+	const errorLine = oneErrorLine(result.stderr);
+	assert.equal(
+		errorLine,
+		"factory: gm-send: the GM at peer-mac did not take the line and files: gm-receive: any copies it made were removed and no Notice was left: gm-receive: the sent files did not name the expected items; nothing was left",
+		"the one error is clean: the peer's single assurance is not repeated in other words",
+	);
+	assert.deepEqual(h.listDownloads(), [], "no copies and no staging remain in Downloads");
+	assert.equal(fs.existsSync(h.noticeFile), false, "no Notice file was written");
 });
 
 void test("the receiving helper refuses a tar cut off inside the last folder, before its end blocks, placing nothing and leaving no Notice", () => {
@@ -830,4 +932,3 @@ void test("the receiving helper given bytes that are not a tar removes its stagi
 	assert.deepEqual(h.listDownloads(), [], "no copies and no staging remain in Downloads");
 	assert.equal(fs.existsSync(h.noticeFile), false, "no Notice file was written");
 });
-

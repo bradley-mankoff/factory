@@ -186,95 +186,98 @@ occurrences = []
 
 
 def describe(error, fallback):
-	return " ".join(str(error).splitlines()) or fallback
+    return " ".join(str(error).splitlines()) or fallback
 
 
 try:
-	# The tar is spooled into the staging folder first, however it arrived: a
-	# sender that died partway through a folder leaves a stream cut off at a
-	# member boundary, which a streaming reader mistakes for a whole archive.
-	# From a seekable file the helper can demand the archive's own ending before
-	# anything is placed, whatever version of the sender streamed it.
-	with open(archive_path, "wb") as spool:
-		shutil.copyfileobj(stream, spool)
-	with tarfile.open(archive_path, mode="r:") as archive:
-		current_top = None
-		current_dir = None
-		top_entry_seen = False
-		for member in archive:
-			name = member.name
-			# A macOS tar shadows each entry with an AppleDouble `._name` metadata
-			# entry; it is never content, so it is skipped rather than placed. A
-			# sender item really named `._...` then names no occurrence and the
-			# send fails below with nothing left, never a silent drop.
-			if os.path.basename(name).startswith("._"):
-				continue
-			while name.startswith("./"):
-				name = name[2:]
-			parts = name.split("/")
-			top = parts[0]
-			if not name or name.startswith("/") or ".." in parts or top not in expected:
-				raise ValueError(f"unexpected entry {member.name!r}")
-			if member.issym() or member.islnk() or member.isdev() or member.isfifo():
-				raise ValueError(f"entry {member.name!r} is a link or device, not a file or folder")
-			# A new occurrence begins when the top name changes, or when the top
-			# entry itself appears again under the same name: two sent items can
-			# share a basename, and each appears in the tar as its own top entry.
-			entry_name = name.rstrip("/")
-			if top != current_top or (entry_name == top and top_entry_seen):
-				current_top = top
-				current_dir = os.path.join(stage, f"item-{len(occurrences)}")
-				os.mkdir(current_dir)
-				occurrences.append((top, current_dir))
-				top_entry_seen = False
-			if entry_name == top:
-				top_entry_seen = True
-			target = os.path.join(current_dir, name)
-			if member.isdir():
-				os.makedirs(target, exist_ok=True)
-			elif member.isfile():
-				os.makedirs(os.path.dirname(target), exist_ok=True)
-				source = archive.extractfile(member)
-				if source is None:
-					raise ValueError(f"entry {member.name!r} could not be read")
-				with source, open(target, "wb") as out:
-					shutil.copyfileobj(source, out)
-			else:
-				raise ValueError(f"entry {member.name!r} is neither a file nor a folder")
-		# archive.offset is where the last member ended. A whole tar has at least
-		# two zero end blocks there and only zero record padding after them; a
-		# tar cut off at that boundary has neither, so it is refused here, before
-		# the staging copies are placed, even though the item names match.
-		if os.path.getsize(archive_path) - archive.offset < 1024:
-			raise ValueError("the tar ended before its end blocks")
-		with open(archive_path, "rb") as spooled:
-			spooled.seek(archive.offset)
-			while (chunk := spooled.read(65536)):
-				if chunk.strip(b"\0"):
-					raise ValueError("data follows the tar's end blocks")
+    # The tar is spooled into the staging folder first, however it arrived: a
+    # sender that died partway through a folder leaves a stream cut off at a
+    # member boundary, which a streaming reader mistakes for a whole archive.
+    # From a seekable file the helper can demand the archive's own ending before
+    # anything is placed, whatever version of the sender streamed it.
+    with open(archive_path, "wb") as spool:
+        shutil.copyfileobj(stream, spool)
+    with tarfile.open(archive_path, mode="r:") as archive:
+        current_top = None
+        current_dir = None
+        top_entry_seen = False
+        for member in archive:
+            name = member.name
+            # A macOS tar shadows each entry with an AppleDouble `._name` metadata
+            # entry beside it, at whatever depth the entry sits inside a sent
+            # folder; it is never content, so it is skipped rather than placed.
+            # A sender file really named `._...` at the top level then names no
+            # occurrence and the send fails below with nothing left, never a
+            # silent drop; a nested file really named `._...` inside a sent
+            # folder is likewise skipped as that metadata.
+            if os.path.basename(name).startswith("._"):
+                continue
+            while name.startswith("./"):
+                name = name[2:]
+            parts = name.split("/")
+            top = parts[0]
+            if not name or name.startswith("/") or ".." in parts or top not in expected:
+                raise ValueError(f"unexpected entry {member.name!r}")
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise ValueError(f"entry {member.name!r} is a link or device, not a file or folder")
+            # A new occurrence begins when the top name changes, or when the top
+            # entry itself appears again under the same name: two sent items can
+            # share a basename, and each appears in the tar as its own top entry.
+            entry_name = name.rstrip("/")
+            if top != current_top or (entry_name == top and top_entry_seen):
+                current_top = top
+                current_dir = os.path.join(stage, f"item-{len(occurrences)}")
+                os.mkdir(current_dir)
+                occurrences.append((top, current_dir))
+                top_entry_seen = False
+            if entry_name == top:
+                top_entry_seen = True
+            target = os.path.join(current_dir, name)
+            if member.isdir():
+                os.makedirs(target, exist_ok=True)
+            elif member.isfile():
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    raise ValueError(f"entry {member.name!r} could not be read")
+                with source, open(target, "wb") as out:
+                    shutil.copyfileobj(source, out)
+            else:
+                raise ValueError(f"entry {member.name!r} is neither a file nor a folder")
+        # archive.offset is where the last member ended. A whole tar has at least
+        # two zero end blocks there and only zero record padding after them; a
+        # tar cut off at that boundary has neither, so it is refused here, before
+        # the staging copies are placed, even though the item names match.
+        if os.path.getsize(archive_path) - archive.offset < 1024:
+            raise ValueError("the tar ended before its end blocks")
+        with open(archive_path, "rb") as spooled:
+            spooled.seek(archive.offset)
+            while (chunk := spooled.read(65536)):
+                if chunk.strip(b"\0"):
+                    raise ValueError("data follows the tar's end blocks")
 except Exception as error:
-	detail = describe(error, "the tar could not be read")
-	print(f"gm-receive: could not read the sent files ({detail}); nothing was left.", file=sys.stderr)
-	sys.exit(1)
+    detail = describe(error, "the tar could not be read")
+    print(f"gm-receive: could not read the sent files ({detail}); nothing was left.", file=sys.stderr)
+    sys.exit(1)
 
 if [top for top, _ in occurrences] != expected:
-	print("gm-receive: the sent files did not name the expected items; nothing was left.", file=sys.stderr)
-	sys.exit(1)
+    print("gm-receive: the sent files did not name the expected items; nothing was left.", file=sys.stderr)
+    sys.exit(1)
 
 try:
-	for top, occurrence_dir in occurrences:
-		final = os.path.join(downloads, top)
-		number = 2
-		while os.path.lexists(final):
-			final = os.path.join(downloads, f"{top}-{number}")
-			number += 1
-		os.rename(os.path.join(occurrence_dir, top), final)
-		with open(placed_file, "a", encoding="utf-8") as placed:
-			placed.write(final + "\n")
+    for top, occurrence_dir in occurrences:
+        final = os.path.join(downloads, top)
+        number = 2
+        while os.path.lexists(final):
+            final = os.path.join(downloads, f"{top}-{number}")
+            number += 1
+        os.rename(os.path.join(occurrence_dir, top), final)
+        with open(placed_file, "a", encoding="utf-8") as placed:
+            placed.write(final + "\n")
 except Exception as error:
-	detail = describe(error, "the files could not be placed")
-	print(f"gm-receive: could not place the sent files in ~/Downloads ({detail}); nothing was left.", file=sys.stderr)
-	sys.exit(1)
+    detail = describe(error, "the files could not be placed")
+    print(f"gm-receive: could not place the sent files in ~/Downloads ({detail}); nothing was left.", file=sys.stderr)
+    sys.exit(1)
 PYEOF
 py_status=$?
 if [ "$py_status" -ne 0 ]; then

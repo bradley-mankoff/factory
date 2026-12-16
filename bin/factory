@@ -682,9 +682,21 @@ def gm_send(argv):
             "~/.config/factory/profile to the other Mac's ssh host (or user@host), "
             "then try again; nothing was sent"
         )
-    helper = '"$HOME/.local/share/factory/bin/gm-receive" '
+    helper = '"$HOME/.local/share/factory/bin/gm-receive"'
     sender = sending_mac()
     ssh_args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", peer]
+
+    def remote_command(check=False, item_basenames=()):
+        # The one way the remote helper command is built: its path, --check when the
+        # peer is only being asked whether it is ready, then this Mac's name, the
+        # line and any item names, each quoted so words reach the peer as words.
+        words = [helper]
+        if check:
+            words.append("--check")
+        words.append(shlex.quote(sender))
+        words.append(shlex.quote(line))
+        words.extend(shlex.quote(base) for base in item_basenames)
+        return " ".join(words)
 
     def run_ssh(arguments, **options):
         try:
@@ -700,29 +712,33 @@ def gm_send(argv):
             )
         answered = [text.strip() for text in answered_text.splitlines() if text.strip()]
         detail = answered[-1] if answered else f"ssh to {peer} failed"
-        sys.exit(f"factory: gm-send: the GM at {peer} did not take {what}: {detail}; nothing was sent")
+        # The peer's own error ends in a period and already ends with its assurance
+        # that nothing landed — "nothing was sent" or "no Notice was left" from its
+        # readiness refusals, "nothing was left" from its tar refusals — so strip
+        # that period and do not say it again in other words: one clean line.
+        if detail.endswith("."):
+            detail = detail[:-1]
+        ending = (
+            ""
+            if detail.endswith(("nothing was sent", "no Notice was left", "nothing was left"))
+            else "; nothing was sent"
+        )
+        sys.exit(f"factory: gm-send: the GM at {peer} did not take {what}: {detail}{ending}")
 
     if not items:
-        remote = helper + shlex.quote(sender) + " " + shlex.quote(line)
+        remote = remote_command()
         result = run_ssh(ssh_args + [remote], capture_output=True, text=True)
         if result.returncode != 0:
             fail(result.returncode, result.stderr or result.stdout, "the line")
         print(f"factory: gm-send: sent to the GM at {peer}: {line}")
         return
 
-    check_remote = helper + "--check " + shlex.quote(sender) + " " + shlex.quote(line)
+    check_remote = remote_command(check=True)
     result = run_ssh(ssh_args + [check_remote], capture_output=True, text=True)
     if result.returncode != 0:
         fail(result.returncode, result.stderr or result.stdout, "the line and files (the peer is not ready)")
 
-    remote = (
-        helper
-        + shlex.quote(sender)
-        + " "
-        + shlex.quote(line)
-        + " "
-        + " ".join(shlex.quote(base) for _, base in items)
-    )
+    remote = remote_command(item_basenames=[base for _, base in items])
     # The whole tar is written to a local temporary file before the second ssh
     # call, so every local read is done before anything crosses to the peer: a
     # file that cannot be read partway through a folder then fails here, with
