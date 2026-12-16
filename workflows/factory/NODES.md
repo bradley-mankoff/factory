@@ -422,14 +422,22 @@ node's `standards-finished` note is missing (no standards verdict exists to reco
 written before the restore, so it stands beside a git-config failure. It reads only the saved
 artifacts and the `approved` note `approve-epic` wrote in this Run, never the approval labels
 an earlier Run on the same head and base may have left standing, and never a failed node's
-output, which Archon refuses to splice, so no ending comments twice. `land-epic` then
-lands the Epic through `factory land <epic id> --onto <base branch>`, on the base
-`epic-target` saved and the reviews judged — so a review started with `--base main` lands
-on main, never on factory land's by-hand landing-branch choice — which closes the Epic
-Bead, the Epic Manager's tab and its worktree; its last line, without its `factory:` prefix,
-is left in the `landing` note `bin/finish` reads, since `factory land`'s own `bin/land`
-calls keep their notes in a folder of their own. No
-landing Ask is put to the Human for an Epic (fac-mre8.28).
+output, which Archon refuses to splice, so no ending comments twice. `land-epic` first asks
+`bin/protected-target`, the one owner of the Profile's `PROTECTED_TARGETS` rule, whether
+the Profile protects `epic-target`'s base for this repo. The owner reads the Profile the way
+`bin/land` sources it, so the last `PROTECTED_TARGETS` assignment wins; a bare repo name
+protects no branch, and `<repo>:<branch>,<branch>` names the branches it protects. When the
+base is protected, the review lands nothing: it writes the reason to the `review-only` note
+`bin/finish` reads, prints that nothing was landed, and exits 0 so the Run completes
+review-only, with the approval labels and verdict comment `approve-epic` and
+`record-verdict` already wrote left standing and no branch moved, nothing pushed and no
+pull request opened. Otherwise `land-epic` lands the Epic through
+`factory land <epic id> --onto <base branch>`, on the base `epic-target` saved and the
+reviews judged — so a review started with `--base main` lands on main, never on factory
+land's by-hand landing-branch choice — which closes the Epic Bead, the Epic Manager's tab
+and its worktree; its last line, without its `factory:` prefix, is left in the `landing`
+note `bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a
+folder of their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
   - id: epic-target
@@ -472,13 +480,13 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
     depends_on: [recheck]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head")
+      artifact=$HOME/.local/share/factory/bin/epic-review-artifact
+      epic_branch=$("$artifact" epic-branch)
+      reviewed_head=$("$artifact" epic-head)
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
       current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null)
       [ "$current_head" = "$reviewed_head" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      base_branch=$("$artifact" epic-target)
       bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$reviewed_head" || exit $?
       bd label add "$epic_id" "epic-review-approved-on:$base_branch:$reviewed_head" || exit $?
@@ -491,7 +499,7 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
     depends_on: [approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
     bash: |
-      run_branch=$(cat "$ARTIFACTS_DIR/run-branch" 2>/dev/null || true)
+      run_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" run-branch)
       [ -n "$run_branch" ] || exit 0
       git checkout -q "$run_branch"
 ```
@@ -504,14 +512,10 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
       if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
       if [ ! -s "$ARTIFACTS_DIR/standards-finished" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head")
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
-      base_commit=$(cat "$ARTIFACTS_DIR/epic-base-commit" 2>/dev/null || true)
-      joined_tree=$(cat "$ARTIFACTS_DIR/epic-joined-tree" 2>/dev/null || true)
-      check_result=$(cat "$ARTIFACTS_DIR/check-result" 2>/dev/null || printf 'unknown')
-      recheck_result=$(cat "$ARTIFACTS_DIR/recheck-result" 2>/dev/null || printf 'unknown')
+      artifact=$HOME/.local/share/factory/bin/epic-review-artifact
+      epic_branch=$("$artifact" epic-branch)
+      reviewed_head=$("$artifact" epic-head)
+      recheck_result=$("$artifact" recheck-result)
       current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
       if [ -s "$ARTIFACTS_DIR/approved" ]; then
         conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
@@ -524,7 +528,8 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
       else
         conclusion="Both reviews approved the joined tree, but the git-config node failed, so the check after the reviews never ran and the Epic is not approved at this head against this base and nothing was landed."
       fi
-      bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: approved. Standards review: approved. $conclusion" || exit $?
+      prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved approved)
+      bd comments add "$epic_id" "$prefix $conclusion" || exit $?
 ```
 
 ```yaml
@@ -533,8 +538,27 @@ landing Ask is put to the Human for an Epic (fac-mre8.28).
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+      protected_base=
+      repo_name=
+      common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+      if [ -n "$common" ]; then
+        repo_name=$(basename "$(dirname "$common")")
+        protected_status=0
+        "$HOME/.local/share/factory/bin/protected-target" "$repo_name" "$base_branch" || protected_status=$?
+        if [ "$protected_status" -eq 0 ]; then
+          protected_base=1
+        elif [ "$protected_status" -ne 1 ]; then
+          echo "factory-epic-review: bin/protected-target could not check whether the Profile protects $repo_name's $base_branch, so nothing was landed" >&2
+          exit 1
+        fi
+      fi
+      if [ -n "$protected_base" ]; then
+        reason="the Profile protects $repo_name's $base_branch in PROTECTED_TARGETS"
+        printf '%s\n' "$reason" >"$ARTIFACTS_DIR/review-only"
+        printf 'factory-epic-review: review-only ending: %s, so no factory land runs and nothing was landed\n' "$reason"
+        exit 0
+      fi
       out=$("$HOME/.local/share/factory/bin/factory" land "$epic_id" --onto "$base_branch") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"

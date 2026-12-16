@@ -277,7 +277,7 @@ remove_merge_worktree() {
 # paths or the refusal, with the landing branch unmoved.
 merge_followed_branch_into_landing_branch() {
 	follows_branch=$1
-	no_epic_branch="so $epic has no Epic branch and $landing_branch is unmoved"
+	epic_unmade_note="so $epic has no Epic branch and $landing_branch is unmoved"
 	if ! has_ref "refs/remotes/origin/$landing_branch"; then
 		echo "em: $project has no origin/$landing_branch branch, its landing branch, to merge $follows_branch into before $epic" >&2
 		exit 1
@@ -290,24 +290,24 @@ merge_followed_branch_into_landing_branch() {
 		base=origin/$landing_branch
 		return
 	fi
-	merge_worktree_unmade="the temporary worktree for merging $follows_branch into $landing_branch before $epic could not be made, $no_epic_branch"
+	merge_worktree_failure_reason="the temporary worktree for merging $follows_branch into $landing_branch before $epic could not be made, $epic_unmade_note"
 	merge_tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/factory-em-merge.XXXXXX") || {
-		echo "em: $merge_worktree_unmade" >&2
+		echo "em: $merge_worktree_failure_reason" >&2
 		exit 1
 	}
 	merge_tree=$merge_tmpdir/tree
 	git -C "$main" worktree add -q --detach "$merge_tree" "origin/$landing_branch" || {
 		remove_merge_worktree
-		echo "em: $merge_worktree_unmade" >&2
+		echo "em: $merge_worktree_failure_reason" >&2
 		exit 1
 	}
 	if ! git -C "$merge_tree" merge --no-ff -m "Merge $follows_branch into $landing_branch" "origin/$follows_branch" >/dev/null 2>&1; then
 		conflicts=$({ git -C "$merge_tree" diff --name-only --diff-filter=U 2>/dev/null; git -C "$merge_tree" ls-files -u 2>/dev/null | awk '{print $4}'; } | sort -u | tr '\n' ',' | sed 's/,$//')
 		remove_merge_worktree
 		if [ -n "$conflicts" ]; then
-			echo "em: merging $follows_branch into $landing_branch conflicts in $conflicts, $no_epic_branch" >&2
+			echo "em: merging $follows_branch into $landing_branch conflicts in $conflicts, $epic_unmade_note" >&2
 		else
-			echo "em: merging $follows_branch into $landing_branch failed, $no_epic_branch" >&2
+			echo "em: merging $follows_branch into $landing_branch failed, $epic_unmade_note" >&2
 		fi
 		exit 1
 	fi
@@ -316,9 +316,9 @@ merge_followed_branch_into_landing_branch() {
 		refusal=$(printf '%s\n' "$push_out" | grep -i -m 1 -E 'rejected|refused|denied|error|fatal' | sed -e 's/^ *//' -e 's/ *$//' -e 's/  */ /g')
 		remove_merge_worktree
 		if [ -n "$refusal" ]; then
-			echo "em: origin refused the push of $landing_branch merged with $follows_branch ($refusal), $no_epic_branch" >&2
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch ($refusal), $epic_unmade_note" >&2
 		else
-			echo "em: origin refused the push of $landing_branch merged with $follows_branch, $no_epic_branch" >&2
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch, $epic_unmade_note" >&2
 		fi
 		exit 1
 	fi

@@ -3067,22 +3067,22 @@ def require_epic_review_approved_on(repo, epic, head, onto):
 def require_target_not_protected(repo, onto):
     """Ends the command when the Profile protects the branch --onto names for this repo.
 
-    PROTECTED_TARGETS holds one entry per repo, the bare repo name or
-    `<repo>:<branch>,<branch>`, exactly as bin/land reads it before it moves anything;
-    this gate states that refusal here, in factory land's own one sentence, before
-    bin/land is called at all, and bin/land's check still stands behind it.
+    Whether the Profile's PROTECTED_TARGETS protects the branch is answered by
+    bin/protected-target, the one owner of that rule, asked here before bin/land is called
+    at all; bin/land's own check stands behind it. This gate keeps factory land's one
+    sentence for the refusal.
     """
     project = project_name(repo)
-    protected = file_value(PROFILE, "PROTECTED_TARGETS") or ""
-    # The last entry naming this repo wins, as in bin/land: the bare name protects
-    # no branch, and `<repo>:<branch>,<branch>` names the branches it protects.
-    entry = ""
-    for candidate in protected.split():
-        if candidate == project or candidate.startswith(project + ":"):
-            entry = candidate
-    branches = entry[len(project) + 1 :].split(",") if entry.startswith(project + ":") else []
-    if onto in branches:
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "protected-target"), project, onto], capture_output=True, text=True
+        )
+    except OSError as failure:
+        sys.exit(f"factory: could not ask bin/protected-target whether {project}'s {onto} is protected: {failure}")
+    if done.returncode == 0:
         sys.exit(f"factory: the Profile protects {project}'s {onto}, so nothing was landed onto {onto}.")
+    if done.returncode != 1:
+        sys.exit(f"factory: bin/protected-target failed while reading PROTECTED_TARGETS: {done.stderr.strip()}")
 
 
 def project_landing_branch(repo):

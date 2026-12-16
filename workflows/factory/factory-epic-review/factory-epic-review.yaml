@@ -235,13 +235,13 @@ nodes:
     depends_on: [recheck]
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head")
+      artifact=$HOME/.local/share/factory/bin/epic-review-artifact
+      epic_branch=$("$artifact" epic-branch)
+      reviewed_head=$("$artifact" epic-head)
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
       current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null)
       [ "$current_head" = "$reviewed_head" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
+      base_branch=$("$artifact" epic-target)
       bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$reviewed_head" || exit $?
       bd label add "$epic_id" "epic-review-approved-on:$base_branch:$reviewed_head" || exit $?
@@ -263,7 +263,7 @@ nodes:
     depends_on: [approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
     bash: |
-      run_branch=$(cat "$ARTIFACTS_DIR/run-branch" 2>/dev/null || true)
+      run_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" run-branch)
       [ -n "$run_branch" ] || exit 0
       git checkout -q "$run_branch"
 
@@ -296,14 +296,10 @@ nodes:
       if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
       if [ ! -s "$ARTIFACTS_DIR/standards-finished" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch")
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head")
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
-      base_commit=$(cat "$ARTIFACTS_DIR/epic-base-commit" 2>/dev/null || true)
-      joined_tree=$(cat "$ARTIFACTS_DIR/epic-joined-tree" 2>/dev/null || true)
-      check_result=$(cat "$ARTIFACTS_DIR/check-result" 2>/dev/null || printf 'unknown')
-      recheck_result=$(cat "$ARTIFACTS_DIR/recheck-result" 2>/dev/null || printf 'unknown')
+      artifact=$HOME/.local/share/factory/bin/epic-review-artifact
+      epic_branch=$("$artifact" epic-branch)
+      reviewed_head=$("$artifact" epic-head)
+      recheck_result=$("$artifact" recheck-result)
       current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
       if [ -s "$ARTIFACTS_DIR/approved" ]; then
         conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
@@ -316,20 +312,21 @@ nodes:
       else
         conclusion="Both reviews approved the joined tree, but the git-config node failed, so the check after the reviews never ran and the Epic is not approved at this head against this base and nothing was landed."
       fi
-      bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: approved. Standards review: approved. $conclusion" || exit $?
+      prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved approved)
+      bd comments add "$epic_id" "$prefix $conclusion" || exit $?
 
   # Whether this review lands at all is decided here, before any `factory land` call,
   # by whether the base it judged is one the Profile's PROTECTED_TARGETS protects for
   # this repo: there is no setting that turns landing off — a Mac that must never land
   # on a branch protects it. The stop must live in this node and never inside
   # `factory land` itself, which a Project Manager running it by hand still needs.
-  # The Profile is a plain shell file `bin/land` sources the same way, read here with
-  # PROTECTED_TARGETS cleared first so only the Profile itself can set it: no Profile,
-  # or no entry protecting this base, lands as before. The protection is read exactly
-  # as bin/land reads it — the bare repo name protecting no branch and
-  # `<repo>:<branch>,<branch>` naming the branches no landing may move — because a
-  # protected base must end as a recorded verdict, never as a failed landing refused
-  # by bin/land after both reviews passed. A review-only ending leaves the reason in
+  # bin/protected-target owns that rule: it sources the Profile the way bin/land does,
+  # with PROTECTED_TARGETS cleared first so only the Profile can set it and the last
+  # assignment wins, and reads the bare repo name as protecting no branch and
+  # `<repo>:<branch>,<branch>` as naming the branches no landing may move. No Profile,
+  # or no entry protecting this base, lands as before. That one answer lets a protected
+  # base end as a recorded verdict, never as a failed landing refused by bin/land after
+  # both reviews passed. A review-only ending leaves the reason in
   # the `review-only` note bin/finish reads, prints that nothing was landed and exits
   # 0, so the Run completes: no branch moves, nothing is pushed and no pull request
   # opens. The verdict comment and approval labels record-verdict and approve-epic
@@ -347,34 +344,20 @@ nodes:
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
-      protected_targets=
-      profile="$HOME/.config/factory/profile"
-      if [ -f "$profile" ]; then
-        unset PROTECTED_TARGETS
-        . "$profile"
-        protected_targets=${PROTECTED_TARGETS:-}
-      fi
+      base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
       protected_base=
       repo_name=
       common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
       if [ -n "$common" ]; then
         repo_name=$(basename "$(dirname "$common")")
-        entry=
-        for candidate in $protected_targets; do
-          case $candidate in
-          "$repo_name" | "$repo_name:"*) entry=$candidate ;;
-          esac
-        done
-        protected_branches=
-        if [ -n "$entry" ]; then
-          protected_branches=${entry#"$repo_name"}
-          protected_branches=${protected_branches#:}
+        protected_status=0
+        "$HOME/.local/share/factory/bin/protected-target" "$repo_name" "$base_branch" || protected_status=$?
+        if [ "$protected_status" -eq 0 ]; then
+          protected_base=1
+        elif [ "$protected_status" -ne 1 ]; then
+          echo "factory-epic-review: bin/protected-target could not check whether the Profile protects $repo_name's $base_branch, so nothing was landed" >&2
+          exit 1
         fi
-        case ",$protected_branches," in
-        *",$base_branch,"*) protected_base=1 ;;
-        esac
       fi
       if [ -n "$protected_base" ]; then
         reason="the Profile protects $repo_name's $base_branch in PROTECTED_TARGETS"
@@ -397,18 +380,12 @@ nodes:
     when: "$spec.output.approved == false"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch" 2>/dev/null || true)
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
-      base_commit=$(cat "$ARTIFACTS_DIR/epic-base-commit" 2>/dev/null || true)
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head" 2>/dev/null || true)
-      joined_tree=$(cat "$ARTIFACTS_DIR/epic-joined-tree" 2>/dev/null || true)
-      check_result=$(cat "$ARTIFACTS_DIR/check-result" 2>/dev/null || printf 'unknown')
       feedback=$(cat <<'FEEDBACK'
       $spec.output.feedback
       FEEDBACK
       )
-      bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: withheld. Standards review: not run. Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
+      prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld "not run")
+      bd comments add "$epic_id" "$prefix Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback" || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
@@ -417,18 +394,12 @@ nodes:
     when: "$standards.output.approved == false"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
-      epic_branch=$(cat "$ARTIFACTS_DIR/epic-branch" 2>/dev/null || true)
-      base_branch=$(cat "$ARTIFACTS_DIR/epic-target" 2>/dev/null || true)
-      [ -n "$base_branch" ] || base_branch=${BASE_BRANCH:-main}
-      base_commit=$(cat "$ARTIFACTS_DIR/epic-base-commit" 2>/dev/null || true)
-      reviewed_head=$(cat "$ARTIFACTS_DIR/epic-head" 2>/dev/null || true)
-      joined_tree=$(cat "$ARTIFACTS_DIR/epic-joined-tree" 2>/dev/null || true)
-      check_result=$(cat "$ARTIFACTS_DIR/check-result" 2>/dev/null || printf 'unknown')
       feedback=$(cat <<'FEEDBACK'
       $standards.output.feedback
       FEEDBACK
       )
-      bd comments add "$epic_id" "Epic review verdict in Run $WORKFLOW_ID (factory-epic-review): base branch $base_branch at $base_commit, Epic branch $epic_branch head $reviewed_head, joined tree $joined_tree. Check: $check_result. Spec review: approved. Standards review: withheld. Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
+      prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved withheld)
+      bd comments add "$epic_id" "$prefix Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
       $feedback" || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 

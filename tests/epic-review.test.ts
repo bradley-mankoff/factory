@@ -127,8 +127,9 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	mkdirSync(factoryBin, { recursive: true });
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
-	symlinkSync(join(root, "bin", "bead"), join(factoryBin, "bead"));
-	symlinkSync(join(root, "bin", "git-config-guard"), join(factoryBin, "git-config-guard"));
+	for (const name of ["bead", "git-config-guard", "epic-review-artifact", "epic-review-verdict-prefix", "protected-target"]) {
+		symlinkSync(join(root, "bin", name), join(factoryBin, name));
+	}
 	writeFileSync(stateFile, JSON.stringify({ labels: [`epic-branch:${labelledBranch}`], comments: [] }) + "\n");
 
 	// Beads, at the edge: `label list` prints one label per line the way the real bd
@@ -297,7 +298,7 @@ void test("epic-target fails when the Epic branch label names a branch the repo 
 	}
 });
 
-void test("approve-epic labels the head epic-target saved and record-verdict comments it on the Epic", () => {
+void test("approve-epic labels the head epic-target saved for the reviews", () => {
 	const run = makeRun();
 
 	try {
@@ -310,7 +311,27 @@ void test("approve-epic labels the head epic-target saved and record-verdict com
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.ok(run.labels().includes(`epic-review-approved:${run.head()}`), "the approval names the reviewed head");
-		assert.equal(run.node("record-verdict").status, 0);
+		assert.equal(run.comments().length, 0, "approve-epic itself writes no verdict comment");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("record-verdict comments the approved head on the Epic", () => {
+	const run = makeRun();
+
+	try {
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("git-config").status, 0);
+		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("approve-epic").status, 0);
+
+		const result = run.node("record-verdict");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(run.comments().length, 1, "record-verdict leaves one verdict comment");
 		assert.ok(run.comments().some((comment) => comment.includes(run.head())), "the comment names the reviewed head");
 	} finally {
 		run.remove();
@@ -395,19 +416,26 @@ void test("epic-target saves the named base and its commit rather than develop w
 	}
 });
 
-void test("epic-target joins the base and the Epic head to the tree merge-tree gives and stands detached on it, moving no ref", () => {
+void test("epic-target joins the base and the Epic head into the tree a real merge gives and stands detached on it, moving no ref", () => {
 	const run = makeRun();
 
 	try {
 		addBranchWithFile(run.repo, "review-base", "named.txt", "from the named base\n");
-		const baseCommit = git(run.repo, ["rev-parse", "refs/heads/review-base"]).trim();
-		const expectedTree = git(run.repo, ["merge-tree", "--write-tree", baseCommit, run.head()]).trim().split("\n")[0];
+		// Build the expected tree independently: a real merge of the two branches in
+		// a scratch clone, not production's git merge-tree --write-tree command.
+		const expectedDir = join(run.dir, "expected-merge");
+		git(run.dir, ["clone", "-q", run.repo, expectedDir]);
+		git(expectedDir, ["config", "user.name", "Expected Merge"]);
+		git(expectedDir, ["config", "user.email", "expected@example.com"]);
+		git(expectedDir, ["checkout", "-q", "review-base"]);
+		git(expectedDir, ["merge", "-q", "--no-ff", "--no-edit", `origin/${epicBranch}`]);
+		const expectedTree = git(expectedDir, ["rev-parse", "HEAD^{tree}"]).trim();
 		const before = refsSnapshot(run.repo);
 
 		const result = run.node("epic-target", { BASE_BRANCH: "review-base" });
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.equal(readFileSync(join(run.artifacts, "epic-joined-tree"), "utf8"), `${expectedTree}\n`, "the saved joined tree is merge-tree's answer for the base commit and the Epic head");
+		assert.equal(readFileSync(join(run.artifacts, "epic-joined-tree"), "utf8"), `${expectedTree}\n`, "the saved joined tree is the tree merging the base commit and the Epic head gives");
 		assert.equal(git(run.repo, ["rev-parse", "HEAD^{tree}"]).trim(), expectedTree, "the worktree stands on the joined tree");
 		assert.equal(git(run.repo, ["branch", "--show-current"]).trim(), "", "the worktree stands detached on the join, on no branch");
 		assert.equal(readFileSync(join(run.repo, "named.txt"), "utf8"), "from the named base\n", "the joined tree carries the named base's work");
@@ -465,15 +493,13 @@ void test("both review prompts name the base commit, the Epic head and the joine
 	}
 });
 
-void test("approve-epic labels the head with its base and record-verdict leaves one verdict comment naming what was approved", () => {
+void test("approve-epic labels the head with the base branch it was reviewed against", () => {
 	const run = makeRun();
 
 	try {
 		assert.equal(run.node("bead").status, 0);
 		addBranchWithFile(run.repo, "team/review-base", "named.txt", "from the named base\n");
-		const baseCommit = git(run.repo, ["rev-parse", "refs/heads/team/review-base"]).trim();
 		assert.equal(run.node("epic-target", { BASE_BRANCH: "team/review-base" }).status, 0);
-		const joinedTree = readFileSync(join(run.artifacts, "epic-joined-tree"), "utf8").trim();
 		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
 		assert.equal(run.node("git-config").status, 0);
 		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
@@ -481,9 +507,19 @@ void test("approve-epic labels the head with its base and record-verdict leaves 
 		const result = run.node("approve-epic");
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.equal(run.node("record-verdict").status, 0);
 		assert.ok(run.labels().includes(`epic-review-approved:${run.head()}`), "the approval label names the reviewed head");
 		assert.ok(run.labels().includes(`epic-review-approved-on:team/review-base:${run.head()}`), "a second label names the head and the base branch together for factory land to read back");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("record-verdict leaves one verdict comment naming what was approved", () => {
+	const run = makeRun();
+
+	try {
+		const { baseCommit, joinedTree } = runApprovedReview(run, "team/review-base");
+
 		assert.equal(run.comments().length, 1, "the verdict is one comment on the Epic");
 		const comment = run.comments()[0];
 		assertVerdictComment(comment, {

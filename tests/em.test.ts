@@ -54,52 +54,266 @@ function isAncestor(repo: string, ancestor: string, descendant: string): boolean
 	return spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", ancestor, descendant]).status === 0;
 }
 
-function makeHarness(
-	options: {
-		develop?: boolean;
-		emModel?: string;
-		chains?: Record<string, unknown>;
-		existingBranch?: string;
-		remote?: boolean;
-		issueType?: string;
-		title?: string;
-		labels?: Array<string>;
-		// A landing branch the project names in FACTORY_LANDING_BRANCH: a branch cut
-		// from main with its own work and pushed to origin, named in the project's
-		// .archon/.env the way a project names it for real.
-		landingBranch?: string;
-		// The FACTORY_LANDING_BRANCH value written to .archon/.env, named apart from
-		// landingBranch so a test can write an empty value and name no branch.
-		landingBranchSetting?: string;
-		// The Profile's PROTECTED_TARGETS value, quoted as a Profile line carries it.
-		protectedTargets?: string;
-		// The FACTORY_LANDING_BRANCH_FOLLOWS value written to .archon/.env, named
-		// apart from landingBranch so a test can name a followed branch where the
-		// project names no landing branch.
-		landingFollows?: string;
-		// The landing branch is cut from develop, so it already contains the
-		// followed branch (develop, as these tests name it), tip for tip.
-		landingContainsFollows?: boolean;
-		// develop and the landing branch both write shared.txt differently from
-		// their common ancestor, so merging develop into the landing branch conflicts.
-		followsConflicts?: boolean;
-		// After the setup pushes, the scratch origin refuses every push to the
-		// landing branch, through a pre-receive hook in the bare remote.
-		landingPushRefused?: boolean;
-		// How the stand-in pi's session starts: "started" records its first message at
-		// once (the default), "delayed" records it about two seconds later,
-		// "blocked" writes no session file at all, as a real pi does while the
-		// model-roles block refuses its first message (pi writes a session file only
-		// once it holds a user or assistant message, fac-as77.29.3), "crashed" exits 1
-		// as pi does when its model is not found, running in the pane not at all, and
-		// "header-only" writes the session header and never a first message, which is
-		// the stalled start fac-mre8.34 exists to name. Except when crashed, the
-		// stand-in pi marks itself running in the pane (see PI_RUNNING_MARKER below),
-		// which is how the stand-in herdr comes to list it: a real pi that has exited
-		// is no pane's agent either (fac-as77.29.5).
-		sessionMode?: "started" | "delayed" | "blocked" | "crashed" | "header-only";
-	} = {},
-) {
+type Seed = {
+	mainTip: string;
+	developTip: string;
+	landingTip: string;
+};
+
+type SessionMode = "started" | "delayed" | "blocked" | "crashed" | "header-only";
+
+type Fixture = {
+	seed: (repo: string, remote: string) => Seed;
+	envLines: Array<string>;
+	profileLines: Array<string>;
+	chains: Record<string, unknown>;
+	issueType: string;
+	title: string;
+	labels: Array<string>;
+	sessionMode: SessionMode;
+};
+
+/** Writes each named file and commits them together, returning the commit sha. */
+function commitFiles(repo: string, files: Record<string, string>, message: string): string {
+	for (const [name, contents] of Object.entries(files)) {
+		fs.writeFileSync(path.join(repo, name), contents);
+	}
+	git(repo, "add", ...Object.keys(files));
+	git(repo, "commit", "-q", "-m", message);
+	return git(repo, "rev-parse", "HEAD");
+}
+
+function initRepo(repo: string): void {
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	git(repo, "config", "user.name", "Test");
+	git(repo, "config", "user.email", "test@example.com");
+	commitFiles(repo, { "README.md": "the repo\n" }, "first");
+}
+
+function addDevelop(repo: string): string {
+	git(repo, "checkout", "-q", "-b", "develop");
+	const tip = commitFiles(repo, { "dev.txt": "from develop\n" }, "develop work");
+	git(repo, "checkout", "-q", "main");
+	return tip;
+}
+
+function addLanding(repo: string, fromRef: string): string {
+	git(repo, "checkout", "-q", "-b", "owner/poc", fromRef);
+	const tip = commitFiles(repo, { "landing.txt": "from the landing branch\n" }, "landing branch work");
+	git(repo, "checkout", "-q", "main");
+	return tip;
+}
+
+function addExistingBranch(repo: string): string {
+	git(repo, "checkout", "-q", "-b", "feature-already-under-way");
+	const tip = commitFiles(repo, { "feature.txt": "from the branch\n" }, "branch work");
+	git(repo, "checkout", "-q", "main");
+	return tip;
+}
+
+function addRemote(repo: string, remote: string, branches: Array<string>): void {
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	git(repo, "remote", "add", "origin", remote);
+	for (const branch of branches) {
+		git(repo, "push", "-q", "-u", "origin", branch);
+	}
+}
+
+function seedStandard(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop"]);
+	return { mainTip, developTip, landingTip: "" };
+}
+
+function seedWithoutDevelop(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main"]);
+	return { mainTip, developTip: "", landingTip: "" };
+}
+
+function seedWithoutRemote(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const mainTip = git(repo, "rev-parse", "main");
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	return { mainTip, developTip, landingTip: "" };
+}
+
+function seedLanding(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const landingTip = addLanding(repo, "main");
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+	return { mainTip, developTip, landingTip };
+}
+
+function seedLandingFromDevelop(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const landingTip = addLanding(repo, "develop");
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+	return { mainTip, developTip, landingTip };
+}
+
+function seedLandingConflict(repo: string, remote: string): Seed {
+	initRepo(repo);
+	git(repo, "checkout", "-q", "-b", "develop");
+	const developTip = commitFiles(repo, { "dev.txt": "from develop\n", "shared.txt": "from develop\n" }, "develop work");
+	git(repo, "checkout", "-q", "main");
+	git(repo, "checkout", "-q", "-b", "owner/poc", "main");
+	const landingTip = commitFiles(repo, { "landing.txt": "from the landing branch\n", "shared.txt": "from the landing branch\n" }, "landing branch work");
+	git(repo, "checkout", "-q", "main");
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+	return { mainTip, developTip, landingTip };
+}
+
+function seedLandingWithExisting(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const landingTip = addLanding(repo, "main");
+	addExistingBranch(repo);
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "owner/poc", "feature-already-under-way"]);
+	return { mainTip, developTip, landingTip };
+}
+
+function seedExisting(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	addExistingBranch(repo);
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "feature-already-under-way"]);
+	return { mainTip, developTip, landingTip: "" };
+}
+
+function seedLandingPushRefused(repo: string, remote: string): Seed {
+	initRepo(repo);
+	const developTip = addDevelop(repo);
+	const landingTip = addLanding(repo, "main");
+	const mainTip = git(repo, "rev-parse", "main");
+	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+	const hook = path.join(remote, "hooks", "pre-receive");
+	fs.writeFileSync(
+		hook,
+		`#!/bin/sh
+while read -r old new ref; do
+	case "$ref" in
+	"refs/heads/owner/poc") echo "the landing branch is not accepting pushes in this test" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+	);
+	fs.chmodSync(hook, 0o755);
+	return { mainTip, developTip, landingTip };
+}
+
+const completeChains: Record<string, Array<{ model: string; thinking: string }>> = {
+	pm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	em: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	gm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	work: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	"spec-review": [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	"standards-review": [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	demo: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	scout: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+};
+
+const profileLines = (...extra: Array<string>): Array<string> => [
+	"PM_MODEL=test-provider/pm-model",
+	"LIBRARY=$HOME/.local/share/factory/archon/workflows",
+	"ARCHON_HOME=$HOME/.local/share/factory/archon",
+	...extra,
+];
+
+const envLines = (...extra: Array<string>): Array<string> => ["FACTORY_CHECK=make-check", ...extra];
+
+const standardFixture = (): Fixture => ({
+	seed: seedStandard,
+	envLines: envLines(),
+	profileLines: profileLines(),
+	chains: completeChains,
+	issueType: "epic",
+	title: "Build the Epic Manager",
+	labels: [],
+	sessionMode: "started",
+});
+
+const noDevelopFixture = (): Fixture => ({ ...standardFixture(), seed: seedWithoutDevelop });
+
+const noRemoteFixture = (): Fixture => ({ ...standardFixture(), seed: seedWithoutRemote });
+
+const landingFixture = (): Fixture => ({
+	...standardFixture(),
+	seed: seedLanding,
+	envLines: envLines("FACTORY_LANDING_BRANCH=owner/poc"),
+});
+
+const emptyLandingSettingFixture = (): Fixture => ({
+	...standardFixture(),
+	envLines: envLines("FACTORY_LANDING_BRANCH="),
+});
+
+const protectedLandingFixture = (): Fixture => ({
+	...landingFixture(),
+	profileLines: profileLines('PROTECTED_TARGETS="repo:owner/poc"'),
+});
+
+const followedLandingFixture = (): Fixture => ({
+	...landingFixture(),
+	envLines: envLines("FACTORY_LANDING_BRANCH=owner/poc", "FACTORY_LANDING_BRANCH_FOLLOWS=develop"),
+});
+
+const landingContainsFollowsFixture = (): Fixture => ({
+	...followedLandingFixture(),
+	seed: seedLandingFromDevelop,
+});
+
+const protectedFollowsFixture = (): Fixture => ({
+	...followedLandingFixture(),
+	profileLines: profileLines('PROTECTED_TARGETS="repo:develop"'),
+});
+
+const existingWithFollowsFixture = (): Fixture => ({
+	...standardFixture(),
+	seed: seedExisting,
+	envLines: envLines("FACTORY_LANDING_BRANCH_FOLLOWS=feature-already-under-way"),
+});
+
+const landingWithExistingFixture = (): Fixture => ({
+	...followedLandingFixture(),
+	seed: seedLandingWithExisting,
+});
+
+const conflictingFollowsFixture = (): Fixture => ({
+	...followedLandingFixture(),
+	seed: seedLandingConflict,
+});
+
+const refusedLandingPushFixture = (): Fixture => ({
+	...followedLandingFixture(),
+	seed: seedLandingPushRefused,
+});
+
+const existingBranchFixture = (): Fixture => ({ ...standardFixture(), seed: seedExisting });
+
+function copyFactoryFiles(factoryRoot: string, files: Array<string>): void {
+	for (const file of files) {
+		const source = path.join(repoRoot, file);
+		const copy = path.join(factoryRoot, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+}
+
+function makeHarness(fixture: Fixture = standardFixture()) {
 	const root = scratchDir("factory-em-");
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
@@ -112,118 +326,31 @@ function makeHarness(
 	fs.mkdirSync(path.join(home, ".config", "factory"), { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(repo, { recursive: true });
-	execFileSync("git", ["init", "-q", "-b", "main", repo]);
-	git(repo, "config", "user.name", "Test");
-	git(repo, "config", "user.email", "test@example.com");
-	fs.writeFileSync(path.join(repo, "README.md"), "the repo\n");
-	git(repo, "add", "README.md");
-	git(repo, "commit", "-q", "-m", "first");
-
-	const stageSharedTxt = (contents: string): void => {
-		if (!options.followsConflicts) {return;}
-		fs.writeFileSync(path.join(repo, "shared.txt"), contents);
-		git(repo, "add", "shared.txt");
-	};
-
-	let developTip = "";
-	if (options.develop ?? true) {
-		git(repo, "checkout", "-q", "-b", "develop");
-		fs.writeFileSync(path.join(repo, "dev.txt"), "from develop\n");
-		stageSharedTxt("from develop\n");
-		git(repo, "add", "dev.txt");
-		git(repo, "commit", "-q", "-m", "develop work");
-		developTip = git(repo, "rev-parse", "HEAD");
-		git(repo, "checkout", "-q", "main");
-	}
-	const mainTip = git(repo, "rev-parse", "HEAD");
-	let landingTip = "";
-	if (options.landingBranch) {
-		if (options.landingContainsFollows) {git(repo, "checkout", "-q", "develop");}
-		git(repo, "checkout", "-q", "-b", options.landingBranch);
-		fs.writeFileSync(path.join(repo, "landing.txt"), "from the landing branch\n");
-		stageSharedTxt("from the landing branch\n");
-		git(repo, "add", "landing.txt");
-		git(repo, "commit", "-q", "-m", "landing branch work");
-		landingTip = git(repo, "rev-parse", "HEAD");
-		git(repo, "checkout", "-q", "main");
-	}
-	if (options.existingBranch) {
-		git(repo, "checkout", "-q", "-b", options.existingBranch);
-		fs.writeFileSync(path.join(repo, "feature.txt"), "from the branch\n");
-		git(repo, "add", "feature.txt");
-		git(repo, "commit", "-q", "-m", "branch work");
-		git(repo, "checkout", "-q", "main");
-	}
-	execFileSync("git", ["init", "-q", "--bare", remote]);
-	if (options.remote ?? true) {
-		git(repo, "remote", "add", "origin", remote);
-		git(repo, "push", "-q", "-u", "origin", "main");
-		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
-		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
-		if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
-		if (options.landingPushRefused && options.landingBranch) {
-			const hook = path.join(remote, "hooks", "pre-receive");
-			fs.writeFileSync(
-				hook,
-				`#!/bin/sh
-while read -r old new ref; do
-	case "$ref" in
-	"refs/heads/${options.landingBranch}") echo "the landing branch is not accepting pushes in this test" >&2; exit 1 ;;
-	esac
-done
-exit 0
-`,
-			);
-			fs.chmodSync(hook, 0o755);
-		}
-	}
+	const { mainTip, developTip, landingTip } = fixture.seed(repo, remote);
 	fs.mkdirSync(path.join(repo, ".archon"));
-	const landingBranchLine =
-		options.landingBranchSetting !== undefined
-			? `FACTORY_LANDING_BRANCH=${options.landingBranchSetting}\n`
-			: options.landingBranch
-				? `FACTORY_LANDING_BRANCH=${options.landingBranch}\n`
-				: "";
-	const landingFollowsLine =
-		options.landingFollows !== undefined ? `FACTORY_LANDING_BRANCH_FOLLOWS=${options.landingFollows}\n` : "";
-	fs.writeFileSync(
-		path.join(repo, ".archon", ".env"),
-		"FACTORY_CHECK=make-check\n" + landingBranchLine + landingFollowsLine,
-	);
+	fs.writeFileSync(path.join(repo, ".archon", ".env"), fixture.envLines.join("\n") + "\n");
 	fs.writeFileSync(
 		bdShow,
 		JSON.stringify([
 			{
 				id: "fac-123",
-				issue_type: options.issueType ?? "epic",
-				title: options.title ?? "Build the Epic Manager",
-				labels: options.labels ?? [],
+				issue_type: fixture.issueType,
+				title: fixture.title,
+				labels: fixture.labels,
 			},
 		]) + "\n",
 	);
 
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "profile"),
-		[
-			"PM_MODEL=test-provider/pm-model",
-			...(options.emModel ? [`EM_MODEL=${options.emModel}`] : []),
-			"LIBRARY=$HOME/.local/share/factory/archon/workflows",
-			"ARCHON_HOME=$HOME/.local/share/factory/archon",
-			...(options.protectedTargets ? [`PROTECTED_TARGETS=${options.protectedTargets}`] : []),
-		].join("\n") + "\n",
+		fixture.profileLines.join("\n") + "\n",
 	);
 	// The Chains file names every Factory role by default, so a start is not blocked
-	// unless the test says which roles are missing (options.chains): install's blank
-	// or partial file is the blocked case, exercised by the blocked test below.
-	const completeChains: Record<string, Array<{ model: string; thinking: string }>> = {};
-
-	for (const role of ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"]) {
-		completeChains[role] = [{ model: "test-provider/em-chain-model", thinking: "medium" }];
-	}
-
+	// unless the fixture names which roles are missing: install's blank or partial file
+	// is the blocked case, exercised by the blocked test below.
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "chains.json"),
-		`${JSON.stringify(options.chains ?? completeChains, null, 2)}\n`,
+		`${JSON.stringify(fixture.chains, null, 2)}\n`,
 	);
 	const archon = path.join(home, ".local", "share", "factory", "archon", "bin", "archon");
 	fs.mkdirSync(path.dirname(archon), { recursive: true });
@@ -275,27 +402,23 @@ exit 0
 	// bin/ helpers they call, and the prompt files start passes to pi. A file
 	// start or em learns to read joins this list, or its absence fails the run
 	// loudly rather than passing against the real checkout.
-	for (const file of [
+	copyFactoryFiles(factory, [
 		"GLOSSARY.md",
 		"bin/archon-register",
 		"bin/archon-roles",
 		"bin/merge-json",
+		"bin/factory",
 		"bin/landing-branch",
 		"bin/missing-model-roles",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
+		"bin/protected-target",
 		"project-manager/em",
 		"project-manager/em-preamble.md",
 		"project-manager/instructions.md",
 		"project-manager/start",
 		"project-manager/status-check.md",
-	]) {
-		const source = path.join(repoRoot, file);
-		const copy = path.join(factory, file);
-		fs.mkdirSync(path.dirname(copy), { recursive: true });
-		fs.copyFileSync(source, copy);
-		fs.chmodSync(copy, fs.statSync(source).mode);
-	}
+	]);
 	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
 	// Install links the Managers' folder's chains.json to the Mac-wide Chains file
 	// the Profile names (scripts/install.sh), and start's EM routes on that file
@@ -394,11 +517,9 @@ exit 0
 	fs.chmodSync(herdr, 0o755);
 	fs.chmodSync(bd, 0o755);
 
-	const baseEnv: NodeJS.ProcessEnv = { ...process.env };
-
-	for (const key of Object.keys(baseEnv)) {
-		if (key.startsWith("HERDR_")) {delete baseEnv[key];}
-	}
+	const baseEnv: NodeJS.ProcessEnv = Object.fromEntries(
+		Object.entries(process.env).filter(([key]) => !key.startsWith("HERDR_")),
+	);
 
 	delete baseEnv.FACTORY_CHECK;
 	delete baseEnv.FACTORY_EM_EPIC;
@@ -450,7 +571,7 @@ exit 0
 				// that folder too, never this one.
 				PI_CODING_AGENT_DIR: path.join(root, "caller-pm-agent"),
 				STUB_SESSION_PY: sessionStub,
-				STUB_SESSION_MODE: options.sessionMode ?? "started",
+				STUB_SESSION_MODE: fixture.sessionMode,
 				PI_RUNNING_MARKER: runningMarker,
 				PANE_LABEL_FILE: path.join(root, "pane-label"),
 				// A real pi pane does not end on the line pi stopped at: a trust
@@ -501,7 +622,7 @@ void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project'
 });
 
 void test("em caps a long Epic title in its tab label so the label stays usable, while the pane keeps its machine name", () => {
-	const h = makeHarness({ title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
+	const h = makeHarness({ ...standardFixture(), title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -582,7 +703,7 @@ void test("em cuts a new Epic branch from develop, pushes it, and labels the Epi
 });
 
 void test("em cuts the Epic branch from main when the project has no develop", () => {
-	const h = makeHarness({ develop: false });
+	const h = makeHarness(noDevelopFixture());
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -592,7 +713,7 @@ void test("em cuts the Epic branch from main when the project has no develop", (
 });
 
 void test("em cuts a new Epic branch from the project's landing branch origin tip when the project names one", () => {
-	const h = makeHarness({ landingBranch: "owner/poc" });
+	const h = makeHarness(landingFixture());
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -606,7 +727,7 @@ void test("em cuts a new Epic branch from the project's landing branch origin ti
 });
 
 void test("em cuts from develop when the project's landing branch setting is empty", () => {
-	const h = makeHarness({ landingBranchSetting: "" });
+	const h = makeHarness(emptyLandingSettingFixture());
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -614,7 +735,7 @@ void test("em cuts from develop when the project's landing branch setting is emp
 });
 
 void test("em refuses a landing branch the Profile protects, by name, before any worktree, branch or label is made", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", protectedTargets: '"repo:owner/poc"' });
+	const h = makeHarness(protectedLandingFixture());
 	const landingOnRemote = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/owner/poc"], { encoding: "utf8" }).trim();
 	const result = h.run();
 
@@ -633,8 +754,23 @@ void test("em refuses a landing branch the Profile protects, by name, before any
 	);
 });
 
+void test("em uses the last PROTECTED_TARGETS assignment in the Profile when judging its landing branch", () => {
+	const h = makeHarness({
+		...landingFixture(),
+		profileLines: profileLines('PROTECTED_TARGETS="repo:owner/poc"', 'PROTECTED_TARGETS="repo:develop"'),
+	});
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.landingTip, "the later PROTECTED_TARGETS line protects develop, not the landing branch, so the Epic branch is cut from owner/poc");
+	assert.ok(
+		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
+		"the Epic is labelled with its new branch",
+	);
+});
+
 void test("em merges the followed branch into the landing branch and cuts the new Epic branch from the merged result", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop" });
+	const h = makeHarness(followedLandingFixture());
 	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run();
@@ -653,7 +789,7 @@ void test("em merges the followed branch into the landing branch and cuts the ne
 });
 
 void test("em does not push a landing branch that already contains the branch it follows", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", landingContainsFollows: true });
+	const h = makeHarness(landingContainsFollowsFixture());
 	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	assert.ok(isAncestor(h.repo, followsBefore, landingBefore), "the setup landing branch already contains the followed branch");
@@ -666,7 +802,7 @@ void test("em does not push a landing branch that already contains the branch it
 });
 
 void test("em merges a followed branch the Profile protects, reading it and never moving it", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", protectedTargets: '"repo:develop"' });
+	const h = makeHarness(protectedFollowsFixture());
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run();
 
@@ -677,7 +813,7 @@ void test("em merges a followed branch the Profile protects, reading it and neve
 });
 
 void test("em reads no followed branch for a project that names no landing branch", () => {
-	const h = makeHarness({ existingBranch: "feature-already-under-way", landingFollows: "feature-already-under-way" });
+	const h = makeHarness(existingWithFollowsFixture());
 	const developBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run();
 
@@ -688,7 +824,7 @@ void test("em reads no followed branch for a project that names no landing branc
 });
 
 void test("em adopting a branch merges nothing into the landing branch", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", existingBranch: "feature-already-under-way" });
+	const h = makeHarness(landingWithExistingFixture());
 	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
@@ -701,7 +837,7 @@ void test("em adopting a branch merges nothing into the landing branch", () => {
 });
 
 void test("em restarting on a standing worktree merges nothing, though the followed branch has moved", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop" });
+	const h = makeHarness(followedLandingFixture());
 	const first = h.run();
 	assert.equal(first.status, 0, first.stderr);
 	const landingTipAfterFirst = remoteRef(h.remote, "refs/heads/owner/poc");
@@ -726,7 +862,7 @@ void test("em restarting on a standing worktree merges nothing, though the follo
 });
 
 void test("em ends in one sentence naming the conflicting paths when merging the followed branch conflicts, and makes nothing", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", followsConflicts: true });
+	const h = makeHarness(conflictingFollowsFixture());
 	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run();
@@ -741,7 +877,7 @@ void test("em ends in one sentence naming the conflicting paths when merging the
 });
 
 void test("em ends in one sentence naming origin's refusal when the landing branch push is refused, and makes nothing", () => {
-	const h = makeHarness({ landingBranch: "owner/poc", landingFollows: "develop", landingPushRefused: true });
+	const h = makeHarness(refusedLandingPushFixture());
 	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
 	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
 	const result = h.run();
@@ -756,7 +892,7 @@ void test("em ends in one sentence naming origin's refusal when the landing bran
 });
 
 void test("em --branch adopts the existing branch instead of cutting one", () => {
-	const h = makeHarness({ existingBranch: "feature-already-under-way" });
+	const h = makeHarness(existingBranchFixture());
 	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
 
 	assert.equal(result.status, 0, result.stderr);
@@ -811,7 +947,7 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
-	const h = makeHarness({ emModel: "test-provider/em-model" });
+	const h = makeHarness({ ...standardFixture(), profileLines: profileLines("EM_MODEL=test-provider/em-model") });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -821,7 +957,7 @@ void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 });
 
 void test("the EM starts on chain/em with no fallback when the Chains file names no em", () => {
-	const h = makeHarness({ chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const h = makeHarness({ ...standardFixture(), chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -848,7 +984,7 @@ void test("a second em for the same Epic jumps to the running tab and starts no 
 });
 
 void test("em refuses --branch naming a branch other than the one its standing worktree leads", () => {
-	const h = makeHarness({ existingBranch: "feature-already-under-way" });
+	const h = makeHarness(existingBranchFixture());
 	const first = h.run();
 	assert.equal(first.status, 0, first.stderr);
 	const branch = git(h.worktree, "branch", "--show-current");
@@ -878,7 +1014,7 @@ void test("em --branch naming the branch its standing worktree leads restarts th
 
 void test("em --branch overrides the branch an earlier em labelled the Epic with", () => {
 	const h = makeHarness({
-		existingBranch: "feature-already-under-way",
+		...existingBranchFixture(),
 		labels: ["epic-branch:develop"],
 	});
 	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
@@ -897,7 +1033,7 @@ void test("em --branch overrides the branch an earlier em labelled the Epic with
 });
 
 void test("em refuses a Bead that is not an Epic before making anything", () => {
-	const h = makeHarness({ issueType: "task" });
+	const h = makeHarness({ ...standardFixture(), issueType: "task" });
 	const result = h.run();
 
 	assert.notEqual(result.status, 0);
@@ -908,7 +1044,7 @@ void test("em refuses a Bead that is not an Epic before making anything", () => 
 });
 
 void test("em refuses a project with no origin remote before making anything, since the branch could not be pushed", () => {
-	const h = makeHarness({ remote: false });
+	const h = makeHarness(noRemoteFixture());
 	const result = h.run();
 
 	assert.notEqual(result.status, 0);
@@ -969,7 +1105,7 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 });
 
 void test("em waits until the new Epic Manager's session records its first message, then prints its pane", () => {
-	const h = makeHarness({ sessionMode: "delayed" });
+	const h = makeHarness({ ...standardFixture(), sessionMode: "delayed" });
 	const startedAt = Date.now();
 	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "10" } });
 
@@ -986,7 +1122,7 @@ void test("em prints the pane without waiting when the new Epic Manager opens bl
 	// em decides the blocked start from the Chains file and that running pi, so
 	// it prints the pane at once instead of waiting out the timeout for a first
 	// message that can never be recorded (fac-as77.29.5).
-	const h = makeHarness({ sessionMode: "blocked", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const h = makeHarness({ ...standardFixture(), sessionMode: "blocked", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
 	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "5" } });
 
 	assert.equal(result.status, 0, result.stderr);
@@ -1000,7 +1136,7 @@ void test("em does not report a blocked Epic Manager as started when pi exits wi
 	// stand-in herdr never lists the pane as pi's, as a real herdr does not once
 	// pi has exited (fac-as77.29.5). The Chains file alone said blocked, so em
 	// once printed the pane as started although no pi was running in it.
-	const h = makeHarness({ sessionMode: "crashed", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
+	const h = makeHarness({ ...standardFixture(), sessionMode: "crashed", chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
 	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "2" } });
 
 	assert.notEqual(result.status, 0, "a blocked start whose pi is not running is a failure, not a started Epic Manager");
@@ -1014,7 +1150,7 @@ void test("em does not report a blocked Epic Manager as started when pi exits wi
 });
 
 void test("em fails naming the pane and what it last shows when the new Epic Manager's session never records its first message", () => {
-	const h = makeHarness({ sessionMode: "header-only" });
+	const h = makeHarness({ ...standardFixture(), sessionMode: "header-only" });
 	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "1" } });
 
 	assert.notEqual(result.status, 0, "a stalled start is a failure, not the success em printed before");
