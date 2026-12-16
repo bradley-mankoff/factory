@@ -387,8 +387,10 @@ squash)
 	# landing note says the check could not run and names the command, rather than reading
 	# as the change failing a check it never faced (fac-mre8.40). The command is read out of
 	# the shell's own `command not found` line; when no line names one, the note says a
-	# command the check needs, which is still that the check could not run.
-	out=$(cd "$tmp/tree" && sh -c "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+	# command the check needs, which is still that the check could not run. The check runs
+	# through bin/full-check, so the squash check holds one of the Mac's full-check slots
+	# while it runs, as every other run of a project's full check does (fac-as77.44.2).
+	out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
 	if [ "$check_status" -ne 0 ]; then
 		if [ "$check_status" -eq 127 ]; then
 			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a

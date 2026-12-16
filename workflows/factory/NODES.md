@@ -259,8 +259,14 @@ runs again in a shell node after the agent has finished and the shared git confi
 restored (`git-config` above), for the spec review to read. Recheck after the standards review
 and the landing through `bin/land` are different: they always run the full `FACTORY_CHECK`,
 never a scoped check, so a build Run given a scoped check still lands only on the full check
-(fac-as77.44.1). `factory-task` keeps its one check instead: its checks node and its landing
-run the scoped command when given, as its snippet shows. An empty check command fails a node
+(fac-as77.44.1). Every run of the full check goes through `bin/full-check`, which holds one
+of the Mac's full-check slots while the check runs — two at once unless the Profile's
+`FULL_CHECKS` names another number, across every project on the Mac (fac-as77.44.2): in the
+builds that is this node when no scoped check is given, recheck, and `bin/land`'s squash
+check at the landing. A scoped check takes no slot, so the builds' checks node above runs it
+directly. `factory-task` keeps its one check instead: its checks node and its landing
+run the scoped command when given, as its snippet shows, and its checks node goes through
+`bin/full-check` like the epic review's checks and recheck do. An empty check command fails a node
 that runs the check, naming the missing `FACTORY_CHECK` (and, where a scoped check could fill
 it, the missing `check_command`), rather than passing a check that never ran: `sh -c ""` exits 0.
 
@@ -270,7 +276,9 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
+        if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 ```
 
@@ -287,7 +295,7 @@ research answer from a change.
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        sh -c "$FACTORY_CHECK"
+        "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK"
       fi
 ```
 
@@ -299,6 +307,8 @@ unfinished work. `recheck` runs the full check (`FACTORY_CHECK`, never the Run's
 check_command) again after the standards review, which may have changed files, and fails the
 node, and so stops the landing, when it fails. It is the one full run of a build given a scoped
 check, and a Run given no scoped check behaves exactly as today: the full check everywhere.
+It runs through `bin/full-check`, holding one of the Mac's full-check slots while it runs,
+so it waits — saying so, and for whom — when the Mac's slots are all taken (fac-as77.44.2).
 
 ```yaml
   - id: work-finished
@@ -310,7 +320,7 @@ check, and a Run given no scoped check behaves exactly as today: the full check 
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
+      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status
 ```
@@ -368,7 +378,9 @@ squash merge, or the commits squashed onto the base branch, checked again and pu
 protected target before any git command moves a branch, and is the pull request, the merge and the
 push in one node. A build's landing node gives it only the ambient `FACTORY_CHECK`, never the
 Run's scoped check_command, so the squash it checks is judged by the full check even on a Run
-scoped for the work and reviews. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
+scoped for the work and reviews. That squash check runs through `bin/full-check` inside
+`bin/land`, holding one of the Mac's full-check slots like every other full check
+(fac-as77.44.2). The base is `--base`, or, when the Run adopts an earlier one, the base the chain
 of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`: Archon refuses
 `--base` with `--adopt`, so an adopting Run's own `$BASE_BRANCH` is the project's default branch
 (fac-02k).

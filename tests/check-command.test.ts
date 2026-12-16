@@ -12,9 +12,9 @@
  * drops the input fails this file even when node-prompts' marker test passes.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -125,6 +125,8 @@ const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", re
 
 type Run = {
 	checkLog: string;
+	/** The temporary HOME whose Profile and slot folder a node's full check takes its slot from. */
+	home: string;
 	/** Run one shell node of a core Workflow the way Archon does: its own bash, in the Run's repo. */
 	node: (workflow: string, id: string, env: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
 	/** Which check command ran, one word per run. */
@@ -152,7 +154,9 @@ const makeRun = (): Run => {
 	// The squash landing refuses a repo its Profile does not name and protects the branches
 	// named after that repo's colon, so "calc" with no colon lets the landing run and holds
 	// no branch of it.
-	writeFileSync(join(home, ".config", "factory", "profile"), 'LANDING=squash\nPROTECTED_TARGETS="calc"\n');
+	// One full-check slot (fac-as77.44.2), so a test can hold it and watch a full-check site
+	// wait for it; a site that never takes a slot runs at once instead and fails that test.
+	writeFileSync(join(home, ".config", "factory", "profile"), 'LANDING=squash\nPROTECTED_TARGETS="calc"\nFULL_CHECKS=1\n');
 	git(dir, ["init", "-q", "-b", "main", repo]);
 	git(repo, ["config", "user.email", "run@example.com"]);
 	git(repo, ["config", "user.name", "A Run"]);
@@ -169,6 +173,7 @@ const makeRun = (): Run => {
 
 	return {
 		checkLog,
+		home,
 		node: (workflow, id, given) => {
 			const env: NodeJS.ProcessEnv = {
 				...process.env,
@@ -360,6 +365,90 @@ void test("a Run given no check_command names the ambient FACTORY_CHECK in its c
 
 			const prompts = parsed;
 			assert.equal(markerCheck(prompts, node), "printf ambient", `${workflow}'s marker names the ambient check when no input scopes it`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+/**
+ * Hold this Run's one full-check slot (its Profile names FULL_CHECKS=1) with a stub full
+ * check, resolving once a node run beside it can only proceed by waiting for the slot.
+ * The hold ends when the stub's sleep does, a couple of seconds on.
+ */
+const holdTheSlot = async (run: Run): Promise<{ done: Promise<number | null> }> => {
+	const started = join(dirname(run.checkLog), "holder-started");
+	const done = new Promise<number | null>((resolve, reject) => {
+		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; sleep 2`], {
+			cwd: run.home,
+			env: { ...process.env, HOME: run.home, WORKFLOW_ID: "holder-run" },
+		});
+		child.on("error", reject);
+		child.on("close", (status) => resolve(status));
+	});
+	for (let waited = 0; waited < 5000 && !existsSync(started); waited += 25) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	assert.ok(existsSync(started), "the holder took the slot");
+
+	return { done };
+};
+
+/** The env for a site given no scoped check: the ambient FACTORY_CHECK alone. */
+const ambientOnly = (log: string): Record<string, string> => ({ FACTORY_CHECK: checkCommand("ambient", log), INPUTS_CHECK_COMMAND: "" });
+
+/** The env for a site of a Workflow given a scoped check: the ambient FACTORY_CHECK beside the scoped one it must never run. */
+const ambientWithScoped = (workflow: string) => (log: string): Record<string, string> => ({ FACTORY_CHECK: checkCommand("ambient", log), ...scopedCheckEnv(workflow, checkCommand("scoped", log)) });
+
+/**
+ * Every site that runs a project's full check (fac-as77.44.2): a build's checks node given
+ * no scoped check, recheck in both builds, factory-epic-review's checks and recheck,
+ * factory-task's checks, and bin/land's squash check through a build's land node. Each
+ * runs the ambient FACTORY_CHECK — never a scoped check_command a build was given.
+ */
+const fullCheckSites = [
+	{ workflow: "factory-build", node: "checks", given: ambientOnly },
+	{ workflow: "factory-build", node: "recheck", given: ambientWithScoped("factory-build") },
+	{ workflow: "factory-build-gated", node: "checks", given: ambientOnly },
+	{ workflow: "factory-build-gated", node: "recheck", given: ambientWithScoped("factory-build-gated") },
+	{ workflow: "factory-epic-review", node: "checks", given: ambientOnly },
+	{ workflow: "factory-epic-review", node: "recheck", given: ambientOnly },
+	{ workflow: "factory-task", node: "checks", given: ambientOnly },
+	{ workflow: "factory-build", node: "land", given: ambientWithScoped("factory-build") },
+];
+
+void test("every full-check site waits for the Mac's full-check slot while another full check holds it, then runs the full check", async () => {
+	for (const site of fullCheckSites) {
+		const run = makeRun();
+
+		try {
+			const holder = await holdTheSlot(run);
+			const began = Date.now();
+			const result = run.node(site.workflow, site.node, site.given(run.checkLog));
+			const elapsed = Date.now() - began;
+			await holder.done;
+			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
+			assert.ok(elapsed >= 1000, `${site.workflow}'s ${site.node} waited for the held slot instead of running at once (${elapsed}ms)`);
+			assert.equal(run.ran(), "ambient", `${site.workflow}'s ${site.node} ran the full check once the slot freed`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a build's scoped check takes no full-check slot: it runs at once while another full check holds the slot", async () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		const run = makeRun();
+
+		try {
+			const holder = await holdTheSlot(run);
+			const began = Date.now();
+			const result = run.node(workflow, "checks", { FACTORY_CHECK: checkCommand("ambient", run.checkLog), ...scopedCheckEnv(workflow, checkCommand("scoped", run.checkLog)) });
+			const elapsed = Date.now() - began;
+			await holder.done;
+			assert.equal(result.status, 0, `${workflow}'s checks: ${result.stderr}`);
+			assert.ok(elapsed < 1000, `${workflow}'s scoped checks node did not wait for the slot (${elapsed}ms)`);
+			assert.equal(run.ran(), "scoped", `${workflow}'s scoped checks node ran the scoped check`);
 		} finally {
 			run.remove();
 		}

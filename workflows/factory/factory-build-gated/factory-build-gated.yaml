@@ -10,7 +10,11 @@ provider: pi
 # A Bead whose honest check is narrower than the project's (one test file, say) passes it
 # with --input check_command='<command>'; that scoped check is the work node's Flow check
 # and the checks node's check, and the full FACTORY_CHECK when none is given. Recheck and
-# the landing always run the full FACTORY_CHECK, never the scoped one (fac-as77.44.1).
+# the landing always run the full FACTORY_CHECK, never the scoped one (fac-as77.44.1). Every
+# run of that full check — this checks node when none is given, recheck, and bin/land's
+# squash check — goes through bin/full-check, which holds one of the Mac's full-check slots
+# (two unless the Profile's FULL_CHECKS names another) while it runs; a scoped check takes
+# no slot (fac-as77.44.2).
 inputs:
   check_command:
     default: ""
@@ -53,12 +57,16 @@ nodes:
     depends_on: [work]
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
+  # This Run's scoped check when one is given, which takes no full-check slot; otherwise the
+  # project's full check, run through bin/full-check so it holds a slot (fac-as77.44.2).
   - id: checks
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
+        if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
   # The work node's checks (flows/work) ran when its agent tried to finish. When it finished
@@ -139,7 +147,7 @@ nodes:
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
+      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status
 
