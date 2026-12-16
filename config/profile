@@ -155,9 +155,11 @@ PRIORITY_FLOOR=
 # The other Mac, for the two-computer GM link. Default: none, the empty value below, so a
 # single-Mac Factory works unchanged and has no peer, as on a new install. Set it to the
 # other Mac's ssh host (or user@host, over the ssh access this Mac already has) and each
-# Mac's GM can run `factory gm-send "<line>"` to leave a line as a Notice for the other
-# Mac's GM; the other Mac needs its receiving helper and a GM that reads Notices, not
-# the same Factory version. Hand-edited; no setup step writes it.
+# Mac's GM can run `factory gm-send "<line>" [files...]` to leave a line as a Notice for
+# the other Mac's GM, with any named files or folders landing in its Downloads; the
+# other Mac needs its receiving helper and a GM that reads Notices, not the same
+# Factory version.
+# Hand-edited; no setup step writes it.
 GM_PEER=
 
 # Whether a Spec waits for the person's review before the Project Manager splits it into

@@ -1,9 +1,17 @@
 #!/bin/sh
-# Receives one line from the other Mac's GM and leaves it as a Notice for this Mac's GM:
-# the receiving half of `factory gm-send` (fac-as77.48.1). The sender runs this helper
-# over ssh on this Mac, naming its own Mac and the line:
+# Receives one line from the other Mac's GM, and any files or folders sent with it, and
+# leaves the line as a Notice for this Mac's GM: the receiving half of `factory gm-send`
+# (fac-as77.48.1, files in fac-as77.48.2). The sender runs this helper over ssh on this
+# Mac, naming its own Mac, the line, and the basename of each item it sends:
 #
-#   gm-receive "<sending Mac>" "<line>"
+#   gm-receive "<sending Mac>" "<line>" ["<item name>"...]   (a tar of the items on stdin)
+#   gm-receive --check "<sending Mac>" "<line>"              (readiness only, writes nothing)
+#
+# With no item names it behaves as fac-as77.48.1 left it: the line alone, as a Notice.
+# With item names, the sender streams a tar of the items on stdin; this helper places
+# each one directly in this Mac's ~/Downloads (created if missing) under its own name,
+# or under name-2, name-3 and so on when that name is already taken, and prints each
+# exact destination path on stdout for the sender to show.
 #
 # This helper arrives over ssh, and a non-interactive ssh shell reads only ~/.zshenv, so
 # the PATH it hands this helper is the bare one — the person's ~/.cargo/bin, then the
@@ -13,31 +21,64 @@
 # this shell already has, as bin/land finds gh after PATH: a herdr the PATH already
 # holds still wins, and bin/pm-find-manager, which asks herdr by name, finds this Mac's.
 #
-# It writes nothing until this Mac is ready to take the line. It checks, in order, that
-# this Mac's installed GM launcher runs the Notice reader — the line that names the GM's
-# Notice file, `FACTORY_NOTICES_FILE=...notices/$pane.md` — and that a GM pane is
-# running, through bin/pm-find-manager, the one running-Manager test the launchers make.
-# A Mac on a different Factory version passes both checks when it has this helper and
-# that launcher line: the capability is what this Mac can do, not a version match.
+# It writes nothing until this Mac is ready to take the line and the files. It checks,
+# in order, that this Mac's installed GM launcher runs the Notice reader — the line
+# that names the GM's Notice file, `FACTORY_NOTICES_FILE=...notices/$pane.md` — that a
+# GM pane is running, through bin/pm-find-manager, the one running-Manager test the
+# launchers make, and that the destination, ~/Downloads, is not inside a git working
+# tree (no `.git` in Downloads or any folder above it), refusing if it is. A Mac on a
+# different Factory version passes every check when it has this helper and that
+# launcher line: the capability is what this Mac can do, not a version match.
 #
 # Only then does it leave the Notice, through this Mac's own bin/tell-pm with --known,
 # because gm is a pane name this helper derived from its own Mac's state. The line names
-# the sending Mac and folds every line break to a space, the one line a Notice is.
-# Nothing is typed into a pane: herdr prompt and send-keys are never called, here or by
-# the sender. When a check fails it prints one plain error, writes nothing and exits
-# nonzero, so the sender can say nothing was sent.
+# the sending Mac and folds every line break to a space, the one line a Notice is; with
+# files, it also lists the exact destination path of each item. Nothing is typed into a
+# pane: herdr prompt and send-keys are never called, here or by the sender. When a
+# check fails it prints one plain error, writes nothing and exits nonzero, so the
+# sender can say nothing was sent.
+#
+# Files are staged inside ~/Downloads itself and renamed into place only once the whole
+# tar has arrived safely, each final path recorded as it lands. The tar is spooled into
+# the staging folder and accepted only when it ends properly — at least two zero end
+# blocks after its last member, and nothing but zero padding after them — so a tar cut
+# off at a member boundary, whose top-level names still match, is refused whole rather
+# than placed as a partial folder. Any failure after that
+# — a broken tar, a placement failure, a Notice tell-pm will not leave — removes every
+# copy this call made and the staging folder, leaves no Notice, and exits nonzero.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 factory_root=$(cd "$here/.." && pwd)
 PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 export PATH
 
-[ "$#" -eq 2 ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || {
-	echo "usage: gm-receive \"<sending Mac>\" \"<line>\"" >&2
+mode=receive
+if [ "${1:-}" = "--check" ]; then
+	mode=check
+	shift
+fi
+
+[ "$#" -ge 2 ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || {
+	echo "usage: gm-receive [--check] \"<sending Mac>\" \"<line>\" [\"<item name>\"...]" >&2
 	exit 2
 }
 sender=$1
 line=$(printf '%s' "$2" | tr '\n\r' '  ' | sed 's/ *$//')
+shift 2
+if [ "$mode" = check ]; then
+	[ "$#" -eq 0 ] || {
+		echo "usage: gm-receive --check \"<sending Mac>\" \"<line>\"" >&2
+		exit 2
+	}
+fi
+for item in "$@"; do
+	case "$item" in
+	"" | "." | ".." | */*)
+		echo "gm-receive: \"$item\" is not a name a sent item can land under in ~/Downloads, so nothing was sent." >&2
+		exit 2
+		;;
+	esac
+done
 
 launcher=$factory_root/project-manager/gm
 if [ ! -f "$launcher" ] || ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?FACTORY_NOTICES_FILE=' "$launcher"; then
@@ -64,9 +105,189 @@ fi
 	echo "gm-receive: no tell-pm beside this helper on this Mac, so no Notice was left." >&2
 	exit 1
 }
-"$here/tell-pm" --known gm "From the GM on $sender: $line" || {
-	echo "gm-receive: this Mac's tell-pm could not leave the Notice for gm, so nothing was sent." >&2
+
+# The Downloads destination checks gate the files, not a line alone: a line's Notice
+# goes to the Notice file, never into Downloads, so only a send carrying items (or a
+# --check for one) is refused for a Downloads that is no folder or sits in a git tree.
+downloads=$HOME/Downloads
+if [ "$mode" = check ] || [ "$#" -gt 0 ]; then
+	if [ -e "$downloads" ] && [ ! -d "$downloads" ]; then
+		echo "gm-receive: ~/Downloads on this Mac exists but is not a folder, so nothing was sent." >&2
+		exit 1
+	fi
+	if [ -d "$downloads" ]; then
+		dest_dir=$(cd "$downloads" && pwd -P) || dest_dir=$downloads
+	else
+		home_dir=$(cd "$HOME" && pwd -P) || home_dir=$HOME
+		dest_dir=$home_dir/Downloads
+	fi
+	d=$dest_dir
+	while :; do
+		if [ -e "$d/.git" ]; then
+			echo "gm-receive: ~/Downloads on this Mac is inside a git working tree, so nothing was sent." >&2
+			exit 1
+		fi
+		[ "$d" = "/" ] && break
+		d=$(dirname "$d")
+	done
+fi
+
+if [ "$mode" = check ]; then
+	printf 'ready\n'
+	exit 0
+fi
+
+if [ "$#" -eq 0 ]; then
+	"$here/tell-pm" --known gm "From the GM on $sender: $line" || {
+		echo "gm-receive: this Mac's tell-pm could not leave the Notice for gm, so nothing was sent." >&2
+		exit 1
+	}
+	printf 'Notice left for gm from %s: %s\n' "$sender" "$line"
+	exit 0
+fi
+
+mkdir -p "$downloads" || {
+	echo "gm-receive: this Mac could not create ~/Downloads, so nothing was sent." >&2
 	exit 1
 }
+stage=$(mktemp -d "$downloads/.gm-receive.XXXXXX") || {
+	echo "gm-receive: this Mac could not stage the sent files in ~/Downloads, so nothing was sent." >&2
+	exit 1
+}
+placed_file=$stage/.placed
+: >"$placed_file"
+sent_ok=
+rollback() {
+	[ -n "$sent_ok" ] && return 0
+	while IFS= read -r placed_path; do
+		[ -n "$placed_path" ] && rm -rf -- "$placed_path"
+	done <"$placed_file"
+}
+trap 'rollback; rm -rf -- "$stage"' EXIT
+trap 'exit 1' INT TERM
 
-printf 'Notice left for gm from %s: %s\n' "$sender" "$line"
+# The tar arrives on the original stdin, kept on fd 3 while the python3 program itself
+# is fed by the heredoc on stdin. It extracts each named item into its own staging
+# folder — two items sharing a basename stay two items — then renames each into
+# ~/Downloads under a free name, recording every destination in the placed file as it
+# lands, so the trap above can undo a part-finished placement. Nothing is placed until
+# the whole tar has been read and names exactly the items the sender named.
+python3 - "$stage" "$downloads" "$placed_file" "$@" 3<&0 2>"$stage/.error" <<'PYEOF'
+import os
+import shutil
+import sys
+import tarfile
+
+stage, downloads, placed_file = sys.argv[1], sys.argv[2], sys.argv[3]
+expected = sys.argv[4:]
+stream = os.fdopen(3, "rb", closefd=False)
+archive_path = os.path.join(stage, ".archive")
+occurrences = []
+
+
+def describe(error, fallback):
+	return " ".join(str(error).splitlines()) or fallback
+
+
+try:
+	# The tar is spooled into the staging folder first, however it arrived: a
+	# sender that died partway through a folder leaves a stream cut off at a
+	# member boundary, which a streaming reader mistakes for a whole archive.
+	# From a seekable file the helper can demand the archive's own ending before
+	# anything is placed, whatever version of the sender streamed it.
+	with open(archive_path, "wb") as spool:
+		shutil.copyfileobj(stream, spool)
+	with tarfile.open(archive_path, mode="r:") as archive:
+		current_top = None
+		current_dir = None
+		top_entry_seen = False
+		for member in archive:
+			name = member.name
+			# A macOS tar shadows each entry with an AppleDouble `._name` metadata
+			# entry; it is never content, so it is skipped rather than placed. A
+			# sender item really named `._...` then names no occurrence and the
+			# send fails below with nothing left, never a silent drop.
+			if os.path.basename(name).startswith("._"):
+				continue
+			while name.startswith("./"):
+				name = name[2:]
+			parts = name.split("/")
+			top = parts[0]
+			if not name or name.startswith("/") or ".." in parts or top not in expected:
+				raise ValueError(f"unexpected entry {member.name!r}")
+			if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+				raise ValueError(f"entry {member.name!r} is a link or device, not a file or folder")
+			# A new occurrence begins when the top name changes, or when the top
+			# entry itself appears again under the same name: two sent items can
+			# share a basename, and each appears in the tar as its own top entry.
+			entry_name = name.rstrip("/")
+			if top != current_top or (entry_name == top and top_entry_seen):
+				current_top = top
+				current_dir = os.path.join(stage, f"item-{len(occurrences)}")
+				os.mkdir(current_dir)
+				occurrences.append((top, current_dir))
+				top_entry_seen = False
+			if entry_name == top:
+				top_entry_seen = True
+			target = os.path.join(current_dir, name)
+			if member.isdir():
+				os.makedirs(target, exist_ok=True)
+			elif member.isfile():
+				os.makedirs(os.path.dirname(target), exist_ok=True)
+				source = archive.extractfile(member)
+				if source is None:
+					raise ValueError(f"entry {member.name!r} could not be read")
+				with source, open(target, "wb") as out:
+					shutil.copyfileobj(source, out)
+			else:
+				raise ValueError(f"entry {member.name!r} is neither a file nor a folder")
+		# archive.offset is where the last member ended. A whole tar has at least
+		# two zero end blocks there and only zero record padding after them; a
+		# tar cut off at that boundary has neither, so it is refused here, before
+		# the staging copies are placed, even though the item names match.
+		if os.path.getsize(archive_path) - archive.offset < 1024:
+			raise ValueError("the tar ended before its end blocks")
+		with open(archive_path, "rb") as spooled:
+			spooled.seek(archive.offset)
+			while (chunk := spooled.read(65536)):
+				if chunk.strip(b"\0"):
+					raise ValueError("data follows the tar's end blocks")
+except Exception as error:
+	detail = describe(error, "the tar could not be read")
+	print(f"gm-receive: could not read the sent files ({detail}); nothing was left.", file=sys.stderr)
+	sys.exit(1)
+
+if [top for top, _ in occurrences] != expected:
+	print("gm-receive: the sent files did not name the expected items; nothing was left.", file=sys.stderr)
+	sys.exit(1)
+
+try:
+	for top, occurrence_dir in occurrences:
+		final = os.path.join(downloads, top)
+		number = 2
+		while os.path.lexists(final):
+			final = os.path.join(downloads, f"{top}-{number}")
+			number += 1
+		os.rename(os.path.join(occurrence_dir, top), final)
+		with open(placed_file, "a", encoding="utf-8") as placed:
+			placed.write(final + "\n")
+except Exception as error:
+	detail = describe(error, "the files could not be placed")
+	print(f"gm-receive: could not place the sent files in ~/Downloads ({detail}); nothing was left.", file=sys.stderr)
+	sys.exit(1)
+PYEOF
+py_status=$?
+if [ "$py_status" -ne 0 ]; then
+	detail=$(sed -n '1p' "$stage/.error" 2>/dev/null)
+	[ -n "$detail" ] || detail="the sent files could not be read safely"
+	echo "gm-receive: any copies it made were removed and no Notice was left: $detail" >&2
+	exit 1
+fi
+
+paths=$(awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }' "$placed_file")
+"$here/tell-pm" --known gm "From the GM on $sender: $line Files saved in ~/Downloads: $paths" || {
+	echo "gm-receive: this Mac's tell-pm could not leave the Notice for gm, so the sent files were removed and nothing was sent." >&2
+	exit 1
+}
+sent_ok=1
+cat "$placed_file"
