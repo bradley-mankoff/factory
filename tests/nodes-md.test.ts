@@ -44,6 +44,7 @@ const snippets = (): Array<{ ids: Array<string>; yaml: string }> => {
 
 	for (const match of readFileSync(nodesMd, "utf8").matchAll(/^```ya?ml\n([\s\S]*?)^```$/gm)) {
 		if (!/^ {2}- id: \S+/.test(match[1])) {continue;}
+
 		out.push({ ids: nodeIds(match[1]), yaml: match[1] });
 	}
 
@@ -163,7 +164,9 @@ const nodeModel = (workflow: string, id: string): string | undefined => {
 
 	for (let at = start + 1; at < lines.length; at++) {
 		if (/^\s*- id: \S+/.test(lines[at])) {break;}
+
 		const model = /^\s*model:\s*(.+)$/.exec(lines[at]);
+
 		if (model) {return model[1];}
 	}
 
@@ -189,6 +192,7 @@ void test("each standards review names @standards-review", () => {
 void test("the router and NODES.md describe a build's check_command as the scoped check, with recheck and the landing on the full check", () => {
 	const router = readFileSync(join(coreGroup, "README.md"), "utf8").replaceAll(/\s+/g, " ");
 	const nodes = readFileSync(nodesMd, "utf8").replaceAll(/\s+/g, " ");
+
 	for (const [where, text] of [["the router", router], ["NODES.md", nodes]] as const) {
 		assert.match(text, /check_command/, `${where} names check_command`);
 		assert.match(text, /scoped check/, `${where} calls check_command the scoped check`);
@@ -200,10 +204,12 @@ void test("NODES.md's prompts snippet passes the Run's scoped check to bin/node-
 	const snippet = snippets().find((candidate) => candidate.ids.includes("bead") && candidate.ids.includes("prompts"));
 	assert.ok(snippet, "NODES.md has a bead and prompts snippet");
 	const snippetBash = snippet.yaml.split("\n").find((line) => line.includes("bin/node-prompts"))?.trim();
+
 	const workflowBash = readFileSync(workflowFile("factory-build"), "utf8")
 		.split("\n")
 		.find((line) => line.includes("bin/node-prompts"))
 		?.trim();
+
 	assert.equal(snippetBash, workflowBash, "the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs");
 });
 

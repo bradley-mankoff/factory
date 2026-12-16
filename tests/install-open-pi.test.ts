@@ -48,9 +48,11 @@ void test("after a yes, it opens the Factory's own pi with the setup guide, neve
 		// lands here, never in the Factory pi's log. It still answers --version as the
 		// person sees it, so the install leaves their setup alone.
 		const personalLog = join(dirname(mac.home), "personal-pi.log");
+
 		const personalPi = mac.env.PATH.split(":")
 			.map((dir) => join(dir, "pi"))
 			.find((candidate) => existsSync(candidate));
+
 		assert.ok(personalPi, "the stand-in Mac starts with a personal pi on PATH");
 		writeFileSync(
 			personalPi,
@@ -61,6 +63,7 @@ void test("after a yes, it opens the Factory's own pi with the setup guide, neve
 		const release = releaseArchive();
 		const tty = join(dirname(mac.home), "tty-answer");
 		writeFileSync(tty, "yes\n");
+
 		const env = {
 			...mac.env,
 			PI_CAPTURE_STDIN: "1",
@@ -123,6 +126,7 @@ void test("a no opens no pi at all", () => {
 		const release = releaseArchive();
 		const tty = join(dirname(mac.home), "tty-answer");
 		writeFileSync(tty, "no\n");
+
 		const env = {
 			...mac.env,
 			FACTORY_TTY: tty,
@@ -144,6 +148,7 @@ void test("a no opens no pi at all", () => {
 void test("an unattended run installs and prints the line that opens the Factory's pi, opening none itself", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
 		const release = releaseArchive();
+
 		const env = {
 			...mac.env,
 			PI_CAPTURE_STDIN: "1",
@@ -174,6 +179,7 @@ void test("an unattended run installs and prints the line that opens the Factory
 void test("with no terminal to read, it stops at the question and installs nothing", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
 		const release = releaseArchive();
+
 		const env = {
 			...mac.env,
 			PI_CAPTURE_STDIN: "1",
@@ -198,6 +204,7 @@ void test("with no terminal to read, it stops at the question and installs nothi
 void test("a guided step runs from the unpacked release with no clone", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
 		const release = releaseArchive();
+
 		const env = {
 			...mac.env,
 			FACTORY_RELEASE_TARBALL: release.archive,
@@ -235,11 +242,13 @@ void test("every guided step the guide names is a choice that runs with no clone
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	const steps = [...guide.matchAll(/scripts\/setup ([a-z]+)/g)].map((match) => match[1]);
 	assert.ok(steps.length > 0, "the guide names guided steps");
+
 	for (const step of steps) {
 		assert.ok(
 			["github", "models", "projects", "addons", "phone"].includes(step),
 			`the guided ${step} step is a choice that runs from the installed copy, never a core install`,
 		);
 	}
+
 	assert.ok(guide.includes("release/scripts/setup"), "the guide runs each step from the installed release");
 });

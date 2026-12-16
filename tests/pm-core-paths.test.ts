@@ -12,6 +12,7 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
 const router = readFileSync(join(root, "workflows", "factory", "README.md"), "utf8");
+
 const both: Array<[string, string]> = [
 	["project-manager/instructions.md", instructions],
 	["workflows/factory/README.md", router],

@@ -111,9 +111,11 @@ void test("a neutral Profile writes nothing outside the Factory's folders", () =
 
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "factory")), "the install itself ran: the Factory's own command is in place");
 		assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
+
 		for (const job of [...loginJobs(mac), join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")]) {
 			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
 		}
+
 		assert.deepEqual(readdirSync(join(mac.home, ".agents", "skills")), ["code-review"], "the shared skills folder keeps only what it held");
 		assert.ok(lstatSync(stale).isSymbolicLink(), "the stale link is left alone while the add-on is off");
 		assert.equal(existsSync(join(mac.home, ".openclaw")), false, "install writes no OpenClaw file");
@@ -140,10 +142,13 @@ void test("naming only commands links the Factory's commands and drops its retir
 			assert.ok(lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
 			assert.equal(realpathSync(link), realpathSync(target), `~/.local/bin/${name} resolves to the Factory's own file`);
 		}
+
 		assert.equal(existsSync(stale), false, "the retired link the earlier install left is dropped");
+
 		for (const job of loginJobs(mac)) {
 			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
 		}
+
 		assert.equal(logOf(mac.logs.launchctl), "", "no login job is loaded");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -160,6 +165,7 @@ void test("naming only login-jobs writes the herdr and board jobs, with no comma
 		for (const job of loginJobs(mac)) {
 			assert.ok(existsSync(job), `the login job is written at ${job}`);
 		}
+
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.herdr\.plist/, "the herdr job is loaded at login");
 		assert.equal(existsSync(join(mac.home, ".local", "bin")), false, "no command folder is made on PATH");
 	} finally {

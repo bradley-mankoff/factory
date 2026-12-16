@@ -28,6 +28,9 @@ type ChildRun = {
  * that is not there and exits 0 having run nothing. A timeout only bounds a regression:
  * a leaked session holds the child's stdio open, so the child never exits and this spawn
  * reports the timeout instead of an exit status. */
+/** The options one child test run takes, its timeout present only where a caller names one. */
+type ChildRunOptions = { encoding: "utf8"; env: NodeJS.ProcessEnv; timeout?: number };
+
 function runChild(source: string, timeout?: number): ChildRun {
 	const holder = scratchDir("factory-scratch-test-");
 	const childTmp = join(holder, "tmp");
@@ -39,11 +42,14 @@ function runChild(source: string, timeout?: number): ChildRun {
 
 	const env = { ...process.env, TMPDIR: childTmp, SCRATCH_MARKER: marker };
 	delete env.NODE_TEST_CONTEXT;
-	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", childFile], {
-		...(timeout === undefined ? {} : { timeout }),
-		encoding: "utf8",
-		env,
-	});
+
+	const runOptions: ChildRunOptions = { encoding: "utf8", env };
+
+	if (timeout !== undefined) {
+		runOptions.timeout = timeout;
+	}
+
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", childFile], runOptions);
 
 	// Reaching this line with the marker missing would mean the child never ran, not that
 	// the helper cleaned up.
@@ -56,6 +62,7 @@ function runChild(source: string, timeout?: number): ChildRun {
 
 void test("the scratch helper removes its folders when a test file ends, pass or fail", () => {
 	const helper = join(root, "tests", "fixtures", "scratch.ts");
+
 	const child = [
 		'import assert from "node:assert/strict";',
 		'import { appendFileSync, existsSync, writeFileSync } from "node:fs";',
@@ -80,6 +87,7 @@ void test("the scratch helper removes its folders when a test file ends, pass or
 	// The child file failed, on purpose, in its second test.
 	assert.notEqual(result.status, 0, `the child test file fails on purpose, got: ${result.stdout}${result.stderr}`);
 	assert.equal(made.length, 2, "one folder from the passing test, one from the failing test");
+
 	for (const dir of made) {
 		assert.equal(existsSync(dir), false, `the scratch folder is removed: ${dir}`);
 	}
@@ -95,6 +103,7 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 	// uses, fails before stopping it, and must still exit promptly with its folder gone.
 	const fixture = join(root, "tests", "fixtures", "notices-pi.ts");
 	const helper = join(root, "tests", "fixtures", "scratch.ts");
+
 	const child = [
 		// The pi fixture is imported first, so its file-end stop is registered before the
 		// scratch helper's removal: sessions stop before their folders go.
@@ -105,7 +114,7 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 		'import { join } from "node:path";',
 		'import { test } from "node:test";',
 		"const dir = scratchDir(\"factory-notices-child-\");",
-		"appendFileSync(process.env.SCRATCH_MARKER, dir + \"\\n\");",
+		String.raw`appendFileSync(process.env.SCRATCH_MARKER, dir + "\n");`,
 		"const home = join(dir, \"home\");",
 		"mkdirSync(home, { recursive: true });",
 		"const machine = {",

@@ -27,7 +27,7 @@ const testChains = {
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -36,7 +36,7 @@ const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
 const chainsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "chains.json");
 
 /** Write a Chains file with known models, so a test's expected lines come from itself. */
-const writeChains = (mac: Mac, chains: typeof testChains): string => {
+const writeChains = (mac: Mac, chains: Partial<typeof testChains>): string => {
 	const path = chainsFile(mac);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(chains, null, 2)}\n`);
@@ -99,6 +99,7 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 	const log = join(mac.home, "pi-chains-config.log");
 	const calls = join(mac.home, "pi-chains-config-calls.log");
 	writeFileSync(statePath, JSON.stringify(initial));
+
 	const body = [
 		`const fs = require("node:fs");`,
 		`const statePath = ${JSON.stringify(statePath)};`,
@@ -130,6 +131,7 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 		`}`,
 		`process.stdout.write(JSON.stringify(doc(state), null, 2) + "\\n");`,
 	].join("\n");
+
 	stub(program, body, "/usr/bin/env node");
 
 	return { program, log, calls };
@@ -141,7 +143,7 @@ const currentState = (): ChainsConfigState => ({
 	chains: Object.fromEntries(
 		factoryRoles.map((role) => [
 			role,
-			(testChains[role as keyof typeof testChains] ?? []).map((entry) => ({ ...entry, seats: [], fast: false })),
+			(testChains[role] ?? []).map((entry) => ({ ...entry, seats: [], fast: false })),
 		]),
 	),
 });
@@ -175,12 +177,40 @@ const runModelsAsking = (
 	return result.stdout;
 };
 
+/** The JSON values a set document can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** One document the stand-in program was fed by a set call. */
+type SetDocument = { schema: string; values: Record<string, JsonValue> };
+
+/** A guard that checks one set document before the test compares it whole. */
+function isSetDocument(value: unknown): value is SetDocument {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"schema" in value &&
+		"values" in value &&
+		typeof value.schema === "string" &&
+		typeof value.values === "object" &&
+		value.values !== null &&
+		!Array.isArray(value.values)
+	);
+}
+
 /** Every set document the stand-in program was fed, in the order it got them. */
-const setDocuments = (standin: ChainsConfigStandin): Array<{ schema: string; values: Record<string, unknown> }> =>
+const setDocuments = (standin: ChainsConfigStandin): Array<SetDocument> =>
 	logOf(standin.log)
 		.split("\n---\n")
 		.filter((part) => part.trim() !== "")
-		.map((part) => JSON.parse(part));
+		.map((part) => {
+			const parsed: unknown = JSON.parse(part);
+
+			if (!isSetDocument(parsed)) {
+				throw new Error("the stand-in was fed a document that is not a set document");
+			}
+
+			return parsed;
+		});
 
 /** A Mac's environment with the provider keys removed, so only its auth.json decides. */
 const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
@@ -278,9 +308,10 @@ for (const [label, contents] of [
 
 void test("the models step asks for each role's models, offers only the models the Mac is signed in to, and writes each answer through pi-chains-config", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		writeChains(mac, {} as typeof testChains);
+		writeChains(mac, {});
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
+
 		const answers = [
 			"1 high",
 			"test-provider/beta-model medium",
@@ -291,10 +322,13 @@ void test("the models step asks for each role's models, offers only the models t
 			"1 low",
 			"2 xhigh",
 		].join("\n") + "\n";
+
 		const printed = runModelsAsking(mac, standin, answers);
+
 		for (const role of factoryRoles) {
 			assert.ok(printed.includes(`${role}:`), `the person is asked for the ${role} role`);
 		}
+
 		assert.ok(printed.includes("test-provider/alpha-model"), "the first signed-in model is offered");
 		assert.ok(printed.includes("test-provider/beta-model"), "the second signed-in model is offered");
 		assert.deepEqual(setDocuments(standin), [
@@ -313,6 +347,7 @@ void test("the models step asks for each role's models, offers only the models t
 		// is the contract the real pi-chains-config reads (PI_CHAINS_FILE, --agent-dir).
 		const calls = logOf(standin.calls).trim().split("\n");
 		assert.ok(calls.length > 0, "the settings program was called");
+
 		for (const call of calls) {
 			assert.ok(call.includes(`PI_CHAINS_FILE=${chainsFile(mac)}`), "each call names the Profile's Chains file");
 			assert.ok(call.includes(`--agent-dir ${join(mac.home, ".pi", "agent")}`), "each call discovers signed-in models in the signed-in pi folder");

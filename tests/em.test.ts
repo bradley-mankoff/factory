@@ -46,11 +46,15 @@ function git(repo: string, ...args: Array<string>): string {
 	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
 }
 
+/** The non-blank lines of a harness log file, or none when the file is not there. */
+const calls = (log: string): Array<string> =>
+	(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
+
 function makeHarness(
 	options: {
 		develop?: boolean;
 		emModel?: string;
-		chains?: Record<string, unknown>;
+		chains?: Record<string, Array<{ model: string; thinking: string }>>;
 		existingBranch?: string;
 		remote?: boolean;
 		issueType?: string;
@@ -89,6 +93,7 @@ function makeHarness(
 	git(repo, "add", "README.md");
 	git(repo, "commit", "-q", "-m", "first");
 	let developTip = "";
+
 	if (options.develop ?? true) {
 		git(repo, "checkout", "-q", "-b", "develop");
 		fs.writeFileSync(path.join(repo, "dev.txt"), "from develop\n");
@@ -97,7 +102,9 @@ function makeHarness(
 		developTip = git(repo, "rev-parse", "HEAD");
 		git(repo, "checkout", "-q", "main");
 	}
+
 	const mainTip = git(repo, "rev-parse", "HEAD");
+
 	if (options.existingBranch) {
 		git(repo, "checkout", "-q", "-b", options.existingBranch);
 		fs.writeFileSync(path.join(repo, "feature.txt"), "from the branch\n");
@@ -105,13 +112,18 @@ function makeHarness(
 		git(repo, "commit", "-q", "-m", "branch work");
 		git(repo, "checkout", "-q", "main");
 	}
+
 	execFileSync("git", ["init", "-q", "--bare", remote]);
+
 	if (options.remote ?? true) {
 		git(repo, "remote", "add", "origin", remote);
 		git(repo, "push", "-q", "-u", "origin", "main");
+
 		if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+
 		if (options.existingBranch) {git(repo, "push", "-q", "origin", options.existingBranch);}
 	}
+
 	fs.mkdirSync(path.join(repo, ".archon"));
 	fs.writeFileSync(path.join(repo, ".archon", ".env"), "FACTORY_CHECK=make-check\n");
 	fs.writeFileSync(
@@ -172,7 +184,7 @@ function makeHarness(
 			"import json, os, re, subprocess, sys, uuid",
 			"agent_dir, cwd, mode = sys.argv[1], sys.argv[2], sys.argv[3]",
 			"real = os.path.realpath(cwd)",
-			"safe = '--' + re.sub(r'[/\\\\:]', '-', re.sub(r'^[/\\\\]', '', real)) + '--'",
+			String.raw`safe = '--' + re.sub(r'[/\\:]', '-', re.sub(r'^[/\\]', '', real)) + '--'`,
 			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
 			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
 			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
@@ -183,17 +195,18 @@ function makeHarness(
 			"if mode not in ('blocked', 'crashed'):",
 			"    os.makedirs(session_dir, exist_ok=True)",
 			"    with open(path, 'w', encoding='utf8') as f:",
-			"        f.write(json.dumps(header) + '\\n')",
+			String.raw`        f.write(json.dumps(header) + '\n')`,
 			"        if mode == 'started':",
-			"            f.write(json.dumps(user) + '\\n')",
+			String.raw`            f.write(json.dumps(user) + '\n')`,
 			"if mode == 'delayed':",
-			"    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], \"a\", encoding=\"utf8\").write(sys.argv[2] + \"\\\\n\")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
+			String.raw`    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], "a", encoding="utf8").write(sys.argv[2] + "\\n")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)`,
 			"print(path)",
 			"",
 		].join("\n"),
 	);
 	const factory = path.join(root, "factory");
 	fs.mkdirSync(factory, { recursive: true });
+
 	// The files em and start read from $factory: em itself and start, the
 	// bin/ helpers they call, and the prompt files start passes to pi. A file
 	// start or em learns to read joins this list, or its absence fails the run
@@ -218,6 +231,7 @@ function makeHarness(
 		fs.copyFileSync(source, copy);
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
+
 	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
 	// Install links the Managers' folder's chains.json to the Mac-wide Chains file
 	// the Profile names (scripts/install.sh), and start's EM routes on that file
@@ -389,8 +403,6 @@ exit 0
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr, capture };
 	}
 
-	const calls = (log: string): Array<string> =>
-		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
 	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, worktree, factory, run, calls };
@@ -482,9 +494,11 @@ void test("em cuts a new Epic branch from develop, pushes it, and labels the Epi
 	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.developTip, "the branch is cut from develop");
 	assert.ok(fs.existsSync(path.join(h.worktree, "dev.txt")), "develop's work is in the worktree");
+
 	const pushed = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/fac-123-build-the-epic-manager"], {
 		encoding: "utf8",
 	}).trim();
+
 	assert.equal(pushed, h.developTip, "the new branch is pushed to the remote");
 	assert.ok(
 		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
@@ -581,10 +595,12 @@ void test("the EM starts on chain/em with no fallback when the Chains file names
 
 void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
 	const h = makeHarness();
+
 	const running = [
 		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t9" },
 	];
+
 	const result = h.run({ env: { HERDR_PANES: JSON.stringify(running) } });
 
 	assert.equal(result.status, 0, result.stderr);
@@ -628,6 +644,7 @@ void test("em --branch overrides the branch an earlier em labelled the Epic with
 		existingBranch: "feature-already-under-way",
 		labels: ["epic-branch:develop"],
 	});
+
 	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
 
 	assert.equal(result.status, 0, result.stderr);
@@ -671,6 +688,7 @@ void test("install links em beside pm when the commands add-on is on", () => {
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		for (const name of ["pm", "em"]) {
 			const link = path.join(mac.home, ".local", "bin", name);
 			assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
@@ -704,6 +722,7 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 	const printed = execFileSync(path.join(repoRoot, "bin", "pm-pane"), ["/somewhere/repo", "fac-123"], {
 		encoding: "utf8",
 	});
+
 	assert.equal(printed, "em-repo-fac-123\n");
 
 	const long = execFileSync(
@@ -711,6 +730,7 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 		[`/somewhere/${"a".repeat(40)}`, "fac-123"],
 		{ encoding: "utf8" },
 	).trim();
+
 	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
 	assert.match(long, /^em-a+-fac-123$/);
 });

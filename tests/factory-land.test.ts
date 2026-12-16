@@ -41,8 +41,26 @@ type ShownBead = Pick<BeadState, "status" | "close_reason">;
 type BeadsState = {
 	beads: Record<string, BeadState>;
 	unreadable?: Array<string>;
-	waitingExtras?: Array<unknown>;
+	waitingExtras?: Array<JsonValue>;
 };
+
+/** The JSON values a stand-in bd state file can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks one Bead as bd shows it before the test reads its status. */
+function isShownBead(value: unknown): value is ShownBead {
+	return isRecord(value) && typeof value.status === "string" && (value.close_reason === undefined || typeof value.close_reason === "string");
+}
+
+/** A guard that checks the stand-in bd's state file before a test edits it. */
+function isBeadsState(value: unknown): value is BeadsState {
+	return isRecord(value) && isRecord(value.beads);
+}
 
 type Mac = {
 	dir: string;
@@ -59,7 +77,7 @@ type Mac = {
 	/** Makes bd answer for one Bead's record again, as a repaired Beads read would. */
 	makeBeadReadable: (id: string) => void;
 	/** Adds one raw entry bd's waiting-on-human list answers, malformed ones included. */
-	addWaitingExtra: (entry: unknown) => void;
+	addWaitingExtra: (entry: JsonValue) => void;
 	/** Takes the raw extra entries off bd's waiting-on-human list, so it names only Beads again. */
 	clearWaitingExtras: () => void;
 	approveEpicReview: (head?: string) => void;
@@ -100,7 +118,22 @@ const makeMac = (options: { develop?: boolean; pullRequest?: boolean; strayRootL
 		options.pullRequest ? `LANDING=pull-request\n` : `LANDING=squash\nPROTECTED_TARGETS="repo"\n`,
 	);
 
-	const beads: Record<string, BeadState> = {
+	const epicBead: BeadState = {
+		id: epic,
+		issue_type: "epic",
+		title: "Build the Epic work",
+		status: "open",
+		// A hand-made child of the root inherits its project-root label (fac-mre8.31):
+		// the label alone does not make it the root Bead.
+		labels: options.strayRootLabel ? ["project-root", `epic-branch:${epicBranch}`] : [`epic-branch:${epicBranch}`],
+		comments: [],
+	};
+
+	if (options.strayRootLabel) {
+		epicBead.parent = rootBead;
+	}
+
+	const beads = {
 		[rootBead]: {
 			id: rootBead,
 			issue_type: "epic",
@@ -109,18 +142,9 @@ const makeMac = (options: { develop?: boolean; pullRequest?: boolean; strayRootL
 			labels: ["project-root"],
 			comments: [],
 		},
-		[epic]: {
-			id: epic,
-			issue_type: "epic",
-			title: "Build the Epic work",
-			status: "open",
-			// A hand-made child of the root inherits its project-root label (fac-mre8.31):
-			// the label alone does not make it the root Bead.
-			...(options.strayRootLabel ? { parent: rootBead } : {}),
-			labels: options.strayRootLabel ? ["project-root", `epic-branch:${epicBranch}`] : [`epic-branch:${epicBranch}`],
-			comments: [],
-		},
+		[epic]: epicBead,
 	};
+
 	writeFileSync(stateFile, JSON.stringify({ beads }) + "\n");
 
 	// Beads, at the edge, holding its state in one file the way a database would: a test
@@ -236,6 +260,7 @@ if (args[1] === "create") {
 	writeFileSync(join(repo, "README.md"), "the starting tree\n");
 	git(repo, "add", "README.md");
 	git(repo, "commit", "-qm", "start");
+
 	if (options.develop ?? true) {
 		git(repo, "checkout", "-q", "-b", "develop");
 		writeFileSync(join(repo, "dev.txt"), "from develop\n");
@@ -243,6 +268,7 @@ if (args[1] === "create") {
 		git(repo, "commit", "-qm", "develop work");
 		git(repo, "checkout", "-q", "main");
 	}
+
 	const base = options.develop ?? true ? "develop" : "main";
 	git(repo, "checkout", "-q", "-b", epicBranch, base);
 	writeFileSync(join(repo, "epic.txt"), "the Epic's work\n");
@@ -257,7 +283,9 @@ if (args[1] === "create") {
 	// stand-in gh owns the GitHub address (tests/land.test.ts covers gh's naming).
 	git(repo, "remote", "add", "origin", remote);
 	git(repo, "push", "-q", "origin", "main", epicBranch);
+
 	if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(
 		join(repo, ".archon", ".env"),
@@ -274,13 +302,16 @@ if (args[1] === "create") {
 	writeFileSync(join(bin, "login-shell"), `#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c "$last"\n`, { mode: 0o755 });
 
 	const inherited: NodeJS.ProcessEnv = { ...process.env };
+
 	for (const key of Object.keys(inherited)) {
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
+
 	delete inherited.WORKFLOW_ID;
 	delete inherited.ARGUMENTS;
 	delete inherited.ADOPTED_RUN_DIR;
 	delete inherited.FACTORY_LANDING;
+
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,
@@ -301,10 +332,14 @@ if (args[1] === "create") {
 
 	const run = (args: Array<string>, runOptions: { pmAgent?: string | null; env?: Record<string, string> } = {}) => {
 		const childEnv = { ...env };
+
 		if (runOptions.pmAgent === null) {delete childEnv.FACTORY_PM_AGENT;}
 		else if (runOptions.pmAgent) {childEnv.FACTORY_PM_AGENT = runOptions.pmAgent;}
+
 		if (runOptions.env) {Object.assign(childEnv, runOptions.env);}
+
 		const result = spawnSync(factoryCommand, args, { cwd: repo, encoding: "utf8", env: childEnv });
+
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	};
 
@@ -318,51 +353,76 @@ if (args[1] === "create") {
 		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
 	};
+
 	const bead = (id: string): ShownBead => {
 		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
 		assert.equal(shown.status, 0, shown.stderr);
-		const rows = JSON.parse(shown.stdout) as Array<ShownBead>;
+		const parsedRows: unknown = JSON.parse(shown.stdout);
+
+		if (!Array.isArray(parsedRows) || !parsedRows.every(isShownBead)) {
+			throw new Error(`bd show ${id} answered with no Bead rows`);
+		}
+
+		const rows = parsedRows;
 		assert.equal(rows.length, 1, `bd show ${id} answers one Bead`);
+
 		return rows[0];
 	};
+
 	const editState = (mutate: (state: BeadsState) => void): void => {
-		const state = JSON.parse(readFileSync(stateFile, "utf8")) as BeadsState;
+		const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
+
+		if (!isBeadsState(parsed)) {
+			throw new Error("the stand-in bd holds no readable state");
+		}
+
+		const state = parsed;
 		mutate(state);
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
+
 	const addBead = (id: string, parent: string = epic): void => {
 		editState((state) => {
 			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: [], comments: [] };
 		});
 	};
+
 	const makeBeadUnreadable = (id: string): void => {
 		editState((state) => {
 			state.unreadable = [...new Set([...(state.unreadable ?? []), id])];
 		});
 	};
+
 	const makeBeadReadable = (id: string): void => {
 		editState((state) => {
 			state.unreadable = (state.unreadable ?? []).filter((unreadable) => unreadable !== id);
 		});
 	};
-	const addWaitingExtra = (entry: unknown): void => {
+
+	const addWaitingExtra = (entry: JsonValue): void => {
 		editState((state) => {
 			state.waitingExtras = [...(state.waitingExtras ?? []), entry];
 		});
 	};
+
 	const clearWaitingExtras = (): void => {
 		editState((state) => {
 			state.waitingExtras = [];
 		});
 	};
+
 	const herdrCalls = (): Array<string> =>
 		(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean);
+
 	const ghCalls = (): string => {
 		const file = join(dir, "gh.log");
+
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+
 	const notice = (pane: string): string => {
 		const file = join(home, ".local", "share", "factory", "notices", `${pane}.md`);
+
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
@@ -373,6 +433,7 @@ if (args[1] === "create") {
 const askLanding = (mac: Mac, bead: string, answer?: string): void => {
 	const asked = mac.run(["ask", bead, "landing", "Land this on the next branch?"]);
 	assert.equal(asked.status, 0, asked.stderr);
+
 	if (answer !== undefined) {
 		const answered = mac.run(["answer", bead, ...answer.split(" ")], { pmAgent: null });
 		assert.equal(answered.status, 0, answered.stderr);
@@ -799,6 +860,7 @@ void test("factory land skips the squash check when the caller names a pass reco
 		const runArtifacts = join(mac.dir, "run-artifacts");
 		mkdirSync(runArtifacts, { recursive: true });
 		const record = join(runArtifacts, "full-check-passed");
+
 		// The record this test hands to factory land is the one bin/full-check writes,
 		// produced the way a checks node produces it in the Epic worktree: the test does
 		// not write the record's format itself, so it cannot pass on a record the
@@ -808,6 +870,7 @@ void test("factory land skips the squash check when the caller names a pass reco
 			encoding: "utf8",
 			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: runArtifacts, CHECK_LOG: log },
 		});
+
 		assert.equal(checks.status, 0, checks.stderr || checks.stdout);
 		assert.equal(existsSync(record), true, "the checks node's pass recorded the tree and command it passed");
 		writeFileSync(log, "");

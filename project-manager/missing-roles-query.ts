@@ -29,7 +29,7 @@ type MissingRolesQuery = () => Array<string>;
  *
  * SAFETY: missingRolesKey is this module's own Symbol.for key and no other Factory extension writes to this slot, so it holds only the query published here; branding the shared global never claims another field.
  */
-const missingRolesSlot = (): typeof globalThis & { [missingRolesKey]?: MissingRolesQuery } => globalThis as typeof globalThis & { [missingRolesKey]?: MissingRolesQuery };
+const missingRolesSlot = (): typeof globalThis & { [missingRolesKey]?: MissingRolesQuery } => globalThis;
 
 /** Publishes the missing-roles query on the process, for the Notices reader to ask. */
 export function publishMissingRolesQuery(query: MissingRolesQuery): void {

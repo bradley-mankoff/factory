@@ -233,6 +233,7 @@ const readPositiveInt = (name: string, fallback: number): number => {
 	const raw = process.env[name];
 
 	if (!raw) {return fallback;}
+
 	const parsed = Number(raw);
 
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -255,6 +256,7 @@ const record = (statusFile: string, id: string, status: RecordedStatus): void =>
  */
 const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 	if (existsSync(statusFile)) {return;}
+
 	let contents = "";
 
 	try {
@@ -470,9 +472,11 @@ export default function notices(pi: ExtensionAPI): void {
 
 	pi.on("session_start", async () => {
 		if (timer) {clearInterval(timer);}
+
 		timer = undefined;
 
 		if (!noticeFile) {return;}
+
 		statusFile = beside(noticeFile, ".status");
 		lockFile = beside(noticeFile, ".lock");
 		sent = new Set();
@@ -480,6 +484,7 @@ export default function notices(pi: ExtensionAPI): void {
 		unsettled = [];
 		runFailed = false;
 		markExistingActedOn(statusFile, noticeFile);
+
 		// Every session refreshes the status file's write time at start, even when the
 		// file already exists and there is nothing pending to record. bin/report-pm waits
 		// for a status file written after it opened the Project Manager, so without this
@@ -523,7 +528,9 @@ export default function notices(pi: ExtensionAPI): void {
 			// batch's state: they are pending Notices from here on, delivered under the
 			// same pacing as any other.
 			drainHeldReports(noticeFile);
+
 			if (deliveredInRun.length > 0) {return;}
+
 			const statuses = readStatuses(statusFile);
 			let contents: string;
 
@@ -554,10 +561,12 @@ export default function notices(pi: ExtensionAPI): void {
 
 			for (const text of wholeLines(contents)) {
 				if (batch.length >= maxPerRead) {break;}
+
 				const id = idOf(text);
 
 				if (sent.has(id) || batch.some((entry) => entry.id === id) || statuses.get(id)?.status === "acted on")
 					{continue;}
+
 				batch.push({ id, text });
 			}
 
@@ -596,6 +605,7 @@ export default function notices(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", async () => {
 		if (timer) {clearInterval(timer);}
+
 		timer = undefined;
 		releaseLock(lockFile);
 	});
@@ -626,6 +636,7 @@ export default function notices(pi: ExtensionAPI): void {
 
 		if (event.aborted || failed) {
 			unsettled.push(...delivered.filter((id) => !unsettled.includes(id)));
+
 			return;
 		}
 

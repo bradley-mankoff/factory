@@ -30,6 +30,7 @@ const nodeBash = (id: string): string => {
 	let bash = start + 1;
 
 	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) {bash++;}
+
 	assert.ok(lines[bash]?.startsWith("    bash:"), `factory-epic-review's ${id} node runs a bash command`);
 	const scalar = lines[bash].slice("    bash:".length).trim();
 	assert.equal(scalar, "|", `factory-epic-review's ${id} node is a bash block this test can read`);
@@ -38,6 +39,7 @@ const nodeBash = (id: string): string => {
 
 	for (const line of lines.slice(bash + 1)) {
 		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
+
 		body.push(line.slice(6));
 	}
 
@@ -45,6 +47,25 @@ const nodeBash = (id: string): string => {
 };
 
 const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+
+/** A guard that checks a text value before the test reads it. */
+function isText(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the stand-in bd's state file before the test reads its labels and comments. */
+function isBdState(value: unknown): value is { labels: Array<string>; comments: Array<string> } {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"labels" in value &&
+		"comments" in value &&
+		Array.isArray(value.labels) &&
+		value.labels.every(isText) &&
+		Array.isArray(value.comments) &&
+		value.comments.every(isText)
+	);
+}
 
 type Run = {
 	dir: string;
@@ -91,10 +112,10 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		"#!/usr/bin/env node",
 		'const fs = require("node:fs");',
 		"const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, \"utf8\"));",
-		"const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + \"\\n\");",
+		String.raw`const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\n");`,
 		"const args = process.argv.slice(2);",
 		'if (args[0] === "label" && args[1] === "list") {',
-		'  process.stdout.write(state.labels.map((l) => " - " + l + "\\n").join(""));',
+		String.raw`  process.stdout.write(state.labels.map((l) => " - " + l + "\n").join(""));`,
 		'} else if (args[0] === "label" && args[1] === "add") {',
 		"  if (!state.labels.includes(args[3])) state.labels.push(args[3]); save();",
 		'} else if (args[0] === "label" && args[1] === "remove") {',
@@ -102,10 +123,11 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		'} else if (args[0] === "comments" && args[1] === "add") {',
 		"  state.comments.push(args[3]); save();",
 		"} else {",
-		'  process.stderr.write("bd stand-in: unhandled " + args.join(" ") + "\\n"); process.exit(1);',
+		String.raw`  process.stderr.write("bd stand-in: unhandled " + args.join(" ") + "\n"); process.exit(1);`,
 		"}",
 		"",
 	].join("\n");
+
 	writeFileSync(join(stubBin, "bd"), bdStub, { mode: 0o755 });
 
 	git(dir, ["init", "-q", "-b", "main", repo]);
@@ -129,12 +151,20 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		ARGUMENTS: `pm-repo · ${epic}`,
 		BD_STATE: stateFile,
 	};
+
 	delete env.ADOPTED_RUN_DIR;
 	delete env.FACTORY_CHECK;
 	delete env.INPUTS_CHECK_COMMAND;
 
-	const readState = (): { labels: Array<string>; comments: Array<string> } =>
-		JSON.parse(readFileSync(stateFile, "utf8")) as { labels: Array<string>; comments: Array<string> };
+	const readState = (): { labels: Array<string>; comments: Array<string> } => {
+		const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
+
+		if (!isBdState(parsed)) {
+			throw new Error("the stand-in bd holds no readable state");
+		}
+
+		return parsed;
+	};
 
 	return {
 		dir,

@@ -224,6 +224,7 @@ exit 0
 	const epicAnswer = options.epicBranch
 		? `[{"id":"fac-9","issue_type":"epic","status":"open","labels":["epic-branch:${options.epicBranch}"]}]`
 		: "[]";
+
 	writeFileSync(join(bin, "bd"), `#!/bin/sh\nprintf '%s\\n' '${epicAnswer}'\n`, { mode: 0o755 });
 
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
@@ -243,10 +244,12 @@ exit 0
 	if (options.origin) {execFileSync("git", ["-C", main, "config", "remote.origin.pushurl", remote]);}
 
 	if (options.upstream) {execFileSync("git", ["-C", main, "remote", "add", "upstream", options.upstream]);}
+
 	execFileSync("git", ["-C", main, "push", "-q", "origin", "main"]);
 
 	// The other branches the Mac may land on, all from the starting commit.
 	const branches = ["develop", "pm/branch", ...(options.epicBranch ? [options.epicBranch] : [])];
+
 	for (const branch of branches) {
 		execFileSync("git", ["-C", main, "branch", branch, "main"]);
 		execFileSync("git", ["-C", main, "push", "-q", "origin", branch]);
@@ -304,10 +307,12 @@ exit 0
 
 	const land = (args: Array<string> = [], envOverrides: Record<string, string | null> = {}) => {
 		const childEnv: NodeJS.ProcessEnv = { ...env };
+
 		for (const [key, value] of Object.entries(envOverrides)) {
 			if (value === null) {delete childEnv[key];}
 			else {childEnv[key] = value;}
 		}
+
 		return spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env: childEnv });
 	};
 
@@ -1274,6 +1279,7 @@ void test("the push is still refused when the remote branch moved under the Run,
 		const held = mac.land(["--hold"]);
 		assert.equal(held.status, 0, held.stderr || held.stdout);
 		const other = scratchDir("factory-land-other-");
+
 		try {
 			execFileSync("git", ["clone", "-q", mac.remote, other]);
 			execFileSync("git", ["-C", other, "checkout", "-q", "run-1"]);
@@ -1283,6 +1289,7 @@ void test("the push is still refused when the remote branch moved under the Run,
 		} finally {
 			rmSync(other, { recursive: true, force: true });
 		}
+
 		const concurrentHead = ref(mac, "run-1");
 		commitInRun(mac, "the Run's own pass after the concurrent push\n");
 
@@ -1318,6 +1325,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			].join("\n"),
 			{ mode: 0o755 },
 		);
+
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
 			HOME: mac.home,
@@ -1326,6 +1334,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			WORKFLOW_ID: "run-123",
 			BD_LOG: bdLog,
 		};
+
 		delete env.ADOPTED_RUN_DIR;
 
 		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
@@ -1335,6 +1344,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			.split("---\n")
 			.filter((record) => record !== "")
 			.map((record) => record.split("\n").slice(0, -1));
+
 		assert.deepEqual(calls, [
 			["show", "fac-1", "--json"],
 			["comments", "add", "fac-1", "Run run-123 http://127.0.0.1:3090/console/r/run-123, Workflow factory-build: squashed onto pm/branch and pushed it"],

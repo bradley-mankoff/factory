@@ -126,6 +126,7 @@ const makeProject = (mac: Mac, name: string, options: { beads?: boolean } = {}):
 	const repo = join(mac.home, "Developer", name);
 
 	if (options.beads !== false) {mkdirSync(join(repo, ".beads"), { recursive: true });}
+
 	execFileSync("git", ["init", "-q", repo]);
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_CHECK=true\n");
@@ -162,6 +163,7 @@ void test("install writes a launchd job that starts the board at login and regis
 		const folders = foldersOf(jobStarts);
 
 		for (const repo of [one, two]) {assert.ok(folders.includes(repo), `the job registers ${repo} with the board`);}
+
 		assert.deepEqual(workspaces(mac), [one, two], "the board knows each project once");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -170,7 +172,7 @@ void test("install writes a launchd job that starts the board at login and regis
 
 /** A main checkout with a commit and a Beads folder, and a linked worktree of it that has a
  * Beads folder of its own, as a person's own worktree has once pm ran in it (fac-uf8d.1). */
-const mainWithLinked = (mac: Mac, name: string): { main: string; linked: string } => {
+const mainWithLinked = (mac: Mac, name: string) => {
 	const main = join(mac.home, "Developer", name);
 	mkdirSync(join(main, ".beads"), { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
@@ -180,6 +182,7 @@ const mainWithLinked = (mac: Mac, name: string): { main: string; linked: string 
 	const linked = join(mac.home, "Developer", `${name}-build`);
 	execFileSync("git", ["-C", main, "worktree", "add", "-q", "--detach", linked]);
 	mkdirSync(join(linked, ".beads"), { recursive: true });
+
 	return { main, linked };
 };
 

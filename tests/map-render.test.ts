@@ -44,6 +44,7 @@ void test("map/render checks a tagged path alone, wherever its tag sits", () => 
 	};
 
 	for (const name of Object.keys(present)) {mkdirSync(join(dir, name));}
+
 	const missingName = "genuinely-missing";
 	const missing = `  ${missingName}/  [runtime]  — No folder here, so it is reported`;
 

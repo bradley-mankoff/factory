@@ -35,6 +35,7 @@ const makeMac = (profile: string | null): Mac => {
 	const artifacts = join(dir, "artifacts");
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
+
 	if (profile !== null) {
 		writeFileSync(join(home, ".config", "factory", "profile"), profile);
 	}
@@ -51,6 +52,7 @@ const runFullCheck = (mac: Mac, label: string, command: string, env: Record<stri
 			cwd,
 			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, ...env },
 		});
+
 		let stdout = "";
 		let stderr = "";
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -72,10 +74,12 @@ const sleepingCheck = (word: string, seconds: number, log: string): string =>
 
 /** Wait until the condition holds, polling the stub checks' log the way a person watches a Run. */
 const until = async (holds: () => boolean, what: string): Promise<void> => {
-	for (let waited = 0; waited < 10000; waited += 25) {
+	for (let waited = 0; waited < 10_000; waited += 25) {
 		if (holds()) {return;}
-		await new Promise((resolve) => setTimeout(resolve, 25));
+
+		await new Promise((resolve) => { setTimeout(resolve, 25); });
 	}
+
 	assert.fail(`timed out waiting for ${what}`);
 };
 
@@ -89,7 +93,7 @@ void test("two full checks run at once and a third waits until one ends, then ru
 		await until(() => events(log).includes("start first") && events(log).includes("start second"), "both checks to start");
 
 		const third = runFullCheck(mac, "third check", sleepingCheck("third", 0, log), { WORKFLOW_ID: "run-third" });
-		await new Promise((resolve) => setTimeout(resolve, 600));
+		await new Promise((resolve) => { setTimeout(resolve, 600); });
 		assert.equal(events(log).includes("start third"), false, "the third check has not started while both slots are held");
 
 		// Read the log only once every check has ended, so each end the ordering below
@@ -141,16 +145,19 @@ void test("a slot held by a check that was killed is freed, so a later check run
 		await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "", "the doomed check to name its pid");
 
 		process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGKILL");
+
 		const killed = await Promise.race([
 			doomed,
-			new Promise<Outcome>((_resolve, reject) => setTimeout(() => reject(new Error("the helper did not end when its check was killed")), 5000)),
+			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("the helper did not end when its check was killed")), 5000); }),
 		]);
+
 		assert.notEqual(killed.status, 0, "the killed check's helper ends as a failure");
 
 		const later = await Promise.race([
 			runFullCheck(mac, "later check", "printf later", { WORKFLOW_ID: "run-later" }),
-			new Promise<Outcome>((_resolve, reject) => setTimeout(() => reject(new Error("a later check waited forever on the killed check's slot")), 5000)),
+			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("a later check waited forever on the killed check's slot")), 5000); }),
 		]);
+
 		assert.equal(later.status, 0, "a later check runs on the freed slot");
 		assert.match(later.stdout, /later/, "the later check's own output is its output");
 	} finally {
@@ -176,7 +183,7 @@ void test("a full check's own output and exit status pass through the slot helpe
 	const mac = makeMac(null);
 
 	try {
-		const failed = await runFullCheck(mac, "failing check", "printf 'the check says no\\n' >&2; exit 7");
+		const failed = await runFullCheck(mac, "failing check", String.raw`printf 'the check says no\n' >&2; exit 7`);
 		assert.equal(failed.status, 7, "the helper exits with the check's own status, so a node that reads it fails as the check failed");
 		assert.match(failed.stderr, /the check says no/, "the check's output reaches the caller");
 	} finally {

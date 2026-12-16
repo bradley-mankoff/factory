@@ -131,6 +131,11 @@ const askComment = (bead: string, spec: AskSpec): string =>
 		`Question: ${spec.question ?? "Which screen?"}`,
 	].join("\n");
 
+/** Writes a stand-in's failure status file, or removes it so the stand-in answers again. */
+const setStatus = (file: string, fail: boolean): void => {
+	if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
+};
+
 /** One temporary Mac for one test: a project repo, a HOME, a state folder and the stand-ins. */
 function makeMachine(): Machine {
 	const root = scratchDir("factory-quiet-");
@@ -165,14 +170,23 @@ function makeMachine(): Machine {
 	fs.writeFileSync(hidFile, '"HIDIdleTime" = 0\n');
 	fs.writeFileSync(rootFile, '"IOConsoleLocked" = No\n');
 	let openAsks: Array<{ id: string }> = [];
+
 	const commentCount = (bead: string): number => {
 		const file = path.join(commentsDir, `${bead}.json`);
+
 		if (!fs.existsSync(file)) {return 0;}
-		// SAFETY: appendComment below only ever writes a JSON array of comments to
-		// this file, so its parsed form holds one entry per comment.
-		return (JSON.parse(fs.readFileSync(file, "utf8")) as Array<unknown>).length;
+
+		const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+
+		if (!Array.isArray(parsed)) {
+			throw new Error(`the comments file for ${bead} holds no comment list`);
+		}
+
+		return parsed.length;
 	};
+
 	let gates: Array<{ run: { id: string; workflow?: string }; kind: string; form: string; message: string; pausedAt: string }> = [];
+
 	// The label read carries each Bead's comment count, as the real `bd list` does:
 	// the count is how a later turn tells the same waiting Ask from a changed one
 	// without reading its comments again.
@@ -181,25 +195,26 @@ function makeMachine(): Machine {
 			asksFile,
 			`${JSON.stringify(openAsks.map((ask) => ({ id: ask.id, comment_count: commentCount(ask.id) })))}\n`,
 		);
+
 	const writeAttention = () =>
 		fs.writeFileSync(
 			attentionFile,
 			`${JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: gates })}\n`,
 		);
+
 	// A Bead's comments only ever grow: `factory ask` and `factory answer` each add one, so
 	// putting and answering an Ask appends to the Bead's history rather than replacing it.
 	const appendComment = (bead: string, text: string) => {
 		const file = path.join(commentsDir, `${bead}.json`);
+
 		const existing: Array<{ text: string }> = fs.existsSync(file)
 			? JSON.parse(fs.readFileSync(file, "utf8"))
 			: [];
+
 		existing.push({ text });
 		fs.writeFileSync(file, `${JSON.stringify(existing)}\n`);
 	};
-	/** Writes a stand-in's failure status file, or removes it so the stand-in answers again. */
-	const setStatus = (file: string, fail: boolean) => {
-		if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
-	};
+
 	writeAsks();
 	writeAttention();
 	fs.writeFileSync(runningFile, `${JSON.stringify({ runs: [] })}\n`);
@@ -360,10 +375,16 @@ print(json.dumps(answer))
 			["-I", "-c", quietTurnScript, factoryCommand, repo, String(stepSeconds)],
 			{ encoding: "utf8", timeout: 10_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
 		);
+
 		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
-		// SAFETY: the driver above prints exactly one JSON line holding the turn's
-		// status and stderr, the shape asserted here.
-		const answer = JSON.parse(result.stdout ?? "") as { status: number; stderr: string };
+		const parsed: unknown = JSON.parse(result.stdout ?? "");
+
+		if (!isTurnAnswer(parsed)) {
+			throw new Error("the clock driver printed no turn answer");
+		}
+
+		const answer = parsed;
+
 		return { status: answer.status, stdout: "", stderr: answer.stderr };
 	};
 
@@ -380,6 +401,7 @@ print(json.dumps(answer))
 		},
 		ask: (bead, spec = {}) => {
 			appendComment(bead, askComment(bead, spec));
+
 			if (!openAsks.some((ask) => ask.id === bead)) {openAsks.push({ id: bead });}
 
 			writeAsks();
@@ -778,6 +800,7 @@ const turnReads = (machine: Machine, runTurn: () => ReturnType<Machine["run"]>) 
 	const bdBefore = machine.bdCalls().length;
 	const archonBefore = machine.archonCalls().length;
 	const result = runTurn();
+
 	return {
 		result,
 		bd: machine.bdCalls().slice(bdBefore),
@@ -802,16 +825,13 @@ const clockedReadsOfNextTurn = (machine: Machine) =>
 
 /** The Bead ids whose comments the given bd calls read, in the order the calls came. */
 const commentReadsOf = (bdCalls: Array<string>): Array<string> =>
-	bdCalls
-		.filter((call) => call.includes("comments"))
-		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")) ?? "");
+	bdCalls.flatMap((call) => (call.includes("comments") ? [call.trim().split(/\s+/).find((word) => word.startsWith("fac-")) ?? ""] : []));
 
 /** The Run ids whose `workflow get` the given archon calls made, sorted, as parallel wave reads answer in no order. */
 const gateRunReadsOf = (archonCalls: Array<string>): Array<string> =>
 	archonCalls
-		.filter((call) => call.includes("workflow get"))
-		.map((call) => call.trim().split(/\s+/)[2] ?? "")
-		.sort();
+		.flatMap((call) => (call.includes("workflow get") ? [call.trim().split(/\s+/)[2] ?? ""] : []))
+		.sort((a, b) => a.localeCompare(b));
 
 void test("a batch of new Bead Asks stops reading comments once the read budget is spent", () => {
 	// The clock steps half a second per stand-in read, so after the presence reads,
@@ -1010,8 +1030,9 @@ void test("each new Ask arriving together is read exactly once on that turn", ()
 	const commentReads = first.bd
 		.filter((call) => call.includes("comments"))
 		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")));
+
 	assert.deepEqual(
-		[...commentReads].sort(),
+		[...commentReads].sort((a, b) => String(a).localeCompare(String(b))),
 		["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"],
 		"each new Bead Ask's comments are read exactly once",
 	);
@@ -1142,20 +1163,55 @@ type BudgetScenario =
 	| "read-past-its-deadline"
 	| "read-cut-off-at-its-deadline";
 
+/** A guard that checks the clock driver's one JSON line before the test reads the turn's answer from it. */
+function isTurnAnswer(value: unknown): value is { status: number; stderr: string } {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"status" in value &&
+		"stderr" in value &&
+		typeof value.status === "number" &&
+		typeof value.stderr === "string"
+	);
+}
+
+/** What one named budget case answers: nothing, or whether its read started and the deadline it ran to. */
+type BudgetAnswer = null | Array<boolean | number | null>;
+
+/** A guard that checks one word of a budget case's answer before the test compares it whole. */
+function isBudgetWord(value: unknown): value is boolean | number | null {
+	return value === null || typeof value === "boolean" || typeof value === "number";
+}
+
+/** A guard that checks a budget case's answer before the test compares it whole. */
+function isBudgetAnswer(value: unknown): value is BudgetAnswer {
+	return value === null || (Array.isArray(value) && value.every(isBudgetWord));
+}
+
 /** The one JSON line the named budget case printed, parsed. */
-const factoryModuleAnswer = (scenario: BudgetScenario): unknown => {
+const factoryModuleAnswer = (scenario: BudgetScenario): BudgetAnswer => {
 	const childEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+
 	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine.
 	for (const key of Object.keys(childEnv)) {
 		if (key.startsWith("HERDR_")) {delete childEnv[key];}
 	}
+
 	const result = spawnSync("python3", ["-I", "-c", factoryModuleScript, factoryCommand, scenario], {
 		encoding: "utf8",
 		timeout: 10_000,
 		env: childEnv,
 	});
+
 	assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
-	return JSON.parse(result.stdout ?? "");
+
+	const parsed: unknown = JSON.parse(result.stdout ?? "");
+
+	if (!isBudgetAnswer(parsed)) {
+		throw new Error("the budget case printed no answer");
+	}
+
+	return parsed;
 };
 
 void test("the turn's first new Ask read starts however late it is claimed, and no hard deadline bounds it", () => {

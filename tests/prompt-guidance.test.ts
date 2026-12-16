@@ -748,6 +748,7 @@ void test("the PM's instructions give no archon workflow run outside the buildin
 	const starts = outside.filter((line) => line.includes("archon workflow run "));
 	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
 	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
+
 	for (const line of starts) {
 		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
 	}
@@ -844,6 +845,7 @@ void test("the Project Manager's instructions leave the building steps to the Ep
 void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
 	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
 	assert.ok(lines.length > 0, "the instructions hold the started comment");
+
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");

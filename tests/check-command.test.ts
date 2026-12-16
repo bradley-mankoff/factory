@@ -34,16 +34,19 @@ const nodeBash = (workflow: string, id: string): string => {
 	let bash = start + 1;
 
 	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) {bash++;}
+
 	assert.ok(lines[bash]?.startsWith("    bash:"), `${workflow}'s ${id} node runs a bash command`);
 	const scalar = lines[bash].slice("    bash:".length).trim();
 
 	if (scalar !== "|") {return scalar.replace(/^'/, "").replace(/'$/, "");}
+
 	const body: Array<string> = [];
 
 	// A block's blank lines are empty rather than indented, so only a line with text at or
 	// left of the Workflow's own level ends it.
 	for (const line of lines.slice(bash + 1)) {
 		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
+
 		body.push(line.slice(6));
 	}
 
@@ -60,10 +63,12 @@ const declaredInputs = (workflow: string): Array<string> => {
 	const start = lines.indexOf("inputs:");
 
 	if (start < 0) {return [];}
+
 	const names: Array<string> = [];
 
 	for (const line of lines.slice(start + 1)) {
 		if (!line.startsWith("  ")) {break;}
+
 		const declared = line.match(/^ {2}([\w-]+):/);
 
 		if (declared) {names.push(declared[1]);}
@@ -280,6 +285,7 @@ const assertEmptyCheckFails = (workflow: string, node: string, scopedCheckMayFil
 		const output = result.stdout + result.stderr;
 		assert.notEqual(result.status, 0, `${workflow}'s ${node} fails when the check command is empty`);
 		assert.match(output, /no FACTORY_CHECK in \.archon\/\.env/, `${workflow}'s ${node} names the missing FACTORY_CHECK`);
+
 		if (scopedCheckMayFillIt) {
 			assert.match(output, /check_command/, `${workflow}'s ${node} names the missing check_command input`);
 		} else {
@@ -378,27 +384,31 @@ void test("a Run given no check_command names the ambient FACTORY_CHECK in its c
  */
 const holdTheSlot = async (run: Run): Promise<{ done: Promise<number | null> }> => {
 	const started = join(dirname(run.checkLog), "holder-started");
+
 	const done = new Promise<number | null>((resolve, reject) => {
 		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; sleep 2`], {
 			cwd: run.home,
 			env: { ...process.env, HOME: run.home, WORKFLOW_ID: "holder-run" },
 		});
+
 		child.on("error", reject);
 		child.on("close", (status) => resolve(status));
 	});
+
 	for (let waited = 0; waited < 5000 && !existsSync(started); waited += 25) {
-		await new Promise((resolve) => setTimeout(resolve, 25));
+		await new Promise((resolve) => { setTimeout(resolve, 25); });
 	}
+
 	assert.ok(existsSync(started), "the holder took the slot");
 
 	return { done };
 };
 
 /** The env for a site given no scoped check: the ambient FACTORY_CHECK alone. */
-const ambientOnly = (log: string): Record<string, string> => ({ FACTORY_CHECK: checkCommand("ambient", log), INPUTS_CHECK_COMMAND: "" });
+const ambientOnly = (log: string) => ({ FACTORY_CHECK: checkCommand("ambient", log), INPUTS_CHECK_COMMAND: "" });
 
 /** The env for a site of a Workflow given a scoped check: the ambient FACTORY_CHECK beside the scoped one it must never run. */
-const ambientWithScoped = (workflow: string) => (log: string): Record<string, string> => ({ FACTORY_CHECK: checkCommand("ambient", log), ...scopedCheckEnv(workflow, checkCommand("scoped", log)) });
+const ambientWithScoped = (workflow: string) => (log: string) => ({ FACTORY_CHECK: checkCommand("ambient", log), ...scopedCheckEnv(workflow, checkCommand("scoped", log)) });
 
 /**
  * Every site that runs a project's full check (fac-as77.44.2): a build's checks node given
@@ -457,8 +467,12 @@ void test("a build's scoped check takes no full-check slot: it runs at once whil
 
 void test("a Run given no check_command runs the ambient FACTORY_CHECK at every check and landing site, as before", () => {
 	for (const [workflow, nodes] of Object.entries(buildScopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+
 	for (const [workflow, nodes] of Object.entries(buildFullCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+
 	for (const [workflow, nodes] of Object.entries(scopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+
 	for (const [workflow, nodes] of Object.entries(buildLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
+
 	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
 });
