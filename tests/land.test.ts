@@ -994,6 +994,8 @@ void test("factory land's --factory-land flag lands by pull request with no WORK
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(ghCalls(mac), /landed by factory land/, "the pull request body names factory land");
+		assert.match(ghCalls(mac), /--fill-first/, "with no title named, the pull request keeps its first-commit title, as a Bead's landing does");
+		assert.doesNotMatch(ghCalls(mac), /--title /, "no --title is passed for a landing that names none");
 		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the work reached main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });

@@ -108,11 +108,17 @@ review's own landing passes the base it judged as --onto, so a review started wi
 main lands on main, while `factory land <epic id>` with no destination lands on the
 project's landing branch, for a landing run by hand. It also lands nothing while an open Ask
 waits on the Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
-unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
+unused, so the Manager settles the question first. Before any git command moves a branch it
+runs bin/epic-ready, the check an Epic Manager runs before its ready-to-land Notice, and
+refuses by name each child still in the way — by id, title and status — leaving the approval
+unused, so a landing never half happens at the Epic's close (fac-as77.70.1). No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
+with the landing titled "Epic <id>: <title>, landed by Archon Run <run id>" (landed by
+factory land where no Run lands it) in its pull request and squash commit — a Bead's
+landing, which passes no title, keeps its current one (fac-as77.70.1) —
 the way the project lands, so protected targets still apply (and, under --onto, are
 refused here first) and, the landing having happened, the main checkout is
 fast-forwarded to the target and the project's AFTER_LAND command, when its
@@ -3568,6 +3574,39 @@ def require_no_open_ask(repo, epic):
         )
 
 
+def require_epic_ready(repo, epic):
+    """Ends the command unless bin/epic-ready passes for the Epic.
+
+    The check is the one `bin/epic-ready` answers, the same one an Epic Manager
+    runs before its ready-to-land Notice, so the Manager's word and this landing
+    cannot disagree about whether anything under the Epic still blocks closing
+    it. It runs before any git command moves a branch and before the epic
+    review's approval is spent: a failure forwards the check's own lines naming
+    each blocking child by id, title and status, and leaves the approval unused,
+    so the same approval lands the Epic once those children are settled
+    (fac-as77.70.1).
+    """
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "epic-ready"), epic], cwd=repo, capture_output=True, text=True
+        )
+    except OSError as failure:
+        sys.exit(
+            f"factory: bin/epic-ready could not run ({failure}), so whether {epic} is ready "
+            "to land could not be checked and nothing was landed. "
+            "The epic review's approval is unused."
+        )
+    if done.returncode == 0:
+        return
+    details = (done.stderr or done.stdout).strip()
+    if details:
+        sys.stderr.write(details + "\n")
+    sys.exit(
+        f"factory: {epic} is not ready to land, so nothing was landed. "
+        "The epic review's approval is unused."
+    )
+
+
 def git_at(repo, *args):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
     try:
@@ -3645,7 +3684,7 @@ def epic_branch_of(bead):
     return None
 
 
-def run_bin_land(worktree, base, arguments, main, extra=()):
+def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     """Lands the worktree's branch on the base through bin/land, the project's way.
 
     The landing runs as bin/land's own caller, not as a Run: no Run id rides along, and
@@ -3664,7 +3703,11 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     checks node recorded in that Run's artifacts — has the record placed into the
     folder given to bin/land by bin/full-check-record, the one holder of the
     record's name and format, so its squash check skips exactly as a Run's own
-    landing does (fac-as77.44.3, fac-as77.44.5).
+    landing does (fac-as77.44.3, fac-as77.44.5). A caller naming `title` titles
+    the landing itself with it -- an Epic's pull request and squash commit, as
+    `land_epic` passes the Epic's own title -- which bin/land reads as --title;
+    no title leaves bin/land's own naming as it was, as a promotion's landing
+    does (fac-as77.70.1).
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -3689,9 +3732,12 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
             )
         except (OSError, subprocess.TimeoutExpired):
             pass
+    land_args = [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra]
+    if title:
+        land_args += ["--title", title]
     try:
         done = subprocess.run(
-            [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],
+            land_args,
             cwd=worktree,
             env=env,
         )
@@ -3802,6 +3848,10 @@ def land_epic(epic, onto=None):
     # spent: an open Ask on the Epic or a Bead under it refuses the landing, so the
     # Manager settles the question first (fac-as77.34.1).
     require_no_open_ask(main, epic)
+    # Before any git command moves a branch and before the epic review's approval is
+    # spent: bin/epic-ready refuses an Epic with a child still in the way, naming
+    # each one, so a landing never half happens at the Epic's close (fac-as77.70.1).
+    require_epic_ready(main, epic)
     git_at(main, "fetch", "-q", "origin")
     target = onto or project_landing_branch(main)
     # The approval gate reads the branch's head where the repo names it, before the
@@ -3830,7 +3880,19 @@ def land_epic(epic, onto=None):
             f"factory: {epic}'s worktree at {worktree} stands on {worktree_branch or 'no branch'}, "
             f"not its Epic branch {branch}, so nothing was landed"
         )
-    landed, landing_note = run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main)
+    # The landing is titled after the Epic itself, with the Run landing it where
+    # the epic review's Run is the caller naming itself through WORKFLOW_ID, and
+    # by factory land where a person runs this command: a Bead's own landing
+    # keeps its title, because it passes no title here (fac-as77.70.1).
+    epic_title = str(bead.get("title") or "").strip()
+    run_id = os.environ.get("WORKFLOW_ID", "").strip()
+    landing_title = ""
+    if epic_title:
+        landed_by = f"Archon Run {run_id}" if run_id else "factory land"
+        landing_title = f"Epic {epic}: {epic_title}, landed by {landed_by}"
+    landed, landing_note = run_bin_land(
+        worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
+    )
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so the approval is spent: mark it used on the Epic, and where

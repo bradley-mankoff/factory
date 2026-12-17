@@ -78,8 +78,10 @@ type Mac = {
 	epicWorktree: string;
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string> }) => { status: number | null; stdout: string; stderr: string };
-	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given. */
-	addBead: (id: string, parent?: string, options?: { labels?: Array<string> }) => void;
+	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given, at the status named where given. */
+	addBead: (id: string, parent?: string, options?: { labels?: Array<string>; status?: string }) => void;
+	/** Closes a Bead through the stand-in bd, as a Manager settling it would. */
+	closeBead: (id: string) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
 	makeBeadUnreadable: (id: string) => void;
 	/** Makes bd answer for one Bead's record again, as a repaired Beads read would. */
@@ -105,6 +107,10 @@ const ref = (mac: Mac, branch: string): string =>
 
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
+
+/** The subject of a branch's tip commit on the remote. */
+const subjectAt = (mac: Mac, branch: string): string =>
+	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
 
 /**
  * Waits until the file at the path holds every line given, then reads it: the background
@@ -447,10 +453,15 @@ if (args[1] === "create") {
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
 
-	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string> } = {}): void => {
+	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string>; status?: string } = {}): void => {
 		editState((state) => {
-			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: options.labels ?? [], comments: [] };
+			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: options.status ?? "open", parent, labels: options.labels ?? [], comments: [] };
 		});
+	};
+
+	const closeBead = (id: string): void => {
+		const closed = spawnSync(join(bin, "bd"), ["close", id], { encoding: "utf8", env });
+		assert.equal(closed.status, 0, closed.stderr);
 	};
 
 	const makeBeadUnreadable = (id: string): void => {
@@ -492,7 +503,7 @@ if (args[1] === "create") {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, comments, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, closeBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, comments, ghCalls, notice };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -572,6 +583,9 @@ void test("factory land refuses an Epic with an open Ask on a child Bead, naming
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
 
 		assert.equal(mac.run(["answer", "fac-10", "the mirror"], { pmAgent: null }).status, 0);
+		// The answered child itself still stands open, which blocks the Epic's close:
+		// settle it, and the same approval lands the Epic (fac-as77.70.1).
+		mac.closeBead("fac-10");
 		const landed = mac.run(["land", epic]);
 		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the Ask is answered");
@@ -603,6 +617,9 @@ void test("factory land refuses when a waiting Bead's parent chain cannot be rea
 		// has answered, the same approval lands it.
 		mac.makeBeadReadable("fac-10");
 		assert.equal(mac.run(["answer", "fac-10", "the mirror"], { pmAgent: null }).status, 0);
+		// The answered child itself still stands open, which blocks the Epic's close:
+		// settle it, and the same approval lands the Epic (fac-as77.70.1).
+		mac.closeBead("fac-10");
 		const landed = mac.run(["land", epic]);
 		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
 		assert.notEqual(ref(mac, "develop"), before, "the unused approval lands the Epic once the chain reads and the Ask is answered");
@@ -1209,7 +1226,7 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(mac.ghCalls(), /pr create --base develop /, "a pull request into develop is opened");
-		assert.match(mac.ghCalls(), /pr merge --squash https:\/\/github\.com\/example\/repo\/pull\/7/, "it is squash-merged");
+		assert.match(mac.ghCalls(), /pr merge --squash --subject Epic fac-9: Build the Epic work, landed by factory land https:\/\/github\.com\/example\/repo\/pull\/7/, "it is squash-merged, with the Epic's title as the merge subject");
 		assert.notEqual(ref(mac, "develop"), before, "develop moved");
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
 		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
@@ -1325,6 +1342,83 @@ void test("factory land leaves an Epic open for its after-landing children, comm
 			"herdr is asked to close the EM's tab",
 		);
 		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses an Epic with a deferred child before any push or pull request, naming the child and leaving the approval unused", () => {
+	// fac-mre8 landed most of its Epic in 2026-12-17 and only then failed to close
+	// it over two deferred children: the ready check refuses first, by name, so no
+	// branch moves and no pull request opens (fac-as77.70.1).
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		mac.addBead("fac-10", epic, { status: "deferred" });
+		mac.approveEpicReview();
+		const before = { develop: ref(mac, "develop"), epicBranch: ref(mac, epicBranch) };
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with a deferred child is refused");
+		assert.match(result.stderr, /fac-10/, "the refusal names the deferred child by id");
+		assert.match(result.stderr, /fac-10 work/, "the refusal names the deferred child by title");
+		assert.match(result.stderr, /deferred/, "the refusal names the child's status");
+		assert.equal(ref(mac, "develop"), before.develop, "the landing target does not move");
+		assert.equal(ref(mac, epicBranch), before.epicBranch, "the Epic branch is not pushed");
+		assert.equal(mac.ghCalls(), "", "no pull request is opened");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		// The approval was left unused: once the deferred child is settled, the same approval lands the Epic.
+		mac.closeBead("fac-10");
+		const landed = mac.run(["land", epic]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.notEqual(ref(mac, "develop"), before.develop, "the unused approval lands the Epic once the child is settled");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic's squash landing commit is titled after the Epic and the Run that landed it", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic], { env: { WORKFLOW_ID: "run-999" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(
+			subjectAt(mac, "develop"),
+			"Epic fac-9: Build the Epic work, landed by Archon Run run-999",
+			"the squash commit names the Epic, not its first Bead",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an Epic's landing pull request and its squash merge are titled after the Epic and the Run that landed it", () => {
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic], { env: { WORKFLOW_ID: "run-999" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(
+			mac.ghCalls(),
+			/--title Epic fac-9: Build the Epic work, landed by Archon Run run-999/,
+			"the pull request title names the Epic, not its first commit",
+		);
+		assert.match(
+			mac.ghCalls(),
+			/pr merge --squash --subject Epic fac-9: Build the Epic work, landed by Archon Run run-999 https:\/\/github\.com\/example\/repo\/pull\/7/,
+			"the squash merge is given the Epic's title as its subject, so GitHub does not title the squash commit after the first Bead commit",
+		);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
