@@ -122,12 +122,43 @@ const assertReviewNeverRunsWholeCheck = (prompt: string): void => {
 	assert.doesNotMatch(flat, /The check runs again after you, so leave the change passing it/);
 };
 
+/** How an agent finds the tests a change reaches: the code map's tests_for first, then a text search of the tests where the map finds none (fac-as77.61.2). */
+const assertFindsReachedTests = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /code-review-graph query tests_for <symbol>.*finds none.*`rg -l '<path>' tests\/`/s, "the code map's tests_for comes first and the text search is the fallback where it finds none");
+	assert.match(flat, /search the tests for the changed file's path/, "the fallback searches the tests for the changed file's path");
+	assert.match(flat, /run the code as a separate program/, "the fallback is explained: tests that run the code as a separate program import nothing for the map to see");
+};
+
 void test("the spec review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
 	assertReviewNeverRunsWholeCheck(buildPrompts.review_spec);
 });
 
+/** A review finds reached tests in the worktree map the Run's code-map node builds. */
+const assertReviewFindsReachedTests = (prompt: string): void => {
+	assertFindsReachedTests(prompt);
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /code-map node builds the map/, "the review's worktree map is the one the Run's code-map node builds");
+};
+
+void test("the spec review finds the tests a change reaches with the code map's tests_for, then a text search where the map finds none", () => {
+	assertReviewFindsReachedTests(buildPrompts.review_spec);
+});
+
 void test("the standards review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
 	assertReviewNeverRunsWholeCheck(buildPrompts.review_standards);
+});
+
+void test("the standards review finds the tests a change reaches with the code map's tests_for, then a text search where the map finds none", () => {
+	assertReviewFindsReachedTests(buildPrompts.review_standards);
+});
+
+void test("the work prompt finds the tests a change reaches with tests_for after building the map itself, then a text search where the map finds none or the tool is absent", () => {
+	assertFindsReachedTests(buildPrompts.work);
+	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
+	assert.match(flat, /This node runs before the Run's code-map node/, "the work node runs before the code-map node, so no map stands ready for its change");
+	assert.match(flat, /when `code-review-graph` is present, build the map yourself with `code-review-graph build`/, "the work agent builds the map itself when the tool is present");
+	assert.match(flat, /When the tool is absent, use that search instead/, "the work agent uses the text search when the tool is absent");
 });
 
 void test("the work prompt treats a failed tool call as information, not a reason to stop", () => {

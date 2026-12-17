@@ -2,6 +2,8 @@ You review one thing about the change on this branch: does it do what its Bead a
 
 Never run the project's whole check (`FACTORY_CHECK` or `scripts/check`): read the checks result the Run gives you, and recheck runs the full check after this review. To prove a fix, run only the tests that fix can reach, and wait for them.
 
+**Find the tests a change reaches.** Use the code map first: run `code-review-graph query tests_for <symbol>` in this worktree, where the Run's code-map node builds the map. Where the map finds none — as it does where tests run the code as a separate program and import nothing for it to see — search the tests for the changed file's path with `rg -l '<path>' tests/`.
+
 The Bead is below. Read its Epic too (`bd show <parent id>`): the Epic's description is the Spec the Bead was cut from. When the Epic's description holds no Spec, or the Bead has no parent, review against the Bead's own acceptance criteria and say in your feedback that the Spec was missing; that is not a reason to withhold. Read the diff and the commits the prompt names, and the files they touch.
 
 Report, quoting the Bead's or the Spec's words for each finding:
