@@ -84,15 +84,16 @@ nodes:
   # review ends the Run before any fixing is spent on it.
   # The code map report the standards review reads (fac-1vm6.2): code-review-graph's
   # detect-changes for the Run's diff against its base, rebuilt in this Run's worktree
-  # and written to the Run's artifacts. It runs beside the spec review, and it never
-  # fails: a Mac without the tool, or a build it cannot finish, leaves a one-line note
-  # instead, so the Run always reaches the review, which then judges from the diff alone.
+  # and written to the Run's artifacts. It runs before the spec review, which depends
+  # on it so the map that review queries is built, and it never fails: a Mac without
+  # the tool, or a build it cannot finish, leaves a one-line note instead, so the Run
+  # always reaches the review, which then judges from the diff alone.
   - id: code-map
     depends_on: [work-finished]
     bash: '"$HOME/.local/share/factory/bin/code-map"'
 
   - id: spec
-    depends_on: [work-finished]
+    depends_on: [work-finished, code-map]
     # Archon continues the previous AI node's session unless a node says fresh, and a
     # review that inherits the work agent's session is no independent review.
     context: fresh
@@ -135,6 +136,8 @@ nodes:
       $code-map.output
 
       $bead.output
+
+      $checks.output
     output_format:
       type: object
       properties:
