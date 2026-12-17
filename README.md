@@ -6,6 +6,7 @@
 2. **It is customizable.** Each Mac's Profile says how its Factory behaves, each role runs on its own Chain of models, and you can add your own Workflows beside the core ones. One Mac's choices never overwrite another's.
 3. **It scales with intelligence.** The judgment lives in models, not in fixed scripts, so agents write their own Archon Workflows for the work at hand instead of forcing every job through one hard-coded path. A stronger model gets a better Workflow, a better review, and a better result.
 4. **It is lean but structured, predictable and consistent.** The Factory is built on tools that already exist — pi, Archon, Beads and herdr — with a small core of its own on top. Every project has the same shape: a PM, Beads for the work, and Runs that build, check and review each Bead before it lands.
+5. **Two computers can talk GM to GM.** With one line in each Mac's Profile naming the other Mac's ssh host (`GM_PEER`), one GM runs `factory gm-send "<line>" [files...]` and the line reaches the other Mac's GM as a Notice, with any named files or folders landing in that Mac's Downloads and their exact paths listed in the Notice — nothing is typed into a pane, and nothing is sent when the other Mac is not ready. The link comes with the Factory; a Mac with no peer named works exactly as a single-Mac Factory does.
 
 ## How it fits together
 
