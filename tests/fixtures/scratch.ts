@@ -1,31 +1,131 @@
 /**
- * The suite's one scratch-folder helper (fac-hotw): every folder a test makes through
- * here is registered, and an `after` hook registered when this module is imported removes
- * each registered folder when the test file ends, pass or fail. A test that removes its
- * folder earlier, as many already do, loses nothing: removal is forced, so the file-end
- * pass over a folder already gone is a no-op. Registering at file end, rather than
- * threading a test context through every helper that makes a folder, is what lets callers
- * keep their signatures: a folder's maker never learns about cleanup.
+ * The suite's one scratch-folder helper (fac-hotw, fac-as77.53): every folder a test makes
+ * through here is registered, and an `after` hook registered when this module is imported
+ * removes each registered folder when the test file ends, pass or fail. A test that removes
+ * its folder earlier, as many already do, loses nothing: removal is forced, so the file-end
+ * pass over a folder already gone is a no-op. Registering at file end, rather than threading
+ * a test context through every helper that makes a folder, is what lets callers keep their
+ * signatures: a folder's maker never learns about cleanup.
+ *
+ * A file-end pass cannot run when the check is killed outright, which is how a day of Runs
+ * still left factory-* folders in $TMPDIR after fac-hotw. So every folder here sits under
+ * one parent per check, `factory-check-<pid>-<rand>` in $TMPDIR: scripts/check makes the
+ * parent for a whole run and exports it as $TMPDIR, and a bare `node --test` run — a scoped
+ * check that never passes through scripts/check — gets one per test file process instead,
+ * exported the same way so the helpers and the commands tests spawn inherit it. Importing
+ * this module sweeps parents whose owning process is gone (a killed check's own, or a killed
+ * test file's), and the file-end pass removes this process's parent after its folders, so a
+ * day of Runs leaves nothing either way. A parent whose pid a later, unrelated process has
+ * reused reads as still running and is left for a later sweep, never removed under a live
+ * check. A direct factory-* folder carries no pid to judge that way — the folders checks
+ * before one-parent-per-check left when they were killed outright — so one untouched for
+ * six hours is swept as a leftover, while a fresh one, a test still writing to it, stands.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after } from "node:test";
 
+/** A check parent's name and the pid of the process that owns it: scripts/check names its
+ * parent for the check shell, a bare run names its own for the test file process. */
+const checkParent = /^factory-check-(\d+)-[A-Za-z0-9]+$/;
+
 const made: Array<string> = [];
+
+/** How long a direct factory-* folder may stand untouched before the sweep takes it as a
+ * leftover of a killed check from before check parents, or of a helper killed outright
+ * since: six hours, where a folder a test is writing to is minutes old. */
+const staleDirectMs = 6 * 3_600_000;
+
+/** Whether `pid` still names a running process. Only a definite no-such-process counts as
+ * gone: a pid another person's process now carries (EPERM) is still running, with a parent
+ * that is not this check's to take. */
+const running = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+
+		return true;
+	} catch (failure) {
+		// SAFETY: Node's process.kill failure carries the reason as its code, and only
+		// EPERM — a live process another person owns — is read from it here.
+		return (failure as NodeJS.ErrnoException).code === "EPERM";
+	}
+};
+
+/** Remove the check parents in `folder` whose owning process is gone, as a killed check or
+ * test file left them, and the direct factory-* folders that have stood untouched for six
+ * hours, as a check from before check parents left them. A failed removal leaves the folder
+ * for the next sweep, never a test file that cannot start. */
+const sweepCheckParents = (folder: string): void => {
+	let entries: Array<string>;
+
+	try {
+		entries = readdirSync(folder);
+	} catch {
+		return;
+	}
+
+	const remove = (entry: string): void => {
+		try {
+			rmSync(join(folder, entry), { recursive: true, force: true });
+		} catch {
+			// Left for the next sweep: the folder is the next check's problem, not this import's.
+		}
+	};
+
+	for (const entry of entries) {
+		const owner = checkParent.exec(entry);
+
+		if (owner) {
+			const pid = Number(owner[1]);
+
+			if (pid === process.pid || running(pid)) {continue;}
+
+			remove(entry);
+			continue;
+		}
+
+		if (!entry.startsWith("factory-")) {continue;}
+
+		try {
+			if (Date.now() - statSync(join(folder, entry)).mtimeMs > staleDirectMs) {remove(entry);}
+		} catch {
+			// Gone since the listing, or unreadable: the next sweep reads the folder afresh.
+		}
+	}
+};
+
+// $TMPDIR may carry a trailing slash, which basename and dirname read past the name they
+// should see, so the folder is taken without it before either is asked.
+const tmpFolder = tmpdir().replace(/\/$/, "") || "/";
+const underCheckParent = checkParent.test(basename(tmpFolder));
+
+// The parents to sweep sit beside this process's folder: in $TMPDIR itself for a bare run, or
+// beside the check parent scripts/check exported as $TMPDIR for a run through it, whose own
+// pid is alive and so survives its children's sweep.
+sweepCheckParents(underCheckParent ? dirname(tmpFolder) : tmpFolder);
+
+/** This process's own check parent, made only when no check already made one above it: the
+ * folder every helper and spawned command inherits, removed at file end after the folders
+ * in it. */
+const ownParent = underCheckParent ? undefined : mkdtempSync(join(tmpFolder, `factory-check-${process.pid}-`));
+
+if (ownParent) {process.env.TMPDIR = ownParent;}
 
 const removeMade = (): void => {
 	for (const path of made.splice(0)) {
 		rmSync(path, { recursive: true, force: true });
 	}
+
+	if (ownParent) {rmSync(ownParent, { recursive: true, force: true });}
 };
 
 after(removeMade);
 
 /**
- * A fresh scratch folder under tmpdir() whose name starts with `prefix`, removed when
- * the test file ends. This replaces the `mkdtempSync(join(tmpdir(), "<prefix>"))` a test
- * would otherwise write and remember to undo.
+ * A fresh scratch folder under the check parent whose name starts with `prefix`, removed
+ * when the test file ends. This replaces the `mkdtempSync(join(tmpdir(), "<prefix>"))` a
+ * test would otherwise write and remember to undo.
  */
 export const scratchDir = (prefix: string): string => {
 	const dir = mkdtempSync(join(tmpdir(), prefix));

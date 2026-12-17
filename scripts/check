@@ -3,8 +3,39 @@
 # tests/ (Node's test runner, which reads TypeScript by stripping its types, the way pi
 # loads extensions), then a syntax check of every shell script. Fast by design; a long test
 # belongs in the background with this reading its saved result.
+#
+# Every test and every command a test spawns makes its scratch under $TMPDIR, so the check
+# gives the whole run one parent folder there, `factory-check-<pid>-<rand>`, and exports it
+# as $TMPDIR: the trap below removes it when the check ends, by signal as by exit, and the
+# sweep at the start removes the parents of checks already gone, which a check killed
+# outright (SIGKILL, a cancel) could not remove itself (fac-as77.53). A parent whose pid
+# still runs is another check's live scratch — checks run in parallel on this Mac — and
+# stays. A direct factory-* folder carries no pid to judge — the folders checks from before
+# one parent per check left when killed outright — so one untouched for six hours is swept
+# as a leftover, while a fresh one stands. tests/fixtures/scratch.ts keeps the same rules
+# for a bare `node --test` run.
 set -e
 cd "$(dirname "$0")/.."
+outer_tmp=${TMPDIR:-/tmp}
+for entry in "$outer_tmp"/factory-check-*; do
+	[ -d "$entry" ] || continue
+	pid=${entry##*/factory-check-}
+	pid=${pid%%-*}
+	case "$pid" in
+		''|*[!0-9]*) continue ;;
+	esac
+	if kill -0 "$pid" 2>/dev/null || [ -n "$(ps -p "$pid" -o comm= 2>/dev/null)" ]; then
+		continue
+	fi
+	rm -rf "$entry" || true
+done
+find "$outer_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
+factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
+export TMPDIR=$factory_check_tmp
+trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
 [ -z "$tests" ] || node --experimental-strip-types --no-warnings --test $tests
 for f in $(grep -lE '^#!/bin/(ba)?sh' bin/* project-manager/* scripts/* 2>/dev/null); do
