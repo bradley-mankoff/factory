@@ -186,6 +186,30 @@ void test("the to-spec skill says what FACTORY_SPEC_REVIEW=ask and =auto each do
 	assert.match(flat, /Grilling is unchanged either way/, "grilling is unchanged under either value");
 });
 
+void test("the to-spec skill tells the Manager to set an Epic's short_name where it writes or creates the Epic", () => {
+	const text = installedSkill("to-spec");
+	const line = lineContaining(text, "--set-metadata short_name");
+	assert.match(line, /bd update <epic id> --set-metadata short_name=/, "to-spec sets the short name with bd update --set-metadata");
+	assert.match(line, /two to four words/, "the short name to-spec asks for is two to four words");
+	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "to-spec says the short name names what the Epic is about rather than restating its title");
+});
+
+void test("the grilling skill tells the Manager to set an Epic's short_name where it opens the Epic", () => {
+	const text = installedSkill("grilling");
+	const line = lineContaining(text, "--set-metadata short_name");
+	assert.match(line, /bd update <[^>]+> --set-metadata short_name=/, "grilling sets the short name with bd update --set-metadata");
+	assert.match(line, /two to four words/, "the short name grilling asks for is two to four words");
+	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "grilling says the short name names what the Epic is about rather than restating its title");
+});
+
+void test("the wayfinder skill tells the Manager to set an Epic's short_name where it creates the Map Epic", () => {
+	const text = installedSkill("wayfinder");
+	const line = lineContaining(text, "--set-metadata short_name");
+	assert.match(line, /bd update <[^>]+> --set-metadata short_name=/, "wayfinder sets the short name with bd update --set-metadata");
+	assert.match(line, /two to four words/, "the short name wayfinder asks for is two to four words");
+	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "wayfinder says the short name names what the Epic is about rather than restating its title");
+});
+
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
 
