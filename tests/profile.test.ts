@@ -330,6 +330,24 @@ void test("the one shipped Profile names PRIORITY_FLOOR empty beside a comment s
 	assert.match(profile, /factory floor/, "the comment names the command that changes it");
 });
 
+void test("the one shipped Profile documents GM_PEER with no value, and install keeps a Profile's GM_PEER", () => {
+	const profile = shippedProfile();
+	assert.match(profile, /^GM_PEER=$/m, "the example names GM_PEER empty, so a new install has no peer Mac");
+	assert.match(profile, /other Mac's ssh host/, "a comment says what GM_PEER names");
+	assert.match(profile, /factory gm-send/, "the comment names the command the peer line enables");
+
+	const mac = makeMac({ profile: squashProfile, profileExtra: "GM_PEER=peer-mac\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(profileValue(mac.home, mac.profile, "GM_PEER"), "peer-mac", "install keeps the Mac's own GM_PEER");
+		assert.ok(readFileSync(mac.profile, "utf8").startsWith(squashProfile + "GM_PEER=peer-mac\n"), "install leaves the Profile's own lines as they are, peer line included");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("the one shipped Profile explains SPEC_REVIEW beside the other choices", () => {
 	const profile = shippedProfile();
 	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");

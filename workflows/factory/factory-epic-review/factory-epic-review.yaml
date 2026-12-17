@@ -358,8 +358,11 @@ nodes:
   # saved for the reviews, so the review lands on the branch it judged even where factory
   # land's by-hand landing-branch choice would pick another. It lands the Epic
   # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
-  # its reason, closes the Epic Manager's tab and removes its worktree. Its last line,
-  # without its `factory:` prefix, is left in the `landing` note bin/finish reads,
+  # its reason, closes the Epic Manager's tab and removes its worktree. When every open
+  # child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment
+  # naming those children instead of closing it, and still closes the tab and removes the
+  # worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the
+  # `landing` note bin/finish reads,
   # since `factory land`'s own bin/land calls keep their notes in a folder of their own.
   # That folder of its own is also why this node names this Run's full-check pass record in
   # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it: `factory land`

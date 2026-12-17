@@ -9,20 +9,27 @@
  * Heeler quiet path's presence rule. An Ask seen while away is remembered, so
  * returning to the Mac does not sound for it. A Human gate in Archon's attention
  * queue counts as this pane's Ask when the Run's message names this pane. The seam
- * is bin/factory's own `main` dispatch to its `quiet` subcommand, run against a
- * temporary project with stand-ins for `bd`, `archon` and the presence read `ioreg` first on
- * PATH, a temporary HOME holding a
+ * is bin/factory's own `main` dispatch to its `quiet` subcommand, run by python3
+ * loading bin/factory as a module the way bin/report-pm loads it, against a
+ * temporary project with stand-ins for `bd`, `archon` and the presence read
+ * `ioreg` first on PATH, a temporary HOME holding a
  * fixture Heeler notify.json when a test writes one, and a scratch state folder:
  * each stand-in answers its reads from a fixture a test can rewrite between runs,
  * and the bd and archon stand-ins write down every call, so a test puts and answers
  * Asks and gates, names the pane quiet asks for, locks the console, ages the last
  * input, names the quiet window, makes a read fail, and counts the reads a turn
  * makes, without a real Beads
- * database, Archon, presence read or the Mac's own sounded-Asks record. The
- * read budget a batch of new Asks is read inside is also checked directly, at
- * the module seam bin/report-pm uses: python3 loads bin/factory as a module
- * with a controlled clock, so no test waits for real time to pass, and the
- * cut-off case runs one sleeping child only until its deadline cuts it off.
+ * database, Archon, presence read or the Mac's own sounded-Asks record. An
+ * ordinary turn names a read budget and hard deadline far past any delay
+ * parallel load puts between its spawns, through the environment bin/factory
+ * reads, so ordinary turns never race the wall clock; a deliberate timing turn
+ * names short seconds instead, or slows a stand-in read past the deadline it
+ * names, and the controlled-clock cases below take the production defaults
+ * back. The read budget a batch of new Asks is read inside is also checked
+ * directly, at the module seam bin/report-pm uses: python3 loads bin/factory
+ * as a module with a controlled clock, so no test waits for real time to
+ * pass, and the cut-off case runs one sleeping child only until its deadline
+ * cuts it off.
  * Those cases read back through ReadBudget.claim_new_read and run_bounded,
  * the one owner every bounded read shares. Every whole quiet turn also runs
  * through that same loaded module, `factory.main(["quiet", "--project", repo])`, with
@@ -47,6 +54,41 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const factoryCommand = path.join(repoRoot, "bin", "factory");
+
+/**
+ * The read budget and hard deadline an ordinary real-process turn names through the
+ * environment: far past any delay parallel load puts between a turn's spawns, so the
+ * ordinary turns check Ask behaviour and never race the wall clock. The production
+ * defaults (1.2 and 1.65 seconds) stay what pi-herdr-ding runs; the deliberate
+ * timing cases below either name short seconds through the same environment or take
+ * those defaults back and drive a controlled clock (fac-as77.50).
+ */
+const ORDINARY_READ_BUDGET_SECONDS = 60;
+const ORDINARY_HARD_DEADLINE_SECONDS = 120;
+
+/**
+ * The environment names bin/factory reads for the two quiet deadline moments: the one
+ * place this file spells them, so naming a deadline, or taking the naming away, never
+ * needs hunting through every driver below.
+ */
+const QUIET_READ_BUDGET_ENVIRONMENT = "FACTORY_QUIET_READ_BUDGET_SECONDS";
+const QUIET_HARD_DEADLINE_ENVIRONMENT = "FACTORY_QUIET_HARD_DEADLINE_SECONDS";
+const QUIET_DEADLINE_ENVIRONMENTS = [QUIET_READ_BUDGET_ENVIRONMENT, QUIET_HARD_DEADLINE_ENVIRONMENT];
+
+/**
+ * The given environment with no quiet deadline named in it, so the production seconds
+ * stand however the shell that launched the check was set.
+ */
+const withoutNamedQuietDeadlines = (env: NodeJS.ProcessEnv): void => {
+	for (const name of QUIET_DEADLINE_ENVIRONMENTS) {delete env[name];}
+};
+
+/**
+ * How long a python3 driver child may run before spawnSync stops it: a spawn guard far
+ * past the delays parallel load puts between spawns, never a wait on the wall clock for
+ * an answer (fac-as77.50).
+ */
+const MODULE_DRIVER_TIMEOUT_MS = 60_000;
 
 /**
  * The lines both module drivers below use to load bin/factory as a module, the way
@@ -75,6 +117,13 @@ type Machine = {
 	 * expire mid-turn however slow the Mac is under the check's parallel files.
 	 */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
+	/**
+	 * Runs `factory quiet --project <folder>` as a real bin/factory process, its
+	 * real clock running, for the one case that proves a read is cut off at the
+	 * hard deadline the turn names in seconds (fac-as77.50): the module driver's
+	 * controlled clock cannot cut a real read off.
+	 */
+	runRealProcess: (folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
 	 * `stepSeconds` on each stand-in read, so the read budget runs out mid-turn
@@ -105,6 +154,8 @@ type Machine = {
 	setRunning: (running: boolean) => void;
 	/** Names the pane `factory quiet` asks for, or none when null. */
 	setPane: (pane: string | null) => void;
+	/** Makes the bd label-list read sleep for the seconds named before it answers. */
+	setBdLabelSleepSeconds: (seconds: number) => void;
 	/** Makes every `bd` read fail, the way a Beads database bd cannot read fails. */
 	failBd: (fail: boolean) => void;
 	/** Makes only the `workflow get` read of a Run fail, leaving the attention queue answering. */
@@ -117,6 +168,8 @@ type Machine = {
 	failPresenceRead: (fail: boolean) => void;
 	/** Names the quiet window in the fixture notify.json, or no window when null. */
 	setQuietWindow: (seconds: number | null) => void;
+	/** Names the read budget and hard deadline, in seconds, the next real-process turns run under. */
+	setQuietDeadlines: (budgetSeconds: number, hardDeadlineSeconds: number) => void;
 	/** Stops naming the scratch state folder, so the record lives under the scratch HOME. */
 	useHomeState: () => void;
 	/** Every `bd` call, in the words the stand-in was given. */
@@ -246,7 +299,9 @@ if [ -n "$QUIET_FAIL_COMMENTS_BEAD" ]; then
 	esac
 fi
 case "$*" in
-	*"--label waiting-on-human"*) cat "$QUIET_ASKS" ;;
+	*"--label waiting-on-human"*)
+		[ -n "$QUIET_BD_LIST_SLEEP" ] && sleep "$QUIET_BD_LIST_SLEEP" </dev/null >/dev/null 2>&1
+		cat "$QUIET_ASKS" ;;
 	*comments*)
 		for a in "$@"; do
 			if [ -f "$QUIET_COMMENTS/$a.json" ]; then cat "$QUIET_COMMENTS/$a.json"; exit 0; fi
@@ -302,9 +357,12 @@ esac
 		HOME: home,
 		FACTORY_PM_AGENT: "pm-test",
 		FACTORY_QUIET_STATE_DIR: stateDir,
+		[QUIET_READ_BUDGET_ENVIRONMENT]: String(ORDINARY_READ_BUDGET_SECONDS),
+		[QUIET_HARD_DEADLINE_ENVIRONMENT]: String(ORDINARY_HARD_DEADLINE_SECONDS),
 		QUIET_BD_LOG: bdLog,
 		QUIET_BD_STATUS: bdStatus,
 		QUIET_FAIL_COMMENTS_BEAD: "",
+		QUIET_BD_LIST_SLEEP: "",
 		QUIET_ASKS: asksFile,
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
@@ -360,7 +418,16 @@ real_run_bounded = factory.run_bounded
 
 
 def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None):
-    result = real_run_bounded(command, hard_deadline=hard_deadline, cwd=cwd, default_timeout=default_timeout)
+    # The step clock decides the budget: a read whose deadline the step clock has
+    # passed never starts, as run_bounded itself decides, and every read that
+    # starts answers however long parallel load delays its spawn. Passing the
+    # fake deadline on as a real timeout would cut a load-delayed spawn off at
+    # the fake seconds remaining, so the wall clock spent the budget instead of
+    # the step clock; the real timeout here is a spawn guard only (fac-as77.50).
+    if hard_deadline is not None and hard_deadline - clock.monotonic() <= 0:
+        clock.advance(step)
+        return None
+    result = real_run_bounded(command, hard_deadline=None, cwd=cwd, default_timeout=60)
     clock.advance(step)
     return result
 
@@ -376,11 +443,22 @@ else:
 print(json.dumps(answer))
 `;
 
-	const runTurn = (folder: string, stepSeconds: number) => {
+	const runTurn = (folder: string, stepSeconds: number, stripNamedDeadlines = false) => {
+		const childEnv: NodeJS.ProcessEnv = { ...env, PYTHONDONTWRITEBYTECODE: "1" };
+
+		if (stripNamedDeadlines) {
+			// The controlled clock stands at the production defaults, so the generous
+			// seconds an ordinary turn names leave this child's environment: the step
+			// clock, not the wall clock, is what spends the budget here. The spawn guard
+			// stands far past the delays parallel load puts between spawns, for the
+			// same reason an ordinary turn names generous seconds (fac-as77.50).
+			withoutNamedQuietDeadlines(childEnv);
+		}
+
 		const result = spawnSync(
 			"python3",
 			["-I", "-c", quietTurnScript, factoryCommand, folder, String(stepSeconds)],
-			{ encoding: "utf8", timeout: 30_000, env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } },
+			{ encoding: "utf8", timeout: MODULE_DRIVER_TIMEOUT_MS, env: childEnv },
 		);
 
 		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
@@ -401,11 +479,15 @@ print(json.dumps(answer))
 	// beside this one; the budget cases below advance it deliberately instead.
 	const run = (folder: string = repo) => runTurn(folder, 0);
 
-	const runWithClockAdvancingPerRead = (stepSeconds: number) => runTurn(repo, stepSeconds);
+	const runRealProcess = (folder: string = repo) =>
+		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
+
+	const runWithClockAdvancingPerRead = (stepSeconds: number) => runTurn(repo, stepSeconds, true);
 
 	return {
 		repo,
 		run,
+		runRealProcess,
 		runWithClockAdvancingPerRead,
 		orderOpenAsks: (beads) => {
 			openAsks = beads.flatMap((bead) => openAsks.filter((ask) => ask.id === bead));
@@ -454,6 +536,9 @@ print(json.dumps(answer))
 		setPane: (pane) => {
 			if (pane === null) {delete env.FACTORY_PM_AGENT;} else {env.FACTORY_PM_AGENT = pane;}
 		},
+		setBdLabelSleepSeconds: (seconds) => {
+			env.QUIET_BD_LIST_SLEEP = String(seconds);
+		},
 		failBd: (fail) => setStatus(bdStatus, fail),
 		failRunGet: (fail) => setStatus(runGetStatus, fail),
 		setConsoleLocked: (locked) =>
@@ -461,6 +546,10 @@ print(json.dumps(answer))
 		setIdleSeconds: (seconds) =>
 			fs.writeFileSync(hidFile, `"HIDIdleTime" = ${seconds * 1_000_000_000}\n`),
 		failPresenceRead: (fail) => setStatus(ioregStatus, fail),
+		setQuietDeadlines: (budgetSeconds, hardDeadlineSeconds) => {
+			env[QUIET_READ_BUDGET_ENVIRONMENT] = String(budgetSeconds);
+			env[QUIET_HARD_DEADLINE_ENVIRONMENT] = String(hardDeadlineSeconds);
+		},
 		setQuietWindow: (seconds) => {
 			const dir = path.join(home, ".config", "herdr", "plugins", "config", "heeler");
 			fs.mkdirSync(dir, { recursive: true });
@@ -1125,6 +1214,7 @@ const factoryModuleScript = `
 import importlib.machinery
 import importlib.util
 import json
+import os
 import sys
 import time
 ${loadFactoryCommand}
@@ -1166,6 +1256,18 @@ elif scenario == "read-cut-off-at-its-deadline":
     print_run_bounded(
         [sys.executable, "-c", "import time; time.sleep(30)"], time.monotonic() + 0.25
     )
+elif scenario == "hard-deadline-words-not-seconds":
+    os.environ["${QUIET_HARD_DEADLINE_ENVIRONMENT}"] = "not-seconds"
+    print(json.dumps(factory.ReadBudget(100.0).hard_deadline))
+elif scenario == "read-budget-zero-seconds":
+    os.environ["${QUIET_READ_BUDGET_ENVIRONMENT}"] = "0"
+    os.environ["${QUIET_HARD_DEADLINE_ENVIRONMENT}"] = "9"
+    clock = ControlledClock(100.0)
+    factory.time = clock
+    budget = factory.ReadBudget(100.0)
+    budget.claim_new_read()
+    clock.now = 100.6
+    print(json.dumps(list(budget.claim_new_read())))
 else:
     sys.exit(f"unknown scenario {scenario}")
 `;
@@ -1176,7 +1278,9 @@ type BudgetScenario =
 	| "later-read-before-budget-end"
 	| "later-read-after-budget-end"
 	| "read-past-its-deadline"
-	| "read-cut-off-at-its-deadline";
+	| "read-cut-off-at-its-deadline"
+	| "hard-deadline-words-not-seconds"
+	| "read-budget-zero-seconds";
 
 /** A guard that checks the clock driver's one JSON line before the test reads the turn's answer from it. */
 function isTurnAnswer(value: unknown): value is { status: number; stderr: string } {
@@ -1190,8 +1294,8 @@ function isTurnAnswer(value: unknown): value is { status: number; stderr: string
 	);
 }
 
-/** What one named budget case answers: nothing, or whether its read started and the deadline it ran to. */
-type BudgetAnswer = null | Array<boolean | number | null>;
+/** What one named budget case answers: nothing, one deadline it ran to, or whether its read started and the deadline it ran to. */
+type BudgetAnswer = null | boolean | number | Array<boolean | number | null>;
 
 /** A guard that checks one word of a budget case's answer before the test compares it whole. */
 function isBudgetWord(value: unknown): value is boolean | number | null {
@@ -1200,21 +1304,25 @@ function isBudgetWord(value: unknown): value is boolean | number | null {
 
 /** A guard that checks a budget case's answer before the test compares it whole. */
 function isBudgetAnswer(value: unknown): value is BudgetAnswer {
-	return value === null || (Array.isArray(value) && value.every(isBudgetWord));
+	return isBudgetWord(value) || (Array.isArray(value) && value.every(isBudgetWord));
 }
 
 /** The one JSON line the named budget case printed, parsed. */
 const factoryModuleAnswer = (scenario: BudgetScenario): BudgetAnswer => {
 	const childEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
 
-	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine.
+	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine,
+	// and no inherited quiet deadline either: these deliberate cases stand on the
+	// production defaults, however the shell that launched the check was set.
 	for (const key of Object.keys(childEnv)) {
 		if (key.startsWith("HERDR_")) {delete childEnv[key];}
 	}
 
+	withoutNamedQuietDeadlines(childEnv);
+
 	const result = spawnSync("python3", ["-I", "-c", factoryModuleScript, factoryCommand, scenario], {
 		encoding: "utf8",
-		timeout: 10_000,
+		timeout: MODULE_DRIVER_TIMEOUT_MS,
 		env: childEnv,
 	});
 
@@ -1247,4 +1355,61 @@ void test("a read whose hard deadline has already passed answers None without st
 
 void test("a read the hard deadline cuts off answers None", () => {
 	assert.equal(factoryModuleAnswer("read-cut-off-at-its-deadline"), null);
+});
+
+void test("hard deadline seconds in the environment that are words keep the production hard deadline", () => {
+	// The environment names the two moments for the ordinary turn tests, and words no
+	// number reads leave the production hard deadline, so a turn pi-herdr-ding runs keeps
+	// its 1.65 seconds however the environment is set (fac-as77.50).
+	assert.equal(factoryModuleAnswer("hard-deadline-words-not-seconds"), 101.65);
+});
+
+void test("zero read budget seconds in the environment keep the production read budget", () => {
+	// Zero is not a positive number of seconds, so it leaves the production 1.2 second
+	// read budget (fac-as77.50). The scenario names a valid nine-second hard deadline, so
+	// only the budget fallback decides here: at 100.6 seconds a claimed later read still
+	// starts, bounded by that named hard deadline at 109, where a zero budget honoured
+	// would refuse it.
+	assert.deepEqual(factoryModuleAnswer("read-budget-zero-seconds"), [true, 109]);
+});
+
+void test("a label read slower than the production hard deadline still sounds on an ordinary turn", () => {
+	// The deliberate slow turn, through the real process: the label stand-in sleeps
+	// three seconds, past the 1.65 second production hard deadline, the way a label
+	// read delayed by parallel load passes it. An ordinary turn names deadlines far
+	// past that delay, so the read answers, the Ask sounds and is remembered, and
+	// the next turn is quiet (fac-as77.50).
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setBdLabelSleepSeconds(3);
+
+	const result = machine.run();
+
+	assert.notEqual(
+		result.status,
+		0,
+		"the slow label read answers inside the turn's named deadline, so the Ask sounds",
+	);
+	machine.setBdLabelSleepSeconds(0);
+	assert.equal(machine.run().status, 0, "the Ask read on the slow turn is remembered, so the next turn is quiet");
+});
+
+void test("opening reads past the hard deadline the turn names leave the Ask for the next turn", () => {
+	// The other side of the same race, through the real process: the turn names a
+	// three-second hard deadline and the label stand-in sleeps ten, so the
+	// opening read is cut off at the deadline. The turn is quiet and silent and
+	// remembers nothing for the Ask; once the stand-in answers at the speed it
+	// always did, the next turn sounds for it (fac-as77.50).
+	const machine = makeMachine();
+	machine.ask("fac-1", { askedBy: "pm-test" });
+	machine.setQuietDeadlines(1, 3);
+	machine.setBdLabelSleepSeconds(10);
+
+	const cutOff = machine.runRealProcess();
+
+	assert.equal(cutOff.status, 0, "a label read cut off at the named hard deadline sounds for nothing");
+	assert.equal(cutOff.stderr, "", "quiet stays silent");
+	machine.setBdLabelSleepSeconds(0);
+	machine.setQuietDeadlines(ORDINARY_READ_BUDGET_SECONDS, ORDINARY_HARD_DEADLINE_SECONDS);
+	assert.notEqual(machine.run().status, 0, "the Ask the cut-off turn never read sounds on the next turn");
 });
