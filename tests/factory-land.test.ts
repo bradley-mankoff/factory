@@ -78,6 +78,24 @@ const ref = (mac: Mac, branch: string): string =>
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
 
+/**
+ * Waits until the file at the path holds every line given, then reads it: the background
+ * AFTER_LAND command may still be writing after the landing has printed, so a single
+ * read could see the file before the words a test is checking for have landed in it —
+ * or, for a file the command creates by writing to it, in the instant between its
+ * creation and its first write.
+ */
+const waitForFileToHold = (path: string, lines: Array<string>): string => {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		if (existsSync(path)) {
+			const held = readFileSync(path, "utf8");
+			if (lines.every((line) => held.includes(line))) {return held;}
+		}
+		execFileSync("sleep", ["0.05"]);
+	}
+	return readFileSync(path, "utf8");
+};
+
 /** One temporary Mac: a repo on main (and develop, where asked), an Epic branch with two
  * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
@@ -1107,6 +1125,33 @@ void test("factory land --promote moves develop onto main after its approved lan
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
 		assert.equal(fileAt(mac, "main", "dev.txt"), "from develop\n", "develop's own work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land fast-forwards the main checkout and runs the project's AFTER_LAND command there", () => {
+	const mac = makeMac();
+
+	try {
+		// The main checkout stands clean on develop, the Epic's landing target: the
+		// project's `.archon/.env` is kept out of git the way install keeps it, so the
+		// AFTER_LAND line it carries does not dirty the checkout.
+		git(mac.repo, "checkout", "-q", "develop");
+		writeFileSync(join(mac.repo, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+		writeFileSync(join(mac.repo, ".archon", ".env"), `AFTER_LAND=${JSON.stringify("echo ran > after-land-ran.txt")}\n`, { flag: "a" });
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "develop"), before, "develop moved on the remote");
+		assert.equal(git(mac.repo, "rev-parse", "HEAD"), ref(mac, "develop"), "the main checkout fast-forwarded to the landed develop");
+		assert.equal(readFileSync(join(mac.repo, "epic.txt"), "utf8"), "the Epic's work\n", "the Epic's work is in the main checkout");
+
+		assert.equal(waitForFileToHold(join(mac.repo, "after-land-ran.txt"), ["ran\n"]), "ran\n", "AFTER_LAND ran in the main checkout");
+		assert.match(result.stdout, /logging to \S+after-land\.log/, "the landing names the file AFTER_LAND logs to");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

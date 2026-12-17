@@ -100,7 +100,10 @@ each piece's demo approval already approved that piece. An approval lands once: 
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
-the way the project lands, so protected targets still apply;
+the way the project lands, so protected targets still apply and, the landing having
+happened, the main checkout is fast-forwarded to the target and the project's
+AFTER_LAND command, when its `.archon/.env` names one, runs there in the background
+logging to a file the output names (fac-mre8.39);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
