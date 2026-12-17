@@ -19,7 +19,7 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
-import type { Server } from "node:net";
+import type { AddressInfo, Server } from "node:net";
 import { networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -34,6 +34,7 @@ const pmPane = join(repoRoot, "bin", "pm-pane");
 type Reply = { status: number; headers: Record<string, string | Array<string> | undefined>; body: string };
 
 type HubNode = { id: string; state: string; duration: string | null; model: string | null };
+
 type HubBead = {
 	id: string;
 	title: string;
@@ -41,6 +42,7 @@ type HubBead = {
 	description: string;
 	run: { id: string; status: string; nodes: Array<HubNode> };
 };
+
 type HubAsk = {
 	bead: string;
 	run: string | null;
@@ -56,6 +58,7 @@ type HubAsk = {
 	/** The branch the landing Ask's Epic lands from (fac-ook.13), from its epic-branch label: the change's branch where the question names no pull request address; empty when its Epic names none and on every other kind, absent only on older fixtures. */
 	change_branch?: string;
 };
+
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
 	/** This Mac's priority floor (fac-ook.14): the lowest priority number the Factory sets going, or null when the Profile names no floor. Older page fixtures without one read as no floor. */
@@ -70,6 +73,187 @@ type HubData = {
 	}>;
 };
 
+/** The JSON values a parsed response body can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A parsed body object, whose fields the test reads. */
+type JsonRecord = Record<string, JsonValue>;
+
+/** A guard that checks a value parsed as JSON before the test reads its fields. */
+function isRecord(value: unknown): value is JsonRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a parsed value is JSON data, as a response body holds it. */
+function isJsonValue(value: unknown): value is JsonValue {
+	return (
+		value === null ||
+		typeof value === "string" ||
+		typeof value === "number" ||
+		typeof value === "boolean" ||
+		(Array.isArray(value) && value.every(isJsonValue)) ||
+		(isRecord(value) && Object.values(value).every(isJsonValue))
+	);
+}
+
+/** A guard that checks a text value parsed as JSON before the test reads it. */
+function isText(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a number value parsed as JSON before the test reads it. */
+function isNumber(value: unknown): value is number {
+	return typeof value === "number";
+}
+
+/** A guard that checks a text-or-nothing value parsed as JSON before the test reads it. */
+function isTextOrNothing(value: unknown): value is string | null {
+	return typeof value === "string" || value === null;
+}
+
+/** A guard that checks a number-or-nothing value parsed as JSON before the test reads it. */
+function isNumberOrNothing(value: unknown): value is number | null {
+	return typeof value === "number" || value === null;
+}
+
+/** A guard that checks one Run node in the page's data before the test reads it. */
+function isHubNode(value: unknown): value is HubNode {
+	return isRecord(value) && isText(value.id) && isText(value.state) && isTextOrNothing(value.duration) && isTextOrNothing(value.model);
+}
+
+/** A guard that checks one Bead in the page's data before the test reads it. */
+function isHubBead(value: unknown): value is HubBead {
+	return (
+		isRecord(value) &&
+		isText(value.id) &&
+		isText(value.title) &&
+		isText(value.state) &&
+		isText(value.description) &&
+		isRecord(value.run) &&
+		isText(value.run.id) &&
+		isText(value.run.status) &&
+		Array.isArray(value.run.nodes) &&
+		value.run.nodes.every(isHubNode)
+	);
+}
+
+/** A guard that checks one Ask in the page's data before the test reads it. */
+function isHubAsk(value: unknown): value is HubAsk {
+	if (!isRecord(value)) {
+		return false;
+	}
+
+	const closed = value.closed_beads;
+	const closedOk = closed === undefined || (Array.isArray(closed) && closed.every((each) => isRecord(each) && isText(each.id) && isText(each.title)));
+
+	return (
+		isText(value.bead) &&
+		(value.run === undefined || isTextOrNothing(value.run)) &&
+		isText(value.kind) &&
+		isText(value.question) &&
+		(value.video === undefined || isTextOrNothing(value.video)) &&
+		(value.asking_pane === undefined || isTextOrNothing(value.asking_pane)) &&
+		(value.video_gone === undefined || typeof value.video_gone === "boolean") &&
+		(value.spec === undefined || isText(value.spec)) &&
+		(value.change_branch === undefined || isText(value.change_branch)) &&
+		closedOk
+	);
+}
+
+/** A guard that checks one Epic Manager's entry in the page's data before the test reads it. */
+function isEpicManagerEntry(value: unknown): value is HubData["projects"][number]["epic_managers"][number] {
+	return (
+		isRecord(value) &&
+		isTextOrNothing(value.epic) &&
+		isTextOrNothing(value.epic_title) &&
+		isText(value.label) &&
+		isNumber(value.run_count) &&
+		Array.isArray(value.asks) &&
+		value.asks.every(isHubAsk) &&
+		Array.isArray(value.beads) &&
+		value.beads.every(isHubBead)
+	);
+}
+
+/** A guard that checks one project in the page's data before the test reads it. */
+function isHubProject(value: unknown): value is HubData["projects"][number] {
+	return (
+		isRecord(value) &&
+		isText(value.project) &&
+		isNumberOrNothing(value.priority) &&
+		isNumber(value.em_count) &&
+		isNumber(value.run_count) &&
+		Array.isArray(value.asks) &&
+		value.asks.every(isHubAsk) &&
+		Array.isArray(value.epic_managers) &&
+		value.epic_managers.every(isEpicManagerEntry)
+	);
+}
+
+/** A guard that checks a kernel address given as text rather than as a port-bearing record. */
+function isTextAddress(value: AddressInfo | string | null): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a response header given once, as text, rather than twice or never. */
+function isSingleHeader(value: string | Array<string> | undefined): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks the page's whole data body before the test reads it. */
+function isHubData(value: unknown): value is HubData {
+	return (
+		isRecord(value) &&
+		isRecord(value.counts) &&
+		isNumber(value.counts.projects) &&
+		isNumber(value.counts.ems) &&
+		isNumber(value.counts.runs) &&
+		(value.priority_floor === undefined || isNumberOrNothing(value.priority_floor)) &&
+		Array.isArray(value.projects) &&
+		value.projects.every(isHubProject)
+	);
+}
+
+/** The hub server's data body, parsed once at the boundary the server answers on. */
+const hubDataOf = (body: string): HubData => {
+	const parsed: unknown = JSON.parse(body);
+
+	if (!isHubData(parsed)) {
+		throw new Error("the hub server did not answer with the page's data");
+	}
+
+	return parsed;
+};
+
+/** The answer text in a body the page sent to the hub server, parsed at that boundary. */
+const answerOf = (body: string): string => {
+	const parsed: unknown = JSON.parse(body);
+
+	if (!isRecord(parsed) || !isText(parsed.answer)) {
+		throw new Error("the page sent a body with no answer text");
+	}
+
+	return parsed.answer;
+};
+
+/** A guard that checks the priorities the cache race fixture prints before the test reads them. */
+function isPriorityReadings(value: unknown): value is { first: { priority: number }; after_change: { priority: number }; later: { priority: number } } {
+	return (
+		isRecord(value) &&
+		isRecord(value.first) &&
+		isNumber(value.first.priority) &&
+		isRecord(value.after_change) &&
+		isNumber(value.after_change.priority) &&
+		isRecord(value.later) &&
+		isNumber(value.later.priority)
+	);
+}
+
+/** A guard that checks the later priority the cache race fixture prints before the test reads it. */
+function isLaterPriority(value: unknown): value is { later: { priority: number } } {
+	return isRecord(value) && isRecord(value.later) && isNumber(value.later.priority);
+}
+
 /** The markdown the running Bead below carries, as bd holds it. */
 const runningDescription = "# Heading\n\nSome **bold** text.\n\n- one\n- two\n\n<script>alert(1)</script>";
 
@@ -79,8 +263,10 @@ const alphaAskQuestion = "Should the alpha Epic start its second Bead today?";
 const gateQuestion1 = "Does the gated demo look and feel right? Reply yes to approve, or no with what to change.";
 const gateQuestion2 = "Does the second gated demo look right? Reply yes to approve, or no with what to change.";
 const gateVideo = (run: string): string => `https://hub-test.example/demos/${run}.mp4`;
+
 /** The address a browser reads back for a source set on the page: a relative address such as the hub server's own demos/<file> resolves against the page's address, exactly as HTMLMediaElement.src and an anchor's href read back absolute in a real browser. */
 const pageAddress = (address: string): string => new URL(address, "http://hub.test/").href;
+
 /** A grilling round in the format the grilling skill writes (fac-ook.11): a bold round heading, each question opening with ❓ **Qn** - **title**, its context and question, and a ➡️ recommended answer, separated by ---, and For your information last. */
 const grillingRound = [
 	"**Round 2**",
@@ -120,30 +306,36 @@ const grillingRound = [
 	"The **alpha** feed stays dark until then.",
 	""
 ].join("\n");
+
 const grillingAsk: HubAsk = { bead: "fac-99", run: null, kind: "grilling", question: grillingRound, video: null, asking_pane: "pm-alpha" };
+
 const grillingData = (ask: HubAsk): HubData => ({
 	counts: { projects: 1, ems: 0, runs: 0 },
 	projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
 });
+
 /** The text a person reads in a part of the page: plain text as written, and rendered Markdown with its tags taken away, the way a browser shows it. */
 const shownText = (root: PageElement): string =>
 	walkPage(root).map((each) => {
 		if (each.innerHTML) {
 			return each.innerHTML
-				.replace(/<\/?(?:p|h[1-6]|li|ul|ol|pre|div)[^>]*>/g, " ")
-				.replace(/<[^>]*>/g, "")
-				.replace(/&lt;/g, "<")
-				.replace(/&gt;/g, ">")
-				.replace(/&quot;/g, '"')
-				.replace(/&amp;/g, "&")
-				.replace(/\s+/g, " ");
+				.replaceAll(/<\/?(?:p|h[1-6]|li|ul|ol|pre|div)[^>]*>/g, " ")
+				.replaceAll(/<[^>]*>/g, "")
+				.replaceAll('&lt;', "<")
+				.replaceAll('&gt;', ">")
+				.replaceAll('&quot;', '"')
+				.replaceAll('&amp;', "&")
+				.replaceAll(/\s+/g, " ");
 		}
+
 		if (Array.from(each.children).length === 0) {return each.textContent;}
 
 		return "";
 	}).join(" ");
+
 /** The rendered markup a part of the page carries, as the stand-in browser holds it. */
 const shownHtml = (root: PageElement): string => walkPage(root).map((each) => each.innerHTML).join("\n");
+
 /** The Ask block in this page for the question-or-round text it carries. */
 const askBlockOf = (page: Awaited<ReturnType<typeof runPage>>, text: string): PageElement => {
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
@@ -152,9 +344,11 @@ const askBlockOf = (page: Awaited<ReturnType<typeof runPage>>, text: string): Pa
 
 	return found;
 };
+
 /** Every element under a root whose class is exactly the name given. */
 const withClass = (root: PageElement, name: string): Array<PageElement> =>
 	walkPage(root).filter((each) => each.className === name);
+
 /** The button with the label in a part of the page, as the stand-in browser holds it. */
 const buttonIn = (root: PageElement, label: string): PageElement => {
 	const found = walkPage(root).find((each) => each.tagName === "button" && each.textContent === label);
@@ -162,6 +356,7 @@ const buttonIn = (root: PageElement, label: string): PageElement => {
 
 	return found;
 };
+
 /** The answer box in a part of the page, as the stand-in browser holds it. */
 const boxIn = (root: PageElement, message = "the part carries a box for its own answer"): PageElement => {
 	const found = walkPage(root).find((each) => each.tagName === "textarea");
@@ -169,6 +364,7 @@ const boxIn = (root: PageElement, message = "the part carries a box for its own 
 
 	return found;
 };
+
 /** The page over one grilling Ask (the round by default), and the Ask block it shows. */
 const grillingPage = async (hub: Awaited<ReturnType<typeof start>>, ask: HubAsk = grillingAsk) => {
 	const answer = await hub.ask("/");
@@ -176,8 +372,10 @@ const grillingPage = async (hub: Awaited<ReturnType<typeof start>>, ask: HubAsk 
 
 	return { page, block: askBlockOf(page, "Which feed ships first?") };
 };
+
 /** The person's Tailscale login the scratch Mac's Profile records, the way install records the real one. */
 const personLogin = "person@example.com";
+
 /** This Mac's own Tailscale name, recorded beside the login the way install records both. */
 const personTailscaleName = "macbook.tailnet-name.ts.net";
 
@@ -236,36 +434,53 @@ const pageElement = (tagName = "div"): PageElement => {
 	let rawSrc = "";
 	let rawHref = "";
 	let loads = 0;
-	const resolved = (raw: string): string => (raw ? new URL(raw, "http://hub.test/").href : "");
 	const kids: Array<PageElement> = [];
+
 	/** Focus dropped in this subtree, as a browser drops it when the subtree is taken out of the document — appendChild moving an element within the page takes it out first, so moving a section carrying the focused box loses focus exactly here. */
 	const clearFocusIn = (target: PageElement): void => {
 		target.focused = false;
+
 		for (const child of backingKids.get(target) ?? []) {clearFocusIn(child);}
 	};
-	// The live collection over kids, read by number and length only.
-	const children = new Proxy({}, {
+
+	// The live collection over kids, read by number and length only. The target spells out
+	// length, item and iteration; the proxy handler serves numeric indexes and membership
+	// over kids, the one part of PageChildren a plain object cannot spell out live.
+	const childrenTarget = {
+		get length(): number {
+			return kids.length;
+		},
+		item: (index: number): PageElement | null => kids[index] ?? null,
+		[Symbol.iterator]: (): IterableIterator<PageElement> => kids[Symbol.iterator](),
+	};
+
+	// SAFETY: the proxy handler below serves numeric indexes and membership over kids, which is every member of PageChildren the target does not spell out.
+	const children = new Proxy(childrenTarget, {
 		get(_target, prop) {
 			if (prop === "length") {return kids.length;}
+
 			if (prop === "item") {return (index: number) => kids[index] ?? null;}
+
 			if (prop === Symbol.iterator) {return () => kids[Symbol.iterator]();}
-			if (typeof prop === "string" && /^\d+$/.test(prop)) {return kids[Number(prop)];}
+
+			if (/^\d+$/.test(String(prop))) {return kids[Number(prop)];}
 
 			return undefined;
 		},
 		has(_target, prop) {
 			if (prop === "length") {return true;}
 
-			return typeof prop === "string" && /^\d+$/.test(prop) && Number(prop) < kids.length;
+			return /^\d+$/.test(String(prop)) && Number(prop) < kids.length;
 		},
 	}) as PageChildren;
+
 	const element: PageElement = {
 		children,
 		tagName,
 		className: "",
 		open: false,
 		get src() {
-			return resolved(rawSrc);
+			return resolvedAddress(rawSrc);
 		},
 		set src(value: string) {
 			rawSrc = value;
@@ -284,17 +499,19 @@ const pageElement = (tagName = "div"): PageElement => {
 		attrs: {},
 		setAttribute(name: string, value: string) {
 			element.attrs[name] = value;
+
 			if (name === "src") {
 				rawSrc = value;
 				loads++;
 			}
+
 			if (name === "href") {rawHref = value;}
 		},
 		focused: false,
 		value: "",
 		rows: 2,
 		get href() {
-			return resolved(rawHref);
+			return resolvedAddress(rawHref);
 		},
 		set href(value: string) {
 			rawHref = value;
@@ -310,10 +527,12 @@ const pageElement = (tagName = "div"): PageElement => {
 		},
 		set textContent(text: string) {
 			ownText = text;
+
 			for (const child of kids) {
 				clearFocusIn(child);
 				child.parent = null;
 			}
+
 			kids.length = 0;
 		},
 		appendChild(child) {
@@ -327,6 +546,7 @@ const pageElement = (tagName = "div"): PageElement => {
 			child.remove();
 			child.parent = element;
 			const at = reference === null ? -1 : kids.indexOf(reference);
+
 			if (at >= 0) {kids.splice(at, 0, child);}
 			else {kids.push(child);}
 
@@ -334,13 +554,18 @@ const pageElement = (tagName = "div"): PageElement => {
 		},
 		remove() {
 			clearFocusIn(element);
+
 			if (element.parent === null) {return;}
+
 			const siblings = backingKids.get(element.parent);
 			const at = siblings?.indexOf(element) ?? -1;
+
 			if (at >= 0) {siblings?.splice(at, 1);}
+
 			element.parent = null;
 		},
 	};
+
 	backingKids.set(element, kids);
 
 	return element;
@@ -394,16 +619,37 @@ const addToProjects = (machine: Mac, repo: string): (() => void) => {
 const reposByName = (machine: Mac): Map<string, string> =>
 	new Map(readFileSync(join(machine.home, ".config", "factory", "projects"), "utf8").split("\n").filter(Boolean).map((repo) => [basename(repo), repo]));
 
+/** One pane row in the stand-in herdr's answer, as the pane stand-in writes it. */
+type PaneRow = { label: string; agent?: string; pane_id: string; cwd: string };
+
+/** A guard that checks one pane row before the test reads it. */
+function isPaneRow(value: unknown): value is PaneRow {
+	return isRecord(value) && isText(value.label) && (value.agent === undefined || isText(value.agent)) && isText(value.pane_id) && isText(value.cwd);
+}
+
+/** A guard that checks the pane stand-in's whole answer before the test reads its panes. */
+function isPanesResult(value: unknown): value is { result: { panes: Array<PaneRow> } } {
+	return isRecord(value) && isRecord(value.result) && Array.isArray(value.result.panes) && value.result.panes.every(isPaneRow);
+}
+
 /** Stands the named projects' Project Managers running in the pane stand-in, handing back the restore that writes the panes back as built. */
 const addProjectManagerPanes = (machine: Mac, names: Array<string>): (() => void) => {
 	const panesAsBuilt = readFileSync(machine.panes, "utf8");
 	const repos = reposByName(machine);
-	const panes = JSON.parse(panesAsBuilt) as { result: { panes: Array<{ label: string; agent?: string; pane_id: string; cwd: string }> } };
+	const parsedPanes: unknown = JSON.parse(panesAsBuilt);
+
+	if (!isPanesResult(parsedPanes)) {
+		throw new Error("the pane stand-in did not answer with its panes");
+	}
+
+	const panes = parsedPanes;
+
 	for (const name of names) {
 		if (!panes.result.panes.some((pane) => pane.label === `pm-${name}`)) {
 			panes.result.panes.push({ label: `pm-${name}`, agent: "pi", pane_id: `w1:pm-${name}`, cwd: repos.get(name) ?? "" });
 		}
 	}
+
 	writeFileSync(machine.panes, `${JSON.stringify(panes)}\n`);
 
 	return () => writeFileSync(machine.panes, panesAsBuilt);
@@ -422,21 +668,88 @@ const scratchRepo = (parent: string, name: string): string => {
 };
 
 /** One scratch project under a parent folder: a git repo with real Beads and a root Bead at the priority given. */
-const scratchProject = (parent: string, name: string, priority: number, due?: string): { repo: string; rootId: string } => {
+const scratchProject = (parent: string, name: string, priority: number, due?: string) => {
 	const repo = scratchRepo(parent, name);
 	const args = ["--type=epic", `--title=${name}`, "--labels=project-root", `-p=${priority}`];
+
 	if (due) {args.push(`--due=${due}`);}
+
 	const rootId = bead(repo, args);
 	assert.match(rootId, /^[a-zA-Z][a-zA-Z0-9-]*-[a-z0-9]+$/, "bd hands back the root Bead's id");
 
 	return { repo, rootId };
 };
 
+/** A stand-in element address resolved against the page's address, as a browser resolves it. */
+const resolvedAddress = (raw: string): string => (raw ? new URL(raw, "http://hub.test/").href : "");
+
+/** The day, `days` days before now, as an ISO date. */
+const daysAgo = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
+
+/** The hour, `hours` hours before now, as an ISO date. */
+const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+/** One Run's user message naming its pane and its Bead, as Archon records it. */
+const message = (pane: string, beadId: string): string => `${pane} \u00b7 ${beadId}`;
+
+/** One gate item in a stand-in attention file, as a gated Run's pause writes it. */
+const gateItem = (run: string, question: string) => ({
+	kind: "attention",
+	form: "approval",
+	message: question,
+	pausedAt: new Date().toISOString(),
+	run: { id: run, workflow: "factory-build-gated" },
+});
+
+/** A node duration in the bar's one format, in seconds. */
+const durationSeconds = (text: string): number => {
+	const hours = /^(\d+)h(\d+)?m?$/.exec(text);
+
+	if (hours) {return Number(hours[1]) * 3600 + Number(hours[2] ?? 0) * 60;}
+
+	return Number(text.replace(/[sm]$/, "")) * (text.endsWith("m") ? 60 : 1);
+};
+
+/** Five turns of the event loop, so promise-lived work settles the way a timer firing settles it. */
+const tick = async (): Promise<void> => {
+	for (let step = 0; step < 5; step++) {
+		await new Promise((resolve) => { setTimeout(resolve, 0); });
+	}
+};
+
+/** The page's data with the given count of alpha's Runs running, as the stand-in hub answers it. */
+const dataOf = (alphaRuns: number): HubData => ({
+	counts: { projects: 2, ems: 1, runs: alphaRuns + 1 },
+	projects: [
+		{ project: "beta", priority: 0, em_count: 0, run_count: 0, asks: [], epic_managers: [] },
+		{ project: "alpha", priority: 2, em_count: 1, run_count: alphaRuns, asks: [], epic_managers: [] },
+	],
+});
+
+/** The plain Ask block showing `question` sitting directly in `section`, failing the test when none does. */
+const directAsk = (section: PageElement, question: string): PageElement => {
+	const found = Array.from(section.children).find((child) => child.tagName === "div" && child.textContent.includes(question));
+	assert.ok(found, `an Ask block showing ${question} sits directly in its section`);
+
+	return found;
+};
+
+/** The header texts of the collapsible sections under a parent, as the page shows them. */
+const headersOf = (parent: PageElement): Array<string> => Array.from(parent.children)
+	.filter((child) => child.tagName === "details")
+	.map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0] ?? "");
+
+/** One project entry in the page's data, with nothing in motion under it. */
+const hubProject = (name: string, priority: number): HubData["projects"][number] => ({
+	project: name, priority, em_count: 0, run_count: 0, asks: [], epic_managers: [],
+});
+
 let mac: Mac | undefined;
 
 /** One scratch Mac, built once for the file: the projects in roadmap-relevant states. */
 const scratchMac = (): Mac => {
 	if (mac) {return mac;}
+
 	const root = scratchDir("factory-hub-");
 	const home = join(root, "home");
 	const standin = join(root, "bin");
@@ -491,8 +804,6 @@ const scratchMac = (): Mac => {
 	// and never landed, and three that must not appear — one tried ten days ago, one
 	// whose Run landed (its land node completed) beside the Bead left open, and one
 	// failed two days ago whose Bead is closed.
-	const daysAgo = (days: number): string => new Date(Date.now() - days * 86400000).toISOString();
-	const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3600000).toISOString();
 	const runningBead = bead(alpha.repo, ["--type=task", "--title=Running bead", `--description=${runningDescription}`]);
 	const pausedBead = bead(alpha.repo, ["--type=task", "--title=Paused bead", "--description=Paused work."]);
 	const stalledBead = bead(alpha.repo, ["--type=task", "--title=Stalled bead", "--description=Stalled work."]);
@@ -523,9 +834,11 @@ const scratchMac = (): Mac => {
 	writeFileSync(join(home, ".config", "factory", "projects"), allRepos.map((repo) => `${repo}\n`).join(""));
 
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: [standin, process.env.PATH ?? ""].join(":") };
+
 	for (const key of Object.keys(env)) {
 		if (key.startsWith("HERDR_")) {delete env[key];}
 	}
+
 	delete env.FACTORY_PM_AGENT;
 	// Gamma's Project Manager pane, named the way a real project's .archon/.env names it, so
 	// an Ask with no recorded asker falls back to it and its answer's Notice lands there.
@@ -542,6 +855,7 @@ const scratchMac = (): Mac => {
 	mkdirSync(demosDir, { recursive: true });
 	writeFileSync(join(demosDir, "run-gate-1.mp4"), "video\n");
 	writeFileSync(join(demosDir, "run-gate-2.mp4"), "video\n");
+
 	// Alpha's Epic Manager asks its own question, recorded as asked by its pane, so the
 	// Ask belongs at the Epic Manager level rather than the project's.
 	const alphaAsked = spawnSync(factoryCommand, ["ask", alphaEpic, "decision", alphaAskQuestion], {
@@ -549,28 +863,35 @@ const scratchMac = (): Mac => {
 		encoding: "utf8",
 		env: { ...env, FACTORY_PM_AGENT: "em-alpha-fac-99" },
 	});
+
 	assert.equal(alphaAsked.status, 0, alphaAsked.stderr || alphaAsked.stdout);
+
 	const asked = spawnSync(factoryCommand, ["ask", gammaBead, "decision", gammaQuestion], {
 		cwd: gamma.repo,
 		encoding: "utf8",
 		env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	// Delta's Ask has been answered and its Project Manager has not acted on
 	// the answer yet: the answered label is still on its Bead, so delta is a
 	// loose end with no open Ask, Epic Manager, Run in motion or open Epic.
 	const deltaBead = bead(delta.repo, ["--type=task", "--title=Delta answered Ask bead"]);
+
 	const deltaAsked = spawnSync(factoryCommand, ["ask", deltaBead, "decision", "Should delta start its next Epic?"], {
 		cwd: delta.repo,
 		encoding: "utf8",
 		env: { ...env, FACTORY_PM_AGENT: "pm-delta" },
 	});
+
 	assert.equal(deltaAsked.status, 0, deltaAsked.stderr || deltaAsked.stdout);
+
 	const deltaAnswered = spawnSync(factoryCommand, ["answer", deltaBead, "yes, start it"], {
 		cwd: delta.repo,
 		encoding: "utf8",
 		env,
 	});
+
 	assert.equal(deltaAnswered.status, 0, deltaAnswered.stderr || deltaAnswered.stdout);
 
 	// The stand-in herdr: alpha's, socratic-dialogue-facilitator's and both pi-*
@@ -594,7 +915,7 @@ const scratchMac = (): Mac => {
 
 	const runsDir = join(root, "runs");
 	mkdirSync(runsDir);
-	const message = (pane: string, beadId: string): string => `${pane} \u00b7 ${beadId}`;
+
 	// Each Run records the codebase it belongs to and the Archon workspace folder for
 	// that codebase, the way real Archon answers: codebase_id and codebase_name name
 	// the registration, output_root is that workspace folder, and working_path is the
@@ -602,16 +923,18 @@ const scratchMac = (): Mac => {
 	// Archon has registered; every other project's folder answers with all of these
 	// Runs, as real Archon lists every project's Runs for a folder it has not
 	// registered (fac-ook.9), so the page must tell a Run's project from the Run itself.
-	const codebaseFor = (project: string): Record<string, string> => ({
+	const codebaseFor = (project: string) => ({
 		codebase_id: `codebase-${project}`,
 		codebase_name: `bradley-mankoff/${project}`,
 		output_root: join(home, ".local", "share", "factory", "archon", "workspaces", "bradley-mankoff", project),
 	});
-	const runFor = (project: string, run: Record<string, string>): Record<string, string> => {
+
+	const runFor = (project: string, run: Record<string, string>) => {
 		const codebase = codebaseFor(project);
 
 		return { ...codebase, working_path: join(codebase.output_root ?? "", "worktrees", "archon", `task-${run.id}`), ...run };
 	};
+
 	const alphaRuns = [
 		runFor("alpha", { id: "run-1", status: "running", user_message: message("em-alpha-fac-99", runningBead), started_at: hoursAgo(1) }),
 		runFor("alpha", { id: "run-2", status: "paused", user_message: message("em-alpha-fac-99", pausedBead), started_at: hoursAgo(2) }),
@@ -620,14 +943,17 @@ const scratchMac = (): Mac => {
 		runFor("alpha", { id: "run-old", status: "failed", user_message: message("em-alpha-fac-99", oldBead), started_at: daysAgo(11), completed_at: daysAgo(10) }),
 		runFor("alpha", { id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
 	];
+
 	const epsilonRuns = [runFor("epsilon", { id: "run-4", status: "running" })];
 	const zetaRuns = [runFor("zeta", { id: "run-zeta-stalled", status: "failed", user_message: message("pm-zeta", zetaBead), started_at: daysAgo(3), completed_at: daysAgo(2) })];
-	const runsByProject: Record<string, Array<Record<string, string>>> = { alpha: alphaRuns, epsilon: epsilonRuns, zeta: zetaRuns };
+	const runsByProject = { alpha: alphaRuns, epsilon: epsilonRuns, zeta: zetaRuns };
 	const allRuns = [...alphaRuns, ...epsilonRuns, ...zetaRuns];
+
 	for (const repo of allRepos) {
 		const name = basename(repo);
 		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? allRuns })}\n`);
 	}
+
 	// The projects this stand-in Archon knows, as `archon project list --json` answers:
 	// each registration's folder is the project's repo, and beta, gamma, delta and the
 	// other scratch projects are absent because Archon has never registered them.
@@ -649,17 +975,19 @@ const scratchMac = (): Mac => {
 	// and run-3's, whose land node completed, so that Run landed.
 	const getDir = join(root, "gets");
 	mkdirSync(getDir);
-	const getFor = (id: string, reply: Record<string, unknown>): void => {
+
+	const getFor = (id: string, reply: Record<string, JsonValue>): void => {
 		writeFileSync(join(getDir, `${id}.json`), `${JSON.stringify(reply)}\n`);
 	};
-	const startedRecently = new Date(Date.now() - 30000).toISOString();
+
+	const startedRecently = new Date(Date.now() - 30_000).toISOString();
 	getFor("run-1", {
 		workflow_name: "factory-build-gated",
 		working_path: alpha.repo,
 		metadata: { terminal_graph: { node_ids: ["bead", "work", "checks", "spec"] } },
 		nodes: [
 			{ nodeId: "bead", state: "completed", durationMs: 5000 },
-			{ nodeId: "work", state: "completed", durationMs: 65000, execution: { binding: { model: { requested: "chain/work" }, sessionPreview: "sessA" } } },
+			{ nodeId: "work", state: "completed", durationMs: 65_000, execution: { binding: { model: { requested: "chain/work" }, sessionPreview: "sessA" } } },
 			{ nodeId: "checks", state: "running", startedAt: startedRecently, execution: { binding: { model: { requested: "chain/work" } } } },
 		],
 	});
@@ -674,7 +1002,7 @@ const scratchMac = (): Mac => {
 		working_path: alpha.repo,
 		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
 		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
 			{ nodeId: "land", state: "skipped" },
 		],
 	});
@@ -683,7 +1011,7 @@ const scratchMac = (): Mac => {
 		working_path: zeta.repo,
 		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
 		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
 			{ nodeId: "land", state: "skipped" },
 		],
 	});
@@ -692,7 +1020,7 @@ const scratchMac = (): Mac => {
 		working_path: alpha.repo,
 		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
 		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120000, execution: { binding: { model: { requested: "chain/work" } } } },
+			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
 			{ nodeId: "land", state: "completed", durationMs: 3000 },
 		],
 	});
@@ -701,13 +1029,7 @@ const scratchMac = (): Mac => {
 	// Each Run's message names gamma's Project Manager pane and the Bead it gates.
 	const attentionDir = join(root, "attention");
 	mkdirSync(attentionDir);
-	const gateItem = (run: string, question: string): Record<string, unknown> => ({
-		kind: "attention",
-		form: "approval",
-		message: question,
-		pausedAt: new Date().toISOString(),
-		run: { id: run, workflow: "factory-build-gated" },
-	});
+
 	writeFileSync(join(attentionDir, "gamma.json"), `${JSON.stringify({ ok: true, items: [gateItem("run-gate-1", gateQuestion1), gateItem("run-gate-2", gateQuestion2)] })}\n`);
 	writeFileSync(join(attentionDir, "run-run-gate-1.json"), `${JSON.stringify({ ok: true, item: gateItem("run-gate-1", gateQuestion1) })}\n`);
 	writeFileSync(join(attentionDir, "run-run-gate-2.json"), `${JSON.stringify({ ok: true, item: gateItem("run-gate-2", gateQuestion2) })}\n`);
@@ -796,7 +1118,9 @@ const freePort = (): Promise<number> =>
 		listener.on("error", reject);
 		listener.listen(0, "127.0.0.1", () => {
 			const address = listener.address();
-			if (address === null || typeof address === "string") {return reject(new Error("the kernel named no port"));}
+
+			if (address === null || isTextAddress(address)) {return reject(new Error("the kernel named no port"));}
+
 			listener.close(() => resolve(address.port));
 		});
 	});
@@ -804,7 +1128,8 @@ const freePort = (): Promise<number> =>
 /** Wait until something accepts a connection on the port. */
 const listening = (port: number): Promise<void> =>
 	new Promise((resolve, reject) => {
-		const deadline = Date.now() + 10000;
+		const deadline = Date.now() + 10_000;
+
 		const attempt = () => {
 			const socket = connect({ host: "127.0.0.1", port });
 			socket.on("connect", () => {
@@ -816,6 +1141,7 @@ const listening = (port: number): Promise<void> =>
 				else {setTimeout(attempt, 25);}
 			});
 		};
+
 		attempt();
 	});
 
@@ -836,13 +1162,17 @@ const start = async (command = hubServe, env?: NodeJS.ProcessEnv): Promise<{
 			new Promise((resolve, reject) => {
 				// A browser fetch sends its body's length; this client writes it the same way.
 				const sentHeaders = body === undefined ? headers : { ...headers, "Content-Length": String(Buffer.byteLength(body)) };
+
 				const call = request({ host: "127.0.0.1", port, path, method, headers: sentHeaders }, (answer) => {
 					const chunks: Array<Buffer> = [];
 					answer.on("data", (chunk: Buffer) => chunks.push(chunk));
 					answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks).toString("utf8") }));
 				});
+
 				call.on("error", reject);
+
 				if (body !== undefined) {call.write(body);}
+
 				call.end();
 			}),
 		stop: () => server.kill(),
@@ -852,6 +1182,7 @@ const start = async (command = hubServe, env?: NodeJS.ProcessEnv): Promise<{
 /** One GET through a stand-in address, following redirects the way a browser does and handing back the final address. */
 const getThrough = async (startUrl: URL): Promise<{ url: URL; reply: Reply }> => {
 	let url = startUrl;
+
 	for (let hop = 0; hop < 5; hop++) {
 		const reply = await new Promise<Reply>((resolve, reject) => {
 			const call = request({ host: url.hostname, port: Number(url.port), path: `${url.pathname}${url.search}`, method: "GET" }, (answer) => {
@@ -859,17 +1190,21 @@ const getThrough = async (startUrl: URL): Promise<{ url: URL; reply: Reply }> =>
 				answer.on("data", (chunk: Buffer) => chunks.push(chunk));
 				answer.on("end", () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: Buffer.concat(chunks).toString("utf8") }));
 			});
+
 			call.on("error", reject);
 			call.end();
 		});
+
 		const location = reply.headers.location;
-		if (reply.status >= 300 && reply.status < 400 && typeof location === "string") {
+
+		if (reply.status >= 300 && reply.status < 400 && isSingleHeader(location)) {
 			url = new URL(location, url);
 			continue;
 		}
 
 		return { url, reply };
 	}
+
 	throw new Error(`too many redirects from ${startUrl.href}`);
 };
 
@@ -884,29 +1219,36 @@ const getThrough = async (startUrl: URL): Promise<{ url: URL; reply: Reply }> =>
 const startTailscaleStandin = async (hubPort: number): Promise<{ port: number; stop: () => void }> => {
 	const proxy = createHttpServer((incoming, outgoing) => {
 		const path = (incoming.url ?? "/").split("?")[0] ?? "/";
+
 		if (path === "/hub") {
 			outgoing.writeHead(301, { Location: "/hub/" });
 			outgoing.end();
+
 			return;
 		}
+
 		if (!path.startsWith("/hub/")) {
 			outgoing.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
 			outgoing.end("not found\n");
+
 			return;
 		}
+
 		const call = request({ host: "127.0.0.1", port: hubPort, path: path.slice("/hub".length), method: incoming.method ?? "GET" }, (answer) => {
 			outgoing.writeHead(answer.statusCode ?? 500, answer.headers);
 			answer.pipe(outgoing);
 		});
+
 		call.on("error", () => {
 			outgoing.writeHead(502);
 			outgoing.end();
 		});
 		call.end();
 	});
-	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+
+	await new Promise<void>((resolve) => { proxy.listen(0, "127.0.0.1", resolve); });
 	const address = proxy.address();
-	assert.ok(address !== null && typeof address !== "string", "the stand-in's kernel named a port");
+	assert.ok(address !== null && !isTextAddress(address), "the stand-in's kernel named a port");
 
 	return { port: address.port, stop: () => { proxy.closeAllConnections(); proxy.close(); } };
 };
@@ -919,7 +1261,7 @@ void test("the page's data counts what is in motion and lists each active projec
 	assert.equal(answer.status, 200);
 	assert.match(String(answer.headers["content-type"]), /application\/json/);
 
-	const data = JSON.parse(answer.body) as HubData;
+	const data = hubDataOf(answer.body);
 	// Alpha, epsilon, socratic-dialogue-facilitator, pi-plain-voice and
 	// pi-prompt-autocorrect are in motion: alpha's EM is up with two Runs running or
 	// paused, epsilon has one Run running, and the other three projects' EMs are up
@@ -961,7 +1303,7 @@ void test("the page's data carries the priority floor the Profile names, through
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(data.priority_floor, 1, "a Profile naming PRIORITY_FLOOR=P1 gives the page a P1 floor");
 });
 
@@ -978,7 +1320,7 @@ void test("sections at the same priority stand A to Z by their letters, whatever
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	assert.deepEqual(
 		data.projects.filter((project) => project.priority === 0).map((project) => project.project),
 		["beta", "epsilon", "Zulu"],
@@ -1000,14 +1342,14 @@ void test("page order, go eligibility and the priority write pick the same root 
 	const decoyId = bead(repo, ["--type=task", "--title=Omega labelled task", `--parent=${holderId}`, "--labels=project-root", "-p=0"]);
 	// bd stamps a Bead's creation to the second, so the decoy is made more than a
 	// second before the true root: earliest by time, not by a tie.
-	await new Promise((resolve) => setTimeout(resolve, 1100));
+	await new Promise((resolve) => { setTimeout(resolve, 1100); });
 	const trueRootId = bead(repo, ["--type=epic", "--title=omega", "--labels=project-root", "-p=3"]);
 	bead(repo, ["--type=epic", "--title=Omega Epic", `--parent=${trueRootId}`]);
 	t.after(addToProjects(machine, repo));
 	const hub = await start();
 	t.after(hub.stop);
 
-	const before = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const before = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(before.projects.find((each) => each.project === "omega")?.priority, 3, "the page shows the true root Bead's P3, not the earlier labelled task's P0");
 	assert.deepEqual(
 		before.projects.map((project) => project.project),
@@ -1022,7 +1364,7 @@ void test("page order, go eligibility and the priority write pick the same root 
 	assert.equal(reply.status, 200, reply.body);
 	assert.equal(priorityOfRoot(repo, trueRootId), 1, "the priority write landed on the true root Bead");
 	assert.equal(priorityOfRoot(repo, decoyId), 0, "and the earlier labelled task kept its P0, written by nobody");
-	const after = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const after = hubDataOf((await hub.ask("/data.json")).body);
 	assert.deepEqual(
 		after.projects.map((project) => project.project),
 		["beta", "epsilon", "gamma", "omega", "pi-plain-voice", "pi-prompt-autocorrect", "socratic-dialogue-facilitator", "alpha"],
@@ -1043,13 +1385,15 @@ void test("a Run counts once, under the project it belongs to, when Archon lists
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+
 	const runCountOf = (projectName: string): number => {
 		const project = data.projects.find((each) => each.project === projectName);
 		assert.ok(project, `${projectName} has a section`);
 
 		return project.run_count;
 	};
+
 	// The stand-in Archon lists alpha's and epsilon's Runs for beta too, because it
 	// has never registered beta's folder (fac-ook.9). Beta's own count stays at 0,
 	// alpha and epsilon keep their own Runs, and the top count is the Runs in motion
@@ -1067,7 +1411,7 @@ void test("inside a project, each running Epic Manager carries its in-progress B
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	const project = data.projects.find((each) => each.project === "alpha");
 	assert.ok(project, "alpha has a section");
 	// One section for alpha's one Epic Manager whose pane is up, carrying its two
@@ -1101,7 +1445,7 @@ void test("an Epic Manager up in another project gets a section with nothing in 
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	const socratic = data.projects.find((each) => each.project === "socratic-dialogue-facilitator");
 	assert.ok(socratic, "socratic-dialogue-facilitator has a section");
 	assert.deepEqual(
@@ -1116,10 +1460,12 @@ void test("an opened Bead shows its Run's node tree and the Bead's text as Markd
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+
 	const running = data.projects
 		.find((each) => each.project === "alpha")
 		?.epic_managers[0]?.beads.find((bead) => bead.title === "Running bead");
+
 	assert.ok(running, "the running Bead is listed under alpha's Epic Manager");
 	// The Bead's own text rides along whole, for the page to render as Markdown.
 	assert.equal(running.description, runningDescription);
@@ -1139,11 +1485,7 @@ void test("an opened Bead shows its Run's node tree and the Bead's text as Markd
 	assert.equal(checks?.state, "running");
 	assert.equal(checks?.model, "DeepSeek V4.1 Flash \u00b7 max");
 	assert.match(checks?.duration ?? "", /^(\d+s|\d+m|\d+h(\d+m)?)$/, "a running node's duration is its time so far, in the bar's one format");
-	const durationSeconds = (text: string): number => {
-		const hours = /^(\d+)h(\d+)?m?$/.exec(text);
-		if (hours) {return Number(hours[1]) * 3600 + Number(hours[2] ?? 0) * 60;}
-		return Number(text.replace(/[sm]$/, "")) * (text.endsWith("m") ? 60 : 1);
-	};
+
 	assert.ok(durationSeconds(checks?.duration ?? "0s") >= 30, "and at least the thirty seconds the fixture node has been running");
 	assert.deepEqual(running.run.nodes[3], { id: "spec", state: "pending", duration: null, model: "Claude Opus 5.5 \u00b7 high" });
 });
@@ -1152,30 +1494,34 @@ void test("the page's data is rebuilt at most once a second, so polling every fe
 	const machine = scratchMac();
 	const hub = await start();
 	t.after(hub.stop);
+
 	const stoppedPanes = `${JSON.stringify({ result: { panes: [
 		{ label: "em-alpha-fac-99", pane_id: "w1:p9", cwd: "alpha" },
 		{ label: "em-socratic-dialogue-fa-fac-as77", pane_id: "w1:p7", cwd: "socratic-dialogue-facilitator" },
 	] } })}\n`;
+
 	const upPanes = readFileSync(machine.panes, "utf8");
 	t.after(() => writeFileSync(machine.panes, upPanes));
 
-	const first = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const first = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(first.counts.ems, 4, "alpha's, socratic-dialogue-facilitator's and both pi-* projects' Epic Managers are up");
 
 	// Their panes stop. The page asks again straight away and gets the answer just
 	// built, not a second rebuild: on a Mac with many projects one build reads
 	// every project's Beads, Runs and Asks, and the page asks every few seconds.
 	writeFileSync(machine.panes, stoppedPanes);
-	const again = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const again = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(again.counts.ems, 4, "the answer just built is served again, not rebuilt");
 
 	// Once the cache's second is out, the next ask rebuilds and the stopped panes show.
-	const deadline = Date.now() + 90000;
+	const deadline = Date.now() + 90_000;
 	let settled = again;
+
 	while (settled.counts.ems !== 0 && Date.now() < deadline) {
-		await new Promise((resolve) => setTimeout(resolve, 250));
-		settled = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+		await new Promise((resolve) => { setTimeout(resolve, 250); });
+		settled = hubDataOf((await hub.ask("/data.json")).body);
 	}
+
 	// Alpha's two Runs are still in motion beside epsilon's one; only the Epic Managers stopped.
 	assert.deepEqual(settled.counts, { projects: 2, ems: 0, runs: 3 }, "after the cache expires the stopped Epic Managers no longer count");
 });
@@ -1217,6 +1563,7 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 		const globalSection = pageElement();
 		const projects = pageElement();
 		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
+
 		const sandbox = {
 			location: { pathname, href: pageUrl.href },
 			document: {
@@ -1226,14 +1573,24 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 			fetch: async (asked: string) => {
 				const { reply } = await getThrough(new URL(asked, pageUrl));
 
-				return { ok: reply.status === 200, status: reply.status, json: async () => JSON.parse(reply.body) as unknown };
+				return { ok: reply.status === 200, status: reply.status, json: async (): Promise<JsonValue> => {
+					const parsed: unknown = JSON.parse(reply.body);
+
+					if (!isJsonValue(parsed)) {
+						throw new Error("the hub server answered with a body that is not JSON data");
+					}
+
+					return parsed;
+				} };
 			},
 			setInterval: () => 1,
 		};
+
 		runInContext(scriptMatch[1] ?? "", createContext(sandbox));
-		const deadline = Date.now() + 30000;
+		const deadline = Date.now() + 30_000;
+
 		while (counts.textContent === "" && Date.now() < deadline) {
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			await new Promise((resolve) => { setTimeout(resolve, 100); });
 		}
 
 		return counts.textContent;
@@ -1275,6 +1632,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	const projects = pageElement();
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
+
 	const sandbox = {
 		location: { pathname: "/" },
 		document: {
@@ -1285,6 +1643,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 			if (options?.method === "POST") {
 				sentToServer.push({ path: asked, headers: options.headers ?? {}, body: options.body ?? "" });
 				const replied = postReply?.();
+
 				if (replied) {
 					return { ok: replied.status >= 200 && replied.status < 300, status: replied.status, json: async () => ({ message: replied.message }) };
 				}
@@ -1298,12 +1657,9 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 			return 1;
 		},
 	};
+
 	runInContext(scriptMatch[1], createContext(sandbox));
-	const tick = async (): Promise<void> => {
-		for (let step = 0; step < 5; step++) {
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		}
-	};
+
 	await tick();
 	assert.ok(refresh, "the page refreshes on an interval");
 	const captured = refresh;
@@ -1331,15 +1687,10 @@ void test("a project section the person opens stays open when the next data arri
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+
 	// The browser a caller already is, stood in for at the edge by runPage above. The
 	// second arrival below is that interval firing, exactly as on the phone.
-	const dataOf = (alphaRuns: number): HubData => ({
-		counts: { projects: 2, ems: 1, runs: alphaRuns + 1 },
-		projects: [
-			{ project: "beta", priority: 0, em_count: 0, run_count: 0, asks: [], epic_managers: [] },
-			{ project: "alpha", priority: 2, em_count: 1, run_count: alphaRuns, asks: [], epic_managers: [] },
-		],
-	});
+
 	let data = dataOf(2);
 	const page = await runPage(answer.body, () => data);
 	const sectionFor = (name: string): PageElement => page.sectionUnder(page.projects, `${name} ·`);
@@ -1418,6 +1769,7 @@ void test("each count word agrees with its number, one and two included", async 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+
 	const oneOfEach: HubData = {
 		...openedBeadData,
 		counts: { projects: 1, ems: 1, runs: 1 },
@@ -1427,6 +1779,7 @@ void test("each count word agrees with its number, one and two included", async 
 			epic_managers: project.epic_managers.map((em) => ({ ...em, run_count: 1 })),
 		})),
 	};
+
 	let current = oneOfEach;
 	const page = await runPage(answer.body, () => current);
 	assert.equal(page.counts.textContent, "1 project \u00b7 1 Epic Manager \u00b7 1 Run in motion", "one of each reads in the singular at the top of the page");
@@ -1479,6 +1832,7 @@ void test("the hub server answers on the loopback address only", async (t) => {
 	const other = Object.values(networkInterfaces())
 		.flat()
 		.find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
+
 	if (other === undefined) {return t.skip("this Mac has no address besides the loopback one");}
 
 	const answered = await new Promise<boolean>((resolve) => {
@@ -1493,6 +1847,7 @@ void test("the hub server answers on the loopback address only", async (t) => {
 		});
 		socket.on("error", () => resolve(false));
 	});
+
 	assert.equal(answered, false, `nothing answers at ${other.address}:${hub.port}`);
 });
 
@@ -1507,11 +1862,13 @@ const pageKey = (body: string): string => {
 /** One fresh open Ask on a fresh Bead in a scratch project, asked by the pane named when one is given. */
 const freshAsk = (machine: Mac, repo: string, question: string, askingPane?: string): string => {
 	const id = bead(repo, ["--type=task", `--title=${question}`]);
+
 	const asked = spawnSync(factoryCommand, ["ask", id, "decision", question], {
 		cwd: repo,
 		encoding: "utf8",
 		env: askingPane ? { ...machine.env, FACTORY_PM_AGENT: askingPane } : machine.env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 
 	return id;
@@ -1524,18 +1881,41 @@ const openAsksOf = (machine: Mac, repo: string): Array<HubAsk & { run: string | 
 		encoding: "utf8",
 		env: machine.env,
 	});
+
 	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
 
-	return JSON.parse(listed.stdout) as Array<HubAsk & { run: string | null }>;
+	const parsed: unknown = JSON.parse(listed.stdout);
+
+	if (!Array.isArray(parsed) || !parsed.every(isHubAsk)) {
+		throw new Error("factory asks did not answer with its open Asks");
+	}
+
+	return parsed;
 };
+
+/** A guard that checks one comment row as bd reads it back before the test reads its text. */
+function isCommentRow(value: unknown): value is { text: string } {
+	return isRecord(value) && isText(value.text);
+}
 
 /** The comments on a Bead in a scratch repo, as bd reads them back. */
 const commentsOn = (repo: string, beadId: string): Array<string> => {
 	const listed = spawnSync("bd", ["-C", repo, "comments", beadId, "--json"], { encoding: "utf8" });
 	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
 
-	return (JSON.parse(listed.stdout) as Array<{ text: string }>).map((comment) => comment.text);
+	const parsed: unknown = JSON.parse(listed.stdout);
+
+	if (!Array.isArray(parsed) || !parsed.every(isCommentRow)) {
+		throw new Error("bd did not answer with the Bead's comments");
+	}
+
+	return parsed.map((comment) => comment.text);
 };
+
+/** A guard that checks one Bead row as bd reads it back before the test reads its priority. */
+function isPriorityRow(value: unknown): value is { id: string; priority: number } {
+	return isRecord(value) && isText(value.id) && isNumber(value.priority);
+}
 
 /** One pane's file beside its Notices, its suffix included, or nothing when no file is there. */
 const noticeFileFor = (machine: Mac, pane: string, suffix: string): string => {
@@ -1555,15 +1935,15 @@ const heldFor = (machine: Mac, pane: string): string => noticeFileFor(machine, p
 type Hub = Awaited<ReturnType<typeof start>>;
 
 /** One answer sent to the hub server the way the page sends it, with the headers given. */
-const answerViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+const answerViaHub = (hub: Hub, payload: Record<string, JsonValue>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/answer", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
 /** One priority change sent to the hub server the way the page sends it, with the headers given. */
-const priorityViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+const priorityViaHub = (hub: Hub, payload: Record<string, JsonValue>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/priority", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
 /** One "go" sent to the hub server the way the page sends it, with the headers given. */
-const goViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+const goViaHub = (hub: Hub, payload: Record<string, JsonValue>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/go", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
 /** The global "go" sent to the hub server the way the page's top section sends it, with the headers given. */
@@ -1571,14 +1951,21 @@ const goAllViaHub = (hub: Hub, headers: Record<string, string>): Promise<Reply> 
 	hub.ask("/go-all", "POST", "{}", { "Content-Type": "application/json", ...headers });
 
 /** One priority-floor change sent to the hub server the way the page's global control sends it, with the headers given. */
-const floorViaHub = (hub: Hub, payload: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> =>
+const floorViaHub = (hub: Hub, payload: Record<string, JsonValue>, headers: Record<string, string>): Promise<Reply> =>
 	hub.ask("/floor", "POST", JSON.stringify(payload), { "Content-Type": "application/json", ...headers });
 
 /** A root Bead's priority as bd reads it back in a scratch repo. */
 const priorityOfRoot = (repo: string, rootId: string): number => {
 	const listed = spawnSync("bd", ["-C", repo, "list", "--all", "--json", "--limit", "0"], { encoding: "utf8" });
 	assert.equal(listed.status, 0, listed.stderr || listed.stdout);
-	const found = (JSON.parse(listed.stdout) as Array<{ id: string; priority: number }>).find((each) => each.id === rootId);
+
+	const parsed: unknown = JSON.parse(listed.stdout);
+
+	if (!Array.isArray(parsed) || !parsed.every(isPriorityRow)) {
+		throw new Error("bd did not answer with its Beads");
+	}
+
+	const found = parsed.find((each) => each.id === rootId);
 	assert.ok(found, "the root Bead is in the project's Beads");
 
 	return found.priority;
@@ -1606,7 +1993,7 @@ void test("every open Ask shows in full in the data, at the project or Epic Mana
 	const hub = await start();
 	t.after(hub.stop);
 
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	const gamma = data.projects.find((each) => each.project === "gamma");
 	assert.ok(gamma, "gamma has a section");
 	// Gamma's gates come first, then its Bead Ask, each word for word as factory asks
@@ -1655,6 +2042,7 @@ void test("the hub server serves a demo video from the demos folder, with the ra
 		assert.equal(refused.status, 404, `${escape} is refused`);
 		assert.doesNotMatch(refused.body, /DEMOS_URL|root:/, "and answers with nothing from outside the demos folder");
 	}
+
 	const missing = await hub.ask("/demos/no-such-run.mp4");
 	assert.equal(missing.status, 404, "a video that is not in the folder is not found, never an error page");
 });
@@ -1669,11 +2057,13 @@ void test("a gate whose video has no published address is served by the hub serv
 	const gammaEnvAsInstalled = readFileSync(gammaEnvPath, "utf8");
 	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
 	const askedBeads: Array<string> = [];
+
 	const answerCleanup = (): void => {
 		for (const id of askedBeads) {
 			spawnSync(factoryCommand, ["answer", id, "yes"], { cwd: machine.repos.gamma, encoding: "utf8", env: machine.env });
 		}
 	};
+
 	t.after(() => {
 		writeFileSync(profilePath, profileAsInstalled);
 		writeFileSync(gammaEnvPath, gammaEnvAsInstalled);
@@ -1686,15 +2076,18 @@ void test("a gate whose video has no published address is served by the hub serv
 	const landingOn = (name: string): string => {
 		const id = bead(machine.repos.gamma, ["--type=task", `--title=${name}`]);
 		askedBeads.push(id);
+
 		const asked = spawnSync(factoryCommand, ["ask", id, "landing", `Land it? Watch the demo at ${join(demosDir, name)} first.`], {
 			cwd: machine.repos.gamma,
 			encoding: "utf8",
 			env: machine.env,
 		});
+
 		assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 
 		return id;
 	};
+
 	mkdirSync(join(demosDir, "sub"), { recursive: true });
 	writeFileSync(join(demosDir, "sub", "run-sub.mp4"), "video\n");
 	const presentLanding = landingOn("run-gate-1.mp4");
@@ -1711,18 +2104,22 @@ void test("a gate whose video has no published address is served by the hub serv
 	// from the Factory's demos folder both halves share.
 	writeFileSync(gammaEnvPath, `${gammaEnvAsInstalled}FACTORY_DEMOS=${join(demosDir, "elsewhere")}\n`);
 
-	const dataOf = async (): Promise<HubData> => JSON.parse((await hub.ask("/data.json")).body) as HubData;
-	const deadline = Date.now() + 30000;
+	const dataOf = async (): Promise<HubData> => hubDataOf((await hub.ask("/data.json")).body);
+	const deadline = Date.now() + 30_000;
 	let gammaAsks: Array<HubAsk> = [];
+
 	while (Date.now() < deadline) {
 		gammaAsks = (await dataOf()).projects.find((each) => each.project === "gamma")?.asks ?? [];
 		const gateReady = gammaAsks.some((ask) => ask.run === "run-gate-1" && ask.video === "demos/run-gate-1.mp4");
 		const presentReady = gammaAsks.some((ask) => ask.bead === presentLanding && ask.video === "demos/run-gate-1.mp4");
 		const subReady = gammaAsks.some((ask) => ask.bead === subLanding && ask.video === "demos/sub/run-sub.mp4");
 		const missingReady = gammaAsks.some((ask) => ask.bead === missingLanding && ask.video === null && ask.video_gone === true);
+
 		if (gateReady && presentReady && subReady && missingReady) {break;}
-		await new Promise((resolve) => setTimeout(resolve, 250));
+
+		await new Promise((resolve) => { setTimeout(resolve, 250); });
 	}
+
 	const gate = gammaAsks.find((ask) => ask.run === "run-gate-1");
 	assert.equal(gate?.video, "demos/run-gate-1.mp4", "the gate's unpublished video is addressed through the hub server");
 	assert.equal(gate?.video_gone, false, "and it is there, not gone");
@@ -1747,6 +2144,7 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	assert.match(answer.body, /overflow-wrap:\s*anywhere/, "and wraps inside the page's width rather than running off it");
 	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
 	const emAsk: HubAsk = { bead: "fac-99", run: null, kind: "decision", question: alphaAskQuestion, video: null, asking_pane: "em-alpha-fac-99" };
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 1, runs: 0 },
 		projects: [{
@@ -1758,19 +2156,16 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 			epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: [emAsk], beads: [] }],
 		}],
 	};
+
 	const page = await runPage(answer.body, () => data);
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
 	const emSection = page.sectionUnder(projectSection, "Mobile page \u00b7");
 	assert.equal(projectSection.open, true, "the project section holding an Ask starts open, so the question is seen on first load");
 	assert.equal(emSection.open, true, "and so does the Epic Manager section holding one");
+
 	// Each Ask is a plain block at the level it belongs to: not a collapsible
 	// section of its own, so nothing about it starts shut.
-	const directAsk = (section: PageElement, question: string): PageElement => {
-		const found = Array.from(section.children).find((child) => child.tagName === "div" && child.textContent.includes(question));
-		assert.ok(found, `an Ask block showing ${question} sits directly in its section`);
 
-		return found;
-	};
 	const projectAsk = directAsk(projectSection, gateQuestion1);
 	assert.equal(projectAsk.tagName, "div", "a project-level Ask is a plain block, never a collapsible section");
 	const emAskBlock = directAsk(emSection, alphaAskQuestion);
@@ -1780,6 +2175,7 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	const videoLink = walkPage(projectAsk).find((each) => each.tagName === "a");
 	assert.ok(videoLink, "the gate's demo link is on the page");
 	assert.equal(videoLink.href, gateVideo("run-gate-1"), "pointing at the gate's demo video");
+
 	// One tap on Yes answers the gate with the word yes, carrying the key the page
 	// was served with, exactly as the typed box answers the Epic Manager's Ask.
 	const buttonIn = (block: PageElement, label: string): PageElement => {
@@ -1788,15 +2184,16 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 
 		return found;
 	};
+
 	await buttonIn(projectAsk, "Yes").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "tapping Yes sent one answer");
-	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "alpha", bead: "alpha-1", run: "run-gate-1", answer: "yes" });
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? ""), { project: "alpha", bead: "alpha-1", run: "run-gate-1", answer: "yes" });
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
 	const typed = boxIn(emAskBlock, "the Epic Manager's Ask carries a box for a typed answer");
 	typed.value = "Start it Tuesday.";
 	await buttonIn(emAskBlock, "Answer").onclick?.();
 	assert.equal(page.sentToServer.length, 2, "answering in the box sent a second answer");
-	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { project: "alpha", bead: "fac-99", run: null, answer: "Start it Tuesday." });
+	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? ""), { project: "alpha", bead: "fac-99", run: null, answer: "Start it Tuesday." });
 });
 
 void test("on the page a plain Ask and each grilling card takes its answer in a multi-line box holding several lines", async (t) => {
@@ -1814,11 +2211,13 @@ void test("on the page a plain Ask and each grilling card takes its answer in a 
 	const { block } = await grillingPage(hub);
 	const cards = withClass(block, "grilling-question");
 	assert.equal(cards.length, 3, "the round shows its three cards");
+
 	for (const card of cards) {
 		const cardBox = boxIn(card, "each grilling card carries its box for its own answer");
 		assert.equal(cardBox.tagName, "textarea", "each grilling card's answer box is a multi-line textarea");
 		assert.ok(cardBox.rows >= 3, "and it holds several lines at once");
 	}
+
 	assert.equal(walkPage(block).filter((each) => each.tagName === "input").length, 0, "and no single-line input remains on any card");
 });
 
@@ -1843,11 +2242,14 @@ void test("a gate and a landing Ask each play their demo video on the page, with
 	const landingQuestion = "Land the Epic? The demo shows the new page.";
 	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
 	const landingAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: landingQuestion, video: "demos/epic-demo.mp4", asking_pane: "pm-alpha" };
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [gateAsk, landingAsk], epic_managers: [] }],
 	};
+
 	const page = await runPage(answer.body, () => data);
+
 	for (const [ask, question] of [[gateAsk, gateQuestion1], [landingAsk, landingQuestion]] as const) {
 		const block = askBlockOf(page, question);
 		const player = walkPage(block).find((each) => each.tagName === "video");
@@ -1876,10 +2278,12 @@ void test("a missing demo video shows a plain line saying it is gone, never an e
 
 	const answer = await hub.ask("/");
 	const goneLine = "This demo video is gone.";
+
 	const dataWith = (ask: HubAsk): HubData => ({
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
 	});
+
 	// The data already knows the file is gone: the page says so plainly and
 	// offers no player pointing at nothing.
 	const goneAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: "Land it?", video: null, video_gone: true, asking_pane: "pm-alpha" };
@@ -1912,10 +2316,12 @@ void test("a refresh does not restart a demo video the page is already showing, 
 	// src back resolved against the page: comparing the resolved src with the
 	// relative address would reload the video on every refresh.
 	const landingAsk: HubAsk = { bead: "fac-99", run: null, kind: "landing", question: "Land it?", video: "demos/epic-demo.mp4", asking_pane: "pm-alpha" };
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [landingAsk], epic_managers: [] }],
 	};
+
 	const page = await runPage(answer.body, () => data);
 	const block = askBlockOf(page, "Land it?");
 	const player = walkPage(block).find((each) => each.tagName === "video");
@@ -1939,13 +2345,16 @@ void test("a refresh does not restart a demo video the page is already showing, 
  * a poll or two to show.
  */
 const dataWithAsk = async (hub: Hub, project: string, beadId: string): Promise<{ data: HubData; ask: HubAsk }> => {
-	const deadline = Date.now() + 30000;
+	const deadline = Date.now() + 30_000;
+
 	for (;;) {
-		const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+		const data = hubDataOf((await hub.ask("/data.json")).body);
 		const found = data.projects.find((each) => each.project === project)?.asks.find((ask) => ask.bead === beadId);
+
 		if (found) {return { data, ask: found };}
+
 		assert.ok(Date.now() < deadline, `the data shows an Ask on ${beadId} in ${project} within thirty seconds`);
-		await new Promise((resolve) => setTimeout(resolve, 250));
+		await new Promise((resolve) => { setTimeout(resolve, 250); });
 	}
 };
 
@@ -1953,6 +2362,7 @@ void test("a spec-review Ask shows its Epic's Spec as Markdown under its questio
 	const machine = scratchMac();
 	const hub = await start();
 	t.after(hub.stop);
+
 	// The Spec an Epic carries in its description, in three sections the way a Spec
 	// is written: a problem, a solution and how it is tested.
 	const spec = [
@@ -1968,12 +2378,15 @@ void test("a spec-review Ask shows its Epic's Spec as Markdown under its questio
 		"",
 		"A test drives the page the way a browser does.",
 	].join("\n");
+
 	const epic = bead(machine.repos.alpha, ["--type=epic", "--title=Spec review epic", `--parent=${machine.alphaRoot}`, `--description=${spec}`]);
+
 	const asked = spawnSync(factoryCommand, ["ask", epic, "spec-review", "Approve this Spec?"], {
 		cwd: machine.repos.alpha,
 		encoding: "utf8",
 		env: machine.env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	t.after(() => {
 		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
@@ -2019,19 +2432,23 @@ void test("a landing Ask shows its Epic's closed Beads one line each, the change
 	const openOne = bead(machine.repos.alpha, ["--type=task", "--title=Open landing work", `--parent=${epic}`]);
 	const nestedClosed = bead(machine.repos.alpha, ["--type=task", "--title=Nested closed work", `--parent=${closedOne}`]);
 	const unrelatedClosed = bead(machine.repos.alpha, ["--type=task", "--title=Unrelated closed work"]);
+
 	for (const id of [nestedClosed, closedOne, closedTwo, unrelatedClosed]) {
 		runOrFail(machine.repos.alpha, "bd", ["close", id]);
 	}
+
 	// The question as a Project Manager puts a landing: the change named in it and
 	// the demo video in this Mac's demos folder, both as given there.
 	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
 	const changeAddress = "https://example.test/pull/42";
 	const question = `Land the Landing review epic? The change is ${changeAddress}. Watch the demo at ${join(demosDir, "run-gate-1.mp4")} first.`;
+
 	const asked = spawnSync(factoryCommand, ["ask", epic, "landing", question], {
 		cwd: machine.repos.alpha,
 		encoding: "utf8",
 		env: machine.env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	t.after(() => {
 		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
@@ -2073,7 +2490,7 @@ void test("a landing Ask shows its Epic's closed Beads one line each, the change
 	assert.equal(player.src, pageAddress("demos/run-gate-1.mp4"), "from the address the Ask carries");
 	assert.equal(player.controls, true, "with controls the person can tap");
 	const elements = walkPage(block);
-	assert.ok(elements.indexOf(lines[0] as PageElement) < elements.indexOf(changeLink), "the closed Beads stand ahead of the change's address");
+	assert.ok(elements.indexOf(lines[0]) < elements.indexOf(changeLink), "the closed Beads stand ahead of the change's address");
 	assert.ok(elements.indexOf(changeLink) < elements.indexOf(player), "and the change's address ahead of the video");
 	assert.ok(elements.indexOf(player) < elements.findIndex((each) => each.tagName === "textarea"), "and the video ahead of the box for typed words");
 	buttonIn(block, "Yes");
@@ -2093,11 +2510,13 @@ void test("a landing Ask whose question names only the change's branch shows tha
 	// The question as a Project Manager puts a squash landing: the Epic's branch named in it as plain words, no address for the change, and the demo video in this Mac's demos folder.
 	const demosDir = join(machine.home, ".local", "share", "factory", "demos");
 	const question = `Land the Branch-only landing epic? The closed work passed every check. The change is on branch ${branch}. Watch the demo at ${join(demosDir, "run-gate-2.mp4")} first.`;
+
 	const asked = spawnSync(factoryCommand, ["ask", epic, "landing", question], {
 		cwd: machine.repos.alpha,
 		encoding: "utf8",
 		env: machine.env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	t.after(() => {
 		spawnSync(factoryCommand, ["answer", epic, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
@@ -2121,13 +2540,13 @@ void test("a landing Ask whose question names only the change's branch shows tha
 	const changeLines = withClass(block, "change-address");
 	assert.equal(changeLines.length, 1, "the change's branch stands on its own line under the closed Beads, though the question gives it no address to link");
 	assert.equal(changeLines[0]?.textContent, `Change: ${branch}`, "spelling the branch exactly as the question gives it");
-	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	assert.equal(walkPage(changeLines[0]).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
 	const player = walkPage(block).find((each) => each.tagName === "video");
 	assert.ok(player, "its demo video plays under the question, the way a gate's does");
 	assert.equal(player.src, pageAddress("demos/run-gate-2.mp4"), "from the address the Ask carries");
 	const elements = walkPage(block);
-	assert.ok(elements.indexOf(lines[0] as PageElement) < elements.indexOf(changeLines[0] as PageElement), "the closed Beads stand ahead of the change's branch");
-	assert.ok(elements.indexOf(changeLines[0] as PageElement) < elements.indexOf(player), "and the change's branch ahead of the video");
+	assert.ok(elements.indexOf(lines[0]) < elements.indexOf(changeLines[0]), "the closed Beads stand ahead of the change's branch");
+	assert.ok(elements.indexOf(changeLines[0]) < elements.indexOf(player), "and the change's branch ahead of the video");
 	buttonIn(block, "Yes");
 	boxIn(block, "the landing Ask still carries its box for typed words");
 });
@@ -2138,11 +2557,13 @@ void test("a promotion Ask shows develop as the change, though its root Bead nam
 	t.after(hub.stop);
 	// A promotion is a landing Ask on the project's root Bead (fac-as77.1.5): no Epic stands behind it to label a branch, and its question names the branch it promotes bare, with no word "branch" and no address for it.
 	const question = "Promote develop onto main? It carries the landed Epics, and every check passed. Land it?";
+
 	const asked = spawnSync(factoryCommand, ["ask", machine.alphaRoot, "landing", question], {
 		cwd: machine.repos.alpha,
 		encoding: "utf8",
 		env: machine.env,
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	t.after(() => {
 		spawnSync(factoryCommand, ["answer", machine.alphaRoot, "yes"], { cwd: machine.repos.alpha, encoding: "utf8", env: machine.env });
@@ -2158,7 +2579,7 @@ void test("a promotion Ask shows develop as the change, though its root Bead nam
 	const changeLines = withClass(block, "change-address");
 	assert.equal(changeLines.length, 1, "the branch the question names stands on its own line under it, though the question gives it no address to link");
 	assert.equal(changeLines[0]?.textContent, "Change: develop", "spelling the branch exactly as the question gives it");
-	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	assert.equal(walkPage(changeLines[0]).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
 	buttonIn(block, "Yes");
 	boxIn(block, "the promotion Ask still carries its box for typed words");
 });
@@ -2168,6 +2589,7 @@ void test("a landing Ask whose question names a branch in plain words shows it, 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+
 	// No epic-branch label stands behind this landing Ask, so the branch it carries is empty: the branch its question names in plain words is the change it shows.
 	const ask: HubAsk = {
 		bead: "fac-99",
@@ -2180,16 +2602,18 @@ void test("a landing Ask whose question names a branch in plain words shows it, 
 		closed_beads: [{ id: "fac-98", title: "Closed plain-words work" }],
 		change_branch: "",
 	};
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
 	};
+
 	const page = await runPage(answer.body, () => data);
 	const block = askBlockOf(page, "Land the plain-words landing epic?");
 	const changeLines = withClass(block, "change-address");
 	assert.equal(changeLines.length, 1, "the branch the question names in plain words stands on its own line under it");
 	assert.equal(changeLines[0]?.textContent, "Change: fac-99-plain-words-landing", "spelling the branch exactly as the question gives it");
-	assert.equal(walkPage(changeLines[0] as PageElement).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
+	assert.equal(walkPage(changeLines[0]).some((each) => each.tagName === "a"), false, "as plain text, there being no address for it to link to");
 	buttonIn(block, "Yes");
 });
 
@@ -2198,6 +2622,7 @@ void test("an Ask of another kind shows as today, with no Spec and no closed Bea
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+
 	// A decision Ask — another kind beside spec-review and landing — even though
 	// the data it rides in on carries the fields those kinds show: the page shows
 	// it as it always has, by its kind, not by what fields happen to be present.
@@ -2211,10 +2636,12 @@ void test("an Ask of another kind shows as today, with no Spec and no closed Bea
 		spec: "## Problem Statement\n\nWords only a spec-review Ask shows.",
 		closed_beads: [{ id: "fac-1", title: "Closed work only a landing Ask shows" }],
 	};
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [ask], epic_managers: [] }],
 	};
+
 	const page = await runPage(answer.body, () => data);
 	const block = askBlockOf(page, "Should the plain list ship first?");
 	assert.ok(walkPage(block).some((each) => each.tagName === "p" && each.textContent === "Should the plain list ship first?"), "its question shows word for word, as one block");
@@ -2230,7 +2657,7 @@ void test("an Ask of another kind shows as today, with no Spec and no closed Bea
 	await buttonIn(block, "Yes").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "answering it sends one answer, through the same path as any Ask");
 	assert.deepEqual(
-		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		JSON.parse(page.sentToServer[0]?.body ?? ""),
 		{ project: "alpha", bead: "fac-99", run: null, answer: "yes" },
 		"exactly as a plain Ask has always answered",
 	);
@@ -2252,11 +2679,13 @@ void test("a grilling round shows one card per question with its recommended ans
 	assert.match(rendered, /<strong>Ship<\/strong> the <code>archive<\/code> feed first/, "a recommended answer renders as Markdown too");
 	const cards = withClass(block, "grilling-question");
 	assert.equal(cards.length, 3, "one card per question in the round");
+
 	const expectedCards: Array<[string, string, string]> = [
 		["Q1", "Which feed ships first?", "Ship the archive feed first"],
 		["Q2", "What is the list called?", "Keep the plain list name"],
 		["Q3", "When do phones get it?", "Send it to phones from the first day"],
 	];
+
 	for (const [number, title, recommended] of expectedCards) {
 		const card = cards.find((each) => shownText(each).includes(number) && shownText(each).includes(title));
 		assert.ok(card, `a card for ${number} - ${title} shows`);
@@ -2264,6 +2693,7 @@ void test("a grilling round shows one card per question with its recommended ans
 		buttonIn(card, "Yes");
 		boxIn(card, `the card for ${number} carries a box for its own answer`);
 	}
+
 	assert.doesNotMatch(visible, /For your information/, "no For your information heading shows anywhere on the page");
 	assert.doesNotMatch(visible, /The archive key arrives/, "and none of its words show either");
 	assert.doesNotMatch(visible, /alpha feed stays dark/, "including its second part");
@@ -2281,12 +2711,12 @@ void test("answering some questions in a grilling round, skipping one, records o
 	assert.equal(cards.length, 3, "the round has its three cards");
 	// Q1 takes its recommendation, Q2 answers in its own words, and Q3 is
 	// skipped: neither its Yes nor its box is touched.
-	await buttonIn(cards[0] as PageElement, "Yes").onclick?.();
-	boxIn(cards[1] as PageElement).value = "use the live feed name instead";
+	await buttonIn(cards[0], "Yes").onclick?.();
+	boxIn(cards[1]).value = "use the live feed name instead";
 	await buttonIn(block, "Submit answers").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "submitting the round sent one answer, through the same path as any Ask");
 	assert.deepEqual(
-		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		JSON.parse(page.sentToServer[0]?.body ?? ""),
 		{ project: "alpha", bead: "fac-99", run: null, answer: "Q1: yes. Q2: no, use the live feed name instead." },
 		"the recorded answer names the answered questions and leaves the skipped Q3 out, so it stays open",
 	);
@@ -2297,6 +2727,7 @@ void test("typed words that already open with yes or no in a grilling round are 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
+
 	const cases: Array<[string, string]> = [
 		["yes", "Q2: yes."],
 		["yes, the archive one", "Q2: yes, the archive one."],
@@ -2304,15 +2735,16 @@ void test("typed words that already open with yes or no in a grilling round are 
 		["no, use X", "Q2: no, use X."],
 		["archive feed", "Q2: no, archive feed."],
 	];
+
 	for (const [typedWords, expected] of cases) {
 		const page = await runPage(answer.body, () => grillingData(grillingAsk));
 		const block = askBlockOf(page, "Which feed ships first?");
-		const card = withClass(block, "grilling-question")[1] as PageElement;
+		const card = withClass(block, "grilling-question")[1];
 		const box = boxIn(card, "the second card carries its box");
 		box.value = typedWords;
 		await buttonIn(block, "Submit answers").onclick?.();
 		assert.equal(page.sentToServer.length, 1, `typing ${JSON.stringify(typedWords)} sent one answer`);
-		assert.equal((JSON.parse(page.sentToServer[0]?.body ?? "") as { answer: string }).answer, expected, `typing ${JSON.stringify(typedWords)} records ${expected}`);
+		assert.equal(answerOf(page.sentToServer[0]?.body ?? ""), expected, `typing ${JSON.stringify(typedWords)} records ${expected}`);
 	}
 });
 
@@ -2324,7 +2756,7 @@ void test("yes to all in a grilling round records yes", async (t) => {
 	await buttonIn(block, "Yes to all").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "yes to all sent one answer");
 	assert.deepEqual(
-		JSON.parse(page.sentToServer[0]?.body ?? "") as unknown,
+		JSON.parse(page.sentToServer[0]?.body ?? ""),
 		{ project: "alpha", bead: "fac-99", run: null, answer: "yes" },
 		"accepting every recommendation in one tap records the one word yes",
 	);
@@ -2335,12 +2767,14 @@ void test("accepting every question in a grilling round and submitting records y
 	t.after(hub.stop);
 
 	const { page, block } = await grillingPage(hub);
+
 	for (const card of withClass(block, "grilling-question")) {
 		await buttonIn(card, "Yes").onclick?.();
 	}
+
 	await buttonIn(block, "Submit answers").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "submitting sent one answer");
-	assert.equal((JSON.parse(page.sentToServer[0]?.body ?? "") as { answer: string }).answer, "yes", "every question taking its recommendation records yes, not a list of yeses");
+	assert.equal(answerOf(page.sentToServer[0]?.body ?? ""), "yes", "every question taking its recommendation records yes, not a list of yeses");
 });
 
 void test("a grilling Ask whose text is not a round shows as an ordinary Ask", async (t) => {
@@ -2376,18 +2810,18 @@ void test("typed words and a chosen Yes in a grilling round survive a refresh", 
 
 	const { page, block } = await grillingPage(hub);
 	const cards = withClass(block, "grilling-question");
-	await buttonIn(cards[0] as PageElement, "Yes").onclick?.();
-	const box = boxIn(cards[1] as PageElement, "the second card carries its box");
+	await buttonIn(cards[0], "Yes").onclick?.();
+	const box = boxIn(cards[1], "the second card carries its box");
 	box.value = "half-typed answer";
 	box.focused = true;
 	await page.refreshPage();
 	const refreshedCards = withClass(block, "grilling-question");
 	assert.equal(refreshedCards.length, 3, "the refresh shows the same three cards, not a second set");
-	const refreshedBox = boxIn(refreshedCards[1] as PageElement);
+	const refreshedBox = boxIn(refreshedCards[1]);
 	assert.equal(refreshedBox, box, "and the same box element");
 	assert.equal(box.value, "half-typed answer", "with its typed words still there");
 	assert.equal(box.focused, true, "and still focused, so typing carries on through the poll");
-	const refreshedYes = buttonIn(refreshedCards[0] as PageElement, "Yes");
+	const refreshedYes = buttonIn(refreshedCards[0], "Yes");
 	assert.equal(refreshedYes?.className, "grilling-yes selected", "and the chosen Yes on the first card is still chosen");
 });
 
@@ -2415,6 +2849,7 @@ void test("a typed answer survives a refresh with its box still focused, a refus
 
 	const answer = await hub.ask("/");
 	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 2, runs: 0 },
 		projects: [{
@@ -2429,6 +2864,7 @@ void test("a typed answer survives a refresh with its box still focused, a refus
 			],
 		}],
 	};
+
 	const page = await runPage(answer.body, () => data, () => ({ status: 403, message: "only the person can answer from this page" }));
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
 	assert.equal(projectSection.open, true, "the section holding the Ask starts open");
@@ -2472,6 +2908,7 @@ void test("an Ask that arrives on a later refresh opens its project and Epic Man
 	const answer = await hub.ask("/");
 	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
 	const emAsk: HubAsk = { bead: "fac-99", run: null, kind: "decision", question: alphaAskQuestion, video: null, asking_pane: "em-alpha-fac-99" };
+
 	const dataWith = (projectAsks: Array<HubAsk>, emAsks: Array<HubAsk>): HubData => ({
 		counts: { projects: 1, ems: 1, runs: 0 },
 		projects: [{
@@ -2483,6 +2920,7 @@ void test("an Ask that arrives on a later refresh opens its project and Epic Man
 			epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: emAsks, beads: [] }],
 		}],
 	});
+
 	let data = dataWith([], []);
 	const page = await runPage(answer.body, () => data);
 	const projectSection = page.sectionUnder(page.projects, "alpha \u00b7");
@@ -2524,7 +2962,8 @@ void test("projects follow the data's priority order on a refresh while the page
 	const em = (epic: string, title: string, label: string, beads: Array<HubBead>) => ({ epic, epic_title: title, label, run_count: 0, asks: [], beads });
 	const mobile = (beads: Array<HubBead>) => em("fac-99", "Mobile page", "em-alpha-fac-99", beads);
 	const second = () => em("fac-98", "Second epic", "em-alpha-fac-98", []);
-	const project = (name: string, priority: number, asks: Array<HubAsk>, epicManagers: ReturnType<typeof em>[]) => ({ project: name, priority, em_count: epicManagers.length, run_count: 0, asks, epic_managers: epicManagers });
+	const project = (name: string, priority: number, asks: Array<HubAsk>, epicManagers: Array<ReturnType<typeof em>>) => ({ project: name, priority, em_count: epicManagers.length, run_count: 0, asks, epic_managers: epicManagers });
+
 	// First data: alpha ahead of beta, its Epic Managers and Beads in this order.
 	let data: HubData = {
 		counts: { projects: 2, ems: 2, runs: 0 },
@@ -2533,6 +2972,7 @@ void test("projects follow the data's priority order on a refresh while the page
 			project("beta", 2, [], []),
 		],
 	};
+
 	const page = await runPage(answer.body, () => data);
 	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
 	const askBlock = Array.from(alphaSection.children).find((child) => child.tagName === "div" && child.textContent.includes(gateQuestion1));
@@ -2553,9 +2993,7 @@ void test("projects follow the data's priority order on a refresh while the page
 		],
 	};
 	await page.refreshPage();
-	const headersOf = (parent: PageElement): Array<string> => Array.from(parent.children)
-		.filter((child) => child.tagName === "details")
-		.map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0] ?? "");
+
 	assert.deepEqual(
 		Array.from(page.projects.children).map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0]),
 		["gamma", "beta", "alpha"],
@@ -2576,16 +3014,20 @@ void test("a grilling Ask answered from the page records the composed answer on 
 	t.after(hub.stop);
 
 	const id = bead(machine.repos.alpha, ["--type=epic", "--title=Grilling round epic"]);
+
 	const asked = spawnSync(factoryCommand, ["ask", id, "grilling", grillingRound], {
 		cwd: machine.repos.alpha,
 		encoding: "utf8",
 		env: { ...machine.env, FACTORY_PM_AGENT: "em-alpha-fac-99" },
 	});
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+
 	const shown = data.projects
 		.find((each) => each.project === "alpha")
 		?.epic_managers[0]?.asks.find((ask) => ask.bead === id);
+
 	assert.ok(shown, "the grilling Ask rides along in the page's data, under the Epic Manager that asked it");
 	assert.equal(shown.kind, "grilling", "as a grilling Ask");
 	assert.equal(shown.question, grillingRound, "with the round word for word");
@@ -2595,7 +3037,7 @@ void test("a grilling Ask answered from the page records the composed answer on 
 	assert.equal(reply.status, 200, reply.body);
 	assert.ok(!openAsksOf(machine, machine.repos.alpha).some((ask) => ask.bead === id), "the Ask is no longer open");
 	assert.ok(
-		commentsOn(machine.repos.alpha, id).some((text) => new RegExp(`^The Human's answer, \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}: ${composed.replaceAll(".", "\\.")}$`).test(text)),
+		commentsOn(machine.repos.alpha, id).some((text) => new RegExp(`^The Human's answer, \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}: ${composed.replaceAll(".", String.raw`\.`)}$`).test(text)),
 		"the Bead carries the dated composed answer, exactly as the words were sent",
 	);
 	assert.match(noticeFor(machine, "em-alpha-fac-99"), new RegExp(`The Human answered Ask ${id} in alpha: Q1: yes\\. Q2: no, use the live feed name instead\\.`), "the asking Epic Manager gets its Notice with the composed answer");
@@ -2630,6 +3072,7 @@ void test("a multi-line answer typed into the page's box reaches factory answer 
 	const question = "Answer me from the page in several lines?";
 	const id = freshAsk(machine, machine.repos.alpha, question, "em-alpha-fac-99");
 	const pageBody = await hub.ask("/");
+
 	const data: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{
@@ -2641,6 +3084,7 @@ void test("a multi-line answer typed into the page's box reaches factory answer 
 			epic_managers: [],
 		}],
 	};
+
 	const page = await runPage(pageBody.body, () => data);
 	const block = askBlockOf(page, question);
 	const typed = boxIn(block, "the Ask carries its box for a typed answer");
@@ -2650,10 +3094,10 @@ void test("a multi-line answer typed into the page's box reaches factory answer 
 	typed.value = multiLine;
 	await buttonIn(block, "Answer").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "answering sent one answer");
-	const sent = page.sentToServer[0] as { path: string; headers: Record<string, string>; body: string };
-	assert.equal((JSON.parse(sent.body) as { answer: string }).answer, multiLine, "with every line of the typed answer in what the page sends");
+	const sent = page.sentToServer[0];
+	assert.equal(answerOf(sent.body), multiLine, "with every line of the typed answer in what the page sends");
 	// The exact body the page sent, carried to the hub server the way the page's own fetch carries it.
-	const reply = await hub.ask("/answer", "POST", sent.body, { "Content-Type": "application/json", "X-Hub-Key": sent.headers["X-Hub-Key"] as string });
+	const reply = await hub.ask("/answer", "POST", sent.body, { "Content-Type": "application/json", "X-Hub-Key": sent.headers["X-Hub-Key"] });
 	assert.equal(reply.status, 200, reply.body);
 	assert.ok(!openAsksOf(machine, machine.repos.alpha).some((ask) => ask.bead === id), "the Ask is no longer open");
 	assert.ok(
@@ -2669,11 +3113,13 @@ void test("answering a gate with 'Yes, looks good' from the page approves it in 
 	t.after(hub.stop);
 
 	const page = await hub.ask("/");
+
 	const reply = await answerViaHub(
 		hub,
 		{ project: "gamma", bead: machine.gammaBead, run: "run-gate-1", answer: "Yes, looks good." },
 		{ "X-Hub-Key": pageKey(page.body) },
 	);
+
 	assert.equal(reply.status, 200, reply.body);
 	assert.match(readFileSync(machine.archonCalls, "utf8"), /workflow approve run-gate-1/, "Archon was told to approve the gate, as factory answer approves it");
 	assert.ok(!openAsksOf(machine, machine.repos.gamma).some((ask) => ask.run === "run-gate-1"), "the gate no longer waits");
@@ -2687,11 +3133,13 @@ void test("typed words on a gate that read as neither yes nor no are refused, an
 	t.after(hub.stop);
 
 	const page = await hub.ask("/");
+
 	const reply = await answerViaHub(
 		hub,
 		{ project: "gamma", bead: machine.gammaBead, run: "run-gate-2", answer: "Tighten the gap." },
 		{ "X-Hub-Key": pageKey(page.body) },
 	);
+
 	assert.equal(reply.status, 400, reply.body);
 	assert.match(reply.body, /yes/, "the refusal asks for a yes");
 	assert.match(reply.body, /no/, "or a no with what to change");
@@ -2705,11 +3153,13 @@ void test("answering a gate with typed words from the page rejects it with those
 	t.after(hub.stop);
 
 	const page = await hub.ask("/");
+
 	const reply = await answerViaHub(
 		hub,
 		{ project: "gamma", bead: machine.gammaBead, run: "run-gate-2", answer: "Not yet: tighten the gap." },
 		{ "X-Hub-Key": pageKey(page.body) },
 	);
+
 	assert.equal(reply.status, 200, reply.body);
 	assert.match(readFileSync(machine.archonCalls, "utf8"), /workflow reject run-gate-2 --reason Not yet: tighten the gap\./, "Archon was told to reject the gate with the person's words, as factory answer rejects it");
 	assert.ok(commentsOn(machine.repos.gamma, machine.gammaBead).some((text) => text.includes("rejected gate Run run-gate-2: Not yet: tighten the gap.")), "the Bead records the rejection and its reason");
@@ -2723,6 +3173,7 @@ void test("an answer missing the key, the recorded login or the right Host chang
 	const id = freshAsk(machine, machine.repos.gamma, "Refuse me, says the stranger?");
 	const page = await hub.ask("/");
 	const payload = { project: "gamma", bead: id, run: null, answer: "Yes, from a stranger." };
+
 	for (const headers of [
 		{},
 		{ "X-Hub-Key": "not-the-page-key" },
@@ -2757,10 +3208,11 @@ void test("an answer missing the key, the recorded login or the right Host chang
 		// this Mac's Tailscale name: a forwarded request is the Tailscale path, and
 		// only the recorded name with the recorded login answers there.
 		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": personLogin, Host: `127.0.0.1:${hub.port}`, "X-Forwarded-For": "198.51.100.7" },
-	] as Array<Record<string, string>>) {
+	]) {
 		const reply = await answerViaHub(hub, payload, headers);
 		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
 	}
+
 	assert.ok(openAsksOf(machine, machine.repos.gamma).some((ask) => ask.bead === id), "the Ask is still open, answered by nobody");
 	assert.ok(!commentsOn(machine.repos.gamma, id).some((text) => text.includes("from a stranger")), "no answer was recorded on the Bead");
 	assert.ok(!noticeFor(machine, "pm-gamma").includes(`Ask ${id}`), "no Notice was left for the asking pane");
@@ -2776,11 +3228,13 @@ void test("an answer over Tailscale with the recorded login and the page's key a
 
 	const id = freshAsk(machine, machine.repos.gamma, "Answer me over Tailscale?");
 	const page = await hub.ask("/");
+
 	const reply = await answerViaHub(
 		hub,
 		{ project: "gamma", bead: id, run: null, answer: "yes" },
 		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": personLogin, Host: `${personTailscaleName}:${hub.port}` },
 	);
+
 	assert.equal(reply.status, 200, reply.body);
 	assert.ok(!openAsksOf(machine, machine.repos.gamma).some((ask) => ask.bead === id), "the Ask is no longer open");
 	assert.ok(commentsOn(machine.repos.gamma, id).some((text) => /: yes$/.test(text)), "the Bead carries the person's yes");
@@ -2798,7 +3252,7 @@ void test("changing a project's priority on the page updates its root Bead and m
 	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 0, "alpha's root Bead, the one record of its priority, now reads P0");
 	// Alpha at P0 stands first among the P0 projects by name (ahead of beta and
 	// epsilon) and ahead of every P1 project in the very next data the page polls.
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	assert.deepEqual(
 		data.projects.map((project) => project.project),
 		["alpha", "beta", "epsilon", "gamma", "pi-plain-voice", "pi-prompt-autocorrect", "socratic-dialogue-facilitator"],
@@ -2815,15 +3269,17 @@ void test("a priority change without the page's key or from another Tailscale id
 	t.after(hub.stop);
 
 	const page = await hub.ask("/");
+
 	for (const headers of [
 		{},
 		{ "X-Hub-Key": "not-the-page-key" },
 		{ "Tailscale-User-Login": personLogin, Host: `${personTailscaleName}:${hub.port}` },
 		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": "other@example.com", Host: `${personTailscaleName}:${hub.port}` },
-	] as Array<Record<string, string>>) {
+	]) {
 		const reply = await priorityViaHub(hub, { project: "alpha", priority: 0 }, headers);
 		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
 	}
+
 	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 2, "alpha's root Bead kept its priority, changed by nobody");
 });
 
@@ -2834,10 +3290,12 @@ void test("a priority that is not P0 to P4, or a project with no place on this M
 
 	const page = await hub.ask("/");
 	const headers = { "X-Hub-Key": pageKey(page.body) };
+
 	for (const priority of [5, -1, 1.5, "0", true, null]) {
 		const reply = await priorityViaHub(hub, { project: "alpha", priority }, headers);
 		assert.equal(reply.status, 400, `priority ${JSON.stringify(priority)} refused`);
 	}
+
 	const unknown = await priorityViaHub(hub, { project: "no-such-project", priority: 0 }, headers);
 	assert.equal(unknown.status, 404, "a project not on this Mac's project list is refused");
 	assert.equal(priorityOfRoot(machine.repos.alpha, machine.alphaRoot), 2, "alpha's root Bead kept its priority");
@@ -2848,15 +3306,13 @@ void test("in a project header the person changes the priority with the control 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
-	const project = (name: string, priority: number): HubData["projects"][number] => ({
-		project: name, priority, em_count: 0, run_count: 0, asks: [], epic_managers: [],
-	});
-	const before: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [project("alpha", 2), project("beta", 1)] };
-	const after: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [project("beta", 1), project("alpha", 4)] };
+
+	const before: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [hubProject("alpha", 2), hubProject("beta", 1)] };
+	const after: HubData = { counts: { projects: 2, ems: 0, runs: 0 }, projects: [hubProject("beta", 1), hubProject("alpha", 4)] };
 	let sent = false;
 	const page = await runPage(answer.body, () => sent ? after : before);
 	const alphaSection = page.sectionUnder(page.projects, "alpha ·");
-	const control = walkPage(alphaSection.children[0] as PageElement).find((each) => each.tagName === "select");
+	const control = walkPage(alphaSection.children[0]).find((each) => each.tagName === "select");
 	assert.ok(control, "alpha's header carries a priority control");
 	assert.deepEqual(
 		Array.from(control.children).map((option) => option.textContent),
@@ -2869,24 +3325,28 @@ void test("in a project header the person changes the priority with the control 
 	await control.onchange?.();
 	assert.equal(page.sentToServer.length, 1, "changing the control sent one request");
 	assert.equal(page.sentToServer[0]?.path, "/priority", "to the priority endpoint, at the page's own address");
-	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "alpha", priority: 4 });
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? ""), { project: "alpha", priority: 4 });
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
 	assert.deepEqual(
 		Array.from(page.projects.children).map((child) => (child.children[0]?.textContent ?? "").split(" \u00b7")[0]),
 		["beta", "alpha"],
 		"the sections stand in the new order",
 	);
-	const moved = walkPage(page.sectionUnder(page.projects, "alpha ·").children[0] as PageElement).find((each) => each.tagName === "select");
+	const moved = walkPage(page.sectionUnder(page.projects, "alpha ·").children[0]).find((each) => each.tagName === "select");
 	assert.equal(moved?.value, "4", "and alpha's control shows its new priority");
 });
 
 void test("a background rebuild that started before a priority change does not write the old priority back over the new one", () => {
 	const output = execFileSync("python3", [join(repoRoot, "tests", "fixtures", "hub-cache-race.py"), hubServe], { encoding: "utf8" });
-	const result = JSON.parse(output.trim().split("\n").at(-1) ?? "") as {
-		first: { priority: number };
-		after_change: { priority: number };
-		later: { priority: number };
-	};
+
+	const parsedResult: unknown = JSON.parse(output.trim().split("\n").at(-1) ?? "");
+
+	if (!isPriorityReadings(parsedResult)) {
+		throw new Error("the cache race fixture did not print its readings");
+	}
+
+	const result = parsedResult;
+
 	assert.equal(result.first.priority, 2, "the build before the change read P2");
 	assert.equal(result.after_change.priority, 0, "the poll after the change built fresh and read P0");
 	assert.equal(result.later.priority, 0, "a later poll still reads P0, not the old rebuild's P2 written back over it");
@@ -2896,9 +3356,12 @@ void test("a background rebuild that started before a priority change does not w
 const copiedBin = (): string => {
 	const binCopy = join(scratchDir("factory-hub-bin-"), "bin");
 	mkdirSync(binCopy, { recursive: true });
+
 	for (const name of readdirSync(join(repoRoot, "bin"))) {
 		const from = join(repoRoot, "bin", name);
+
 		if (!statSync(from).isFile()) {continue;}
+
 		const to = join(binCopy, name);
 		copyFileSync(from, to);
 		chmodSync(to, 0o755);
@@ -2928,7 +3391,13 @@ void test("starting the page server writes no __pycache__ beside the bin/factory
 void test("loading the hub server through the cache race fixture writes no __pycache__ beside the copy it loads", () => {
 	const binCopy = copiedBin();
 	const output = execFileSync("python3", [join(repoRoot, "tests", "fixtures", "hub-cache-race.py"), join(binCopy, "hub-serve")], { encoding: "utf8", env: envWithoutBytecodeFlag() });
-	const result = JSON.parse(output.trim().split("\n").at(-1) ?? "") as { later: { priority: number } };
+	const parsedResult: unknown = JSON.parse(output.trim().split("\n").at(-1) ?? "");
+
+	if (!isLaterPriority(parsedResult)) {
+		throw new Error("the cache race fixture did not print its later reading");
+	}
+
+	const result = parsedResult;
 	assert.equal(result.later.priority, 0, "the fixture ran the copied server through the race");
 	assert.equal(existsSync(join(binCopy, "__pycache__")), false, "loading bin/hub-serve and the bin/factory it loads writes no bytecode cache beside the copy");
 });
@@ -2939,17 +3408,22 @@ void test("a project with no root Bead shows a disabled P\u2014 in its header, n
 
 	const answer = await hub.ask("/");
 	let priority: number | null = null;
+
 	const data = (): HubData => ({
 		counts: { projects: 1, ems: 0, runs: 0 },
 		projects: [{ project: "alpha", priority, em_count: 0, run_count: 0, asks: [], epic_managers: [] }],
 	});
+
 	const page = await runPage(answer.body, data);
-	const header = (): PageElement => page.sectionUnder(page.projects, "alpha \u00b7").children[0] as PageElement;
+	const header = (): PageElement => page.sectionUnder(page.projects, "alpha \u00b7").children[0];
+
 	const control = (): PageElement => {
 		const found = walkPage(header()).find((each) => each.tagName === "select");
 		assert.ok(found, "alpha's header carries a priority control");
+
 		return found;
 	};
+
 	assert.equal(header().textContent ?? "", "alpha \u00b7 P\u2014go \u00b7 0 EMs \u00b7 0 Runs", "the header shows P\u2014 where a priority would stand, its go button beside it");
 	assert.deepEqual(Array.from(control().children).map((option) => option.textContent), ["P\u2014"], "the control's only choice is P\u2014");
 	assert.equal(control().disabled, true, "and the control is disabled, there being no root Bead to hold a change");
@@ -2967,11 +3441,13 @@ void test("the top global section holds only the priority floor control and one 
 
 	const answer = await hub.ask("/");
 	let floor: number | null = 1;
+
 	const current: HubData = {
 		counts: { projects: 0, ems: 0, runs: 0 },
 		get priority_floor() {return floor;},
 		projects: [],
 	};
+
 	const page = await runPage(answer.body, () => current);
 	const globalButtons = walkPage(page.globalSection).filter((each) => each.tagName === "button");
 	assert.equal(globalButtons.length, 1, "the global section carries exactly one go button");
@@ -2989,14 +3465,14 @@ void test("the top global section holds only the priority floor control and one 
 	await buttonIn(page.globalSection, "go").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "tapping the global go sent one request");
 	assert.equal(page.sentToServer[0]?.path, "/go-all", "to the global go endpoint, at the page's own address");
-	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, {}, "for every project at or above the floor, naming none");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? ""), {}, "for every project at or above the floor, naming none");
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
 	floor = 2;
 	control.value = "2";
 	await control.onchange?.();
 	assert.equal(page.sentToServer.length, 2, "changing the floor control sent one more request");
 	assert.equal(page.sentToServer[1]?.path, "/floor", "to the floor endpoint, at the page's own address");
-	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? "") as unknown, { floor: 2 }, "naming the new floor");
+	assert.deepEqual(JSON.parse(page.sentToServer[1]?.body ?? ""), { floor: 2 }, "naming the new floor");
 	assert.equal(page.sentToServer[1]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
 	floor = null;
 	await page.refreshPage();
@@ -3023,17 +3499,16 @@ void test("each project section's header carries its own go button, sending only
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
-	const project = (name: string, priority: number): HubData["projects"][number] => ({
-		project: name, priority, em_count: 0, run_count: 0, asks: [], epic_managers: [],
-	});
+
 	const current: HubData = {
 		counts: { projects: 2, ems: 0, runs: 0 },
 		priority_floor: 1,
-		projects: [project("beta", 0), project("gamma", 1)],
+		projects: [hubProject("beta", 0), hubProject("gamma", 1)],
 	};
+
 	const page = await runPage(answer.body, () => current);
-	const betaHeader = page.sectionUnder(page.projects, "beta \u00b7").children[0] as PageElement;
-	const gammaHeader = page.sectionUnder(page.projects, "gamma \u00b7").children[0] as PageElement;
+	const betaHeader = page.sectionUnder(page.projects, "beta \u00b7").children[0];
+	const gammaHeader = page.sectionUnder(page.projects, "gamma \u00b7").children[0];
 	buttonIn(betaHeader, "go");
 	buttonIn(gammaHeader, "go");
 	assert.equal(walkPage(page.globalSection).filter((each) => each.tagName === "button").length, 1, "the global section still carries only its one go, no per-project list");
@@ -3041,7 +3516,7 @@ void test("each project section's header carries its own go button, sending only
 	await buttonIn(betaHeader, "go").onclick?.();
 	assert.equal(page.sentToServer.length, 1, "tapping beta's header go sent one request");
 	assert.equal(page.sentToServer[0]?.path, "/go", "to the go endpoint, at the page's own address");
-	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? "") as unknown, { project: "beta" }, "for the project whose header carries the tapped go");
+	assert.deepEqual(JSON.parse(page.sentToServer[0]?.body ?? ""), { project: "beta" }, "for the project whose header carries the tapped go");
 	assert.equal(page.sentToServer[0]?.headers["X-Hub-Key"], pageKey(answer.body), "carrying the key the page was served with");
 });
 
@@ -3051,13 +3526,15 @@ void test("a project header's go and priority messages stand on their own line b
 
 	const answer = await hub.ask("/");
 	let reply = { status: 409, message: "alpha is below the priority floor P1, so it was not set going and its Project Manager was not told" };
+
 	const current: HubData = {
 		counts: { projects: 1, ems: 0, runs: 0 },
 		priority_floor: 1,
 		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [], epic_managers: [] }],
 	};
+
 	const page = await runPage(answer.body, () => current, () => reply);
-	const header = page.sectionUnder(page.projects, "alpha \u00b7").children[0] as PageElement;
+	const header = page.sectionUnder(page.projects, "alpha \u00b7").children[0];
 	const goMessage = walkPage(header).find((each) => each.className === "go-message");
 	assert.ok(goMessage, "alpha's header carries a go message beside its go button");
 	const priorityMessage = walkPage(header).find((each) => each.className === "priority-message");
@@ -3096,16 +3573,18 @@ void test("\"go\" without the person's key or identity is refused and leaves no 
 
 	const page = await hub.ask("/");
 	const before = noticeFor(machine, "pm-beta");
+
 	for (const headers of [
 		{},
 		{ "X-Hub-Key": "not-the-page-key" },
 		{ "Tailscale-User-Login": personLogin, Host: `${personTailscaleName}:${hub.port}` },
 		{ "X-Hub-Key": pageKey(page.body), "Tailscale-User-Login": "other@example.com", Host: `${personTailscaleName}:${hub.port}` },
 		{ "X-Hub-Key": pageKey(page.body), Host: `evil.example.com:${hub.port}` },
-	] as Array<Record<string, string>>) {
+	]) {
 		const reply = await goViaHub(hub, { project: "beta" }, headers);
 		assert.equal(reply.status, 403, `refused with headers ${JSON.stringify(headers)}`);
 	}
+
 	assert.equal(noticeFor(machine, "pm-beta"), before, "no get-to-work Notice was left for beta's Project Manager");
 });
 
@@ -3219,7 +3698,7 @@ void test("changing the priority floor from the page writes the Profile the way 
 	const reply = await floorViaHub(hub, { floor: 1 }, key);
 	assert.equal(reply.status, 200, reply.body);
 	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR=P1"), "the Profile's PRIORITY_FLOOR line now names P1, as factory floor writes it");
-	const data = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const data = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(data.priority_floor, 1, "the very next data the page polls carries the new floor");
 	const invalid = await floorViaHub(hub, { floor: 5 }, key);
 	assert.equal(invalid.status, 400, "a floor past P4 is refused");
@@ -3229,6 +3708,6 @@ void test("changing the priority floor from the page writes the Profile the way 
 	const removed = await floorViaHub(hub, { floor: null }, key);
 	assert.equal(removed.status, 200, removed.body);
 	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR="), "removing the floor leaves its line empty, as factory floor none does");
-	const cleared = JSON.parse((await hub.ask("/data.json")).body) as HubData;
+	const cleared = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(cleared.priority_floor, null, "and the next data carries no floor");
 });

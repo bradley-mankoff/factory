@@ -164,6 +164,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			newline = buffer.indexOf("\n");
 
 			if (!line) {continue;}
+
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isRecord(parsed)) {
@@ -219,6 +220,7 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
 			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turn\n${stderr}`);}
+
 			await new Promise((resolve) => {
 				setTimeout(resolve, 20);
 			});
@@ -299,6 +301,7 @@ async function waitForRows(machine: Machine, count: number, args: Array<string> 
 		if (rows.length >= count) {return rows;}
 
 		if (Date.now() - start > 15_000) {throw new Error(`the store holds ${rows.length} rows, not ${count}`);}
+
 		await new Promise((resolve) => {
 			setTimeout(resolve, 50);
 		});

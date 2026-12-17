@@ -29,6 +29,7 @@ const sectionBetween = (source: string, start: string, end?: string): string => 
   const afterStart = source.split(start)[1];
   assert.ok(afterStart, `the text has a section starting ${start}`);
   const section = end === undefined ? afterStart : afterStart.split(end)[0];
+
   return section.replaceAll(/\s+/g, " ");
 };
 
@@ -36,6 +37,7 @@ const sectionBetween = (source: string, start: string, end?: string): string => 
 const caseText = (number: number): string => {
   const section = cases().split(/\n## Case \d+:/)[number];
   assert.ok(section, `project-manager/gm-toy-cases.md has Case ${number}`);
+
   return section.replaceAll(/\s+/g, " ");
 };
 

@@ -47,6 +47,7 @@ const files = (folder: string): Array<string> =>
 		.sort((a, b) => a.name.localeCompare(b.name))
 		.flatMap((entry) => {
 			if (skipped.has(entry.name)) {return [];}
+
 			const path = join(folder, entry.name);
 
 			return entry.isDirectory() ? files(path) : [path];
@@ -62,6 +63,7 @@ const markerLine = (text: string): number | undefined => {
 	const index = lines.findIndex((line) => line.trim().startsWith("FLOWS "));
 
 	if (index === -1) {return undefined;}
+
 	let parsed: unknown;
 
 	try {
@@ -71,6 +73,7 @@ const markerLine = (text: string): number | undefined => {
 	}
 
 	if (!isRecord(parsed)) {return undefined;}
+
 	const { node, flows, artifacts } = parsed;
 
 	if (!isString(node) || !isString(flows) || !isString(artifacts)) {return undefined;}
