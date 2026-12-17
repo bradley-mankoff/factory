@@ -270,6 +270,7 @@ if (args[1] === "create") {
 		git(repo, "commit", "-qm", "develop work");
 		git(repo, "checkout", "-q", "main");
 	}
+
 	if (options.landingBranch) {
 		// The project's named landing branch: its own work on main's history, pushed
 		// to the remote, named in .archon/.env below the way a project names it.
@@ -279,6 +280,7 @@ if (args[1] === "create") {
 		git(repo, "commit", "-qm", "landing branch work");
 		git(repo, "checkout", "-q", "main");
 	}
+
 	const base = options.develop ?? true ? "develop" : "main";
 	git(repo, "checkout", "-q", "-b", epicBranch, base);
 	writeFileSync(join(repo, "epic.txt"), "the Epic's work\n");
@@ -295,7 +297,9 @@ if (args[1] === "create") {
 	git(repo, "push", "-q", "origin", "main", epicBranch);
 
 	if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+
 	if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
+
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(
 		join(repo, ".archon", ".env"),
@@ -366,6 +370,7 @@ if (args[1] === "create") {
 		assert.equal(unspent.status, 0, unspent.stderr);
 		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
+
 		if (base !== undefined) {
 			const compared = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved-on:${base}:${approvedHead}`], { encoding: "utf8", env });
 			assert.equal(compared.status, 0, compared.stderr);

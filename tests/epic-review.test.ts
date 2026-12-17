@@ -53,6 +53,7 @@ const yamlBlock = (id: string, key: "bash" | "prompt"): string => {
 	let keyLine = start + 1;
 
 	while (keyLine < lines.length && !lines[keyLine].startsWith("  - id: ") && !lines[keyLine].startsWith(`    ${key}:`)) {keyLine++;}
+
 	assert.ok(lines[keyLine]?.startsWith(`    ${key}:`), `factory-epic-review's ${id} node carries a ${key}`);
 	const scalar = lines[keyLine].slice(`    ${key}:`.length).trim();
 	assert.equal(scalar, "|", `factory-epic-review's ${id} node is a ${key} block this test can read`);
@@ -90,6 +91,17 @@ function isBdState(value: unknown): value is { labels: Array<string>; comments: 
 		value.comments.every(isText)
 	);
 }
+
+/** The stand-in bd's state held in one file, read back through its guard. */
+const readBdState = (statePath: string) => {
+	const parsed: unknown = JSON.parse(readFileSync(statePath, "utf8"));
+
+	if (!isBdState(parsed)) {
+		throw new Error("the stand-in bd holds no readable state");
+	}
+
+	return parsed;
+};
 
 type Run = {
 	dir: string;
@@ -157,6 +169,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	mkdirSync(factoryBin, { recursive: true });
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
+
 	for (const name of ["bead", "git-config-guard", "epic-review-artifact", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
@@ -190,7 +203,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		'} else if (args[0] === "label" && args[1] === "remove") {',
 		"  state.labels = state.labels.filter((l) => l !== args[3]); save();",
 		'} else if (args[0] === "show" && !args.includes("--json")) {',
-		'  process.stdout.write(args[1] + " · Build the Epic work\\n");',
+		String.raw`  process.stdout.write(args[1] + " · Build the Epic work\n");`,
 		'} else if (args[0] === "comments" && args[1] === "add") {',
 		"  state.comments.push(args[3]); save();",
 		'} else if (args[0] === "comments") {',
@@ -258,16 +271,6 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	delete env.INPUTS_CHECK_COMMAND;
 	delete env.FULL_CHECK_PASSED_FILE;
 
-	const readState = (): { labels: Array<string>; comments: Array<string>; status?: string; close_reason?: string } => {
-		const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
-
-		if (!isBdState(parsed)) {
-			throw new Error("the stand-in bd holds no readable state");
-		}
-
-		return parsed;
-	};
-
 	return {
 		dir,
 		home,
@@ -281,10 +284,10 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 		},
-		labels: () => readState().labels,
-		comments: () => readState().comments,
-		status: () => readState().status ?? "open",
-		closeReason: () => readState().close_reason ?? "",
+		labels: () => readBdState(stateFile).labels,
+		comments: () => readBdState(stateFile).comments,
+		status: () => readBdState(stateFile).status ?? "open",
+		closeReason: () => readBdState(stateFile).close_reason ?? "",
 		advanceEpicBranch: () => commitOnBranch(repo, epicBranch, "late.txt", "a late commit\n"),
 		remove: () => rmSync(dir, { recursive: true, force: true }),
 	};
@@ -339,7 +342,7 @@ const recordFactoryCalls = (run: Run): void => {
  * and through record-verdict: both reviews approved and both checks passed, so the Epic
  * carries its approval labels and its one verdict comment when the landing node is next.
  */
-const runApprovedReview = (run: Run, baseBranch: string): { baseCommit: string; joinedTree: string } => {
+const runApprovedReview = (run: Run, baseBranch: string) => {
 	addBranchWithFile(run.repo, baseBranch, "named.txt", "from the named base\n");
 	const baseCommit = git(run.repo, ["rev-parse", `refs/heads/${baseBranch}`]).trim();
 	assert.equal(run.node("bead").status, 0);
@@ -1012,7 +1015,7 @@ void test("record-verdict does not read stale approval labels as this Run's appr
 		// approved; those labels still stand when this Run reviews the head
 		// again, the base having moved in between.
 		const statePath = join(run.dir, "beads.json");
-		const state = JSON.parse(readFileSync(statePath, "utf8")) as { labels: Array<string> };
+		const state = readBdState(statePath);
 		state.labels.push(`epic-review-approved:${run.head()}`, `epic-review-approved-on:review-base:${run.head()}`);
 		writeFileSync(statePath, JSON.stringify(state) + "\n");
 		assert.equal(run.node("bead").status, 0);
