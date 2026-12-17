@@ -640,7 +640,7 @@ void test("the EM preamble sends its Project Manager a Notice in three cases, by
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You send your Project Manager a Notice in three cases, and in no others/);
 	assert.doesNotMatch(flat, /exactly two cases/, "the old exactly-two-cases wording is gone");
-	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(develop, or main where the project has no develop\) so your Project Manager can start the epic review on it/);
+	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\) so your Project Manager can start the epic review on it/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
 	assert.match(flat, /each piece's demo yes already approved that piece, and no landing Ask is put for your Epic/);
 	assert.match(flat, /your Project Manager sends you its findings, which are on the Epic, as a Notice: rework what they name/);
@@ -698,7 +698,7 @@ void test("the Research Workflows section names factory-research as one of the t
 
 void test("the Project Manager's instructions say to start factory-epic-review when its Epic Manager says the Epic is ready to land, with no Ask to the Human", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /naming the Epic branch and its landing target \(develop, or main where the project has no develop\)/);
+	assert.match(flat, /naming the Epic branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\)/);
 	assert.match(flat, /archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach/);
 	assert.match(flat, /Put no Ask to the Human: the Human does not approve an Epic's landing, and no landing Ask is put for one\./);
 	assert.match(flat, /Each piece's demo approval already approved that piece\./);
@@ -709,12 +709,13 @@ void test("the Project Manager's instructions say to start factory-epic-review w
 void test("the Project Manager's instructions say the epic review Run lands the Epic through factory land and sends withheld findings back to the Epic Manager", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /On both approvals the Run itself lands the Epic: it records its approval of the Epic branch head/);
-	assert.match(flat, /runs `factory land <epic id>`/);
-	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
+	assert.match(flat, /runs `factory land <epic id> --onto <landing target>`/);
+	assert.match(flat, /lands the Epic's branch on the base the Run judged/);
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
-	assert.match(flat, /You do not run `factory land <epic id>` yourself\./);
-	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; a refused landing leaves the Epic open/);
+	assert.match(flat, /You do not run `factory land <epic id>` yourself after a review that lands\./);
+	assert.match(flat, /After a review-only verdict — the Profile protects the base the review judged in `PROTECTED_TARGETS` — the Run lands nothing and its Notice says the reviews approved or withheld, that nothing was landed, and names the base commit, the Epic head and the joined tree\./);
+	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; with --onto it likewise refuses, in one plain sentence each and leaving the approval unused, a branch the recorded approval did not compare against, a head the approval did not review, and a branch the Profile protects; a refused landing leaves the Epic open/);
 	assert.match(flat, /One approval lands once: `factory land` marks it used when the landing happens, so landing again needs a fresh epic review approving the new head\./);
 	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
 });
