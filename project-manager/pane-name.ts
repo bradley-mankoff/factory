@@ -142,6 +142,7 @@ export default function paneName(pi: ExtensionAPI): void {
 
 		// The slot lives on the process, so the load after a runtime rebuild finds the
 		// timer this one left; clearing it first keeps the check to once a minute.
+		// SAFETY: timerKey is a module-private symbol, so the slot holds only the timer this module left there; branding the shared global never claims another field.
 		const processWide = globalThis as typeof globalThis & { [timerKey]?: NodeJS.Timeout };
 
 		processWide[timerKey] = setInterval(() => {

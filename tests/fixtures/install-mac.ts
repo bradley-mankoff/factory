@@ -121,6 +121,7 @@ const profileKeys = [
 	"FACTORYCLAW_MODEL",
 	"FACTORYCLAW_THINKING",
 	"LANDING",
+	"FULL_CHECKS",
 	"PROTECTED_TARGETS",
 	"OUTER_LAYER",
 	"CONNECTORS",
@@ -355,8 +356,9 @@ export const makeMac = (options: {
 	 * The stand-in writes the protocol its own release speaks, so a test can read back a
 	 * reinstall. A future release earns its entry here when its protocol is known, the way
 	 * the version pins beside it are recorded only once read. */
-	const knownProtocols: Record<string, number> = { "0.18.0": 4, "0.19.0": 6 };
-	const protocolFor = (version: string): number => knownProtocols[version.replace(/^v/, "")] ?? 3;
+	const knownProtocols = new Map<string, number>([["0.18.0", 4], ["0.19.0", 6]]);
+
+	const protocolFor = (version: string): number => knownProtocols.get(version.replace(/^v/, "")) ?? 3;
 
 	/** An Archon binary that behaves as far as install can tell: it names its version, logs
 	 * each call, writes its provider receipt on `provider add`, adds its archon-cli skill

@@ -47,22 +47,27 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 	);
 	fs.chmodSync(bd, 0o755);
 	let panes: Array<Pane> = [];
+
 	const setPanes = (next: Array<Pane>): void => {
 		panes = next;
 	};
+
 	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>): void => {
 		fs.writeFileSync(bdFixture, JSON.stringify(fixture));
 	};
+
 	/** Records that a Manager has taken this pane, the way its Notices session leaves a .status file. */
 	const managerUsed = (pane: string): void => {
 		fs.mkdirSync(path.join(home, ".local", "share", "factory", "notices"), { recursive: true });
 		fs.writeFileSync(path.join(home, ".local", "share", "factory", "notices", `${pane}.status`), "");
 	};
+
 	/** A git project folder with this name, so bin/pm-pane names its panes for it. */
 	const project = (name: string): string => {
 		const folder = path.join(root, name);
 		fs.mkdirSync(folder, { recursive: true });
 		execFileSync("git", ["init", "-q", folder]);
+
 		return fs.realpathSync(folder);
 	};
 
@@ -76,10 +81,12 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 			BD_FIXTURE: bdFixture,
 			...extraEnv,
 		};
+
 		// The caller's own pane is part of what a test sets up, never the machine's:
 		// without this, a suite run inside a Manager pane would silently route every
 		// Epic-id tell-pm in these tests from that pane instead of the one named here.
 		if (!("FACTORY_PM_AGENT" in extraEnv)) {delete environment.FACTORY_PM_AGENT;}
+
 		return environment;
 	}
 

@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Runs a project's full check while holding one of this Mac's full-check slots.
+
+    full-check <label> <command>
+
+`command` is a shell command string, run with `sh -c` in the caller's folder with its
+output and exit status passed through unchanged, the way every place that runs a check
+ran it before (fac-as77.44.2). `label` names the check in plain words — `recheck`, a
+build's `checks`, a landing's `squash check` — and the helper adds the Run from the
+environment and the project from the repository it runs in, so a line in a log says
+whose check it was.
+
+At most the number of full checks named by the Profile's FULL_CHECKS line run at the
+same moment on the Mac, across every project: the slots live in one folder under the
+Factory root, `~/.local/share/factory/check-slots`, whoever runs the check. The Profile
+is a shell file, so this helper reads it the way a shell script does, by sourcing it in
+`sh` and taking the value that leaves; a Profile that names no number gets two, the
+default the study behind this helper chose, and one that names a number no check can
+use — words, or fewer than one — says so on its stderr and gets two as well,
+rather than waiting forever on slots that can never free. A check that finds no free
+slot waits, printing that it is waiting, for which Run and project it is, and which
+checks hold the slots. When the check ends, the helper prints — and, when the Run names
+its artifacts folder, appends one line there — the time the check waited for its slot
+apart from the time it ran, so a Run's record says the Mac was busy rather than that
+the check was slow.
+
+A check that passes also records, in the Run's artifacts folder when it names one, the git
+tree it passed and the command it ran, through `bin/full-check-record`, the one holder of
+that record's name, format and match. A check that fails records nothing there, so a landing
+or a later node in the same Run skips its own full check only for a tree and command this
+helper already passed (fac-as77.44.3). The check runs on the working folder, so nothing is recorded while
+that folder differs from HEAD's tree — uncommitted or untracked work standing there is not
+in the tree a record would name, and a landing trusting it could skip checking a squash
+that lacks it. Outside a git repository there is no tree to record, so nothing is
+recorded, as there is no Run outside an artifacts folder.
+
+Each slot is a lock (flock) on one file, held for the check's whole run: the operating
+system frees a slot when the process holding it dies, so a slot held by a check that was
+killed needs no one's cleanup and nothing waits forever on it. The helper forwards a
+termination signal it receives to the check, and exits with the check's own status (128
+plus the signal when the check itself was killed by one).
+
+Scoped checks never come here: a build Run's checks node runs its `check_command`
+directly, so only a project's full check takes a slot.
+"""
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_SLOTS = 2
+POLL_SECONDS = 0.25
+
+
+def slot_count(home):
+    """The full checks this Mac allows at once: the Profile's FULL_CHECKS, else two.
+
+    The Profile is a plain shell file of KEY=value lines, so it is read by sourcing it
+    in `sh` — the way bin/land sources it — and taking the FULL_CHECKS that leaves:
+    a quoted value, or one named through another of the Profile's own lines, counts
+    exactly as it would for a shell script. A missing Profile, or one naming no
+    FULL_CHECKS, gets the default two in silence, as a Profile written before the key
+    existed must. A value that names no positive whole number is said plainly on
+    stderr and gets the default too: zero slots would wait forever, and words would
+    wait on a guess nobody was told about. A reading that leaves no value to take
+    at all — the shell could not source the file, or the file ended the shell before
+    the value could be printed — is said plainly in those terms instead of silently
+    using two.
+    """
+    profile = home / ".config" / "factory" / "profile"
+    if not profile.is_file():
+        return DEFAULT_SLOTS
+    try:
+        sourced = subprocess.run(
+            ["/bin/sh", "-c", 'unset FULL_CHECKS; . "$1"; printf "\\n__FULL_CHECKS__=%s\\n" "${FULL_CHECKS-}"', "sh", str(profile)],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        sourced = None
+    # No marker line at all means the reading left no FULL_CHECKS to take: the shell
+    # failed or was ended by the file itself. An empty value after the marker is a
+    # Profile naming none, which keeps the silent default above.
+    value = None
+    if sourced is not None and sourced.returncode == 0:
+        for line in sourced.stdout.splitlines():
+            if line.startswith("__FULL_CHECKS__="):
+                value = line[len("__FULL_CHECKS__="):]
+    if value is None:
+        print(
+            f"full-check: the Profile at {profile} could not be read as a shell file, "
+            f"so {DEFAULT_SLOTS} full checks run at once",
+            file=sys.stderr, flush=True,
+        )
+        return DEFAULT_SLOTS
+    text = value.strip()
+    if not text:
+        return DEFAULT_SLOTS
+    # Only an optional plus and plain digits name a number a shell script could use:
+    # int() alone would also read 1_0 as ten, which no shell arithmetic accepts.
+    digits = text[1:] if text.startswith("+") else text
+    count = int(digits, 10) if digits.isascii() and digits.isdigit() else 0
+    if count <= 0:
+        print(
+            f"full-check: the Profile at {profile} names FULL_CHECKS='{value.strip()}', "
+            f"which is not a positive whole number, so {DEFAULT_SLOTS} full checks run at once",
+            file=sys.stderr, flush=True,
+        )
+        return DEFAULT_SLOTS
+    return count
+
+
+def head_tree_if_clean():
+    """HEAD's git tree when the working folder is exactly that tree, or "" otherwise.
+
+    The check runs in the working folder, untracked files included, so HEAD's tree is the
+    tree it passed only while nothing stands uncommitted there: `git status --porcelain`
+    lists modified, staged and untracked work alike, and any of it means the pass may have
+    depended on files no tree names. Outside a repository there is no tree either.
+    """
+    try:
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if status.returncode != 0 or status.stdout.strip():
+            return ""
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return tree.stdout.strip() if tree.returncode == 0 else ""
+
+
+def project_name():
+    """The project this check runs in: the folder of the repo's main checkout, else nothing."""
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if common.returncode != 0:
+        return ""
+    return Path(common.stdout.strip()).parent.name
+
+
+def describe_check(label):
+    """What this check is, in one line: its label, its Run and its project when known."""
+    run = os.environ.get("WORKFLOW_ID", "")
+    project = project_name()
+    description = label
+    if run:
+        description += f" for Run {run}"
+    if project:
+        description += f" in {project}"
+    return description
+
+
+def lock_path(slots_dir, slot):
+    """The lock file for one slot; slots are numbered from one."""
+    return slots_dir / f"slot-{slot}.lock"
+
+
+def holder_path(slots_dir, slot):
+    """The file naming the check that holds one slot, beside that slot's lock file."""
+    return slots_dir / f"slot-{slot}.who"
+
+
+def free_slot(handles):
+    """The first slot, numbered from one, whose lock this process can take now, or None.
+
+    Locking is attempted without blocking, in slot order, so a free slot is taken at
+    once and a held one is left to its holder.
+    """
+    for slot, handle in enumerate(handles, start=1):
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            continue
+        return slot
+    return None
+
+
+def main(argv):
+    if len(argv) != 3:
+        print("usage: full-check <label> <command>", file=sys.stderr)
+        return 2
+    label, command = argv[1], argv[2]
+
+    home = Path(os.environ.get("HOME") or str(Path.home()))
+    slots_dir = home / ".local" / "share" / "factory" / "check-slots"
+    slots_dir.mkdir(parents=True, exist_ok=True)
+    count = slot_count(home)
+    description = describe_check(label)
+
+    # One open file per slot, held open until this helper exits, so the flock on it is
+    # held for the check's whole run and freed when this process dies.
+    handles = [open(lock_path(slots_dir, slot), "a+") for slot in range(1, count + 1)]
+    started_waiting = time.monotonic()
+    held_slot = free_slot(handles)
+    waiting_announced = False
+    while held_slot is None:
+        if not waiting_announced:
+            holders = []
+            for slot in range(1, count + 1):
+                try:
+                    holder = holder_path(slots_dir, slot).read_text().strip()
+                except OSError:
+                    holder = ""
+                holders.append(holder or "another check")
+            print(
+                f"full-check: waiting for a free slot: {description}; held by {'; '.join(holders)}",
+                file=sys.stderr, flush=True,
+            )
+            waiting_announced = True
+        time.sleep(POLL_SECONDS)
+        held_slot = free_slot(handles)
+    waited = time.monotonic() - started_waiting
+
+    # Say who holds this slot, for the next check that waits behind it. Best effort: a
+    # waiter that reads the slot before this line lands names it only as another check.
+    try:
+        holder_path(slots_dir, held_slot).write_text(description + "\n")
+    except OSError:
+        pass
+
+    child = None
+
+    def forward(signum, _frame):
+        # The check gets the signal the helper got, so a stopped Run stops its check too
+        # rather than leaving it running slotless behind a dead helper.
+        if child is not None and child.poll() is None:
+            child.send_signal(signum)
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), forward)
+
+    # The tree this check will pass or fail is the tree standing when it starts, taken
+    # before it runs so nothing the check itself does can change what its pass records.
+    # A folder that already differs from HEAD records nothing, for the reason above.
+    tree = head_tree_if_clean()
+    began_running = time.monotonic()
+    child = subprocess.Popen(["/bin/sh", "-c", command])
+    status = child.wait()
+    ran = time.monotonic() - began_running
+
+    summary = f"full-check: {description} waited {waited:.1f}s, ran {ran:.1f}s"
+    print(summary, file=sys.stderr, flush=True)
+    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    if artifacts and status == 0 and tree and head_tree_if_clean() == tree:
+        # Only a passed check is recorded, and only in this Run's folder: the record is what
+        # lets a landing skip re-checking this very tree, so a failure writes no pass for it
+        # to trust. The folder must still be exactly that tree when the check ends, so work
+        # the check itself left standing cannot make the record name a tree it never saw
+        # checked. The record itself is written by bin/full-check-record beside this
+        # helper, the one place its name and format live (fac-as77.44.5). Best effort,
+        # like the timings line below.
+        try:
+            subprocess.run(
+                [str(Path(__file__).resolve().parent / "full-check-record"), "write", artifacts, tree, command],
+                capture_output=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if artifacts:
+        try:
+            with open(Path(artifacts) / "full-check-timings", "a") as note:
+                note.write(summary + "\n")
+        except OSError:
+            pass
+
+    # A check killed by a signal reads to a shell caller as 128 plus that signal.
+    return 128 - status if status < 0 else status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

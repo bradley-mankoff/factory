@@ -36,6 +36,20 @@ type Harness = {
 	run: (args: Array<string>) => { status: number | null; stdout: string; stderr: string };
 };
 
+/** One project's root Bead in a scratch repo, at the priority and state the options name. */
+const rootBead = (repo: string, options: { priority?: number } = {}): string => {
+	const args = ["create", "--silent", "--type=epic", `--title=${basename(repo)}`, "--labels=project-root"];
+
+	if (options.priority !== undefined) {
+		args.push(`-p=${options.priority}`);
+	}
+
+	const id = runOrFail(repo, args);
+	assert.match(id, /^[a-z]+-[a-z0-9]+$/, "bd hands back the new root Bead's id");
+
+	return id;
+};
+
 /** One temporary Mac: a HOME holding its Profile and project list, and scratch repos with real Beads. */
 const makeHarness = (): Harness => {
 	const dir = scratchDir("factory-floor-");
@@ -53,17 +67,6 @@ const makeHarness = (): Harness => {
 		execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: repo });
 
 		return repo;
-	};
-
-	const rootBead = (repo: string, options: { priority?: number } = {}): string => {
-		const args = ["create", "--silent", "--type=epic", `--title=${basename(repo)}`, "--labels=project-root"];
-		if (options.priority !== undefined) {
-			args.push(`-p=${options.priority}`);
-		}
-		const id = runOrFail(repo, args);
-		assert.match(id, /^[a-z]+-[a-z0-9]+$/, "bd hands back the new root Bead's id");
-
-		return id;
 	};
 
 	return {
@@ -93,6 +96,7 @@ const makeHarness = (): Harness => {
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (body: (harness: Harness) => void): void => {
 	const harness = makeHarness();
+
 	try {
 		body(harness);
 	} finally {
@@ -109,6 +113,7 @@ const runFloorSetWithProfileMode = (
 	mode: number,
 ): { status: number | null; stdout: string; stderr: string } => {
 	chmodSync(harness.profile, mode);
+
 	try {
 		return harness.run(["floor", "P1"]);
 	} finally {
@@ -116,9 +121,17 @@ const runFloorSetWithProfileMode = (
 	}
 };
 
+/** The JSON values a parsed body can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A guard that checks parsed JSON before the test reads it as a list of records. */
-function isRecordList(value: unknown): value is Array<Record<string, unknown>> {
-	return Array.isArray(value) && value.every((row) => typeof row === "object" && row !== null && !Array.isArray(row));
+function isRecordList(value: unknown): value is Array<Record<string, JsonValue>> {
+	return Array.isArray(value) && value.every(isRecord);
 }
 
 void test("factory floor shows no floor when the Profile names no PRIORITY_FLOOR line and changes nothing", () => {
@@ -390,9 +403,11 @@ void test("roadmap --json says for each project whether it is at or above the fl
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const parsed: unknown = JSON.parse(result.stdout);
 		assert.ok(isRecordList(parsed), "roadmap --json prints a list of entries");
+
 		const aboveByProject = Object.fromEntries(
 			parsed.map((entry) => [entry["project"], entry["at_or_above_floor"]]),
 		);
+
 		assert.deepEqual(aboveByProject, {
 			alpha: true,
 			bravo: true,

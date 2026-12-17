@@ -15,6 +15,7 @@ reads it from there instead of from a label.
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory land <epic id>                                         land an approved Epic
+    factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
     factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
@@ -89,25 +90,44 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
-`factory land <epic id>` lands a finished Epic on develop, or on main where the project
-has no develop, only after the epic review approves the Epic branch's current head: the
+`factory land <epic id>` lands a finished Epic on the project's landing branch (its
+`FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
+one, else main; bin/landing-branch is the one reader, and a landing branch the Profile
+protects is refused by name), only after the epic review approves the Epic branch's
+current head: the
 factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
-label on the Epic once both of its reviews approve, and lands nothing without it, saying
-the review has not approved this head. It also lands nothing while an open Ask waits on the
-Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
+label on the Epic once both of its reviews approve, beside a second label
+`epic-review-approved-on:<base branch>:<head>` naming the head and the base branch the
+reviews compared it with. Without the head label it lands nothing, saying the review has
+not approved this head. `factory land <epic id> --onto <branch>` lands the
+Epic on that named branch instead, only when the second label names that branch and the
+Epic branch's current head; it refuses, in one plain sentence each before any branch
+moves and leaving the approval unused, a branch the recorded approval did not compare
+against, a head the approval did not review, and a branch the Profile protects. The epic
+review's own landing passes the base it judged as --onto, so a review started with --base
+main lands on main, while `factory land <epic id>` with no destination lands on the
+project's landing branch, for a landing run by hand. It also lands nothing while an open Ask
+waits on the Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
 unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
-the way the project lands, so protected targets still apply;
+the way the project lands, so protected targets still apply (and, under --onto, are
+refused here first) and, the landing having happened, the main checkout is
+fast-forwarded to the target and the project's AFTER_LAND command, when its
+`.archon/.env` names one, runs there in the background logging to a file the output
+names (fac-mre8.39);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
-removes its worktree, and
-an Epic landed on develop carries `carried-on-develop` until a promotion moves it onto
-main — the record `--promote` lists Epics from. A refused landing closes nothing and
-leaves the Epic open, as it left everything else standing.
+removes its worktree. When every open child Bead of the Epic carries the
+`after-landing` label, the landing leaves the Epic open with a comment naming
+those children instead of closing it — bd refuses to close a parent while a
+child stands open — and still closes the tab and removes the worktree
+(fac-mre8.49). An Epic landed on develop carries `carried-on-develop` until a
+promotion moves it onto main — the record `--promote` lists Epics from. A refused
+landing closes nothing and leaves the Epic open, as it left everything else standing.
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
@@ -252,11 +272,24 @@ ANSWERED = "answered"
 # approval lands once: a fresh landing Ask (a promotion's) or a fresh epic review (an
 # Epic's) takes it off (fac-as77.1.5, fac-mre8.28).
 LANDING_USED = "landing-used"
+# The label a Bead carries when its steps follow its landing, so the landing leaves it
+# open for the Project Manager's steps after it (bin/close-bead reads the same label
+# for a Bead's own Run; fac-enj). A landing `factory land` reads it on an Epic's
+# children: every open child carrying it means the Epic itself stays open for them
+# (fac-mre8.49).
+AFTER_LANDING = "after-landing"
 # The label prefix the epic review's approval carries, naming the Epic branch head both
 # of its reviews approved: `epic-review-approved:<head sha>` (fac-mre8.28). `factory land`
 # lands only the head this label names, so a head that moved after the review landed
 # nothing until a fresh review approves it.
 EPIC_REVIEW_APPROVED = "epic-review-approved:"
+# The second label the same approval node writes beside that one, naming the base branch
+# the reviews compared the Epic with together with the head they approved:
+# `epic-review-approved-on:<base branch>:<head sha>` (fac-as77.51.1). `factory land --onto
+# <branch>` reads it back: it lands only where a label names both the branch it was asked
+# for and the Epic branch's current head, so a verdict for one comparison is never used
+# for another. A branch name carries no colon, so the last colon splits base from head.
+EPIC_REVIEW_APPROVED_ON = "epic-review-approved-on:"
 # The label an Epic carries from landing on develop until a promotion moves it onto
 # main, which is how `factory land --promote` lists what develop carries.
 CARRIED_ON_DEVELOP = "carried-on-develop"
@@ -274,6 +307,112 @@ LANDING_YES_WORDS = {
 LANDING_YES_PHRASES = {("ship", "it"), ("land", "it"), ("do", "it"), ("sounds", "good"), ("looks", "good")}
 LANDING_NO_WORDS = {
     "no", "n", "nope", "reject", "rejected", "not", "don't", "dont", "wait", "hold", "stop",
+}
+# The words that negate an approval itself when they stand directly before the approval
+# or landing verb they govern, after only a subject or please-words: "i do not approve
+# the landing", "please don't land it", "i can't approve this", "let's not land it"
+# (fac-mre8.30). Only that direct negation reads as no in a sentence opening with
+# neither yes nor no. A negation anywhere else does not: "i have no objection to
+# landing it", "i see no reason not to land it" and "why not land it" read as neither,
+# because their negation governs something else, or is the subject's suggestion rather
+# than a refusal. "wait", "hold" and "stop" stay opening words only, above.
+LANDING_NEGATION_WORDS = {
+    "no", "n", "nope", "not", "don't", "dont", "never",
+    "can't", "cant", "cannot", "won't", "wont",
+    "doesn't", "doesnt", "isn't", "isnt", "aren't", "arent", "didn't", "didnt",
+}
+# The only words that may stand before such a negation and still read as no: a
+# subject ("i", "we", "let's"), a please-word or a helper in front of the verb. Any
+# other word before it — "why" in "why not land it", "see" and "reason" in "i see no
+# reason not to land it" — keeps the answer neither, rather than a refusal.
+LANDING_NEGATION_PREFIX_WORDS = {
+    "i", "we", "i'm", "we're", "am", "are", "please", "do", "let's", "lets",
+    "will", "shall", "can", "really", "hereby", "go", "ahead", "and",
+}
+# The approval and landing words a direct negation can govern, and the two-word
+# approval phrases it can govern the same way: "do not land it", "please don't do it".
+LANDING_NEGATED_TARGETS = {"approve", "approved", "approving", "approval", "land", "landing", "landed", "lands", "ship"}
+LANDING_NEGATED_PHRASES = LANDING_YES_PHRASES | {("go", "ahead")}
+# The only words that may stand before an approval verb, or before a yes phrase such as
+# "land it", in a sentence of approval and still read as yes: "i do approve the landing"
+# and "please approve it" put the verb after a subject and a please-word, where no opening
+# yes word stands (fac-mre8.30). An approval verb after any other word stays neither,
+# because this gate lands only on a clear yes.
+LANDING_APPROVAL_PREFIX_WORDS = {
+    "i", "we", "please", "do", "go", "ahead", "and", "really", "hereby",
+    "let's", "lets", "will", "shall",
+}
+# The only words that may follow that approval verb or phrase in its own clause and
+# still read as yes: its object ("the landing", "it", "the rework" in "i approve the
+# rework"), an aside such as "fwiw", or "please" and "now". A condition, a timing or a
+# request after the approval — "but fix the heading first", "but not yet", "once ci is
+# green", "land it later" — is no word in this set, so such a sentence reads as
+# neither and lands nothing (fac-mre8.30).
+LANDING_APPROVAL_OBJECT_WORDS = {
+    "it", "this", "that", "them", "the", "a", "an", "landing", "land",
+    "rework", "reworked", "reworking", "version", "approval", "please", "now", "fwiw",
+}
+# A later clause may follow the approval only as an aside ("fwiw") or as a clause in
+# one fixed reassurance shape and nothing else: a negation, then an exact problem
+# noun and optionally "needed", "at all" or "here" ("i approve, no problem", "i
+# approve, not a single issue", "i approve, never seen a problem"), or a negation,
+# then "fix", "change" or "rework" as a noun and "need" or "needed" and nothing else
+# ("i approve, no rework needed", "i approve, no changes needed"). A past form is
+# never in either shape, so a clause saying the work was not done -- "nothing was
+# fixed", "not fixed at all", "never fixed", "nothing reworked", "no it is a
+# problem" -- matches neither shape and the sentence reads as neither, because it
+# holds the approval back rather than reassuring (fac-mre8.30). So does a clause
+# holding the approval back in any other words ("but not yet", "not landing yet",
+# "no landing until tomorrow", "not without changes", "no fix yet").
+LANDING_REASSURANCE_PROBLEM_NOUNS = {
+    "problem", "problems", "issue", "issues", "objection", "objections",
+    "concern", "concerns", "trouble", "troubles",
+}
+LANDING_REASSURANCE_WORK_NOUNS = {"fix", "fixes", "change", "changes", "rework", "reworks"}
+LANDING_REASSURANCE_COPULAS = {"is", "are", "was", "were", "be", "been"}
+LANDING_ASIDE_WORDS = {"fwiw", "please", "now"}
+# An opening plain "rework" reads as no only as a plain request for work on
+# one object and with no yes signal anywhere in the answer: nothing after it
+# alone ("rework", "please rework"), an object pronoun ("please rework it"),
+# or a determiner and its noun ("rework the heading"), in each case with no
+# yes word, approval word or phrase, and no "land", anywhere in the answer.
+# A rework mention in any other shape reads as neither, never as no, because
+# it may be approving the work: the word in another form ("reworked version
+# looks good"), the plain word used as the subject of an approval ("rework
+# approved", "rework lgtm, land it", "rework accepted", "rework looks good",
+# "rework is unnecessary"), a timing word ("rework later, land now", "rework
+# next time, land it"), a one-word clause followed by further clauses
+# ("rework: looks good, land it", "rework. approved."), or the word negated in
+# its clause ("rework not needed", "please rework nothing", "rework isn't
+# needed") (fac-mre8.30).
+LANDING_REWORK_NEGATION_WORDS = LANDING_NEGATION_WORDS | {
+    "nothing", "none", "neither", "zero", "unnecessary", "unneeded",
+    "wasn't", "wasnt", "weren't", "werent", "shouldn't", "shouldnt",
+    "wouldn't", "wouldnt", "couldn't", "couldnt", "hasn't", "hasnt",
+    "haven't", "havent", "hadn't", "hadnt",
+}
+# The words that, standing anywhere after opening "rework" in its clause, make it a
+# subject rather than the verb of a request, or make its clause no plain object:
+# a copula, an auxiliary or modal, a word predicating or approving the rework
+# ("rework looks good", "rework of the heading looks good", "rework is
+# unnecessary", "rework done", "rework the accepted version"), or a timing word
+# ("rework the later heading"). No such word stands in a plain request for one
+# object ("rework the heading", "rework it now"), so any one of them in the words
+# after a determiner keeps the answer neither.
+LANDING_REWORK_SUBJECT_WORDS = {
+    "is", "was", "are", "were", "be", "been", "being", "has", "have", "had",
+    "looks", "sounds", "seems", "will", "would", "can", "could", "may", "might", "should",
+    "does", "did", "needed", "necessary", "required", "unnecessary", "unneeded",
+    "done", "complete", "completed", "finished", "good", "fine", "great", "ready",
+    "accepted", "verified", "passed", "perfect", "excellent", "wonderful",
+    "superb", "nice", "solid", "later", "next", "soon", "tomorrow",
+    "eventually", "sometime",
+}
+# The approval words that are no yes word on their own, so a yes signal anywhere
+# in an answer opening with "rework" must name them itself: "rework accepted"
+# and "rework verified" may approve the work, and must never read as a refusal.
+LANDING_REWORK_APPROVAL_WORDS = {
+    "approving", "approval", "accept", "accepted", "verify", "verified", "pass", "passed",
 }
 BIN = os.path.dirname(os.path.realpath(__file__))
 # The one Profile install writes and every command reads for this Mac's settings.
@@ -296,7 +435,7 @@ USAGE = (
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
-    "| factory land <epic id> | factory land --promote "
+    "| factory land <epic id> [--onto <branch>] | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
     " | factory version | factory update [--extensions]"
 )
@@ -346,6 +485,26 @@ QUIET_READ_BUDGET_SECONDS = 1.2
 QUIET_HARD_DEADLINE_SECONDS = 1.65
 
 
+def _deadline_seconds_from_env(environment_name, default_seconds):
+    """The seconds the environment names for one quiet deadline, or the default.
+
+    `FACTORY_QUIET_READ_BUDGET_SECONDS` and `FACTORY_QUIET_HARD_DEADLINE_SECONDS`
+    name other seconds for the two moments above, the way
+    `FACTORY_QUIET_STATE_DIR` names the state folder: a value that is not a
+    positive finite number of seconds leaves the default, so a turn
+    pi-herdr-ding runs keeps 1.2 and 1.65. The quiet tests name far longer
+    seconds for their ordinary real-process turns, whose reads a machine under
+    parallel load can delay past these defaults without the turn being a
+    timing test at all; their deliberate timing cases name short seconds, or
+    drive a controlled clock at the production defaults (fac-as77.50).
+    """
+    try:
+        value = float(os.environ.get(environment_name, ""))
+    except ValueError:
+        return default_seconds
+    return value if 0 < value < float("inf") else default_seconds
+
+
 class ReadBudget:
     """One ask reader's share of a quiet turn's read budget: the one owner of its rule.
 
@@ -358,12 +517,18 @@ class ReadBudget:
     run side by side, and each one's first new read is its unbounded one. The opening
     lists and the presence read take `hard_deadline` whole, without claiming. Both
     readers and the JSON, workflow and presence helpers read their timeouts from here
-    and from `run_bounded`, so the rule changes in this one place.
+    and from `run_bounded`, so the rule changes in this one place. The two moments
+    are the seconds the environment names through
+    `_deadline_seconds_from_env`, or the production defaults when it names none.
     """
 
     def __init__(self, started_at):
-        self.hard_deadline = started_at + QUIET_HARD_DEADLINE_SECONDS
-        self._starts_until = started_at + QUIET_READ_BUDGET_SECONDS
+        self.hard_deadline = started_at + _deadline_seconds_from_env(
+            "FACTORY_QUIET_HARD_DEADLINE_SECONDS", QUIET_HARD_DEADLINE_SECONDS
+        )
+        self._starts_until = started_at + _deadline_seconds_from_env(
+            "FACTORY_QUIET_READ_BUDGET_SECONDS", QUIET_READ_BUDGET_SECONDS
+        )
         self._first_new_read = True
 
     def claim_new_read(self):
@@ -1294,10 +1459,12 @@ def quiet(argv):
     then the label list and the attention queue, plus the comments or Run of an Ask that
     is new or changed since the record was written — never one read per Ask already
     remembered — and each new or changed Ask is remembered the moment its read answers.
-    No later new Ask read starts after QUIET_READ_BUDGET_SECONDS from the check's start,
-    and a later read still running at QUIET_HARD_DEADLINE_SECONDS is cut off and counts
-    as unread. The turn's first new read always starts and is not cut off at that
-    deadline, so a slow label or queue read cannot throw the same Ask away on every
+    No later new Ask read starts after the read budget from the check's start, and a
+    later read still running at the hard deadline is cut off and counts as unread;
+    both moments are QUIET_READ_BUDGET_SECONDS and QUIET_HARD_DEADLINE_SECONDS,
+    unless the environment names other seconds (see `_deadline_seconds_from_env`).
+    The turn's first new read always starts and is not cut off at that deadline, so
+    a slow label or queue read cannot throw the same Ask away on every
     turn without it ever sounding; a first read that itself ran past pi-herdr-ding's
     kill is tried first again next turn, the Asks other reads saved staying remembered.
     The exit status
@@ -2825,28 +2992,232 @@ def update(argv):
 
 
 def landing_answer_truthiness(answer):
-    """Whether a landing Ask's answer opens with a plain yes, a plain no, or neither.
+    """Whether a landing Ask's answer reads as a plain yes, a plain no, or neither.
 
-    Case and punctuation do not matter, so 'Yes.', 'YES!' and 'yes,' all read as yes,
-    and what follows the opening words does not change the reading: 'yes, but ...'
-    still reads yes, because the landing question asks only whether to land. An answer
-    that opens with neither, a question back or an empty answer included, reads as
-    other. This is the Human's truthiness, not one strict word (fac-as77.14).
+    Case and punctuation do not matter, so 'Yes.', 'YES!' and 'yes,' all read as yes.
+    The opening words decide first, and what follows them does not change that
+    reading: 'yes, no changes needed' and 'yes, but ...' still read yes, and an
+    opening no word still reads no, because the landing question asks only whether
+    to land. The one exception is a symbol after a yes signal: 'yes 👎'
+    reads as neither, never as yes, because the two signals contradict each
+    other, while an opening no emoji still reads as no. In a sentence of
+    approval, any character that is not a letter, an apostrophe, a space or
+    clause punctuation -- 'i approve 🚫', 'i approve ⛔', 'i approve 🛑',
+    'i approve 👎' -- likewise reads as neither, never as yes.
+    After those opening words, a question back — any answer holding a
+    "?" — reads as other before any scan below, because naming approval while
+    asking about it is not giving it: 'why not land it?', 'does it need rework?'
+    and 'can you rework it?' are all neither.
+
+    An answer opening with neither yes nor no reads as no only in two narrow forms:
+    a negation directly before the approval or landing verb it governs, after only
+    a subject or please-words ('i do not approve the landing', "please don't land
+    it", "i can't approve this", "let's not land it"), or a sentence opening with a
+    plain rework request on one object and no yes signal anywhere in the
+    answer -- no yes word, approval word or phrase, and no 'land' -- when
+    what follows 'rework' is nothing or one object ('rework', 'please
+    rework', 'please rework it', 'rework the heading'). A rework mention in
+    any other shape reads as neither, never as no: the word in another form
+    ('reworked version looks good, land it'), the plain word used as the
+    subject of an approval ('rework approved', 'rework approved, land it',
+    'rework lgtm, land it', 'rework accepted', 'rework ok', 'rework verified',
+    'rework passed', 'rework looks good, land it', 'rework of the heading
+    looks good, land it', 'rework is unnecessary, land it'), a timing word
+    ('rework later, land now', 'rework next time, land it'), a one-word
+    clause followed by further clauses ('rework: looks good, land it',
+    'Rework: done. Land it.', 'rework, approved', 'rework: fine',
+    'rework. approved.'), or the word negated
+    in its clause ('rework not needed, land it', 'please rework nothing, ship
+    it', "rework isn't needed, approve"). A negation
+    governing anything else likewise reads as neither, never as no: 'i have no
+    objection to landing it', 'i see no reason not to land it' and 'why not land it'
+    are neither, and land nothing and reject nothing. This is the Human's
+    truthiness, not one strict word (fac-as77.14, fac-mre8.30).
+
+    Such an answer reads as yes only as a clear sentence of approval: an approval
+    verb or a yes phrase, after only a subject and please-words, followed in its
+    own clause only by its object ('i do approve the landing', 'I approve',
+    'please land it'), and then by nothing, an aside ('fwiw') or a clause in the
+    fixed reassurance shape — a negation, an exact problem noun, and nothing else
+    ('i approve, no problem', 'i approve, not a single issue', 'i approve, never
+    seen a problem'), or a negation, a fix, change or rework noun, and 'need' or
+    'needed' and nothing else ('i approve, no rework needed'). Anything else after
+    the approval — a condition, a timing or a request, such as 'i approve, but fix
+    the heading first', 'i approve, but not
+    yet', 'i approve once ci is green', 'i approve, land it later',
+    'i approve, not without changes', 'i approve, no fix yet' or 'i approve,
+    nothing was fixed' — adds
+    something the approval depends on, so the sentence reads as other: it neither
+    lands nor rejects, and the Manager asks again. Reading meaning in a sentence
+    is a model's job; short of a model, this narrow allow-list is the fail-safe
+    reading, and every sentence outside it is neither rather than a guessed yes
+    or no (fac-mre8.30).
     """
     if not answer:
         return "other"
     text = answer.strip().lower().replace("\u2019", "'")
-    if text.startswith(("👍", "✅")):
+
+    def words_of(part):
+        return re.findall(r"[a-z]+(?:'[a-z]+)?", part)
+
+    def only_allowed_before(clause, index, allowed):
+        return all(before in allowed for before in clause[:index])
+
+    # A no emoji after a yes signal contradicts it, so no yes reading below may
+    # land on it: 'i approve 👎' and 'yes 👎' read as neither, never as yes. An
+    # opening no emoji still reads as no, as it always has.
+    has_no_emoji = "👎" in text or "❌" in text
+    # In a sentence of approval, any character that is not a letter, an
+    # apostrophe, a space or clause punctuation -- a symbol such as 🚫, ⛔
+    # or 🛑, as much as 👎 or ❌ -- contradicts or muddies the approval, so
+    # no sentence-of-approval yes below may land on it. The opening-words
+    # reading is unchanged.
+    has_unexpected_character = any(
+        not (char.isalpha() or char.isspace() or char in "'.,;:!?") for char in text
+    )
+    if text.startswith(("👍", "✅")) and not has_no_emoji:
         return "yes"
     if text.startswith(("👎", "❌")):
         return "no"
-    words = re.findall(r"[a-z]+(?:'[a-z]+)?", text)
+    words = words_of(text)
     if not words:
         return "other"
     opening = tuple(words[:2])
     if words[0] in LANDING_NO_WORDS:
         return "no"
-    if opening in LANDING_YES_PHRASES or words[0] in LANDING_YES_WORDS:
+    if (opening in LANDING_YES_PHRASES or words[0] in LANDING_YES_WORDS) and not has_no_emoji:
+        return "yes"
+    if "?" in text:
+        return "other"
+    clauses = [
+        clause
+        for clause in (words_of(part) for part in re.split(r"[.!?;:,]+", text))
+        if clause
+    ]
+    if not clauses:
+        return "other"
+    first = clauses[0]
+    # A plain no in a sentence opening with neither: a negation directly before the
+    # approval or landing verb or phrase it governs, after only a subject or
+    # please-words, or a sentence opening with a plain rework request on one object
+    # with no yes signal anywhere in the answer and nothing or that object after
+    # "rework". Only the first
+    # clause is read this way, so a negation or a rework mention in a later clause
+    # of an approval sentence ("i approve, no rework needed", "i approve, but
+    # rework the heading first") is neither a refusal nor, by itself, an approval
+    # (fac-mre8.30).
+    for index, word in enumerate(first):
+        if word in LANDING_NEGATION_WORDS and only_allowed_before(
+            first, index, LANDING_NEGATION_PREFIX_WORDS
+        ):
+            if index + 1 < len(first) and first[index + 1] in LANDING_NEGATED_TARGETS:
+                return "no"
+            if tuple(first[index + 1 : index + 3]) in LANDING_NEGATED_PHRASES:
+                return "no"
+    rework_at = None
+    if first[0] == "rework":
+        rework_at = 0
+    elif len(first) > 1 and first[0] == "please" and first[1] == "rework":
+        rework_at = 1
+    if rework_at is not None:
+        after_rework = first[rework_at + 1 :]
+        # A yes signal anywhere in the answer -- a yes word, an approval word
+        # ("approved", "accepted", "verified"), a yes phrase, or "land" --
+        # means the opening "rework" may be the subject of an approval
+        # ("rework approved", "rework lgtm, land it", "rework later, land
+        # now"), so it is never a refusal. Only a plain request with no yes
+        # signal anywhere reads as no, and only when what follows "rework"
+        # in its clause is nothing, an object pronoun, or a determiner and
+        # its noun ("rework the heading", "please rework it", "rework it
+        # now"), with no negation, subject or predicate word in that noun
+        # phrase. A bare "rework" followed by further clauses ("rework:
+        # looks good, land it", "rework. approved.") is nothing in its own
+        # clause but part of a longer answer, so it is no request either.
+        has_yes_signal = any(
+            word in LANDING_YES_WORDS or word in LANDING_REWORK_APPROVAL_WORDS for word in words
+        ) or any(
+            tuple(words[index : index + 2]) in LANDING_YES_PHRASES
+            for index in range(len(words) - 1)
+        )
+        object_words = after_rework[:]
+        while object_words and object_words[-1] in ("now", "please", "first", "all"):
+            object_words = object_words[:-1]
+        is_object = (
+            (not object_words and len(clauses) == 1)
+            or (
+                len(object_words) == 1
+                and object_words[0] in ("it", "this", "that", "them", "these", "those")
+            )
+            or (
+                object_words
+                and object_words[0]
+                in (
+                    "the", "a", "an", "this", "that", "these", "those", "my", "your",
+                    "his", "her", "its", "our", "their",
+                )
+                and 2 <= len(object_words) <= 4
+                and not any(
+                    word in LANDING_REWORK_SUBJECT_WORDS or word in LANDING_REWORK_NEGATION_WORDS
+                    for word in object_words[1:]
+                )
+            )
+        )
+        if is_object and not has_yes_signal:
+            return "no"
+    # A clear sentence of approval, and nothing conditional or requested after it:
+    # the first clause is a subject or please-words, an approval verb or yes
+    # phrase, and only that verb's object; every later clause is an aside or a
+    # clause in the fixed reassurance shape above. Anything else is neither.
+    def is_reassurance(clause):
+        if clause[0] not in LANDING_NEGATION_WORDS:
+            return False
+        index = 1
+        seen = False
+        if index < len(clause) and clause[index] == "seen":
+            seen = True
+            index += 1
+        if index < len(clause) and clause[index] in {"a", "an"}:
+            index += 1
+            if index < len(clause) and clause[index] == "single":
+                index += 1
+        elif index < len(clause) and clause[index] in {"any", "single"}:
+            index += 1
+        if index >= len(clause):
+            return False
+        noun = clause[index]
+        rest = clause[index + 1 :]
+        if noun in LANDING_REASSURANCE_PROBLEM_NOUNS:
+            return rest in ([], ["needed"], ["at", "all"], ["here"])
+        if seen or noun not in LANDING_REASSURANCE_WORK_NOUNS:
+            return False
+        if rest and rest[0] in LANDING_REASSURANCE_COPULAS:
+            rest = rest[1:]
+        return rest in (["need"], ["needed"])
+
+    def is_aside(clause):
+        return all(word in LANDING_ASIDE_WORDS for word in clause)
+
+    approval_tail = None
+    for index, word in enumerate(first):
+        if word in ("approve", "approved") and only_allowed_before(
+            first, index, LANDING_APPROVAL_PREFIX_WORDS
+        ):
+            approval_tail = first[index + 1 :]
+            break
+    if approval_tail is None:
+        for index in range(len(first) - 1):
+            if tuple(first[index : index + 2]) in LANDING_YES_PHRASES and only_allowed_before(
+                first, index, LANDING_APPROVAL_PREFIX_WORDS
+            ):
+                approval_tail = first[index + 2 :]
+                break
+    if (
+        approval_tail is not None
+        and not has_unexpected_character
+        and len(approval_tail) <= 4
+        and all(word in LANDING_APPROVAL_OBJECT_WORDS for word in approval_tail)
+        and all(is_reassurance(clause) or is_aside(clause) for clause in clauses[1:])
+    ):
         return "yes"
     return "other"
 
@@ -2857,7 +3228,7 @@ def landing_state(repo, bead):
     The latest landing Ask's comment holds the question, and the dated answer written
     after it holds the words, so the state is read from the comments in order: missing
     when no landing Ask was ever put, open while no answer follows it, approved when
-    its answer opens with a plain yes and rejected when it opens with a plain no, and
+    its answer reads as a plain yes and rejected when it reads as a plain no, and
     other for any other answer. A Beads that cannot be
     read answers unreadable, so a landing that cannot see its approval refuses rather
     than guess (fac-as77.1.5).
@@ -2912,6 +3283,51 @@ def close_bead(repo, bead, reason):
     return done.returncode == 0
 
 
+def comment_bead(repo, bead, text):
+    """Adds one comment to a Bead in a repo, or False when bd refused.
+
+    The repo is named with -C, the way close_bead names it, so the caller stands
+    wherever it stands. The caller ends the command on False, naming what had
+    already happened, which this helper cannot know.
+    """
+    done = run_bd("-C", repo, "comments", "add", bead, text)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+    return done.returncode == 0
+
+
+def after_landing_children(repo, epic):
+    """The ids of an Epic's open children when every one waits for its after-landing steps, or None.
+
+    The read is one `bd list --all` of the repo, filtered here to the Epic's direct
+    children: a child is open while its status is not closed. The ids answer only
+    when at least one open child stands and each carries `after-landing`, the label
+    bin/close-bead leaves a landed Bead open under. bd refuses to close a parent
+    while a child stands open, so an Epic in that state cannot take its landing as
+    a close and its caller leaves it open instead, naming these children
+    (fac-mre8.49). No open child, an open child without the label, a child naming
+    no id, or a list bd could not answer also answer None, so the caller closes
+    the Epic as it always has and lets bd say no where it must.
+    """
+    listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        return None
+    waiting = []
+    for bead in listed:
+        if not isinstance(bead, dict) or bead.get("parent") != epic:
+            continue
+        if bead.get("status") == "closed":
+            continue
+        labels = bead.get("labels")
+        if not isinstance(labels, list) or AFTER_LANDING not in labels:
+            return None
+        bead_id = bead.get("id")
+        if not isinstance(bead_id, str) or not bead_id:
+            return None
+        waiting.append(bead_id)
+    return waiting or None
+
+
 def require_landing_approved(repo, bead):
     """Ends the command unless the Bead's latest landing Ask is answered with a plain yes, unused.
 
@@ -2956,15 +3372,13 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
-def require_epic_review_approved(repo, epic, head):
-    """Ends the command unless the epic review approved this exact Epic branch head.
+def epic_review_labels(repo, epic):
+    """The Epic's labels as bd lists them, with an unreadable or spent approval refused.
 
-    The factory-epic-review Workflow's approval node labels the Epic
-    `epic-review-approved:<head sha>` once its spec and standards reviews both approve,
-    so the approval this gate reads names a head, not a moment: a branch head that moved
-    after the review carries no such label and refuses, saying the review has not
-    approved this head, and lands nothing. An approval a landing already used refuses
-    too, however it still names the head: one approval lands once (fac-mre8.28).
+    Both epic-review gates read the approval through this one helper, so a reading
+    bd could not answer and an approval a landing already used refuse in the same
+    words whichever gate lands: one approval lands once (fac-mre8.28), however a
+    label still names the head it approved.
     """
     labels = bd_json("-C", repo, "label", "list", epic, "--json")
     if not isinstance(labels, list):
@@ -2974,11 +3388,121 @@ def require_epic_review_approved(repo, epic, head):
             f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
             "It lands only on a fresh epic review approving the new head."
         )
+    return labels
+
+
+def require_head_label(epic, head, labels):
+    """Ends the command unless `labels` holds the epic review's approval of this head.
+
+    The approval node labels the Epic `epic-review-approved:<head sha>` once its spec
+    and standards reviews both approve, so a branch head that moved after the review
+    carries no such label and refuses, saying the review has not approved this head,
+    and lands nothing.
+    """
     if f"{EPIC_REVIEW_APPROVED}{head}" not in labels:
         sys.exit(
             f"factory: the epic review has not approved this head ({head}) of {epic}, so nothing was landed. "
             "Start factory-epic-review on the Epic and let both of its reviews approve this head first."
         )
+
+
+def require_epic_review_approved(repo, epic, head):
+    """Ends the command unless the epic review approved this exact Epic branch head.
+
+    The approval names a head, not a moment, so this gate reads the labels with
+    `epic_review_labels` and asks `require_head_label` for that head's label.
+    """
+    require_head_label(epic, head, epic_review_labels(repo, epic))
+
+
+def require_epic_review_approved_on(repo, epic, head, onto):
+    """Ends the command unless the recorded approval compared this Epic head with `onto`.
+
+    The approval node labels the Epic `epic-review-approved-on:<base branch>:<head>`
+    beside `epic-review-approved:<head>` (fac-as77.51.1), and this gate reads that second
+    label back: a label naming both the branch named with --onto and the Epic branch's
+    current head lets the landing proceed, and anything else refuses in one plain
+    sentence before any branch moves and before the approval is spent, so the same
+    approval is still unused afterwards. A head the approval reviewed against this very
+    branch is named as the reviewed head, not this head; a branch no approval compared
+    against is named with the branch or branches that were compared; an Epic with no
+    such label at all is answered by the head-label gate, whose sentence also covers a
+    head-only approval that names no base. An approval a landing already used refuses
+    too, however it still names the branch and head: one approval lands once.
+    """
+    labels = epic_review_labels(repo, epic)
+    compared = []
+    for label in labels:
+        if not isinstance(label, str) or not label.startswith(EPIC_REVIEW_APPROVED_ON):
+            continue
+        base, separator, approved_head = label[len(EPIC_REVIEW_APPROVED_ON) :].rpartition(":")
+        if separator and base and approved_head:
+            compared.append((base, approved_head))
+    if (onto, head) in compared:
+        return
+    for base, approved_head in compared:
+        if base == onto:
+            sys.exit(
+                f"factory: the epic review approved {epic} against {onto} at head {approved_head}, "
+                f"not this head ({head}), so nothing was landed."
+            )
+    if compared:
+        bases = ", ".join(dict.fromkeys(base for base, _approved in compared))
+        sys.exit(f"factory: the epic review approved {epic} against {bases}, not {onto}, so nothing was landed.")
+    # No label names a base: the head-label gate answers an unapproved head in its own
+    # words, and a head-only approval that stands leaves a comparison against no
+    # recorded base.
+    require_head_label(epic, head, labels)
+    sys.exit(
+        f"factory: the epic review approved {epic}'s head {head} without comparing it with {onto}, "
+        "so nothing was landed."
+    )
+
+
+def require_target_not_protected(repo, onto):
+    """Ends the command when the Profile protects the branch --onto names for this repo.
+
+    Whether the Profile's PROTECTED_TARGETS protects the branch is answered by
+    bin/protected-target, the one owner of that rule, asked here before bin/land is called
+    at all; bin/land's own check stands behind it. This gate keeps factory land's one
+    sentence for the refusal.
+    """
+    project = project_name(repo)
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "protected-target"), project, onto], capture_output=True, text=True
+        )
+    except OSError as failure:
+        sys.exit(f"factory: could not ask bin/protected-target whether {project}'s {onto} is protected: {failure}")
+    if done.returncode == 0:
+        sys.exit(f"factory: the Profile protects {project}'s {onto}, so nothing was landed onto {onto}.")
+    if done.returncode != 1:
+        sys.exit(f"factory: bin/protected-target failed while reading PROTECTED_TARGETS: {done.stderr.strip()}")
+
+
+def project_landing_branch(repo):
+    """The project's landing branch, answered by bin/landing-branch, the one reader.
+
+    The reader names FACTORY_LANDING_BRANCH from the project's .archon/.env where it
+    names one, else develop where the project has it, else main, and refuses by name
+    a landing branch the Profile's PROTECTED_TARGETS protects for this repo. A landing
+    refused that way ends this command with the reader's sentence, before any branch
+    moves and before the epic review's approval is spent, exactly as em refuses it
+    when it cuts a new Epic branch from that branch (fac-as77.51.4).
+    """
+    reader = os.path.join(BIN, "landing-branch")
+    try:
+        done = subprocess.run([reader, repo], capture_output=True, text=True)
+    except OSError:
+        done = None
+    if done is not None and done.returncode == 0 and done.stdout.strip():
+        return done.stdout.strip().splitlines()[0].strip()
+    refusal = done.stderr.strip() if done is not None else ""
+    if refusal:
+        sys.exit(f"factory: {refusal}")
+    sys.exit(
+        f"factory: {project_name(repo)}'s landing branch could not be read, so nothing was landed."
+    )
 
 
 def bead_under_epic(repo, bead_id, epic):
@@ -3135,7 +3659,12 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     merged pull request or the squash — or (False, '') when bin/land refused. The
     note is the wording a Run's Bead record and an Epic's close reason share, read
     from the place bin/land writes it for a reader, not scraped from what it prints
-    for a person.
+    for a person. A caller that names a passed full check's record in
+    `FULL_CHECK_PASSED_FILE` — the epic review's landing node, naming the pass its
+    checks node recorded in that Run's artifacts — has the record placed into the
+    folder given to bin/land by bin/full-check-record, the one holder of the
+    record's name and format, so its squash check skips exactly as a Run's own
+    landing does (fac-as77.44.3, fac-as77.44.5).
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -3146,6 +3675,20 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
         env["FACTORY_LANDING"] = landing
     landing_note_dir = tempfile.mkdtemp(prefix="factory-land-")
     env["ARTIFACTS_DIR"] = landing_note_dir
+    # The caller's pass record, when one is named, is placed into bin/land's folder
+    # by bin/full-check-record, the one holder of the record's name, rather than
+    # bin/land learning a second place to look for it; the name itself does not ride
+    # along. A record that cannot be read places nothing, and bin/land then checks
+    # the squash as it always did.
+    passed_record = env.pop("FULL_CHECK_PASSED_FILE", "")
+    if passed_record:
+        try:
+            subprocess.run(
+                [os.path.join(BIN, "full-check-record"), "place", passed_record, landing_note_dir],
+                capture_output=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     try:
         done = subprocess.run(
             [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],
@@ -3218,17 +3761,26 @@ def remove_worktree(main, worktree):
     return not os.path.exists(worktree)
 
 
-def land_epic(epic):
-    """Lands one Epic's branch on develop, or main where there is none, after approval.
+def land_epic(epic, onto=None):
+    """Lands one Epic's branch on the named branch, or on the landing branch, after approval.
 
-    The gates are read before any branch moves: an open Ask on the Epic or a Bead under
-    it refuses first, naming each one and leaving the approval unused, and the epic
-    review must have approved the Epic branch's current head, or the landing refuses
-    with a plain sentence saying the review has not approved this head. No landing Ask
-    is put to the Human for an Epic (fac-mre8.28). With approval the Epic Manager's own
-    worktree lands its branch through bin/land, and only a landing that happened closes
-    the Epic Bead with the landing as its reason, closes the Epic Manager's tab and removes its worktree
-    (fac-as77.1.5, fac-as77.1.10).
+    With no `--onto` the target is the project's landing branch (bin/landing-branch:
+    FACTORY_LANDING_BRANCH where the project names one, else develop where it has one,
+    else main, and a protected landing branch refused by name), and the epic review must
+    have approved the Epic branch's current head.
+    With `--onto <branch>` the named branch is the target instead, and the recorded
+    approval must name that branch and the current head together, refusing any other
+    branch, a head the approval did not review, and a branch the Profile protects,
+    in one plain sentence each before any branch moves and leaving the approval
+    unused (fac-as77.51.2). The gates are read before any branch moves either way:
+    an open Ask on the Epic or a Bead under it refuses first, naming each one and
+    leaving the approval unused. No landing Ask is put to the Human for an Epic
+    (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
+    through bin/land, and only a landing that happened closes the Epic Bead with the
+    landing as its reason, closes the Epic Manager's tab and removes its worktree
+    (fac-as77.1.5, fac-as77.1.10). When every open child Bead carries `after-landing`,
+    the Epic instead stays open with a comment naming those children, and the tab and
+    worktree go the same way (fac-mre8.49).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -3251,7 +3803,7 @@ def land_epic(epic):
     # Manager settles the question first (fac-as77.34.1).
     require_no_open_ask(main, epic)
     git_at(main, "fetch", "-q", "origin")
-    target = "develop" if has_branch(main, "develop") else "main"
+    target = onto or project_landing_branch(main)
     # The approval gate reads the branch's head where the repo names it, before the
     # Epic Manager's worktree is consulted: a landing that already happened removed
     # that worktree, and the refusal for landing again on the spent approval must
@@ -3259,7 +3811,11 @@ def land_epic(epic):
     head = branch_head(main, branch)
     if not head:
         sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed.")
-    require_epic_review_approved(main, epic, head)
+    if onto:
+        require_epic_review_approved_on(main, epic, head, onto)
+        require_target_not_protected(main, onto)
+    else:
+        require_epic_review_approved(main, epic, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
     )
@@ -3286,14 +3842,44 @@ def land_epic(epic):
     # request or the squash bin/land named, so the Project Manager needs no hand close.
     # A landing bin/land did not name still closes it, naming where it landed.
     reason = landing_note or f"landed on {target} by factory land"
-    if not close_bead(main, epic, reason):
+    # An Epic whose every open child waits only for its after-landing steps cannot be
+    # closed by this landing: bd refuses to close a parent while a child stands open,
+    # and stopping there left the tab and worktree for a hand removal (fac-mre8.49).
+    # The landing leaves such an Epic open with a comment naming the children it waits
+    # on, and finishes the rest the same way, so the Project Manager closes the Epic
+    # once those steps are done. Any other open child keeps the close below, and bd's
+    # refusal where it must.
+    waiting = after_landing_children(main, epic)
+    waiting_names = ", ".join(waiting) if waiting else ""
+    if waiting:
+        comment = (
+            f"factory land landed {epic} on {target} ({reason}), and left the Epic open "
+            f"for its after-landing steps: it waits on {waiting_names}, each carrying the "
+            "after-landing label."
+        )
+        if not comment_bead(main, epic, comment):
+            sys.exit(
+                f"factory: landed {epic} on {target}, but the Epic Bead could not be "
+                f"commented to name the after-landing children it waits on ({waiting_names}), "
+                "so the Epic Manager's tab and worktree stand"
+            )
+        outcome = (
+            f"left the Epic Bead open waiting on {waiting_names} "
+            "for its after-landing steps"
+        )
+    elif not close_bead(main, epic, reason):
         sys.exit(f"factory: landed {epic} on {target}, but the Epic Bead could not be closed")
+    else:
+        outcome = "closed the Epic Bead"
     close_em_tab(main, epic)
     if not remove_worktree(main, worktree):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
         )
-    print(f"factory: landed {epic} on {target} ({reason}), closed the Epic Bead, and removed its worktree at {worktree}.")
+    print(
+        f"factory: landed {epic} on {target} ({reason}), {outcome}, "
+        f"and removed its worktree at {worktree}."
+    )
 
 
 def epics_carried(main):
@@ -3395,24 +3981,42 @@ def land_promote():
 
 
 def land(argv):
-    """Lands an approved Epic, or promotes develop onto main with --promote."""
+    """Lands an approved Epic, on --onto's branch where one is named, or promotes with --promote."""
     promote = False
     epic = None
-    for arg in argv:
+    onto = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
         if arg == "--promote":
             promote = True
+        elif arg == "--onto" or arg.startswith("--onto="):
+            if onto is not None:
+                sys.exit(f"factory: land names one --onto branch at most\n{USAGE}")
+            if arg == "--onto":
+                if index + 1 >= len(argv) or not argv[index + 1]:
+                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
+                onto = argv[index + 1]
+                index += 1
+            else:
+                onto = arg[len("--onto=") :]
+                if not onto:
+                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
         elif arg.startswith("-"):
             sys.exit(f"factory: land does not take '{arg}'\n{USAGE}")
         elif epic is None:
             epic = arg
         else:
             sys.exit(f"factory: land names one Epic at most\n{USAGE}")
+        index += 1
+    if promote and onto is not None:
+        sys.exit(f"factory: land --promote takes no --onto branch\n{USAGE}")
     if promote and epic is not None:
         sys.exit(f"factory: land --promote takes no Epic id\n{USAGE}")
     if promote:
         land_promote()
     elif epic is not None:
-        land_epic(epic)
+        land_epic(epic, onto)
     else:
         sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
 

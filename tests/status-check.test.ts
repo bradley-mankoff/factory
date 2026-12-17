@@ -155,6 +155,7 @@ function startPi(machine: Machine) {
 			newline = buffer.indexOf("\n");
 
 			if (!line) {continue;}
+
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isProtocolRecord(parsed)) {

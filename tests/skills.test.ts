@@ -242,6 +242,7 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	const text = installedSkill("setup");
 	assert.match(text, /~\/\.config\/factory\/chains\.json/, "the skill names the one file that sets the models");
 	assert.ok(text.includes("scripts/setup models --yes --edit"), "the skill runs the guided edit command");
+
 	for (const command of [
 		"scripts/setup models --yes",
 		"scripts/setup github --yes",

@@ -8,7 +8,7 @@ Ask the Human yourself about your Epic's Beads, except for a question a Bead's R
 
 You send your Project Manager a Notice in three cases, and in no others:
 
-- when your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target (develop, or main where the project has no develop) so your Project Manager can start the epic review on it;
+- when your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target (its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main) so your Project Manager can start the epic review on it;
 - when your Epic itself is wrong and needs your Project Manager's planning: a decision that would change the Spec, your Epic's scope, or another Epic;
 - when a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state.
 

@@ -17,8 +17,14 @@
  *
  * REPLY_TEST_COST: the dollar cost one reply reports, so a test that records spend has a
  * known number to look for. Unset or empty reports nothing, as before.
+ *
+ * REPLY_TEST_SCRIPT: a file holding a JSON array of the replies to make, one per request,
+ * in order: {"text": "..."} answers with that text, and {"bash": "..."} calls the bash
+ * tool with that command, so a test can drive a turn that ran a shell command and then
+ * answered. Once the array is spent the reply is "answered" again, as before. Unset
+ * plans no replies, so every reply is "answered".
  */
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Message, Model, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
@@ -28,6 +34,7 @@ const log = process.env.REPLY_TEST_LOG ?? "/dev/null";
 const hold = process.env.REPLY_TEST_HOLD;
 const fail = process.env.REPLY_TEST_FAIL;
 const cost = Number(process.env.REPLY_TEST_COST ?? 0);
+const scriptFile = process.env.REPLY_TEST_SCRIPT;
 
 /** Waits for the hold file to go, so a turn stays open while a test watches it; false when
  * the session aborted the request instead. */
@@ -36,6 +43,7 @@ const released = async (signal?: AbortSignal): Promise<boolean> => {
 
 	while (existsSync(hold)) {
 		if (signal?.aborted) {return false;}
+
 		await new Promise((resolve) => {
 			setTimeout(resolve, 20);
 		});
@@ -71,6 +79,40 @@ function isRecord(value: unknown): value is JsonRecord {
 function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
+
+/** One planned reply: text to answer with, or a bash command to run. */
+type Planned = { text: string } | { bash: string };
+
+/** The planned replies REPLY_TEST_SCRIPT names, or none when it names no readable array. */
+const planned = (): Array<Planned> => {
+	if (!scriptFile) {return [];}
+
+	let parsed: unknown;
+
+	try {
+		parsed = JSON.parse(readFileSync(scriptFile, "utf8"));
+	} catch {
+		return [];
+	}
+
+	if (!Array.isArray(parsed)) {return [];}
+
+	return parsed.flatMap((step): Array<Planned> => {
+		if (!isRecord(step)) {return [];}
+
+		const text: unknown = step.text;
+		const bash: unknown = step.bash;
+
+		if (isString(text)) {return [{ text }];}
+
+		if (isString(bash)) {return [{ bash }];}
+
+		return [];
+	});
+};
+
+/** How many planned replies this session has made, so the next request takes the next one. */
+let plannedUsed = 0;
 
 /** The request messages the fixture recorded. */
 function requestMessages(context: TranscriptContext): Array<Message> {
@@ -126,11 +168,39 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 			return;
 		}
 
-		stream.push({ type: "start", partial: reply });
-		stream.push({ type: "text_start", contentIndex: 0, partial: reply });
-		stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
-		stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
-		stream.push({ type: "done", reason: "stop", message: reply });
+		// The next planned reply, taken only now that this request will be answered: a held
+		// or failing request spends none. Past the plan the reply is "answered" again.
+		const steps = planned();
+		const step = plannedUsed < steps.length ? steps[plannedUsed] : undefined;
+
+		if (step) {plannedUsed += 1;}
+
+		if (step && "bash" in step) {
+			const toolCall = { type: "toolCall" as const, id: `call-${plannedUsed}`, name: "bash", arguments: { command: step.bash } };
+
+			const toolReply: AssistantMessage = {
+				...reply,
+				content: [toolCall],
+				stopReason: "toolUse",
+			};
+
+			stream.push({ type: "start", partial: toolReply });
+			stream.push({ type: "toolcall_start", contentIndex: 0, partial: toolReply });
+			stream.push({ type: "toolcall_delta", contentIndex: 0, delta: JSON.stringify({ command: step.bash }), partial: toolReply });
+			stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: toolReply });
+			stream.push({ type: "done", reason: "toolUse", message: toolReply });
+
+			return;
+		}
+
+		const answer = step && "text" in step ? step.text : text;
+		const answerReply = step && "text" in step ? message(requested, answer) : reply;
+
+		stream.push({ type: "start", partial: answerReply });
+		stream.push({ type: "text_start", contentIndex: 0, partial: answerReply });
+		stream.push({ type: "text_delta", contentIndex: 0, delta: answer, partial: answerReply });
+		stream.push({ type: "text_end", contentIndex: 0, content: answer, partial: answerReply });
+		stream.push({ type: "done", reason: "stop", message: answerReply });
 	})();
 
 	return stream;
@@ -158,6 +228,7 @@ const textOf = (message: Message): string => {
 	return content
 		.flatMap((part) => {
 			if (!isRecord(part)) {return [];}
+
 			const typeValue: unknown = part.type;
 			const textValue: unknown = part.text;
 

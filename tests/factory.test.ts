@@ -60,6 +60,25 @@ function isAskList(value: unknown): value is Array<{ bead: string }> {
 	});
 }
 
+/** A guard that checks an Ask list with each Ask's kind and status before the test reads them. */
+function isAskStatusList(value: unknown): value is Array<{ bead: string; kind: string; status: string }> {
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	return value.every((ask: unknown): ask is { bead: string; kind: string; status: string } => {
+		if (typeof ask !== "object" || ask === null || Array.isArray(ask)) {
+			return false;
+		}
+
+		if (!("bead" in ask) || !("kind" in ask) || !("status" in ask)) {
+			return false;
+		}
+
+		return isString(ask.bead) && isString(ask.kind) && isString(ask.status);
+	});
+}
+
 /** The Beads the Ask list names, failing with what the command printed instead. */
 const askBeads = (stdout: string): Array<string> => {
 	const parsed: unknown = JSON.parse(stdout);
@@ -103,7 +122,7 @@ type Project = {
 	closed?: Array<string>;
 	warning?: string;
 	/** What `bd show --json` answers for a Bead id, as the rows it prints. */
-	show?: Record<string, Array<Record<string, unknown>>>;
+	show?: Record<string, Array<JsonRecord>>;
 };
 
 /** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
@@ -466,6 +485,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 
 		return parsed;
 	};
+
 	const archonCalls = () => {
 		const parsed: unknown = readRecords(archonLog);
 
@@ -685,7 +705,13 @@ void test("factory asks lists an Ask whose Bead is closed as open", () => {
 		const result = mac.run(["asks", "--json"]);
 		assert.equal(result.status, 0, result.stderr);
 
-		const asks = JSON.parse(result.stdout) as Array<{ bead: string; kind: string; status: string }>;
+		const parsedAsks: unknown = JSON.parse(result.stdout);
+
+		if (!isAskStatusList(parsedAsks)) {
+			throw new Error("factory asks printed no Ask list");
+		}
+
+		const asks = parsedAsks;
 		assert.equal(asks.length, 1, "the closed Bead's Ask is still listed");
 		assert.equal(asks[0].bead, "fac-1");
 		assert.equal(asks[0].kind, "decision");
@@ -841,6 +867,7 @@ void test("factory asks lists each Ask once when a main checkout and its linked 
 		const linked = join(mac.dir, "worktrees", "calc-build");
 		addLinkedWorktree(calc, linked);
 		mac.projects([calc, linked]);
+
 		const shared = {
 			list: [{ id: "fac-1" }, { id: "fac-2" }],
 			comments: {
@@ -848,6 +875,7 @@ void test("factory asks lists each Ask once when a main checkout and its linked 
 				"fac-2": [{ text: askComment("grilling", "fac-2", "Which feeds?", "2026-11-17 16:40") }],
 			},
 		};
+
 		mac.beads({ [calc]: shared, [linked]: shared });
 
 		const result = mac.run(["asks", "--json"]);

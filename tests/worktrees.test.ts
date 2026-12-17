@@ -28,6 +28,7 @@ function step6(): string {
 	assert.ok(start >= 0, "the instructions hold step 6");
 	const rest = instructions.slice(start);
 	const next = rest.slice("6. Run".length).search(/\n[0-9]+\. /);
+
 	return next < 0 ? rest : rest.slice(0, "6. Run".length + next);
 }
 
@@ -766,7 +767,7 @@ void test("an adopted Run's dead worktree removes the path with git before archo
 	// The git half of the offered command is the proof: it removes the worktree.
 	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
 	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
-	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
+	assert.doesNotMatch(left, /factory-build-1795000000029/);
 });
 
 void test("a DEAD archon/ worktree carries --force so the status check removes it without asking", () => {
