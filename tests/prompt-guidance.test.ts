@@ -101,6 +101,13 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
+void test("the work prompt tells the agent to run the Bead's scoped tests in the foreground in short calls and never wait on a background check in one long sleep", () => {
+	const line = lineMatching(buildPrompts.work, /scoped tests in the foreground/);
+	assert.match(line, /Run the Bead's scoped tests in the foreground, in short calls/);
+	assert.match(line, /never wait on a background check in a single long sleep/);
+	assert.match(line, /full check is the Run's job after the reviews, not the agent's/);
+});
+
 void test("the work prompt treats a failed tool call as information, not a reason to stop", () => {
 	const line = lineMatching(buildPrompts.work, /failed tool call/);
 	assert.match(line, /information, not a reason to stop/);
@@ -742,6 +749,7 @@ void test("the PM's instructions give no archon workflow run outside the buildin
 	const starts = outside.filter((line) => line.includes("archon workflow run "));
 	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
 	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
+
 	for (const line of starts) {
 		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
 	}
@@ -779,6 +787,14 @@ void test("the Opening an Epic Manager section says the PM reads the Run and Bea
 	assert.match(flat, /You may change the Bead or the Epic's Spec or write a new Bead when that is the answer/);
 	assert.match(flat, /answer the Epic Manager by Notice/);
 	assert.match(flat, /adopt the Run with a check_command, resume the Run, start a named Bead with a Workflow and check_command, merge with the decisions you make, stop, or send the question to the Human/);
+});
+
+void test("the Epic Manager's instructions give every build Run on a project with a slow full check a scoped check_command scoped by the paths the Bead can reach, keep recheck and the landing on the full check, and say a red base cannot land until it is fixed on the base", () => {
+	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /When the project's full check is slow, give every build Run a scoped check_command/);
+	assert.match(flat, /Scope the command by the paths the Bead's change can reach, including the shared code it leans on/);
+	assert.match(flat, /recheck and the landing still run the full FACTORY_CHECK/);
+	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
 });
 
 void test("the Building steps say an EM waits for the PM's answer after a Run ends without landing", () => {
@@ -830,6 +846,7 @@ void test("the Project Manager's instructions leave the building steps to the Ep
 void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
 	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
 	assert.ok(lines.length > 0, "the instructions hold the started comment");
+
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");

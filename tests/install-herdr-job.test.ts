@@ -171,6 +171,7 @@ void test("with no herdr on PATH install leaves the herdr login job alone", () =
 		'</plist>',
 		'',
 	].join("\n");
+
 	writeFileSync(jobPath(mac), already);
 
 	try {

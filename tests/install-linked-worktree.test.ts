@@ -18,6 +18,14 @@ import { test } from "node:test";
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
+/** The JSON values a parsed trust list can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its keys. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The file naming every project on a temporary Mac. */
 const projectsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "projects");
 
@@ -46,6 +54,7 @@ const envValues = (repo: string): Map<string, string> =>
 			.filter((line) => line.includes("="))
 			.map((line) => {
 				const at = line.indexOf("=");
+
 				return [line.slice(0, at), line.slice(at + 1)];
 			}),
 	);
@@ -83,7 +92,7 @@ void test("install sets up every listed project when a linked worktree sits on t
 		assert.ok(existsSync(trust), "install left the Managers' trust list");
 		const trusted: unknown = JSON.parse(readFileSync(trust, "utf8"));
 		assert.ok(
-			typeof trusted === "object" && trusted !== null && linked in trusted,
+			isRecord(trusted) && linked in trusted,
 			"the linked checkout is trusted, so its Manager starts without pi's trust prompt",
 		);
 	} finally {
