@@ -67,8 +67,8 @@ void test("the Manager's instructions pick report-pm on the Human's Macs and the
 	const draftAt = para.indexOf("Draft a short report");
 	assert.ok(draftAt < pmAt && pmAt < skillAt, "the draft-and-hand-over steps attach to the report-pm branch, and the public-issue route stands alone after them");
 	const afterSkill = para.slice(skillAt);
-	assert.ok(!afterSkill.includes("this project's name"), "no draft-report steps follow the public-issue route");
-	assert.ok(!afterSkill.includes("file path"), "no file-path step follows the public-issue route");
+	assert.doesNotMatch(afterSkill, /this project's name/, "no draft-report steps follow the public-issue route");
+	assert.doesNotMatch(afterSkill, /file path/, "no draft-report steps follow the public-issue route");
 });
 
 void test("toy cases sit beside the skill, each with its right outcome stated first", () => {

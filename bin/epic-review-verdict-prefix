@@ -1,0 +1,25 @@
+#!/bin/sh
+# epic-review-verdict-prefix <spec verdict> <standards verdict>: prints the shared prefix
+# of every factory-epic-review verdict comment (fac-as77.51.6).
+#
+# The one place the verdict comment's opening is built, so record-verdict and both
+# withheld nodes name the Run, base branch and commit, Epic branch head, joined tree,
+# check result and the two review verdicts the same way. The artifact values are read
+# through bin/epic-review-artifact, the one artifact reader, beside this command.
+set -eu
+
+if [ $# -ne 2 ]; then
+	echo "usage: epic-review-verdict-prefix <spec verdict> <standards verdict>" >&2
+	exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+artifact() { "$here/epic-review-artifact" "$1"; }
+
+epic_branch=$(artifact epic-branch)
+base_branch=$(artifact epic-target)
+base_commit=$(artifact epic-base-commit)
+reviewed_head=$(artifact epic-head)
+joined_tree=$(artifact epic-joined-tree)
+check_result=$(artifact check-result)
+printf 'Epic review verdict in Run %s (factory-epic-review): base branch %s at %s, Epic branch %s head %s, joined tree %s. Check: %s. Spec review: %s. Standards review: %s.\n' \
+	"${WORKFLOW_ID:-}" "$base_branch" "$base_commit" "$epic_branch" "$reviewed_head" "$joined_tree" "$check_result" "$1" "$2"

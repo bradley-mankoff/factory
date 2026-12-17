@@ -80,6 +80,7 @@ void test("install's closing lines say to open a new terminal to use pm, factory
 		const output = `${result.stdout}\n${result.stderr}`;
 		const tail = output.split("\n").slice(-15).join("\n");
 		assert.match(tail, /open a new terminal/i, "the closing lines say to open a new terminal");
+
 		for (const name of ["pm", "factory", "gm"]) {
 			assert.ok(tail.includes(name), `the closing lines name ${name}`);
 		}
