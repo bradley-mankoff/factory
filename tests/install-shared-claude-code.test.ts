@@ -36,8 +36,9 @@
  * process title to "pi", which hides its environment from ps, so no process list is
  * read. The Runs' folder is in use while any Run is in flight, through the same runs
  * check project-manager/start makes. When either check cannot tell -- no pid records
- * folder at all, a record naming no pid, Archon unreadable -- the copy stays too, and
- * install says so in one line naming the folder, for a later install to remove. A
+ * folder at all, a pid record whose name cannot be read as a pid, Archon unreadable --
+ * the copy stays too, and install says so in one line naming the folder, for a later
+ * install to remove. A
  * stand-in Manager session is a real node pi program left running that sets its
  * process title like real pi, and the test stands in that session's pid record as
  * its launcher writes it, and an install with Claude chosen closes by saying
@@ -221,8 +222,10 @@ const seedBundledBridge = (home: string, agent: "pi-agent" | "pm-agent"): void =
  * it as stale. Returns the record's path. */
 const seedStoppedManagerRecord = (home: string): string => {
 	const stopped = spawnSync(process.execPath, ["-e", ""]);
-	const record = join(piFolder(home, "pm-agent"), "pids", String(stopped.pid));
+	const recordFolder = join(piFolder(home, "pm-agent"), "pids");
+	const record = join(recordFolder, String(stopped.pid));
 
+	mkdirSync(recordFolder, { recursive: true });
 	writeFileSync(record, `${stopped.pid}\n`);
 
 	return record;

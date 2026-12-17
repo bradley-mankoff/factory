@@ -386,8 +386,8 @@ EOF
 
 # Whether the Managers' folder is in use by a running Manager (fac-as77.68.1): 0 when
 # a pid record in $1, the Managers' folder's pids/ folder, names a live pid; 1 when
-# none does; and 2 when the records cannot be read, so the caller keeps the bundled
-# copy rather than guess.
+# none does; and 2 when install cannot tell from the records, so the caller keeps
+# the bundled copy rather than guess.
 # Every Manager launcher (project-manager/start for a Project Manager and an Epic
 # Manager, project-manager/gm for the GM) writes its record just before exec'ing pi,
 # and exec keeps the pid, so a live record is a running Manager. Real pi sets its
@@ -399,9 +399,9 @@ EOF
 manager_running() {
 	python3 - "$1" <<'EOF'
 import os, sys
-folder = sys.argv[1]
+pids_folder = sys.argv[1]
 try:
-    names = os.listdir(folder)
+    names = os.listdir(pids_folder)
 except OSError:
     sys.exit(2)
 live = cannot_tell = False
@@ -418,7 +418,7 @@ for name in sorted(names):
         os.kill(pid, 0)
     except ProcessLookupError:
         try:
-            os.unlink(os.path.join(folder, name))
+            os.unlink(os.path.join(pids_folder, name))
         except OSError:
             cannot_tell = True
         continue
@@ -537,14 +537,14 @@ install_bridge() {
 	# removes it once no session uses the folder; sessions started after this install
 	# read the new bridge settings and use this Mac's own Claude Code instead. When
 	# folder_in_use cannot tell (2), the copy stays too.
-	bundled=
-	for candidate in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
-		if [ -e "$candidate" ]; then bundled=1; fi
+	bundled_copy_present=
+	for platform_package in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
+		if [ -e "$platform_package" ]; then bundled_copy_present=1; fi
 	done
-	[ -n "$bundled" ] || return 0
-	session_status=0
-	folder_in_use "$folder" || session_status=$?
-	if [ "$session_status" -eq 1 ]; then
+	[ -n "$bundled_copy_present" ] || return 0
+	in_use_status=0
+	folder_in_use "$folder" || in_use_status=$?
+	if [ "$in_use_status" -eq 1 ]; then
 		rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
 	else
 		echo "Kept the Claude bridge's bundled Claude Code copy in $folder because a session may be running there; a later install removes it once no session uses the folder."
