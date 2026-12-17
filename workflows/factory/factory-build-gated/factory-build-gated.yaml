@@ -274,7 +274,11 @@ nodes:
   # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from a
   # node's output or the gate's: Archon refuses to splice a failed node's output, so such a
   # reference stops this node exactly when the Project Manager most needs telling.
+  # always_run: true makes Archon rerun this node on every resume of the Run instead of
+  # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
+  # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).
   - id: tell-project-manager
     depends_on: [land, close-bead, rejected, work-finished, spec-withheld, standards-withheld, ask-human]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-build-gated'

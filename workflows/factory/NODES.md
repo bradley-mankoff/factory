@@ -682,14 +682,19 @@ Human's backticks and dollar signs stay text, as the withheld reviews do with th
     bash: echo "registered $(pwd)"
 ```
 
-The notice is the last node of every Workflow, marked `all_done` so it runs however the Run ended. It reads the
-Run's notes, never a node's output, because Archon refuses to splice a failed node's output, which
+The notice is the last node of every Workflow, marked `all_done` so it runs however the Run ended.
+`always_run: true` is what makes Archon rerun it on every resume of the Run instead of counting it
+done from an earlier pass, so a resumed Run sends its Notice for each ending like any other (a
+cancelled Run excepted: Archon runs no further node once it is cancelled, so it sends no Notice), and
+when the resumed pass failed at a node the Notice names that node as the resumed pass (fac-as77.69.1).
+It reads the Run's notes, never a node's output, because Archon refuses to splice a failed node's output, which
 would stop the notice when it is most needed. Its argument is that Workflow's name.
 
 ```yaml
   - id: tell-project-manager
     depends_on: [land, close-bead, work-finished, spec-withheld, standards-withheld]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-build'
 ```
 
