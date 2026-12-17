@@ -417,6 +417,45 @@ void test("in a herdr pane, pm renames the pane pm-<folder> and names the Projec
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list", "pane rename w1:p1 pm-repo"]);
 });
 
+void test("in a herdr pane, a Project Manager's start renames its tab PM while its pane stays pm-<folder>", () => {
+	// Herdr numbers a tab "1" when nothing names it, so a Project Manager's tab reads PM
+	// (fac-as77.56.2): start renames the tab HERDR_TAB_ID names, beside the pane rename it
+	// already makes. The pane keeps its pm-<folder> name, which Notices and the helpers use;
+	// the waiting mark the blocked-mark extension puts in front of a tab label then reads
+	// in front of PM, as it reads in front of any label today.
+	const h = makeHarness();
+
+	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "pm-repo", "the pane is still named pm-<project>");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 pm-repo",
+		"tab rename w1:t1 PM",
+	]);
+});
+
+void test("an Epic Manager's start does not rename its tab PM", () => {
+	// An Epic Manager's tab already reads the Epic's name, opened by project-manager/em:
+	// a start that leads an Epic (FACTORY_EM_EPIC set, as em starts one) leaves that tab
+	// alone and keeps only the pane rename (fac-as77.56.2).
+	const h = makeHarness();
+
+	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1", FACTORY_EM_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 em-repo-fac-123",
+	]);
+});
+
 void test("an inherited live pane id never reaches herdr", () => {
 	// A Run started from a Project Manager's pane inherits that pane's HERDR_PANE_ID. The
 	// child's environment must carry none of it: start renames the pane it is given, so an
