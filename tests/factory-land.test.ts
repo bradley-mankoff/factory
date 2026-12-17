@@ -601,7 +601,38 @@ void test("a rejected promotion landing reaches the PM who asked it, not the EM"
 	}
 });
 
-for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "yes, ship it", "sounds good", "land", "Land.", "LAND!", "land it"]) {
+for (const answer of [
+	"yes",
+	"Yes.",
+	"YES!",
+	"yep",
+	"ok",
+	"lgtm",
+	"approve",
+	"yes, ship it",
+	"sounds good",
+	"land",
+	"Land.",
+	"LAND!",
+	"land it",
+	"i do approve the landing",
+	"I approve",
+	"i do approve the landing, fwiw",
+	"please approve it",
+	"please land it",
+	"yes, no changes needed",
+	"Yes, no objections",
+	"sure, no problem",
+	"lgtm, nothing to rework",
+	"yes, why not",
+	"approve. not a single issue",
+	"i approve, no rework needed",
+	"i approve the rework",
+	"i approve the reworked version",
+	"i approve, no changes needed",
+	"i approve, not a single issue",
+	"i approve, never seen a problem",
+]) {
 	void test(`factory land --promote lands develop on main when its landing Ask was answered '${answer}'`, () => {
 		const mac = makeMac();
 
@@ -622,7 +653,28 @@ for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "ye
 	});
 }
 
-for (const answer of ["no", "nope", "not yet", "reject", "wait"]) {
+for (const answer of [
+	"no",
+	"nope",
+	"not yet",
+	"reject",
+	"wait",
+	"no, rework X",
+	"don't land it",
+	"please don't land it",
+	"do not land it",
+	"i do not approve the landing",
+	"rework the heading",
+	"please rework the heading",
+	"i can't approve this",
+	"i cannot approve this",
+	"i won't approve",
+	"i cant approve this",
+	"i wont approve",
+	"let's not land it",
+	"rework",
+	"please rework",
+]) {
 	void test(`factory land --promote refuses and moves nothing for a plain no: '${answer}'`, () => {
 		const mac = makeMac();
 
@@ -641,7 +693,74 @@ for (const answer of ["no", "nope", "not yet", "reject", "wait"]) {
 	});
 }
 
-for (const answer of ["what does this change?", "hmm"]) {
+for (const answer of [
+	"what does this change?",
+	"hmm",
+	"i approve, but fix the heading first",
+	"i approve, but please fix the typo first",
+	"i approve, but wait until tomorrow",
+	"i approve, but hold it until monday",
+	"i approve but hold off for now",
+	"i approve, but later",
+	"i approve, land it later",
+	"i approve, after the tests pass",
+	"i approve once ci is green",
+	"I approve, but only after the fix",
+	"i have no objection to landing it",
+	"i see no reason not to land it",
+	"why not land it",
+	"why not land it?",
+	"does it need rework?",
+	"can you rework it?",
+	"I approve, but rework the heading first",
+	"i approve the landing, but not yet",
+	"i approve, not landing yet",
+	"I do approve, but no landing until tomorrow",
+	"i approve, but not until tomorrow",
+	"i approve, not without changes",
+	"i approve, not without rework",
+	"i approve, not without a fix",
+	"i approve, no fix yet",
+	"i approve, no changes yet",
+	"i approve, nothing fixed yet",
+	"i approve, not yet seen a problem",
+	"i approve, nothing was fixed",
+	"i approve, nothing is fixed",
+	"i approve, nothing fixed",
+	"i approve, not fixed",
+	"i approve, not fixed at all",
+	"i approve, not reworked",
+	"i approve, nothing reworked",
+	"i approve, never fixed",
+	"i approve, no it is a problem",
+	"i approve, nothing needs fixing",
+	"i approve, can't rework it",
+	"reworked version looks good, land it",
+	"rework not needed, land it",
+	"rework isn't needed, approve",
+	"please rework nothing, ship it",
+	"rework looks good, land it",
+	"rework of the heading looks good, land it",
+	"rework: looks good, land it",
+	"Rework: done. Land it.",
+	"rework, approved",
+	"rework: fine",
+	"rework. approved.",
+	"rework approved",
+	"rework approved, land it",
+	"rework lgtm, land it",
+	"rework accepted",
+	"rework ok",
+	"rework verified",
+	"rework passed",
+	"rework later, land now",
+	"rework next time, land it",
+	"i approve \uD83D\uDC4E",
+	"i approve, \u274C",
+	"i approve \uD83D\uDEAB",
+	"i approve \u26D4",
+	"i approve \uD83D\uDED1",
+]) {
 	void test(`factory land --promote refuses as neither yes nor no an answer that opens with neither: '${answer}'`, () => {
 		const mac = makeMac();
 

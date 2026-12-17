@@ -78,6 +78,9 @@ const gammaQuestion = "Ship the plain list first?";
 const alphaAskQuestion = "Should the alpha Epic start its second Bead today?";
 const gateQuestion1 = "Does the gated demo look and feel right? Reply yes to approve, or no with what to change.";
 const gateQuestion2 = "Does the second gated demo look right? Reply yes to approve, or no with what to change.";
+const gateQuestion3 = "Does the third gated demo look right? Reply yes to approve, or no with what to change.";
+const gateQuestion4 = "Does the fourth gated demo look right? Reply yes to approve, or no with what to change.";
+const gateQuestion5 = "Does the fifth gated demo look right? Reply yes to approve, or no with what to change.";
 const gateVideo = (run: string): string => `https://hub-test.example/demos/${run}.mp4`;
 /** The address a browser reads back for a source set on the page: a relative address such as the hub server's own demos/<file> resolves against the page's address, exactly as HTMLMediaElement.src and an anchor's href read back absolute in a real browser. */
 const pageAddress = (address: string): string => new URL(address, "http://hub.test/").href;
@@ -537,11 +540,22 @@ const scratchMac = (): Mac => {
 		join(home, ".config", "factory", "profile"),
 		`DEMOS_URL=https://hub-test.example/demos\nHUB_TAILSCALE_LOGIN=${personLogin}\nHUB_TAILSCALE_NAME=${personTailscaleName}\n`,
 	);
-	// The two gate videos on the demo folder, one per gated Run below.
+	// Gamma's five gated Runs and their questions, the one list the gate videos,
+	// the attention queue and each Run's stand-in answers below are built from, so
+	// a gate added here needs no second list written beside it.
+	const gates = [
+		{ run: "run-gate-1", question: gateQuestion1 },
+		{ run: "run-gate-2", question: gateQuestion2 },
+		{ run: "run-gate-3", question: gateQuestion3 },
+		{ run: "run-gate-4", question: gateQuestion4 },
+		{ run: "run-gate-5", question: gateQuestion5 },
+	];
+	// The five gate videos on the demo folder, one per gated Run in that list.
 	const demosDir = join(home, ".local", "share", "factory", "demos");
 	mkdirSync(demosDir, { recursive: true });
-	writeFileSync(join(demosDir, "run-gate-1.mp4"), "video\n");
-	writeFileSync(join(demosDir, "run-gate-2.mp4"), "video\n");
+	for (const { run } of gates) {
+		writeFileSync(join(demosDir, `${run}.mp4`), "video\n");
+	}
 	// Alpha's Epic Manager asks its own question, recorded as asked by its pane, so the
 	// Ask belongs at the Epic Manager level rather than the project's.
 	const alphaAsked = spawnSync(factoryCommand, ["ask", alphaEpic, "decision", alphaAskQuestion], {
@@ -696,8 +710,8 @@ const scratchMac = (): Mac => {
 			{ nodeId: "land", state: "completed", durationMs: 3000 },
 		],
 	});
-	// Gamma's two paused Human gates: the attention queue for gamma's folder lists both
-	// Runs, and asking after one Run alone names its item, as real Archon answers each.
+	// Gamma's five paused Human gates: the attention queue for gamma's folder lists every
+	// Run, and asking after one Run alone names its item, as real Archon answers each.
 	// Each Run's message names gamma's Project Manager pane and the Bead it gates.
 	const attentionDir = join(root, "attention");
 	mkdirSync(attentionDir);
@@ -708,21 +722,18 @@ const scratchMac = (): Mac => {
 		pausedAt: new Date().toISOString(),
 		run: { id: run, workflow: "factory-build-gated" },
 	});
-	writeFileSync(join(attentionDir, "gamma.json"), `${JSON.stringify({ ok: true, items: [gateItem("run-gate-1", gateQuestion1), gateItem("run-gate-2", gateQuestion2)] })}\n`);
-	writeFileSync(join(attentionDir, "run-run-gate-1.json"), `${JSON.stringify({ ok: true, item: gateItem("run-gate-1", gateQuestion1) })}\n`);
-	writeFileSync(join(attentionDir, "run-run-gate-2.json"), `${JSON.stringify({ ok: true, item: gateItem("run-gate-2", gateQuestion2) })}\n`);
-	getFor("run-gate-1", {
-		user_message: `pm-gamma \u00b7 ${gammaBead}`,
-		working_path: gamma.repo,
-		metadata: { terminal_graph: { node_ids: ["work"] } },
-		nodes: [{ nodeId: "work", state: "paused" }],
-	});
-	getFor("run-gate-2", {
-		user_message: `pm-gamma \u00b7 ${gammaBead}`,
-		working_path: gamma.repo,
-		metadata: { terminal_graph: { node_ids: ["work"] } },
-		nodes: [{ nodeId: "work", state: "paused" }],
-	});
+	writeFileSync(join(attentionDir, "gamma.json"), `${JSON.stringify({ ok: true, items: gates.map(({ run, question }) => gateItem(run, question)) })}\n`);
+	for (const { run, question } of gates) {
+		writeFileSync(join(attentionDir, `run-${run}.json`), `${JSON.stringify({ ok: true, item: gateItem(run, question) })}\n`);
+	}
+	for (const { run } of gates) {
+		getFor(run, {
+			user_message: `pm-gamma \u00b7 ${gammaBead}`,
+			working_path: gamma.repo,
+			metadata: { terminal_graph: { node_ids: ["work"] } },
+			nodes: [{ nodeId: "work", state: "paused" }],
+		});
+	}
 	// Every approve or reject the stand-in accepts is written down, so a test can read
 	// back which answer a gate received without reaching inside the hub server.
 	const archonCalls = join(root, "archon-calls.log");
@@ -1610,17 +1621,20 @@ void test("every open Ask shows in full in the data, at the project or Epic Mana
 	const gamma = data.projects.find((each) => each.project === "gamma");
 	assert.ok(gamma, "gamma has a section");
 	// Gamma's gates come first, then its Bead Ask, each word for word as factory asks
-	// gives it, demo links included: the two gated Runs with their videos, and the
+	// gives it, demo links included: the five gated Runs with their videos, and the
 	// decision Ask its Project Manager put in, asking pane and all.
 	assert.deepEqual(
 		gamma.asks.map((ask) => ({ bead: ask.bead, run: ask.run, kind: ask.kind, question: ask.question, video: ask.video, asking_pane: ask.asking_pane })),
 		[
 			{ bead: scratchMac().gammaBead, run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-gamma" },
 			{ bead: scratchMac().gammaBead, run: "run-gate-2", kind: "gate", question: gateQuestion2, video: gateVideo("run-gate-2"), asking_pane: "pm-gamma" },
+			{ bead: scratchMac().gammaBead, run: "run-gate-3", kind: "gate", question: gateQuestion3, video: gateVideo("run-gate-3"), asking_pane: "pm-gamma" },
+			{ bead: scratchMac().gammaBead, run: "run-gate-4", kind: "gate", question: gateQuestion4, video: gateVideo("run-gate-4"), asking_pane: "pm-gamma" },
+			{ bead: scratchMac().gammaBead, run: "run-gate-5", kind: "gate", question: gateQuestion5, video: gateVideo("run-gate-5"), asking_pane: "pm-gamma" },
 			{ bead: scratchMac().gammaBead, run: null, kind: "decision", question: gammaQuestion, video: null, asking_pane: "pm-gamma" },
 		],
 	);
-	assert.deepEqual(gamma.asks.length, 3, "no open Ask of gamma's is left out");
+	assert.deepEqual(gamma.asks.length, 6, "no open Ask of gamma's is left out");
 	// Alpha's Ask was asked by its Epic Manager pane, so it sits under that Epic
 	// Manager, not at the project's level, and alpha's own level carries none.
 	const alpha = data.projects.find((each) => each.project === "alpha");
@@ -2681,6 +2695,26 @@ void test("answering a gate with 'Yes, looks good' from the page approves it in 
 	assert.match(noticeFor(machine, "pm-gamma"), /approved gate Run run-gate-1/, "the asking pane gets its Notice");
 });
 
+for (const [run, answer] of [["run-gate-3", "Yes, no changes needed."], ["run-gate-4", "lgtm, nothing to rework"]] as const) {
+	void test(`answering a gate with '${answer}' from the page approves it, though the words carry a no`, async (t) => {
+		const machine = scratchMac();
+		const hub = await start();
+		t.after(hub.stop);
+
+		const page = await hub.ask("/");
+		const reply = await answerViaHub(
+			hub,
+			{ project: "gamma", bead: machine.gammaBead, run, answer },
+			{ "X-Hub-Key": pageKey(page.body) },
+		);
+		assert.equal(reply.status, 200, reply.body);
+		assert.match(readFileSync(machine.archonCalls, "utf8"), new RegExp(`workflow approve ${run}`), "Archon was told to approve the gate, as factory answer approves it");
+		assert.ok(!openAsksOf(machine, machine.repos.gamma).some((ask) => ask.run === run), "the gate no longer waits");
+		assert.ok(commentsOn(machine.repos.gamma, machine.gammaBead).some((text) => text.includes(`approved gate Run ${run}`)), "the Bead records the approval");
+		assert.match(noticeFor(machine, "pm-gamma"), new RegExp(`approved gate Run ${run}`), "the asking pane gets its Notice");
+	});
+}
+
 void test("typed words on a gate that read as neither yes nor no are refused, and the gate still waits", async (t) => {
 	const machine = scratchMac();
 	const hub = await start();
@@ -2713,6 +2747,41 @@ void test("answering a gate with typed words from the page rejects it with those
 	assert.equal(reply.status, 200, reply.body);
 	assert.match(readFileSync(machine.archonCalls, "utf8"), /workflow reject run-gate-2 --reason Not yet: tighten the gap\./, "Archon was told to reject the gate with the person's words, as factory answer rejects it");
 	assert.ok(commentsOn(machine.repos.gamma, machine.gammaBead).some((text) => text.includes("rejected gate Run run-gate-2: Not yet: tighten the gap.")), "the Bead records the rejection and its reason");
+});
+
+for (const answer of ["i approve the landing, but not yet", "i approve, but fix the heading first", "i have no objection to landing it", "why not land it?", "i approve, not without changes", "i approve, no fix yet", "i approve, nothing was fixed", "i approve, not fixed at all", "reworked version looks good, land it", "rework isn't needed, approve", "rework: looks good, land it", "rework approved", "i approve \uD83D\uDC4E", "i approve \uD83D\uDEAB"] as const) {
+	void test(`answering a gate with '${answer}' from the page is refused as neither yes nor no, and the gate still waits`, async (t) => {
+		const machine = scratchMac();
+		const hub = await start();
+		t.after(hub.stop);
+
+		const page = await hub.ask("/");
+		const reply = await answerViaHub(
+			hub,
+			{ project: "gamma", bead: machine.gammaBead, run: "run-gate-5", answer },
+			{ "X-Hub-Key": pageKey(page.body) },
+		);
+		assert.equal(reply.status, 400, reply.body);
+		assert.match(reply.body, /yes/, "the refusal asks for a yes");
+		assert.ok(openAsksOf(machine, machine.repos.gamma).some((ask) => ask.run === "run-gate-5"), "the gate still waits, neither approved nor rejected by mistake");
+		assert.doesNotMatch(readFileSync(machine.archonCalls, "utf8"), /run-gate-5/, "Archon was told nothing about the gate");
+	});
+}
+
+void test("answering a gate with 'i can't approve this' from the page rejects it with those words as the reason", async (t) => {
+	const machine = scratchMac();
+	const hub = await start();
+	t.after(hub.stop);
+
+	const page = await hub.ask("/");
+	const reply = await answerViaHub(
+		hub,
+		{ project: "gamma", bead: machine.gammaBead, run: "run-gate-5", answer: "i can't approve this" },
+		{ "X-Hub-Key": pageKey(page.body) },
+	);
+	assert.equal(reply.status, 200, reply.body);
+	assert.match(readFileSync(machine.archonCalls, "utf8"), /workflow reject run-gate-5 --reason i can't approve this/, "Archon was told to reject the gate, because the words negate the approval itself");
+	assert.ok(commentsOn(machine.repos.gamma, machine.gammaBead).some((text) => text.includes("rejected gate Run run-gate-5: i can't approve this")), "the Bead records the rejection and its reason");
 });
 
 void test("an answer missing the key, the recorded login or the right Host changes nothing", async (t) => {
