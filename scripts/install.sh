@@ -384,6 +384,54 @@ open(path, "a").write("\n")
 EOF
 }
 
+# Whether a session is running in one Factory pi folder ($1): 0 when one is, 1 when none
+# is, and 2 when the running processes cannot be read, so the caller keeps the bundled
+# copy rather than guess (fac-as77.68.1). A running session is a pi or Archon program
+# whose environment names the folder as PI_CODING_AGENT_DIR: a Manager's pi carries the
+# Managers' folder there and Archon and its pi provider carry the Runs' folder, because
+# each project names it in its .archon/.env. The checker's own process and the install
+# shell that launched it are skipped, because both inherit the caller's environment and
+# neither is a session; every other pi or Archon program counts, an ancestor Manager
+# included, because an install run from a Manager's own pane is still an install over a
+# folder that Manager is using. The folder is matched as its real path too, so a
+# /tmp spelling and its /private/tmp target are one folder. A quick ps read, no model.
+session_running_in_folder() {
+	python3 - "$1" "$$" <<'EOF'
+import os, re, subprocess, sys
+folder, installer_pid = sys.argv[1].rstrip("/"), int(sys.argv[2])
+try:
+    listing = subprocess.run(["ps", "eww", "-ax", "-o", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
+except Exception:
+    sys.exit(2)
+if listing.returncode != 0 or not listing.stdout.strip():
+    sys.exit(2)
+own = {os.getpid(), installer_pid}
+wanted = "PI_CODING_AGENT_DIR=" + folder
+for line in listing.stdout.splitlines():
+    fields = line.strip().split(None, 2)
+    if len(fields) != 3:
+        continue
+    try:
+        pid = int(fields[0])
+    except ValueError:
+        continue
+    if pid in own:
+        continue
+    command = fields[2]
+    if not any(token.rsplit("/", 1)[-1] in ("pi", "archon", "archon-provider-pi") for token in command.split()):
+        continue
+    start = command.find(wanted)
+    if start >= 0:
+        after = start + len(wanted)
+        if after == len(command) or command[after] == " " or (command[after] == "/" and (after + 1 == len(command) or command[after + 1] == " ")):
+            sys.exit(0)
+    named = re.search(r"PI_CODING_AGENT_DIR=(\S+)", command)
+    if named and os.path.realpath(named.group(1)) == os.path.realpath(folder):
+        sys.exit(0)
+sys.exit(1)
+EOF
+}
+
 # The bridge is installed without its optional bundled copy (fac-as77.19.2): pi installs a
 # git package's dependencies by running its npmCommand setting (plain npm by default) as
 # `npm install --omit=dev ...` in the package's folder, and an --omit on that command
@@ -392,20 +440,40 @@ EOF
 # setting above therefore adds --omit=optional to the command line for this one install
 # (repeated --omit flags add up, leaving pi's own --omit=dev in place) and is restored
 # afterwards, so no later install in the folder inherits it. Any bundled copy an earlier
-# install already put in the folder is removed as well, so the folder's bridge runs the
-# Mac's one Claude Code through the path its settings name. The caller installs the
+# install already put in the folder is removed as well when no session is running there
+# (fac-as77.68.1, below), so the folder's bridge runs the Mac's one Claude Code through
+# the path its settings name. The caller installs the
 # bridge only with a Claude Code found (after Anthropic's installer when the Mac had
 # none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
-	bridge_git_dir="$1/git/github.com/bradley-mankoff/pi-claude-bridge"
-	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$1/settings.json"; then
-		previous_npm_command=$(set_bridge_npm_command "$1/settings.json")
-		if pi_install "$1" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
-		restore_bridge_npm_command "$1/settings.json" "$previous_npm_command"
+	folder=$1
+	bridge_git_dir="$folder/git/github.com/bradley-mankoff/pi-claude-bridge"
+	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$folder/settings.json"; then
+		previous_npm_command=$(set_bridge_npm_command "$folder/settings.json")
+		if pi_install "$folder" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
+		restore_bridge_npm_command "$folder/settings.json" "$previous_npm_command"
 		[ -n "$bridge_installed" ] || return 1
 	fi
-	rm -rf "$1/npm/node_modules/pi-claude-bridge"
-	rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
+	rm -rf "$folder/npm/node_modules/pi-claude-bridge"
+	# An earlier install's bundled copy comes out only when no session is running in this
+	# folder (fac-as77.68.1): a session read the copy's path when it started and would
+	# keep calling a program that was gone, which is how the 0.11.0 update broke every
+	# running Manager at once. Kept, it is named in one line here and a later install
+	# removes it once no session uses the folder; sessions started after this install
+	# read the new bridge settings and use this Mac's own Claude Code instead. When
+	# session_running_in_folder cannot tell (2), the copy stays too.
+	bundled=
+	for candidate in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
+		if [ -e "$candidate" ]; then bundled=1; fi
+	done
+	[ -n "$bundled" ] || return 0
+	session_status=0
+	session_running_in_folder "$folder" || session_status=$?
+	if [ "$session_status" -eq 1 ]; then
+		rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
+	else
+		echo "Kept the Claude bridge's bundled Claude Code copy in $folder because a session may be running there; a later install removes it once no session uses the folder."
+	fi
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
@@ -1135,6 +1203,13 @@ WRAPPER
 	# a clone builds it: from an unpacked release every listed path is missing and the
 	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
 	if [ -n "$clone_src" ]; then "$clone_src/map/render"; fi
+	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
+	# it already read its bridge settings at its start, so it keeps the Claude Code copy
+	# it started with -- kept above when one was there for it to keep -- and reads the
+	# Mac's own Claude Code, which this install's settings name, at its next start.
+	if [ -n "$claude_code_path" ]; then
+		echo "Running Managers keep the Claude Code they started with and pick up this Mac's own Claude Code at their next start."
+	fi
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,
 	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
