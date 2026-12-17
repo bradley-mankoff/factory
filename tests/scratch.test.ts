@@ -351,7 +351,11 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 
 /** One stand-in for running scripts/check against a stand-in `node`: the check's every test goes
  * to the stand-in, which records the $TMPDIR it was given. The stand-in is the edge (the
- * JavaScript runtime), so the check shell around it is the real thing. */
+ * JavaScript runtime), so the check shell around it is the real thing. Only the check's own
+ * test invocation, the one carrying `--test`, is stood in for: every other call a check makes
+ * through `node` — `npm ci` installing the linter a fresh checkout does not have, and the
+ * linter itself, both of which start through a node shebang — passes through to the real node
+ * this process runs on, or the stand-in would swallow the install and leave no linter to run. */
 type CheckStandIn = {
 	outerTmp: string;
 	tmpdirRecord: string;
@@ -368,6 +372,8 @@ const checkStandIn = (): CheckStandIn => {
 		join(stubBin, "node"),
 		[
 			"#!/bin/sh",
+			"for arg in \"$@\"; do",
+			"if [ \"$arg\" = \"--test\" ]; then",
 			// The folder is made before the record is written, so a reader that waits on
 			// the record can trust the folder is there: under load the two writes are not
 			// one step, and the record alone once raced ahead of the folder.
@@ -375,6 +381,9 @@ const checkStandIn = (): CheckStandIn => {
 			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
 			"if [ \"$CHECK_STUB_MODE\" = hang ]; then sleep 60; fi",
 			"exit \"${CHECK_STUB_EXIT:-0}\"",
+			"fi",
+			"done",
+			"exec " + JSON.stringify(process.execPath) + " \"$@\"",
 			"",
 		].join("\n"),
 		{ mode: 0o755 },
