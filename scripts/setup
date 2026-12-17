@@ -15,9 +15,10 @@
 #   scripts/setup herdr --yes     install herdr
 #   scripts/setup factory --yes   install the Factory core with scripts/install.sh
 #   scripts/setup models --yes    ask for each Factory role's models, offering only the
-#                                 models this Mac is signed in to, and write each answer
-#                                 through the pi-chains settings program; --edit then
-#                                 opens the Chains file
+#                                 models this Mac is signed in to, write each answer
+#                                 through the pi-chains settings program, then refresh
+#                                 both Factory pi folders' model catalogs; --edit then
+#                                 opens the Chains file before that refresh
 #   scripts/setup projects --yes [--path <folder> | --choose]
 #                                 pick the folder new projects go in, ~/Projects by default
 #   scripts/setup addons --yes [--on <name>]... [--off <name>]...
@@ -592,6 +593,12 @@ PY
 	if [ -n "$edit" ]; then
 		${EDITOR:-vi} "$chains"
 	fi
+	# The Chains file stands as written, edited or not, so both Factory pi folders' model
+	# catalogs refresh at once (fac-as77.52): a model an answer named reaches the Runs'
+	# catalog now rather than at the next hourly refresh, and a running session keeps the
+	# list it loaded. The refresh is bin/refresh-models, the one the hourly job and a
+	# /chains save also run.
+	"$factory_root/bin/refresh-models"
 }
 
 # The folder new projects go in (fac-amz.3): ~/Projects unless the person picks another,
@@ -638,7 +645,7 @@ addon_reason() {
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
-	login-jobs) echo "starts the herdr server and the Beads board at login" ;;
+	login-jobs) echo "starts the herdr server and the Beads board at login, and refreshes both model catalogs hourly" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
 	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
 	herdr-click-open) echo "control-click a link in a pane to open it beside the conversation" ;;

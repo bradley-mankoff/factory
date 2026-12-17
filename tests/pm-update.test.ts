@@ -33,6 +33,51 @@ function isSettings(value: unknown): value is { packages: Array<string> } {
 	return Array.isArray(value.packages) && value.packages.every(isString);
 }
 
+/** A guard that checks one model entry in a catalog names its id as a string. */
+function isModelEntry(value: unknown): value is { id: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("id" in value)) {
+		return false;
+	}
+
+	return isString(value.id);
+}
+
+/** A guard that checks one provider entry in a catalog holds only model entries with string ids. */
+function isProviderCatalog(value: unknown): value is { models?: Array<{ id: string }> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("models" in value) || value.models === undefined) {
+		return true;
+	}
+
+	return Array.isArray(value.models) && value.models.every(isModelEntry);
+}
+
+/** A guard that checks a parsed model catalog before the test reads the models it names. */
+function isModelCatalog(value: unknown): value is { providers: Record<string, { models?: Array<{ id: string }> }> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("providers" in value)) {
+		return false;
+	}
+
+	const providers: unknown = value.providers;
+
+	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) {
+		return false;
+	}
+
+	return Object.values(providers).every(isProviderCatalog);
+}
+
 /** The packages the settings file names, failing with what install left instead. */
 const packagesOf = (file: string): Array<string> => {
 	const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -80,7 +125,7 @@ function writePiStub(file: string, log: string): void {
 			"#!/bin/sh",
 			`{ printf 'folder=%s\\n' "$PI_CODING_AGENT_DIR"; printf 'args=%s\\n' "$*"; } >> "${log}"`,
 			'if [ "$*" = "update --models" ]; then',
-			'  printf \'%s\\n\' \'{"providers":{"opencode-go":{"models":[{"id":"muse-ember-1.1"}]}}}}\' > "$PI_CODING_AGENT_DIR/models-store.json"',
+			String.raw`  printf '%s\n' '{"providers":{"opencode-go":{"models":[{"id":"muse-ember-1.1"}]}}}' > "$PI_CODING_AGENT_DIR/models-store.json"`,
 			"fi",
 			'if [ "$*" = "update --extensions" ] || [ "$*" = "update --models" ]; then',
 			'  echo "stub pi output for $PI_CODING_AGENT_DIR"',
@@ -351,7 +396,17 @@ void test("with a Run in flight it skips the Runs' extensions and says so, but s
 		],
 		"the Managers' folder is still refreshed, the Runs' extensions are never touched under a live Run, and both model catalogs still refresh because that rewrite interrupts no session",
 	);
-	assert.match(fs.readFileSync(path.join(h.runsDir, "models-store.json"), "utf8"), /muse-ember-1\.1/, "the Runs' catalog gained the provider's new model even with the Run in flight");
+	const runsCatalog: unknown = JSON.parse(fs.readFileSync(path.join(h.runsDir, "models-store.json"), "utf8"));
+
+	if (!isModelCatalog(runsCatalog)) {
+		throw new Error("the Runs' catalog after the refresh is not a model catalog pi could read");
+	}
+
+	assert.deepEqual(
+		(runsCatalog.providers["opencode-go"]?.models ?? []).map((model) => model.id),
+		["muse-ember-1.1"],
+		"the Runs' catalog gained the provider's new model even with the Run in flight",
+	);
 	assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs' extensions were skipped");
 	assert.match(result.stdout, /abc123/, "the output names the Run in flight");
 });

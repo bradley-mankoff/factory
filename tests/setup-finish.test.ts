@@ -84,7 +84,7 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 };
 
 /** A stand-in pi-chains-config program: the settings program another repo ships, at the system's edge. Its get document offers only the given models, and its set records each document it is fed and keeps the roles and Chains it was set, so a later get shows them. Each call also records its arguments and the Chains file it was given. */
-type ChainsConfigStandin = { program: string; log: string; calls: string };
+type ChainsConfigStandin = { program: string; log: string; calls: string; refreshLog: string };
 
 /** The stand-in program's kept state: the roles it holds, and each role's Chain entries. */
 type ChainsConfigState = {
@@ -134,7 +134,12 @@ const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsCo
 
 	stub(program, body, "/usr/bin/env node");
 
-	return { program, log, calls };
+	// The installed model catalog refresh, where install puts it on a Mac whose Factory is
+	// installed: the stand-in only records that the walk ran it after writing the Chains file.
+	const refreshLog = join(mac.home, "refresh-models.log");
+	stub(join(mac.home, ".local", "share", "factory", "bin", "refresh-models"), `printf '%s\\n' refreshed >> "${refreshLog}"`);
+
+	return { program, log, calls, refreshLog };
 };
 
 /** The starting Chains state in which every role already runs on its testChains model. */
@@ -342,6 +347,8 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },
 		], "one set adds the roles, then one set writes each role's answer");
+		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "after writing the Chains file the walk runs the model catalog refresh once, so a model an answer named reaches the Runs' catalog at once (fac-as77.52)");
+
 		// Every call — get and set alike — works on the Chains file the Profile names
 		// and discovers signed-in models in the pi folder that holds the sign-in, which
 		// is the contract the real pi-chains-config reads (PI_CHAINS_FILE, --agent-dir).
@@ -556,7 +563,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
-		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login/);
+		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, and refreshes both model catalogs hourly/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
 		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);

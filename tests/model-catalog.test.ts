@@ -24,17 +24,96 @@ const renamedModel = "muse-ember-1.1";
 const catalogWith = (ids: Array<string>): string =>
 	JSON.stringify({ providers: { "opencode-go": { checkedAt: "2026-12-09T00:00:00Z", models: ids.map((id) => ({ id })) } } }) + "\n";
 
+/** A guard that checks a value is a string before the test reads it as one. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one model entry in a catalog names its id as a string. */
+function isModelEntry(value: unknown): value is { id: string } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("id" in value)) {
+		return false;
+	}
+
+	return isString(value.id);
+}
+
+/** A guard that checks one provider entry in a catalog holds only model entries with string ids. */
+function isProviderCatalog(value: unknown): value is { models?: Array<{ id: string }> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("models" in value) || value.models === undefined) {
+		return true;
+	}
+
+	return Array.isArray(value.models) && value.models.every(isModelEntry);
+}
+
+/** A guard that checks a parsed catalog holds a checked shape for every provider it names. */
+function isModelCatalog(value: unknown): value is { providers: Record<string, { models?: Array<{ id: string }> }> } {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("providers" in value)) {
+		return false;
+	}
+
+	const providers: unknown = value.providers;
+
+	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) {
+		return false;
+	}
+
+	return Object.values(providers).every(isProviderCatalog);
+}
+
+/** A guard that checks a parsed plist holds the fields the job test reads, each in its checked type. */
+function isModelsJob(value: unknown): value is {
+	Label: string;
+	RunAtLoad: boolean;
+	StartInterval: number;
+	ProgramArguments: Array<string>;
+	EnvironmentVariables: { PATH: string };
+} {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return false;
+	}
+
+	if (!("EnvironmentVariables" in value)) {
+		return false;
+	}
+
+	const environment: unknown = value.EnvironmentVariables;
+
+	if (typeof environment !== "object" || environment === null || Array.isArray(environment) || !("PATH" in environment)) {
+		return false;
+	}
+
+	return (
+		"Label" in value && isString(value.Label)
+		&& "RunAtLoad" in value && typeof value.RunAtLoad === "boolean"
+		&& "StartInterval" in value && typeof value.StartInterval === "number"
+		&& "ProgramArguments" in value && Array.isArray(value.ProgramArguments) && value.ProgramArguments.every(isString)
+		&& isString(environment.PATH)
+	);
+}
+
 /** The model ids one folder's catalog names for the provider, read back through its store file. */
 const modelIdsOf = (folder: string): Array<string> => {
 	const parsed: unknown = JSON.parse(readFileSync(join(folder, "models-store.json"), "utf8"));
-	assert.ok(typeof parsed === "object" && parsed !== null && "providers" in parsed, "the catalog is a providers object");
-	const providers = (parsed as { providers: Record<string, { models?: Array<{ id?: unknown }> }> }).providers;
-	const models = providers["opencode-go"]?.models ?? [];
-	return models.map((model) => {
-		const id: unknown = model.id;
-		assert.ok(typeof id === "string", "every model in the catalog names its id as a string");
-		return id;
-	});
+
+	if (!isModelCatalog(parsed)) {
+		throw new Error("the catalog is a providers object whose models name their ids as strings");
+	}
+
+	return (parsed.providers["opencode-go"]?.models ?? []).map((model) => model.id);
 };
 
 /** A scratch Factory root laid out as install lays it out, with a stand-in pi at its commands edge. */
@@ -65,6 +144,7 @@ const makeFactory = () => {
 			"exit 0",
 		].join("\n"),
 	);
+
 	// A pi on PATH that only logs: the refresh must run the Factory's pi, never this one.
 	const decoyBin = join(root, "decoy-bin");
 	stub(join(decoyBin, "pi"), `printf '%s\\t%s\\n' "$PI_CODING_AGENT_DIR" "$*" >> "${decoyLog}"\nexit 0`);
@@ -84,10 +164,12 @@ void test("refreshing the model catalogs puts a model the Managers' catalog name
 		encoding: "utf8",
 		env: { ...process.env, PATH: `${h.decoyBin}:${process.env.PATH ?? ""}` },
 	});
+
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
 	assert.deepEqual(modelIdsOf(h.runsFolder), [renamedModel], "after the refresh the Runs' catalog names the model the Managers' catalog names");
 	assert.deepEqual(modelIdsOf(h.managersFolder), [renamedModel], "the Managers' catalog still names it");
+
 	const calls = readFileSync(h.piLog, "utf8").trim().split("\n");
 	assert.deepEqual(
 		calls,
@@ -110,6 +192,12 @@ void test("the /chains instructions run the model catalog refresh before the /re
 /** The hourly job's plist path on a temporary Mac. */
 const jobPath = (home: string): string => join(home, "Library", "LaunchAgents", "factory.models.plist");
 
+void test("the setup models step runs the model catalog refresh after writing the Chains file", () => {
+	const setup = readFileSync(join(repoRoot, "scripts", "setup"), "utf8");
+
+	assert.ok(setup.includes('"$factory_root/bin/refresh-models"'), "after writing the Chains file, the setup models step runs the one refresh");
+});
+
 void test("install writes an hourly job that refreshes the model catalogs, where login-jobs is named", () => {
 	const mac = makeMac({ profile: squashProfile });
 
@@ -118,18 +206,21 @@ void test("install writes an hourly job that refreshes the model catalogs, where
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath(mac.home)], { encoding: "utf8" }));
-		assert.ok(typeof parsed === "object" && parsed !== null, "the job parses as launchd reads it");
-		const job = parsed as { Label?: unknown; RunAtLoad?: unknown; StartInterval?: unknown; ProgramArguments?: unknown; EnvironmentVariables?: { PATH?: unknown } };
-		assert.equal(job.Label, "factory.models");
+
+		if (!isModelsJob(parsed)) {
+			throw new Error("the job parses as launchd reads it, with each field this test reads in its checked type");
+		}
+
+		assert.equal(parsed.Label, "factory.models");
 		assert.deepEqual(
-			job.ProgramArguments,
+			parsed.ProgramArguments,
 			[join(mac.home, ".local", "share", "factory", "bin", "refresh-models")],
 			"the job runs the one refresh, installed beside the other helpers",
 		);
-		assert.equal(job.RunAtLoad, true, "loading the job refreshes the catalogs at once, then hourly");
-		assert.equal(job.StartInterval, 3600, "the catalogs refresh every hour (the Human, 2026-12-16)");
+		assert.equal(parsed.RunAtLoad, true, "loading the job refreshes the catalogs at once, then hourly");
+		assert.equal(parsed.StartInterval, 3600, "the catalogs refresh every hour (the Human, 2026-12-16)");
 		assert.ok(
-			typeof job.EnvironmentVariables?.PATH === "string" && job.EnvironmentVariables.PATH.includes("/opt/homebrew/bin:"),
+			parsed.EnvironmentVariables.PATH.includes("/opt/homebrew/bin:"),
 			"the job's PATH carries Homebrew's bin folder, where node lives, because launchd's bare PATH cannot start the Factory's pi",
 		);
 	} finally {
