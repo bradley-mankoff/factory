@@ -71,7 +71,7 @@ previous AI node's session, and a review inside the work agent's session is not 
 
 ```yaml
   - id: spec
-    depends_on: [work-finished]
+    depends_on: [work-finished, code-map]
     context: fresh
     model: ["@spec-review", large]
     idle_timeout: 300000
@@ -330,10 +330,10 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
 Rebuilds code-review-graph's map in the Run's worktree and prints its `detect-changes`
 report for the Run's diff against the base branch, which the standards review prompt
 splices in as `$code-map.output` and which is also written to the Run's artifacts as
-`code-map.md`. It runs beside the spec review, and it never fails: a Mac without the
-tool, or a build the tool cannot finish, leaves a one-line note in both places instead,
-so the Run always reaches the review, which then judges from the diff alone
-(`bin/code-map`).
+`code-map.md`. The spec review depends on it, so the map that review queries is built
+before that review starts, and it never fails: a Mac without the tool, or a build the
+tool cannot finish, leaves a one-line note in both places instead, so the Run always
+reaches the review, which then judges from the diff alone (`bin/code-map`).
 
 ```yaml
   - id: code-map
