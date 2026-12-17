@@ -440,12 +440,16 @@ if (args[1] === "create") {
 
 	const ghCalls = (): string => {
 		const file = join(dir, "gh.log");
+
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+
 	const noticesFileText = (name: string): string => {
 		const file = join(home, ".local", "share", "factory", "notices", name);
+
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
+
 	const notice = (pane: string): string => noticesFileText(`${pane}.md`);
 	const accumulated = (): string => noticesFileText("gm.accumulated");
 

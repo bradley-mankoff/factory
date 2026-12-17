@@ -523,6 +523,7 @@ export default function notices(pi: ExtensionAPI): void {
 	// Notice turn, and they never start a turn of their own.
 	pi.on("before_agent_start", async (event) => {
 		if (!accumulatedFile || event.messageType !== "user") {return;}
+
 		const lines = drainAccumulated(accumulatedFile);
 
 		if (lines.length === 0) {return;}

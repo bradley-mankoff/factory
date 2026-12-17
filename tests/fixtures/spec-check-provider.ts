@@ -55,14 +55,22 @@ function isString(value: unknown): value is string {
 }
 
 /** The text a content value carries: a string whole, or its text parts joined. */
-const contentText = (content: unknown): string => {
-	if (isString(content)) {return content;}
+type MessageContentPart = { type?: string; text?: string };
 
-	if (!Array.isArray(content)) {return "";}
+/** The content shapes pi messages carry here: text whole, or parts with a type and maybe text. */
+type MessageContent = string | Array<MessageContentPart>;
 
-	return content
+const contentText = (content: MessageContent): string => {
+	const value: unknown = content;
+
+	if (isString(value)) {return value;}
+
+	if (!Array.isArray(value)) {return "";}
+
+	return value
 		.flatMap((part) => {
 			if (!isRecord(part)) {return [];}
+
 			const typeValue: unknown = part.type;
 			const textValue: unknown = part.text;
 
@@ -106,6 +114,7 @@ const epicId = (context: TranscriptContext): string => {
 		.filter((message) => message.role === "user")
 		.map(messageText)
 		.join("\n");
+
 	const named: unknown = /Epic:\s*(\S+)/.exec(task)?.[1];
 
 	if (!isString(named)) {
@@ -157,29 +166,32 @@ const descriptionOf = (showText: string): string => {
 const unaskedPromiseInTheFixtures = "read-aloud button";
 
 /** Words that carry no answer content, so the verdict asks for the answer's other words in the Spec. */
-const wordsCarryingNoAnswer = ["at", "the", "a", "an"];
+const wordsCarryingNoAnswer = new Set(["at", "the", "a", "an"]);
 
 /** The verdict on one Spec against the rounds the comments tool printed. */
 const verdict = (showText: string, commentsText: string): string => {
 	const spec = folded(descriptionOf(showText)).toLowerCase();
 	// Only the grilling rounds count: their Q and A lines. A comment carrying an earlier
 	// failed check's reasons has neither, so it gives no round and no answer here.
+
 	const roundLines = commentsText
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => /^[QA]\d+:/.test(line));
+
 	const rounds = folded(roundLines.join(" ")).toLowerCase();
 	const reasons: Array<string> = [];
 
-	const answers = [...roundLines.join("\n").matchAll(/A\d+:\s*([^\n]+)/g)].map((match) => match[1]!.trim());
+	const answers = [...roundLines.join("\n").matchAll(/A\d+:\s*([^\n]+)/g)].map((match) => match[1].trim());
 
 	for (const answer of answers) {
 		const answerText = answer.replace(/\.$/, "");
+
 		const words = answerText
 			.toLowerCase()
-			.replace(/[^a-z0-9- ]/g, " ")
+			.replaceAll(/[^a-z0-9- ]/g, " ")
 			.split(/\s+/)
-			.filter((word) => word !== "" && !wordsCarryingNoAnswer.includes(word));
+			.filter((word) => word !== "" && !wordsCarryingNoAnswer.has(word));
 
 		if (words.some((word) => !spec.includes(word))) {
 			reasons.push(`missing answer: ${answerText}`);
@@ -239,7 +251,7 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 		toolCall = bashToolCall("spec-check-2", `bd comments ${epicId(context)}`);
 		reply = message(requested, [toolCall], "toolUse");
 	} else if (results.length === 2 && rulesPresent(context)) {
-		reply = textReply(requested, verdict(results[0]!.text, results[1]!.text));
+		reply = textReply(requested, verdict(results[0].text, results[1].text));
 	} else if (results.length === 2) {
 		reply = textReply(requested, "fail\nunscripted prompt: the system prompt sent to this model does not carry the Spec checker rules it implements");
 	} else {

@@ -311,7 +311,7 @@ void test("a Notice that arrives while a turn is running waits for that turn to 
  * extensions/ and the GM's three skills, a Profile naming the reply-test model and a projects
  * folder, and a stand-in herdr first on PATH reporting no running GM. Returns the Factory
  * folder and the stand-in bin folder. */
-function makeGmFactory(machine: Machine): { factory: string; stubBin: string } {
+function makeGmFactory(machine: Machine) {
 	const repoRoot = path.join(import.meta.dirname, "..");
 	const factory = path.join(machine.dir, "factory-copy");
 
@@ -354,6 +354,7 @@ exit 0
 `,
 	);
 	fs.chmodSync(path.join(stubBin, "herdr"), 0o755);
+
 	return { factory, stubBin };
 }
 

@@ -38,10 +38,13 @@ const wordRuns = (text: string): Set<string> => {
 		.replaceAll(/[`"'*_.,;:()[\]<>]/g, "")
 		.split(" ")
 		.filter((word) => word.length > 0);
+
 	const runs = new Set<string>();
+
 	for (let start = 0; start + 7 <= words.length; start++) {
 		runs.add(words.slice(start, start + 7).join(" "));
 	}
+
 	return runs;
 };
 
@@ -56,6 +59,7 @@ void test("the shared file and the three role files exist, and em-preamble.md is
 	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md"]) {
 		assert.equal(existsSync(join(root, "project-manager", name)), true, `project-manager/${name} exists`);
 	}
+
 	assert.equal(
 		existsSync(join(root, "project-manager", "em-preamble.md")),
 		false,
@@ -195,6 +199,7 @@ void test("the Epic Manager file carries the escalation rule", () => {
 
 void test("no sentence appears in both the shared file and a role file", () => {
 	const sharedSentences = new Set(sentences(shared()));
+
 	for (const [name, text] of roleFiles()) {
 		const repeated = sentences(text).filter((sentence) => sharedSentences.has(sentence));
 		assert.deepEqual(repeated, [], `${name} repeats no sentence from shared.md`);
@@ -203,6 +208,7 @@ void test("no sentence appears in both the shared file and a role file", () => {
 
 void test("no seven-word run appears in both the shared file and a role file, so no rule is restated in other words", () => {
 	const sharedRuns = wordRuns(shared());
+
 	for (const [name, text] of roleFiles()) {
 		const repeated = [...wordRuns(text)].filter((run) => sharedRuns.has(run));
 		assert.deepEqual(repeated, [], `${name} repeats no seven-word run from shared.md`);

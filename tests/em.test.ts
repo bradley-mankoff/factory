@@ -981,11 +981,13 @@ const loadedSkillPaths = (args: Array<string>): Array<string> =>
 
 void test("an Epic Manager loads only its own role's skills from the Managers' pi folder, and pi discovers no others", () => {
 	const h = makeHarness();
+
 	for (const name of everyManagerSkill) {
 		const dir = path.join(h.factory, "pm-agent", "skills", name);
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
 	}
+
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
@@ -1006,11 +1008,13 @@ void test("an Epic Manager still loads the project's own skills from its worktre
 	// skill is committed on develop, where em cuts the Epic branch from, so the
 	// worktree the EM starts in holds it.
 	const h = makeHarness();
+
 	for (const name of everyManagerSkill) {
 		const dir = path.join(h.factory, "pm-agent", "skills", name);
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
 	}
+
 	git(h.repo, "checkout", "-q", "develop");
 	const beadsSkill = path.join(h.repo, ".agents", "skills", "beads");
 	fs.mkdirSync(beadsSkill, { recursive: true });

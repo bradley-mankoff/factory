@@ -673,6 +673,7 @@ void test("factory out-of-work writes a second line only after work has appeared
 
 	try {
 		const repo = mac.project("calc");
+
 		const at = (building: Array<{ id: string }>) =>
 			mac.beads({ [repo]: { list: [], ready: [], building, comments: {} } });
 
@@ -2332,6 +2333,7 @@ void test("factory answer records the person's answer as the person's and a GM-m
 		const comments = bdWrites(mac)
 			.filter((call) => call[0] === "comments")
 			.map((call) => call[3]);
+
 		assert.match(comments[0], /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes, round up\.$/, "the person's answer reads as the person's");
 		assert.match(
 			comments[1],
@@ -2403,6 +2405,7 @@ void test("a GM-marked answer adds its line to the Decided list beside the grant
 			["answer", "--gm", "--reason", "the fresh helper passed", "fac-3", "Approved."],
 			repo,
 		);
+
 		assert.equal(result.status, 0, result.stderr);
 
 		const lines = mac.gmDecided().split("\n").filter(Boolean);
@@ -2446,7 +2449,7 @@ void test("factory asks shows a GM-marked answered Ask as the GM's and a person'
 
 		const json = mac.run(["asks", "--json"]);
 		assert.equal(json.status, 0, json.stderr);
-		const listed: Array<Record<string, unknown>> = JSON.parse(json.stdout);
+		const listed: Array<{ bead: string; answered_by?: string; grant?: string }> = JSON.parse(json.stdout);
 		const gm = listed.find((ask) => ask.bead === "fac-3");
 		const person = listed.find((ask) => ask.bead === "fac-1");
 		assert.ok(gm, "the GM-answered Ask is listed");

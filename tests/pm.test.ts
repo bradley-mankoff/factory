@@ -268,6 +268,7 @@ const loadedSkillPaths = (args: Array<string>): Array<string> =>
  * written into the real checkout (fac-as77.31.2). */
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 	const factory = path.join(h.root, "factory-copy");
+
 	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/pm", "project-manager/shared.md", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
@@ -275,11 +276,13 @@ function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 		fs.copyFileSync(source, copy);
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
+
 	for (const name of everyManagerSkill) {
 		const dir = path.join(factory, "pm-agent", "skills", name);
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
 	}
+
 	return factory;
 }
 
@@ -380,9 +383,11 @@ void test("a Project Manager still loads a Mac's own skill and the person's shar
 	fs.writeFileSync(path.join(ownSkill, "SKILL.md"), "---\nname: my-skill\n---\n");
 	fs.writeFileSync(path.join(factory, "pm-agent", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
 	const sharedFolder = path.join(h.home, ".agents", "skills");
+
 	for (const name of ["domain-modeling", "prototype", "plain-voice", "tdd"]) {
 		fs.mkdirSync(path.join(sharedFolder, name), { recursive: true });
 	}
+
 	fs.writeFileSync(path.join(sharedFolder, "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
 
 	const result = h.run(path.join(factory, "project-manager", "pm"));
@@ -430,6 +435,21 @@ void test("a Project Manager still loads the project's own skills, and passes no
 	);
 });
 
+const writeSkill = (folder: string, name: string): string => {
+	const skillFile = path.join(folder, "SKILL.md");
+	fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a package skill\n---\n`);
+
+	return skillFile;
+};
+
+const writePackage = (root: string, name: string): string => {
+	fs.mkdirSync(path.join(root, "skills"), { recursive: true });
+	fs.writeFileSync(path.join(root, "package.json"), `${JSON.stringify({ name, pi: { skills: ["./skills"] } })}\n`);
+
+	return writeSkill(path.join(root, "skills", name), name);
+};
+
 void test("a Project Manager still loads the skills a pi package ships, from a local, an npm and a git package", () => {
 	// The review of the first pass (fac-as77.31.2): --no-skills also turned off the
 	// skills pi packages ship (pi-plain-voice ships plain-voice that way), so the
@@ -438,17 +458,7 @@ void test("a Project Manager still loads the skills a pi package ships, from a l
 	const h = makeHarness();
 	const factory = scratchFactory(h);
 	const pmAgent = path.join(factory, "pm-agent");
-	const writeSkill = (folder: string, name: string): string => {
-		const skillFile = path.join(folder, "SKILL.md");
-		fs.mkdirSync(folder, { recursive: true });
-		fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a package skill\n---\n`);
-		return skillFile;
-	};
-	const writePackage = (root: string, name: string): string => {
-		fs.mkdirSync(path.join(root, "skills"), { recursive: true });
-		fs.writeFileSync(path.join(root, "package.json"), `${JSON.stringify({ name, pi: { skills: ["./skills"] } })}\n`);
-		return writeSkill(path.join(root, "skills", name), name);
-	};
+
 	const localSkill = writePackage(path.join(h.root, "local-pkg"), "local-skill");
 	const npmSkill = writePackage(path.join(pmAgent, "npm", "node_modules", "npm-pkg"), "npm-skill");
 	const gitSkill = writePackage(path.join(pmAgent, "git", "github.com", "acme", "git-pkg"), "git-skill");
@@ -724,6 +734,7 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	// real checkout.
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
+
 	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/shared.md", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);

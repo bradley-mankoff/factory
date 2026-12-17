@@ -143,6 +143,7 @@ export function startPi(
 	if (options.pathPrefix) {env.PATH = `${options.pathPrefix}:${process.env.PATH ?? ""}`;}
 
 	let command = "pi";
+
 	let args: Array<string> = [
 		"--mode",
 		"rpc",

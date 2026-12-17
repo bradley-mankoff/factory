@@ -116,6 +116,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 		for (const job of [...loginJobs(mac), join(mac.home, "Library", "LaunchAgents", "factory.demos.plist")]) {
 			assert.equal(existsSync(job), false, `no login job is written at ${job}`);
 		}
+
 		assert.ok(
 			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.gm.plist")),
 			"the GM's login job is written with no setting naming it",
@@ -153,6 +154,7 @@ void test("naming only commands links the Factory's commands and drops its retir
 		for (const job of loginJobs(mac)) {
 			assert.equal(existsSync(job), false, `no login-jobs job is written at ${job}`);
 		}
+
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "only the GM's login job is loaded");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui)\.plist/, "no login-jobs job is loaded");
 	} finally {

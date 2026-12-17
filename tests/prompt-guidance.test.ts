@@ -680,6 +680,7 @@ void test("both build Workflows gate the standards review on the spec review's a
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
 const sharedInstructions = readFileSync(join(root, "project-manager", "shared.md"), "utf8");
 const emInstructions = readFileSync(join(root, "project-manager", "em.md"), "utf8");
+
 /** The preamble's text, folded into the Epic Manager file's head (fac-as77.31.1). */
 const emPreamble = emInstructions;
 
@@ -782,6 +783,7 @@ void test("the Project Manager's opening says it opens an EM per Epic, the Epic 
 	assert.doesNotMatch(opening, /exceptions are/, "the rule's two exceptions are stated once, in Opening an Epic Manager");
 	assert.doesNotMatch(opening, /A lone fix is an Epic of one Bead/, "a lone fix is stated once, in Opening an Epic Manager");
 });
+
 void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
@@ -870,6 +872,7 @@ void test("the PM file gives no archon workflow run apart from the factory-resea
 	const starts = instructions.split("\n").filter((line) => line.includes("archon workflow run "));
 	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands in the PM file");
 	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands in the PM file");
+
 	for (const line of starts) {
 		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start apart from the two exceptions: ${line}`);
 	}
@@ -963,6 +966,7 @@ void test("the Project Manager's file leaves the building steps to the Epic Mana
 void test("the Epic Manager file's started comment carries the Run's Archon web UI address after the Run id", () => {
 	const lines = linesMatching(emInstructions, '"Run <run id> <address> started with <name>');
 	assert.ok(lines.length > 0, "the Epic Manager file holds the started comment");
+
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
@@ -1195,6 +1199,7 @@ void test("the Spec checker has no write or edit tool: it reads through bd with 
 	for (const name of ["read", "bash", "grep", "find", "ls"]) {
 		assert.ok(tools.includes(name), `the Spec checker can use ${name}: ${tools.join(", ")}`);
 	}
+
 	for (const name of ["write", "edit", "web_search", "fetch_content"]) {
 		assert.ok(!tools.includes(name), `the Spec checker has no ${name}: ${tools.join(", ")}`);
 	}
@@ -1272,7 +1277,7 @@ const commentCount = (repo: string, id: string): number =>
  * prints, the recorded grilling rounds as the comment the second prints, then any further
  * comments the test hands it. The scratch folder is removed when this file ends.
  */
-const fixtureEpic = (spec: string, furtherComments: Array<string> = []): { repo: string; id: string; comments: number } => {
+const fixtureEpic = (spec: string, furtherComments: Array<string> = []) => {
 	const dir = scratchDir("factory-spec-checker-fixture-");
 	const repo = join(dir, "repo");
 
@@ -1280,6 +1285,7 @@ const fixtureEpic = (spec: string, furtherComments: Array<string> = []): { repo:
 	runIn(repo, "bd", ["init", "--role", "maintainer", "-q"]);
 	const id = runIn(repo, "bd", ["create", "--silent", "--type=epic", "--title=Digest", `--description=${spec}`]).trim();
 	runIn(repo, "bd", ["comments", "add", id, fixtureRounds]);
+
 	for (const comment of furtherComments) {
 		runIn(repo, "bd", ["comments", "add", id, comment]);
 	}
@@ -1305,7 +1311,7 @@ const piOnPath = (): string => {
 };
 
 /** The Spec checker's own system prompt body and tool list, as its agent file states them. */
-const specCheckerPrompt = (): { body: string; tools: string } => {
+const specCheckerPrompt = () => {
 	const text = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
 	const frontmatterEnd = text.indexOf("\n---\n");
 
@@ -1332,7 +1338,7 @@ const runPiSpecChecker = (
 	env: NodeJS.ProcessEnv,
 	timeout: number,
 	logFile?: string,
-): { output: string; requests: string } => {
+) => {
 	const dir = scratchDir("factory-spec-checker-run-");
 	const { body, tools } = specCheckerPrompt();
 	const promptFile = join(dir, "spec-checker-prompt.md");
@@ -1402,7 +1408,7 @@ const runLiveSpecChecker = (repo: string, id: string): string => {
 };
 
 /** The verdict word opening a Spec checker run's final message. */
-const verdictWord = (output: string): string => output.trim().split("\n")[0]!.trim();
+const verdictWord = (output: string): string => output.trim().split("\n")[0].trim();
 
 void test("a fixture Epic that keeps every recorded answer passes the Spec check run through pi", () => {
 	const { repo, id, comments } = fixtureEpic(specKeepingEveryAnswer);

@@ -219,6 +219,7 @@ const loadedSkillPaths = (args: Array<string>): Array<string> =>
  * written into the real checkout (fac-as77.31.2). */
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
   const factory = path.join(h.root, "factory-copy");
+
   for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/shared.md"]) {
     const source = path.join(repoRoot, file);
     const copy = path.join(factory, file);
@@ -226,11 +227,13 @@ function scratchFactory(h: ReturnType<typeof makeHarness>): string {
     fs.copyFileSync(source, copy);
     fs.chmodSync(copy, fs.statSync(source).mode);
   }
+
   for (const name of everyManagerSkill) {
     const dir = path.join(factory, "pm-agent", "skills", name);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
   }
+
   return factory;
 }
 
@@ -338,6 +341,14 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
 });
 
+const writeSkill = (folder: string, name: string): string => {
+  const skillFile = path.join(folder, "SKILL.md");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a working-folder skill\n---\n`);
+
+  return folder;
+};
+
 void test("the GM loads only gm-council, setup and report-factory-fault, and pi discovers no others", () => {
   const h = makeHarness();
   const factory = scratchFactory(h);
@@ -362,9 +373,11 @@ void test("the GM still loads a Mac's own skill and the person's shared skills, 
   fs.writeFileSync(path.join(ownSkill, "SKILL.md"), "---\nname: my-skill\n---\n");
   fs.writeFileSync(path.join(factory, "pm-agent", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
   const sharedFolder = path.join(h.home, ".agents", "skills");
+
   for (const name of ["plain-voice", "grilling", "tdd"]) {
     fs.mkdirSync(path.join(sharedFolder, name), { recursive: true });
   }
+
   fs.writeFileSync(path.join(sharedFolder, "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
   const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
 
@@ -388,12 +401,7 @@ void test("the GM still loads the working folder's own skills, and passes no pla
   // to a repo root) and .pi/skills itself, folders only.
   const h = makeHarness();
   const factory = scratchFactory(h);
-  const writeSkill = (folder: string, name: string): string => {
-    const skillFile = path.join(folder, "SKILL.md");
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a working-folder skill\n---\n`);
-    return folder;
-  };
+
   const local = writeSkill(path.join(h.projects, ".agents", "skills", "gm-local"), "gm-local");
   const ancestor = writeSkill(path.join(path.dirname(h.projects), ".agents", "skills", "gm-ancestor"), "gm-ancestor");
   const piSkill = writeSkill(path.join(h.projects, ".pi", "skills", "gm-pi"), "gm-pi");
@@ -623,6 +631,7 @@ void test("at login the GM helper opens the GM's pane in the projects folder whe
   const state = path.join(h.root, "herdr-state");
   herdrWithServerState(h.bin, state);
   fs.writeFileSync(path.join(state, "up"), "");
+
   const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
     env: { GM_LOGIN_HERDR_STATE: state },
   });
@@ -643,6 +652,7 @@ void test("at login, when no herdr server runs, the GM helper starts the server 
   const h = makeHarness();
   const state = path.join(h.root, "herdr-state");
   herdrWithServerState(h.bin, state);
+
   const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
     env: { GM_LOGIN_HERDR_STATE: state },
   });
@@ -665,6 +675,7 @@ void test("at login, the GM helper waits for the herdr server it started to answ
   const h = makeHarness();
   const state = path.join(h.root, "herdr-state");
   herdrWithServerState(h.bin, state);
+
   const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
     env: { GM_LOGIN_HERDR_STATE: state, GM_LOGIN_HERDR_DOWN_POLLS: "2" },
   });
@@ -686,9 +697,11 @@ void test("at login the GM helper opens nothing when a GM already runs", () => {
   const state = path.join(h.root, "herdr-state");
   herdrWithServerState(h.bin, state);
   fs.writeFileSync(path.join(state, "up"), "");
+
   const panes = JSON.stringify([
     { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
   ]);
+
   const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
     env: { GM_LOGIN_HERDR_STATE: state, HERDR_PANES: panes },
   });
@@ -716,12 +729,15 @@ function isJob(value: unknown): value is {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
+
   if (!("Label" in value) || !("RunAtLoad" in value) || !("AbandonProcessGroup" in value) || !("ProgramArguments" in value)) {
     return false;
   }
+
   if (!isString(value.Label) || typeof value.RunAtLoad !== "boolean" || typeof value.AbandonProcessGroup !== "boolean") {
     return false;
   }
+
   return Array.isArray(value.ProgramArguments) && value.ProgramArguments.every(isString);
 }
 
@@ -774,11 +790,13 @@ void test("on a neutral Profile the job's installed gm-login starts the GM when 
     const state = path.join(path.dirname(mac.home), "gm-login-herdr-state");
     herdrWithServerState(path.join(path.dirname(mac.home), "bin"), state);
     const herdrLog = path.join(path.dirname(mac.home), "gm-login-herdr.log");
+
     const login = spawnSync(path.join(mac.home, ".local", "share", "factory", "bin", "gm-login"), [], {
       cwd: mac.home,
       encoding: "utf8",
       env: { ...mac.env, HERDR_LOG: herdrLog, GM_LOGIN_HERDR_STATE: state },
     });
+
     assert.equal(login.status, 0, login.stderr || login.stdout);
     assert.deepEqual(fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean), [
       "pane list",
@@ -999,13 +1017,14 @@ void test("starting the GM makes its grants list stand empty when missing and le
   assert.equal(fs.readFileSync(grants, "utf8"), "spec approval\n", "a list the person granted stands as it was");
 });
 
+const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
+
 void test("install makes a new Mac's GM grants list empty and leaves a granted list as it was", () => {
   // A new install grants the GM nothing: install makes the grants file empty, and
   // a later install over a Mac whose person already granted a kind leaves that
   // line standing (fac-as77.31.7).
-  const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
-
   const fresh = makeMac();
+
   try {
     const result = fresh.install();
     assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -1015,6 +1034,7 @@ void test("install makes a new Mac's GM grants list empty and leaves a granted l
   }
 
   const granted = makeMac();
+
   try {
     fs.mkdirSync(path.dirname(grantsIn(granted.home)), { recursive: true });
     fs.writeFileSync(grantsIn(granted.home), "spec approval\n");

@@ -555,12 +555,13 @@ void test("reading the timeline changes no byte of the store", async () => {
  * calls it makes and never reaches the real command: the folder holding it also keeps
  * every folder holding a real `factory` off the child's PATH except the stand-in, pi
  * itself still found on what is left. Returns the child's PATH and log file. */
-function stubFactory(machine: Machine): { childPath: string; log: string } {
+function stubFactory(machine: Machine) {
 	const dir = path.join(machine.dir, "factory-path");
 	fs.mkdirSync(dir, { recursive: true });
 	const log = path.join(machine.dir, "factory-stub.log");
 	fs.writeFileSync(path.join(dir, "factory"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FACTORY_STUB_LOG"\n`, { mode: 0o755 });
 	const inherited = (process.env.PATH ?? "").split(":").filter((entry) => !fs.existsSync(path.join(entry, "factory")));
+
 	return { childPath: [dir, machine.standin, ...inherited].join(":"), log };
 }
 
@@ -575,6 +576,7 @@ async function waitForFactoryCalls(log: string, count: number): Promise<Array<st
 		if (calls.length >= count) {return calls;}
 
 		if (Date.now() - start > 15_000) {throw new Error(`the stand-in factory holds ${calls.length} calls, not ${count}`);}
+
 		await new Promise((resolve) => {setTimeout(resolve, 50);});
 	}
 }
@@ -586,6 +588,7 @@ void test("a Project Manager session ends its turn with the out-of-work check fo
 	// (fac-as77.31.6).
 	const machine = makeMachine();
 	const stub = stubFactory(machine);
+
 	const pi = startManagerSession(
 		machine,
 		{ FACTORY_PM_AGENT: "pm-calc", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
@@ -610,6 +613,7 @@ void test("an Epic Manager session ends its turn with no out-of-work check", asy
 	// its turns never run the project's check (fac-as77.31.6).
 	const machine = makeMachine();
 	const stub = stubFactory(machine);
+
 	const pi = startManagerSession(
 		machine,
 		{ FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
