@@ -6,7 +6,8 @@
  * `@anthropic-ai/claude-agent-sdk-<platform>` package the Agent SDK ships, about
  * 321 MB), and writes the found program's path into each folder's claude-bridge.json
  * as provider.pathToClaudeCodeExecutable. A folder that already holds the bundled copy
- * loses it on that install. The seam is installation: scripts/install.sh runs as a
+ * loses it on that install, unless a session is running in that folder (fac-as77.68.1,
+ * below). The seam is installation: scripts/install.sh runs as a
  * person runs it on a stand-in Mac whose stand-in pi puts the bridge and its bundled
  * platform package where real pi and npm put them, and downloads that package exactly
  * when real pi's npm command line does not skip optional dependencies (real pi passes
@@ -24,9 +25,21 @@
  * installs no bridge into either Factory pi folder, and finishes the rest; a folder an
  * earlier install left holding a bridge with no bundled copy and no claude behind it
  * loads no bridge either, so no bridge is left with no program behind it.
+ *
+ * Never pulling Claude Code out from under a running session (fac-as77.68.1): a session
+ * read the bundled copy's path at its start, so an install removes an earlier install's
+ * bundled copy from a Factory pi folder only when no pi or Archon session is running in
+ * that folder -- its place told by the folder its environment names as
+ * PI_CODING_AGENT_DIR, read from the process list in a quick script -- and otherwise
+ * keeps the copy and says so in one line naming the folder, for a later install to
+ * remove. When the process list cannot be read, the copy stays too. A stand-in session
+ * is a real node pi program left running with the folder as its PI_CODING_AGENT_DIR, and
+ * an install with Claude chosen closes by saying running Managers keep the Claude Code
+ * they started with and pick up this Mac's own at their next start.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, pinnedValue } from "./fixtures/install-mac.ts";
@@ -183,6 +196,35 @@ const seedBundledBridge = (home: string, agent: "pi-agent" | "pm-agent"): void =
 	mkdirSync(platform, { recursive: true });
 	writeFileSync(join(platform, "claude"), "the bundled Claude Code\n");
 	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [bridge] }, null, 2)}\n`);
+};
+
+/** A stand-in session running in one Factory pi folder: a pi program that stays running
+ * with that folder as its PI_CODING_AGENT_DIR, as a Manager's pi runs in the Managers'
+ * folder and Archon's pi runs in the Runs' folder. It runs on node under the name pi, as
+ * the real pi does, so the process list shows its environment the way a real session's
+ * does. Returns a stop for the test's finally. */
+const runningSessionIn = (mac: Mac, agent: "pi-agent" | "pm-agent"): { stop: () => void } => {
+	const sessionFolder = join(dirname(mac.home), "session-bin");
+	mkdirSync(sessionFolder, { recursive: true });
+	const sessionPi = join(sessionFolder, "pi");
+	writeFileSync(sessionPi, `#!${process.execPath}\nsetTimeout(() => {}, 60000);\n`);
+	chmodSync(sessionPi, 0o755);
+	const child = spawn(sessionPi, [], {
+		detached: true,
+		stdio: "ignore",
+		env: { ...mac.env, PI_CODING_AGENT_DIR: piFolder(mac.home, agent) },
+	});
+	child.unref();
+
+	return {
+		stop: () => {
+			try {
+				if (child.pid) {process.kill(-child.pid, "SIGKILL");}
+			} catch {
+				child.kill("SIGKILL");
+			}
+		},
+	};
 };
 
 /** The folder the stand-in Mac's PATH finds claude in, its first PATH entry. */
@@ -435,6 +477,89 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 			existsSync(join(mac.home, ".local", "share", "factory", "version.json")),
 			"install finishes the rest, through writing its version record",
 		);
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("install over a folder a session is running in keeps its bundled Claude Code copy and says a later install removes it, while a folder with no session running in it loses its copy", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+	let session: { stop: () => void } | undefined;
+
+	try {
+		seedBundledBridge(mac.home, "pi-agent");
+		seedBundledBridge(mac.home, "pm-agent");
+		session = runningSessionIn(mac, "pm-agent");
+
+		const result = installOk(mac, ["--claude"]);
+
+		assert.equal(
+			bundledPlatformPackages(piFolder(mac.home, "pm-agent")).length,
+			1,
+			"the pm-agent folder a session is running in keeps the bundled Claude Code copy it started with",
+		);
+		assert.deepEqual(
+			bundledPlatformPackages(piFolder(mac.home, "pi-agent")),
+			[],
+			"the pi-agent folder no session is running in loses its bundled Claude Code copy",
+		);
+		const keepLines = `${result.stdout}\n${result.stderr}`
+			.split("\n")
+			.filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+
+		assert.equal(keepLines.length, 1, "install says in one line that the bundled copy stays for a later install");
+		assert.ok(
+			keepLines[0].includes(piFolder(mac.home, "pm-agent")),
+			"the keep line names the folder whose bundled copy stays",
+		);
+	} finally {
+		if (session) {session.stop();}
+		removeMac(mac);
+	}
+});
+
+void test("an install with Claude chosen closes by saying running Managers keep the Claude Code they started with and pick up this Mac's own at their next start", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		const result = installOk(mac, ["--claude"]);
+
+		const closing = `${result.stdout}\n${result.stderr}`
+			.split("\n")
+			.filter((line) => line.includes("Running Managers keep the Claude Code they started with"));
+
+		assert.equal(closing.length, 1, "the closing message says running Managers keep the Claude Code they started with");
+		assert.match(closing[0], /pick up this Mac's own Claude Code at their next start/, "the closing message says they pick up this Mac's own Claude Code at their next start");
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("when install cannot tell whether a session is running in a folder, it keeps that folder's bundled Claude Code copy", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		seedBundledBridge(mac.home, "pi-agent");
+		seedBundledBridge(mac.home, "pm-agent");
+		// The Mac's process list cannot be read: ps, first on PATH, fails.
+		const psStub = join(mac.env.PATH!.split(":")[0], "ps");
+		writeFileSync(psStub, "#!/bin/sh\nexit 1\n");
+		chmodSync(psStub, 0o755);
+
+		const result = installOk(mac, ["--claude"]);
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(
+				bundledPlatformPackages(piFolder(mac.home, agent)).length,
+				1,
+				`the ${agent} folder keeps its bundled Claude Code copy when install cannot tell whether a session runs there`,
+			);
+		}
+		const keepLines = `${result.stdout}\n${result.stderr}`
+			.split("\n")
+			.filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+
+		assert.equal(keepLines.length, 2, "install says in one line per folder that the bundled copy stays for a later install");
 	} finally {
 		removeMac(mac);
 	}
