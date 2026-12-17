@@ -101,6 +101,70 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
+void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
+	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
+	assert.match(flat, /run only that one and leave the project's whole check to recheck/);
+	assert.match(flat, /full check is the Run's job after the reviews, not the agent's/);
+	assert.match(flat, /Wait for the results you need/);
+	assert.doesNotMatch(flat, /never wait on a background check/);
+	assert.doesNotMatch(flat, /single long sleep/);
+	assert.doesNotMatch(flat, /short polls/);
+	assert.doesNotMatch(flat, /in short calls/);
+});
+
+/** A review reads the checks result the Run gives it and never runs the whole check itself (fac-as77.61.1). Returns the prompt flattened, so a caller checking one more sentence need not flatten it again. */
+const assertReviewNeverRunsWholeCheck = (prompt: string): string => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Never run the project's whole check \(`FACTORY_CHECK` or `scripts\/check`\)/);
+	assert.match(flat, /read the checks result the Run gives you/);
+	assert.match(flat, /recheck runs the full check after this review/);
+	assert.doesNotMatch(flat, /The check runs again after you, so leave the change passing it/);
+
+	return flat;
+};
+
+/** How an agent finds the tests a change reaches: the code map's tests_for first, then a text search of the tests where the map finds none (fac-as77.61.2). */
+const assertFindsReachedTests = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /code-review-graph query tests_for <symbol>.*finds none.*`rg -l '<path>' tests\/`/s, "the code map's tests_for comes first and the text search is the fallback where it finds none");
+	assert.match(flat, /search the tests for the changed file's path/, "the fallback searches the tests for the changed file's path");
+	assert.match(flat, /run the code as a separate program/, "the fallback is explained: tests that run the code as a separate program import nothing for the map to see");
+};
+
+void test("the spec review never runs the project's whole check: it reads the checks result and runs only the tests that the change can reach to check a claim", () => {
+	const flat = assertReviewNeverRunsWholeCheck(buildPrompts.review_spec);
+	assert.match(flat, /To check a claim, run only the tests that the change can reach, and wait for them/, "the spec review changes no file, so it checks a claim rather than proving a fix");
+	assert.doesNotMatch(flat, /To prove a fix, run only the tests that fix can reach/, "the spec review makes no fix to prove");
+});
+
+/** A review finds reached tests in the worktree map the Run's code-map node builds. */
+const assertReviewFindsReachedTests = (prompt: string): void => {
+	assertFindsReachedTests(prompt);
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /code-map node builds the map/, "the review's worktree map is the one the Run's code-map node builds");
+};
+
+void test("the spec review finds the tests a change reaches with the code map's tests_for, then a text search where the map finds none", () => {
+	assertReviewFindsReachedTests(buildPrompts.review_spec);
+});
+
+void test("the standards review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
+	const flat = assertReviewNeverRunsWholeCheck(buildPrompts.review_standards);
+	assert.match(flat, /run only the tests that fix can reach, and wait for them/, "the standards review proves a fix it makes with only the tests that fix can reach");
+});
+
+void test("the standards review finds the tests a change reaches with the code map's tests_for, then a text search where the map finds none", () => {
+	assertReviewFindsReachedTests(buildPrompts.review_standards);
+});
+
+void test("the work prompt finds the tests a change reaches with tests_for after building the map itself, then a text search where the map finds none or the tool is absent", () => {
+	assertFindsReachedTests(buildPrompts.work);
+	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
+	assert.match(flat, /This node runs before the Run's code-map node/, "the work node runs before the code-map node, so no map stands ready for its change");
+	assert.match(flat, /when `code-review-graph` is present, build the map yourself with `code-review-graph build`/, "the work agent builds the map itself when the tool is present");
+	assert.match(flat, /When the tool is absent, use that search instead/, "the work agent uses the text search when the tool is absent");
+});
+
 void test("the work prompt treats a failed tool call as information, not a reason to stop", () => {
 	const line = lineMatching(buildPrompts.work, /failed tool call/);
 	assert.match(line, /information, not a reason to stop/);
@@ -563,6 +627,40 @@ void test("both build Workflows load the spec and standards review prompts", () 
 	}
 });
 
+void test("every review node receives the checks result the Run gives it", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
+		for (const id of ["spec", "standards"] as const) {
+			const node = workflowNode(name, id);
+			assert.ok(node, `${name} has a ${id} node`);
+			assert.ok(node.includes("$checks.output"), `${name}'s ${id} node reads the checks result the Run gives it`);
+		}
+	}
+});
+
+void test("each spec review node depends on code-map, so the map it queries is built before it starts", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
+		const specNode = workflowNode(name, "spec");
+		assert.ok(specNode, `${name} has a spec node`);
+		assert.match(specNode, /depends_on: \[[^\]]*\bcode-map\b[^\]]*\]/, `${name}'s spec node depends on code-map, so the map it queries is built before the review starts`);
+	}
+});
+
+/** The Factory spec flattened to one line, read once: several tests below check what it states. */
+const factorySpec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
+
+void test("the Factory spec puts code-map before the spec review, not beside it", () => {
+	assert.doesNotMatch(factorySpec, /beside the spec review|only reads beside a `code-map`/, "the old beside-the-spec order is gone from the Spec");
+	assert.match(factorySpec, /`code-map` shell node rebuilds code-review-graph's map in the Run's worktree before the spec review, which depends on it/, "the Code review paragraph puts the spec review after code-map, depending on it");
+});
+
+void test("the Factory spec's Code review paragraph says reviews never run the project's whole check", () => {
+	const start = factorySpec.indexOf("**Code review.**");
+	const end = factorySpec.indexOf("The Human answers in the Project Manager's pane", start);
+	assert.ok(start >= 0 && end > start, "the spec has a Code review paragraph, ending before The Human answers in the Project Manager's pane");
+	const codeReview = factorySpec.slice(start, end);
+	assert.match(codeReview, /reviews never run the project's whole check/, "the Code review paragraph records that reviews never run the whole check");
+});
+
 void test("both build Workflows gate the standards review on the spec review's approval", () => {
 	for (const name of buildWorkflows) {
 		const standards = workflowNode(name, "standards");
@@ -640,7 +738,7 @@ void test("the EM preamble sends its Project Manager a Notice in three cases, by
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You send your Project Manager a Notice in three cases, and in no others/);
 	assert.doesNotMatch(flat, /exactly two cases/, "the old exactly-two-cases wording is gone");
-	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(develop, or main where the project has no develop\) so your Project Manager can start the epic review on it/);
+	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\) so your Project Manager can start the epic review on it/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
 	assert.match(flat, /each piece's demo yes already approved that piece, and no landing Ask is put for your Epic/);
 	assert.match(flat, /your Project Manager sends you its findings, which are on the Epic, as a Notice: rework what they name/);
@@ -698,7 +796,7 @@ void test("the Research Workflows section names factory-research as one of the t
 
 void test("the Project Manager's instructions say to start factory-epic-review when its Epic Manager says the Epic is ready to land, with no Ask to the Human", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
-	assert.match(flat, /naming the Epic branch and its landing target \(develop, or main where the project has no develop\)/);
+	assert.match(flat, /naming the Epic branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\)/);
 	assert.match(flat, /archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach/);
 	assert.match(flat, /Put no Ask to the Human: the Human does not approve an Epic's landing, and no landing Ask is put for one\./);
 	assert.match(flat, /Each piece's demo approval already approved that piece\./);
@@ -709,12 +807,13 @@ void test("the Project Manager's instructions say to start factory-epic-review w
 void test("the Project Manager's instructions say the epic review Run lands the Epic through factory land and sends withheld findings back to the Epic Manager", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /On both approvals the Run itself lands the Epic: it records its approval of the Epic branch head/);
-	assert.match(flat, /runs `factory land <epic id>`/);
-	assert.match(flat, /lands the Epic's branch on develop, or on main where the project has no develop/);
+	assert.match(flat, /runs `factory land <epic id> --onto <landing target>`/);
+	assert.match(flat, /lands the Epic's branch on the base the Run judged/);
 	assert.match(flat, /through `bin\/land`/);
 	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
-	assert.match(flat, /You do not run `factory land <epic id>` yourself\./);
-	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; a refused landing leaves the Epic open/);
+	assert.match(flat, /You do not run `factory land <epic id>` yourself after a review that lands\./);
+	assert.match(flat, /After a review-only verdict — the Profile protects the base the review judged in `PROTECTED_TARGETS` — the Run lands nothing and its Notice says the reviews approved or withheld, that nothing was landed, and names the base commit, the Epic head and the joined tree\./);
+	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; with --onto it likewise refuses, in one plain sentence each and leaving the approval unused, a branch the recorded approval did not compare against, a head the approval did not review, and a branch the Profile protects; a refused landing leaves the Epic open/);
 	assert.match(flat, /One approval lands once: `factory land` marks it used when the landing happens, so landing again needs a fresh epic review approving the new head\./);
 	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
 });
@@ -741,6 +840,7 @@ void test("the PM's instructions give no archon workflow run outside the buildin
 	const starts = outside.filter((line) => line.includes("archon workflow run "));
 	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
 	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
+
 	for (const line of starts) {
 		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
 	}
@@ -780,6 +880,14 @@ void test("the Opening an Epic Manager section says the PM reads the Run and Bea
 	assert.match(flat, /adopt the Run with a check_command, resume the Run, start a named Bead with a Workflow and check_command, merge with the decisions you make, stop, or send the question to the Human/);
 });
 
+void test("the Epic Manager's instructions give every build Run on a project with a slow full check a scoped check_command scoped by the paths the Bead can reach, keep recheck and the landing on the full check, and say a red base cannot land until it is fixed on the base", () => {
+	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /When the project's full check is slow, give every build Run a scoped check_command/);
+	assert.match(flat, /Scope the command by the paths the Bead's change can reach, including the shared code it leans on/);
+	assert.match(flat, /recheck and the landing still run the full FACTORY_CHECK/);
+	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
+});
+
 void test("the Building steps say an EM waits for the PM's answer after a Run ends without landing", () => {
 	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
 	assert.match(flat, /an Epic Manager does not plan the follow-up itself/);
@@ -793,11 +901,10 @@ void test("the Building steps adopt a withheld Run only on the PM's answer", () 
 });
 
 void test("the Factory spec states the new rule for a Run that ends without landing", () => {
-	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and ends its turn/);
-	assert.match(spec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
-	assert.match(spec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
-	assert.doesNotMatch(spec, /exactly two cases|only in the two cases/);
+	assert.match(factorySpec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and ends its turn/);
+	assert.match(factorySpec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
+	assert.match(factorySpec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
+	assert.doesNotMatch(factorySpec, /exactly two cases|only in the two cases/);
 });
 
 void test("the Notices paragraph sends only an unlanded Run's Decision to the Human through the PM, keeping a landed Run's Decision with the Epic Manager", () => {
@@ -807,10 +914,9 @@ void test("the Notices paragraph sends only an unlanded Run's Decision to the Hu
 });
 
 void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on both Macs, and only the other roles run DeepSeek at maximum", () => {
-	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(spec, /the em role runs on DeepSeek v4\.1 Flash at high thinking on both Macs/, "the spec names em in its personal-Mac model list at high thinking on both Macs");
-	assert.match(spec, /Muse Spark always runs at maximum, and DeepSeek always runs at maximum apart from the em role/, "the spec limits always-at-maximum to the roles other than em");
-	assert.doesNotMatch(spec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
+	assert.match(factorySpec, /the em role runs on DeepSeek v4\.1 Flash at high thinking on both Macs/, "the spec names em in its personal-Mac model list at high thinking on both Macs");
+	assert.match(factorySpec, /Muse Spark always runs at maximum, and DeepSeek always runs at maximum apart from the em role/, "the spec limits always-at-maximum to the roles other than em");
+	assert.doesNotMatch(factorySpec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
 });
 
 void test("the GM's instructions say an EM reports back in three cases", () => {
@@ -829,6 +935,7 @@ void test("the Project Manager's instructions leave the building steps to the Ep
 void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
 	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
 	assert.ok(lines.length > 0, "the instructions hold the started comment");
+
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 		assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");

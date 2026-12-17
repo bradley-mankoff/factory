@@ -22,7 +22,7 @@ export default function statusCheck(pi: ExtensionAPI): void {
 		description: "Review the claimed Beads, the ended Runs and the ready Beads, then propose the next steps",
 		handler: async () => {
 			// A check asked for mid-turn waits for that turn, rather than failing to send.
-			await pi.sendUserMessage(checkText(), { deliverAs: "followUp" });
+			pi.sendUserMessage(checkText(), { deliverAs: "followUp" });
 		},
 	});
 

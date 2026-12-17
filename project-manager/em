@@ -13,9 +13,25 @@
 # Run in a project, by its Project Manager or the person. The EM leads a worktree under
 # the Factory's root, ~/.local/share/factory/epics/<project>/<epic id>, never in the
 # projects folder, on the Epic's own branch: a new branch <epic id>-<short slug of the
-# Epic's title> cut from develop where the project has one, otherwise from main, and
-# pushed so Archon can cut Runs from it; --branch <name> adopts an existing branch
-# instead. An explicit --branch is honoured before any branch a standing worktree or an
+# Epic's title> cut from the project's landing branch (its FACTORY_LANDING_BRANCH in
+# .archon/.env where it names one, answered by bin/landing-branch, else develop where
+# the project has one, otherwise main), and pushed so Archon can cut Runs from it;
+# --branch <name> adopts an existing branch instead. A landing branch the Profile's
+# PROTECTED_TARGETS protects is refused by name before any worktree or branch is made.
+# A project that names its landing branch may also name the branch that landing
+# branch follows, as FACTORY_LANDING_BRANCH_FOLLOWS in its own .archon/.env (read
+# through bin/landing-branch --follows, and only where FACTORY_LANDING_BRANCH
+# itself names a landing branch): before em cuts a new Epic branch it merges that
+# followed branch's origin tip into the landing branch's origin tip with a merge
+# commit and pushes the landing branch, then cuts the Epic branch from the merged
+# result, so every Epic begins from current work. A landing branch that already
+# contains the followed branch is not pushed, and adopting a branch or restarting
+# on a standing worktree merges nothing. The followed branch is only read, never
+# written, and it may be one PROTECTED_TARGETS protects. A merge that conflicts or
+# a push origin refuses ends em with one plain sentence naming the conflicting
+# paths or the refusal, before any Epic worktree, branch or label is made and
+# with the landing branch unmoved, for the person or the Project Manager to resolve.
+# An explicit --branch is honoured before any branch a standing worktree or an
 # earlier em's label names: a worktree standing on another branch refuses it by name
 # rather than starting the EM on the wrong branch. The Epic is labelled
 # epic-branch:<name>, so every command finds its branch. Only a Bead bd calls an epic
@@ -250,9 +266,82 @@ add_worktree() {
 	fi
 }
 
-# Fresh remote refs choose the base: a develop the project has is the base, else main.
-# The origin check above has already refused a project with none, so the fetch and the
-# push below can name origin plainly.
+# Remove the temporary worktree the followed-branch merge stands in, its folder and
+# git's record of it, so neither a made merge nor a refused one leaves a worktree
+# behind in the project.
+remove_merge_worktree() {
+	git -C "$main" worktree remove --force "$merge_tree" >/dev/null 2>&1 || true
+	rm -rf "$merge_tmpdir"
+	git -C "$main" worktree prune >/dev/null 2>&1 || true
+}
+
+# Bring the landing branch current with the branch it follows, $1: merge the
+# followed branch's origin tip into the landing branch's origin tip in a
+# temporary detached worktree, with a merge commit, push the landing branch
+# with a plain (never forced) push, and set $base to the merged result, so the
+# caller cuts the Epic branch from it. The followed branch is only read, so
+# its ref never moves, protected or not, and the landing branch need not be
+# free in any checkout. A landing branch that already contains the followed
+# branch is left as it is and not pushed, with $base its origin tip. A merge
+# that conflicts or a push origin refuses stops em here, before the Epic
+# worktree, branch or label is made, in one sentence naming the conflicting
+# paths or the refusal, with the landing branch unmoved.
+merge_followed_branch_into_landing_branch() {
+	follows_branch=$1
+	epic_unmade_note="so $epic has no Epic branch and $landing_branch is unmoved"
+	if ! has_ref "refs/remotes/origin/$landing_branch"; then
+		echo "em: $project has no origin/$landing_branch branch, its landing branch, to merge $follows_branch into before $epic" >&2
+		exit 1
+	fi
+	if ! has_ref "refs/remotes/origin/$follows_branch"; then
+		echo "em: $project has no origin/$follows_branch branch, the branch $landing_branch follows, to merge into $landing_branch before $epic" >&2
+		exit 1
+	fi
+	if git -C "$main" merge-base --is-ancestor "origin/$follows_branch" "origin/$landing_branch"; then
+		base=origin/$landing_branch
+		return
+	fi
+	merge_worktree_failure_reason="the temporary worktree for merging $follows_branch into $landing_branch before $epic could not be made, $epic_unmade_note"
+	merge_tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/factory-em-merge.XXXXXX") || {
+		echo "em: $merge_worktree_failure_reason" >&2
+		exit 1
+	}
+	merge_tree=$merge_tmpdir/tree
+	git -C "$main" worktree add -q --detach "$merge_tree" "origin/$landing_branch" || {
+		remove_merge_worktree
+		echo "em: $merge_worktree_failure_reason" >&2
+		exit 1
+	}
+	if ! git -C "$merge_tree" merge --no-ff -m "Merge $follows_branch into $landing_branch" "origin/$follows_branch" >/dev/null 2>&1; then
+		conflicts=$({ git -C "$merge_tree" diff --name-only --diff-filter=U 2>/dev/null; git -C "$merge_tree" ls-files -u 2>/dev/null | awk '{print $4}'; } | sort -u | tr '\n' ',' | sed 's/,$//')
+		remove_merge_worktree
+		if [ -n "$conflicts" ]; then
+			echo "em: merging $follows_branch into $landing_branch conflicts in $conflicts, $epic_unmade_note" >&2
+		else
+			echo "em: merging $follows_branch into $landing_branch failed, $epic_unmade_note" >&2
+		fi
+		exit 1
+	fi
+	merged_commit=$(git -C "$merge_tree" rev-parse HEAD)
+	if ! push_out=$(git -C "$merge_tree" push origin "$merged_commit:refs/heads/$landing_branch" 2>&1); then
+		refusal=$(printf '%s\n' "$push_out" | grep -i -m 1 -E 'rejected|refused|denied|error|fatal' | sed -e 's/^ *//' -e 's/ *$//' -e 's/  */ /g')
+		remove_merge_worktree
+		if [ -n "$refusal" ]; then
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch ($refusal), $epic_unmade_note" >&2
+		else
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch, $epic_unmade_note" >&2
+		fi
+		exit 1
+	fi
+	git -C "$main" update-ref "refs/remotes/origin/$landing_branch" "$merged_commit"
+	remove_merge_worktree
+	base=$merged_commit
+}
+
+# Fresh remote refs choose the base through bin/landing-branch, the one reader of a
+# project's landing branch: the branch its .archon/.env names, else develop where the
+# project has one, else main. The origin check above has already refused a project
+# with none, so the fetch and the push below can name origin plainly.
 git -C "$main" fetch -q origin 2>/dev/null || true
 
 worktree=$HOME/.local/share/factory/epics/$project/$epic
@@ -277,18 +366,33 @@ elif [ -n "$branch" ]; then
 		exit 1
 	}
 else
-	# A new Epic branch, cut from develop where the project has one, otherwise main,
-	# and named for the Epic: <epic id>-<short slug of its title>.
-	if has_ref "refs/remotes/origin/develop"; then
-		base=origin/develop
-	elif has_ref "refs/heads/develop"; then
-		base=develop
-	elif has_ref "refs/remotes/origin/main"; then
-		base=origin/main
-	elif has_ref "refs/heads/main"; then
-		base=main
+	# A new Epic branch, cut from the project's landing branch (bin/landing-branch
+	# answers it, and refuses a landing branch the Profile protects by name here,
+	# before any worktree or branch is made), and named for the Epic:
+	# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
+	# as a fresh fetch just made it current; a named landing branch that exists
+	# nowhere is refused by name rather than falling back to develop or main.
+	landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
+		echo "em: $landing_branch" >&2
+		exit 1
+	}
+	# The branch the landing branch follows, where the project names one: only a
+	# project naming its landing branch can name one (bin/landing-branch
+	# --follows reads it so, the one reader), and em reads it only here, where
+	# it makes a new Epic branch. Adopting a branch above and restarting on a
+	# standing worktree never reach this merge, so they merge nothing.
+	follows_branch=$("$factory/bin/landing-branch" --follows "$main" 2>&1) || {
+		echo "em: $follows_branch" >&2
+		exit 1
+	}
+	if [ -n "$follows_branch" ]; then
+		merge_followed_branch_into_landing_branch "$follows_branch"
+	elif has_ref "refs/remotes/origin/$landing_branch"; then
+		base=origin/$landing_branch
+	elif has_ref "refs/heads/$landing_branch"; then
+		base=$landing_branch
 	else
-		echo "em: $project has neither develop nor main to cut $epic from" >&2
+		echo "em: $project has no $landing_branch branch, its landing branch, to cut $epic from" >&2
 		exit 1
 	fi
 	slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')

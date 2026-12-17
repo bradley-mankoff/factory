@@ -242,7 +242,9 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 		assert.equal(mac.install().status, 0);
 		assert.equal(newProject(mac, [name]).status, 0);
 		// The person connects GitHub later, after starting local.
-		writeFileSync(mac.env.GH_SIGNED_IN as string, "");
+		const signedInFile = mac.env.GH_SIGNED_IN;
+		assert.ok(signedInFile, "the stand-in Mac names its signed-in marker file");
+		writeFileSync(signedInFile, "");
 		// GitHub's address is a stand-in at the test's edge: git rewrites it to a bare
 		// repo on this Mac, so the push publish runs is a real push that lands somewhere.
 		const standin = join(mac.home, "github-standin", `${name}.git`);
@@ -327,6 +329,7 @@ void test("a herdr failure leaves the project made and says how to open its Mana
 void test("a local start with no identity anywhere removes the half-made project instead of leaving it", () => {
 	onMac(makeMac({ profile: squashProfile }), (mac) => {
 		assert.equal(mac.install().status, 0);
+
 		// No identity anywhere: the Profile names none, the shell's own exports are taken
 		// away, and git's hostname auto-detection is switched off, so the first commit
 		// has no identity to carry however the Mac's hostname resolves (fac-amz.5).
@@ -336,7 +339,9 @@ void test("a local start with no identity anywhere removes the half-made project
 			GIT_CONFIG_KEY_0: "user.useConfigOnly",
 			GIT_CONFIG_VALUE_0: "true",
 		};
+
 		for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) {noIdentity[key] = undefined;}
+
 		const herdr = herdrStub(mac);
 		const result = newProject(mac, [name], herdr, noIdentity);
 		assert.notEqual(result.status, 0, "the command stops when no identity can sign the first commit");

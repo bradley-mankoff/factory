@@ -20,18 +20,24 @@ const shippedDocuments = ["README.md", "SETUP.md", "GLOSSARY.md"];
 
 const shippedFiles = (): Array<string> => {
 	const files: Array<string> = [];
+
 	const walk = (folder: string): void => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			// install never copies node_modules into place (its demo sync excludes it), so a
 			// locally generated copy is not a shipped file to check.
 			if (entry.isDirectory() && entry.name === "node_modules") {continue;}
+
 			const path = join(folder, entry.name);
+
 			if (entry.isDirectory()) {walk(path);}
 			else {files.push(path);}
 		}
 	};
+
 	for (const folder of shippedFolders) {walk(join(repoRoot, folder));}
+
 	for (const document of shippedDocuments) {files.push(join(repoRoot, document));}
+
 	return files;
 };
 
@@ -40,19 +46,23 @@ const shippedFiles = (): Array<string> => {
  * `scripts/install.sh` that report the key as no longer read name it in that notice, and
  * are allowed; no other line is excused for mentioning the notice. */
 const readsWorkspace = /(\$WORKSPACE\b|\$\{WORKSPACE(?=[}:+\-?#])|\bWORKSPACE\s*:=|\bWORKSPACE\s*=(?!=)|\bexport\s+WORKSPACE\b|environ[^)]*\bWORKSPACE\b|getenv\([^)]*\bWORKSPACE\b|process\.env(\.|\[["'])WORKSPACE\b)/;
+
 const isNoticeLine = (line: string): boolean =>
 	line.includes("note: WORKSPACE in") && line.includes("is no longer read and is ignored.");
 
 void test("no shipped file reads WORKSPACE", () => {
 	const offenders: Array<string> = [];
+
 	for (const file of shippedFiles()) {
 		const lines = readFileSync(file, "utf8").split("\n");
+
 		for (const [index, line] of lines.entries()) {
 			if (readsWorkspace.test(line) && !isNoticeLine(line)) {
 				offenders.push(`${relative(repoRoot, file)}:${index + 1}: ${line.trim()}`);
 			}
 		}
 	}
+
 	assert.deepEqual(offenders, [], "every Mac runs one Project Manager per project; nothing reads the old workspace key");
 });
 

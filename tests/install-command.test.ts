@@ -95,6 +95,7 @@ void test("when Homebrew lives at its prefix but not on PATH, it is found throug
 		const release = releaseArchive();
 		const tty = join(dirname(mac.home), "tty-answer");
 		writeFileSync(tty, "yes\n");
+
 		const env = {
 			...mac.env,
 			FACTORY_TTY: tty,
@@ -109,9 +110,11 @@ void test("when Homebrew lives at its prefix but not on PATH, it is found throug
 			const output = `${result.stdout}${result.stderr}`;
 			assert.equal(result.status, 0, result.stderr || result.stdout);
 			assert.equal(output.includes("Homebrew is needed first"), false, "a prefix Homebrew is not reported missing");
+
 			for (const formula of ["install node", "install beads", "install gh", "install herdr"]) {
 				assert.ok(logOf(mac.logs.brew).includes(formula), `Homebrew installed the missing ${formula.replace("install ", "")}:\n${logOf(mac.logs.brew)}`);
 			}
+
 			assert.deepEqual(
 				JSON.parse(readFileSync(join(factoryRoot(mac), "version.json"), "utf8")),
 				{ version: release.version, source: release.source },
@@ -236,11 +239,14 @@ const startServer = (tarball: string, version: string, mode?: string): Promise<{
 		const child = spawn(process.execPath, [join(repoRoot, "tests", "fixtures", "release-server.mjs"), tarball, version, ...(mode ? [mode] : [])], {
 			stdio: ["ignore", "pipe", "inherit"],
 		});
+
 		let out = "";
+
 		const timer = setTimeout(() => {
 			child.kill();
 			reject(new Error("the release server did not start"));
-		}, 15000);
+		}, 15_000);
+
 		child.on("error", (err) => {
 			clearTimeout(timer);
 			reject(err);
@@ -248,6 +254,7 @@ const startServer = (tarball: string, version: string, mode?: string): Promise<{
 		child.stdout.on("data", (chunk) => {
 			out += String(chunk);
 			const end = out.indexOf("\n");
+
 			if (end >= 0) {
 				clearTimeout(timer);
 				resolve({ base: out.slice("BASE=".length, end), stop: () => {
@@ -496,11 +503,13 @@ void test("a truncated copy of the command piped into sh installs nothing", () =
 		// installing anything.
 		const text = piped();
 		const truncated = text.slice(0, text.lastIndexOf('main "$@"'));
+
 		const env = {
 			...mac.env,
 			FACTORY_RELEASE_TARBALL: join(dirname(mac.home), "no-such-archive.tar.gz"),
 			FACTORY_TTY: join(dirname(mac.home), "no-such-terminal"),
 		};
+
 		const result = spawnSync("sh", ["-s", "--", "--yes"], { cwd: mac.home, encoding: "utf8", env, input: truncated });
 		const output = `${result.stdout}${result.stderr}`;
 		assert.equal(logOf(mac.logs.brew), "", "a truncated command installs no tool");
@@ -514,6 +523,7 @@ void test("a truncated copy of the command piped into sh installs nothing", () =
 void test("after an unattended install, the closing lines name factory new as the step after setup", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
 		const release = releaseArchive();
+
 		const env = {
 			...mac.env,
 			FACTORY_RELEASE_TARBALL: release.archive,

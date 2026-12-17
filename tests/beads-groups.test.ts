@@ -33,7 +33,7 @@ const groupsOf = (...checkouts: Array<string>): Array<GroupLine> => {
 };
 
 /** A repo with a commit, its main checkout and one linked worktree of it. */
-const mainWithLinked = (dir: string): { main: string; linked: string } => {
+const mainWithLinked = (dir: string) => {
 	const main = join(dir, "repo");
 	mkdirSync(main);
 	execFileSync("git", ["init", "-q", "-b", "main", main]);
