@@ -394,9 +394,12 @@ reviews is never landed by their approval; it takes the `landing-used` mark of a
 off as a fresh landing Ask does, and comments the approval on the Epic, so `factory land <epic id>`
 can prove the head it lands is the head that was reviewed and refuses any other. `land-epic` then
 lands the Epic through `factory land`, which closes the Epic Bead, the Epic Manager's tab and its
-worktree; its last line, without its `factory:` prefix, is left in the `landing` note `bin/finish`
-reads, since `factory land`'s own `bin/land` calls keep their notes in a folder of their own. No
-landing Ask is put to the Human for an Epic (fac-mre8.28).
+worktree. When every open child Bead carries `after-landing`, `factory land` leaves the Epic open
+with a comment naming those children instead of closing it, and still closes the tab and removes
+the worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the `landing`
+note `bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a folder
+of their own.
+No landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
   - id: epic-target

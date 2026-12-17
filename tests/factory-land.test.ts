@@ -52,8 +52,8 @@ type Mac = {
 	epicWorktree: string;
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null }) => { status: number | null; stdout: string; stderr: string };
-	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named. */
-	addBead: (id: string, parent?: string) => void;
+	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given. */
+	addBead: (id: string, parent?: string, options?: { labels?: Array<string> }) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
 	makeBeadUnreadable: (id: string) => void;
 	/** Makes bd answer for one Bead's record again, as a repaired Beads read would. */
@@ -65,6 +65,8 @@ type Mac = {
 	approveEpicReview: (head?: string) => void;
 	herdrCalls: () => Array<string>;
 	bead: (id: string) => ShownBead;
+	/** The comments bd holds on a Bead, as texts. */
+	comments: (id: string) => Array<string>;
 	ghCalls: () => string;
 	notice: (pane: string) => string;
 };
@@ -335,6 +337,12 @@ if (args[1] === "create") {
 		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
 	};
+	const comments = (id: string): Array<string> => {
+		const shown = spawnSync(join(bin, "bd"), ["comments", id, "--json"], { encoding: "utf8", env });
+		assert.equal(shown.status, 0, shown.stderr);
+		const rows = JSON.parse(shown.stdout) as Array<{ text: string }>;
+		return rows.map((row) => row.text);
+	};
 	const bead = (id: string): ShownBead => {
 		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
 		assert.equal(shown.status, 0, shown.stderr);
@@ -347,9 +355,9 @@ if (args[1] === "create") {
 		mutate(state);
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
-	const addBead = (id: string, parent: string = epic): void => {
+	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string> } = {}): void => {
 		editState((state) => {
-			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: [], comments: [] };
+			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: options.labels ?? [], comments: [] };
 		});
 	};
 	const makeBeadUnreadable = (id: string): void => {
@@ -383,7 +391,7 @@ if (args[1] === "create") {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, comments, ghCalls, notice };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -938,6 +946,38 @@ void test("a landing that happened by pull request closes the Epic Bead with the
 			/merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/,
 			"the close reason names the pull request and where it merged",
 		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land leaves an Epic open for its after-landing children, comments naming them, and still closes the EM tab and removes its worktree", () => {
+	// fac-as77.22 landed by pull request on 2026-12-12 and then stopped at bd's refusal
+	// to close a parent with an open child, because the child's steps follow the landing:
+	// the tab and worktree were left for the PM to remove by hand (fac-mre8.49).
+	const mac = makeMac();
+
+	try {
+		mac.addBead("fac-10", epic, { labels: ["after-landing"] });
+		mac.addBead("fac-11", epic, { labels: ["after-landing"] });
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open for its after-landing children");
+		const epicComments = mac.comments(epic).join("\n");
+		assert.match(epicComments, /fac-10/, "the comment on the Epic names the first child it waits on");
+		assert.match(epicComments, /fac-11/, "the comment on the Epic names the second child it waits on");
+		assert.match(epicComments, /after-landing/, "the comment says the children are waited on for their after-landing steps");
+		assert.ok(
+			mac.herdrCalls().some((call) => call.startsWith("tab close")),
+			"herdr is asked to close the EM's tab",
+		);
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
