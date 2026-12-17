@@ -52,6 +52,14 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** One comment as bd shows it, before the test reads its text. */
+type CommentRow = { text: string };
+
+/** A guard that checks one comment row before the test reads its text. */
+function isCommentRow(value: unknown): value is CommentRow {
+	return isRecord(value) && typeof value.text === "string";
+}
+
 /** A guard that checks one Bead as bd shows it before the test reads its status. */
 function isShownBead(value: unknown): value is ShownBead {
 	return isRecord(value) && typeof value.status === "string" && (value.close_reason === undefined || typeof value.close_reason === "string");
@@ -70,8 +78,8 @@ type Mac = {
 	epicWorktree: string;
 	herdrLog: string;
 	run: (args: Array<string>, options?: { pmAgent?: string | null; env?: Record<string, string> }) => { status: number | null; stdout: string; stderr: string };
-	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named. */
-	addBead: (id: string, parent?: string) => void;
+	/** Adds a Bead under the Epic, as to-beads makes one: a task whose parent is the Epic, or another parent where one is named, carrying the labels named where given. */
+	addBead: (id: string, parent?: string, options?: { labels?: Array<string> }) => void;
 	/** Makes bd fail to answer for one Bead's record, as a broken Beads read would. */
 	makeBeadUnreadable: (id: string) => void;
 	/** Makes bd answer for one Bead's record again, as a repaired Beads read would. */
@@ -83,6 +91,8 @@ type Mac = {
 	approveEpicReview: (head?: string, base?: string) => void;
 	herdrCalls: () => Array<string>;
 	bead: (id: string) => ShownBead;
+	/** The comments bd holds on a Bead, as texts. */
+	comments: (id: string) => Array<string>;
 	ghCalls: () => string;
 	notice: (pane: string) => string;
 };
@@ -95,6 +105,27 @@ const ref = (mac: Mac, branch: string): string =>
 
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
+
+/**
+ * Waits until the file at the path holds every line given, then reads it: the background
+ * AFTER_LAND command may still be writing after the landing has printed, so a single
+ * read could see the file before the words a test is checking for have landed in it —
+ * or, for a file the command creates by writing to it, in the instant between its
+ * creation and its first write.
+ */
+const waitForFileToHold = (path: string, lines: Array<string>): string => {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		if (existsSync(path)) {
+			const held = readFileSync(path, "utf8");
+
+			if (lines.every((line) => held.includes(line))) {return held;}
+		}
+
+		execFileSync("sleep", ["0.05"]);
+	}
+
+	return readFileSync(path, "utf8");
+};
 
 /** One temporary Mac: a repo on main (and develop, where asked), an Epic branch with two
  * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
@@ -377,6 +408,18 @@ if (args[1] === "create") {
 		}
 	};
 
+	const comments = (id: string): Array<string> => {
+		const shown = spawnSync(join(bin, "bd"), ["comments", id, "--json"], { encoding: "utf8", env });
+		assert.equal(shown.status, 0, shown.stderr);
+		const parsedRows: unknown = JSON.parse(shown.stdout);
+
+		if (!Array.isArray(parsedRows) || !parsedRows.every(isCommentRow)) {
+			throw new Error(`bd comments ${id} answered with no comment rows`);
+		}
+
+		return parsedRows.map((row) => row.text);
+	};
+
 	const bead = (id: string): ShownBead => {
 		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
 		assert.equal(shown.status, 0, shown.stderr);
@@ -404,9 +447,9 @@ if (args[1] === "create") {
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
 
-	const addBead = (id: string, parent: string = epic): void => {
+	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string> } = {}): void => {
 		editState((state) => {
-			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: [], comments: [] };
+			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: options.labels ?? [], comments: [] };
 		});
 	};
 
@@ -449,7 +492,7 @@ if (args[1] === "create") {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, ghCalls, notice };
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, approveEpicReview, herdrCalls, bead, comments, ghCalls, notice };
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -889,7 +932,38 @@ void test("a rejected promotion landing reaches the PM who asked it, not the EM"
 	}
 });
 
-for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "yes, ship it", "sounds good", "land", "Land.", "LAND!", "land it"]) {
+for (const answer of [
+	"yes",
+	"Yes.",
+	"YES!",
+	"yep",
+	"ok",
+	"lgtm",
+	"approve",
+	"yes, ship it",
+	"sounds good",
+	"land",
+	"Land.",
+	"LAND!",
+	"land it",
+	"i do approve the landing",
+	"I approve",
+	"i do approve the landing, fwiw",
+	"please approve it",
+	"please land it",
+	"yes, no changes needed",
+	"Yes, no objections",
+	"sure, no problem",
+	"lgtm, nothing to rework",
+	"yes, why not",
+	"approve. not a single issue",
+	"i approve, no rework needed",
+	"i approve the rework",
+	"i approve the reworked version",
+	"i approve, no changes needed",
+	"i approve, not a single issue",
+	"i approve, never seen a problem",
+]) {
 	void test(`factory land --promote lands develop on main when its landing Ask was answered '${answer}'`, () => {
 		const mac = makeMac();
 
@@ -910,7 +984,28 @@ for (const answer of ["yes", "Yes.", "YES!", "yep", "ok", "lgtm", "approve", "ye
 	});
 }
 
-for (const answer of ["no", "nope", "not yet", "reject", "wait"]) {
+for (const answer of [
+	"no",
+	"nope",
+	"not yet",
+	"reject",
+	"wait",
+	"no, rework X",
+	"don't land it",
+	"please don't land it",
+	"do not land it",
+	"i do not approve the landing",
+	"rework the heading",
+	"please rework the heading",
+	"i can't approve this",
+	"i cannot approve this",
+	"i won't approve",
+	"i cant approve this",
+	"i wont approve",
+	"let's not land it",
+	"rework",
+	"please rework",
+]) {
 	void test(`factory land --promote refuses and moves nothing for a plain no: '${answer}'`, () => {
 		const mac = makeMac();
 
@@ -929,7 +1024,74 @@ for (const answer of ["no", "nope", "not yet", "reject", "wait"]) {
 	});
 }
 
-for (const answer of ["what does this change?", "hmm"]) {
+for (const answer of [
+	"what does this change?",
+	"hmm",
+	"i approve, but fix the heading first",
+	"i approve, but please fix the typo first",
+	"i approve, but wait until tomorrow",
+	"i approve, but hold it until monday",
+	"i approve but hold off for now",
+	"i approve, but later",
+	"i approve, land it later",
+	"i approve, after the tests pass",
+	"i approve once ci is green",
+	"I approve, but only after the fix",
+	"i have no objection to landing it",
+	"i see no reason not to land it",
+	"why not land it",
+	"why not land it?",
+	"does it need rework?",
+	"can you rework it?",
+	"I approve, but rework the heading first",
+	"i approve the landing, but not yet",
+	"i approve, not landing yet",
+	"I do approve, but no landing until tomorrow",
+	"i approve, but not until tomorrow",
+	"i approve, not without changes",
+	"i approve, not without rework",
+	"i approve, not without a fix",
+	"i approve, no fix yet",
+	"i approve, no changes yet",
+	"i approve, nothing fixed yet",
+	"i approve, not yet seen a problem",
+	"i approve, nothing was fixed",
+	"i approve, nothing is fixed",
+	"i approve, nothing fixed",
+	"i approve, not fixed",
+	"i approve, not fixed at all",
+	"i approve, not reworked",
+	"i approve, nothing reworked",
+	"i approve, never fixed",
+	"i approve, no it is a problem",
+	"i approve, nothing needs fixing",
+	"i approve, can't rework it",
+	"reworked version looks good, land it",
+	"rework not needed, land it",
+	"rework isn't needed, approve",
+	"please rework nothing, ship it",
+	"rework looks good, land it",
+	"rework of the heading looks good, land it",
+	"rework: looks good, land it",
+	"Rework: done. Land it.",
+	"rework, approved",
+	"rework: fine",
+	"rework. approved.",
+	"rework approved",
+	"rework approved, land it",
+	"rework lgtm, land it",
+	"rework accepted",
+	"rework ok",
+	"rework verified",
+	"rework passed",
+	"rework later, land now",
+	"rework next time, land it",
+	"i approve \uD83D\uDC4E",
+	"i approve, \u274C",
+	"i approve \uD83D\uDEAB",
+	"i approve \u26D4",
+	"i approve \uD83D\uDED1",
+]) {
 	void test(`factory land --promote refuses as neither yes nor no an answer that opens with neither: '${answer}'`, () => {
 		const mac = makeMac();
 
@@ -1136,6 +1298,38 @@ void test("a landing that happened by pull request closes the Epic Bead with the
 	}
 });
 
+void test("factory land leaves an Epic open for its after-landing children, comments naming them, and still closes the EM tab and removes its worktree", () => {
+	// fac-as77.22 landed by pull request on 2026-12-12 and then stopped at bd's refusal
+	// to close a parent with an open child, because the child's steps follow the landing:
+	// the tab and worktree were left for the PM to remove by hand (fac-mre8.49).
+	const mac = makeMac();
+
+	try {
+		mac.addBead("fac-10", epic, { labels: ["after-landing"] });
+		mac.addBead("fac-11", epic, { labels: ["after-landing"] });
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open for its after-landing children");
+		const epicComments = mac.comments(epic).join("\n");
+		assert.match(epicComments, /fac-10/, "the comment on the Epic names the first child it waits on");
+		assert.match(epicComments, /fac-11/, "the comment on the Epic names the second child it waits on");
+		assert.match(epicComments, /after-landing/, "the comment says the children are waited on for their after-landing steps");
+		assert.ok(
+			mac.herdrCalls().some((call) => call.startsWith("tab close")),
+			"herdr is asked to close the EM's tab",
+		);
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a refused landing leaves the Epic Bead open", () => {
 	const mac = makeMac();
 
@@ -1320,6 +1514,33 @@ void test("factory land --promote moves develop onto main after its approved lan
 		assert.notEqual(ref(mac, "main"), before, "main moved");
 		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
 		assert.equal(fileAt(mac, "main", "dev.txt"), "from develop\n", "develop's own work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land fast-forwards the main checkout and runs the project's AFTER_LAND command there", () => {
+	const mac = makeMac();
+
+	try {
+		// The main checkout stands clean on develop, the Epic's landing target: the
+		// project's `.archon/.env` is kept out of git the way install keeps it, so the
+		// AFTER_LAND line it carries does not dirty the checkout.
+		git(mac.repo, "checkout", "-q", "develop");
+		writeFileSync(join(mac.repo, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+		writeFileSync(join(mac.repo, ".archon", ".env"), `AFTER_LAND=${JSON.stringify("echo ran > after-land-ran.txt")}\n`, { flag: "a" });
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "develop"), before, "develop moved on the remote");
+		assert.equal(git(mac.repo, "rev-parse", "HEAD"), ref(mac, "develop"), "the main checkout fast-forwarded to the landed develop");
+		assert.equal(readFileSync(join(mac.repo, "epic.txt"), "utf8"), "the Epic's work\n", "the Epic's work is in the main checkout");
+
+		assert.equal(waitForFileToHold(join(mac.repo, "after-land-ran.txt"), ["ran\n"]), "ran\n", "AFTER_LAND ran in the main checkout");
+		assert.match(result.stdout, /logging to \S+after-land\.log/, "the landing names the file AFTER_LAND logs to");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
