@@ -112,14 +112,15 @@ void test("the work prompt runs only the scoped check, leaves the whole check to
 	assert.doesNotMatch(flat, /in short calls/);
 });
 
-/** A review reads the checks result the Run gives it and never runs the whole check itself (fac-as77.61.1). */
-const assertReviewNeverRunsWholeCheck = (prompt: string): void => {
+/** A review reads the checks result the Run gives it and never runs the whole check itself (fac-as77.61.1). Returns the prompt flattened, so a caller checking one more sentence need not flatten it again. */
+const assertReviewNeverRunsWholeCheck = (prompt: string): string => {
 	const flat = prompt.replaceAll(/\s+/g, " ");
 	assert.match(flat, /Never run the project's whole check \(`FACTORY_CHECK` or `scripts\/check`\)/);
 	assert.match(flat, /read the checks result the Run gives you/);
 	assert.match(flat, /recheck runs the full check after this review/);
-	assert.match(flat, /run only the tests that fix can reach, and wait for them/);
 	assert.doesNotMatch(flat, /The check runs again after you, so leave the change passing it/);
+
+	return flat;
 };
 
 /** How an agent finds the tests a change reaches: the code map's tests_for first, then a text search of the tests where the map finds none (fac-as77.61.2). */
@@ -130,8 +131,10 @@ const assertFindsReachedTests = (prompt: string): void => {
 	assert.match(flat, /run the code as a separate program/, "the fallback is explained: tests that run the code as a separate program import nothing for the map to see");
 };
 
-void test("the spec review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
-	assertReviewNeverRunsWholeCheck(buildPrompts.review_spec);
+void test("the spec review never runs the project's whole check: it reads the checks result and runs only the tests that the change can reach to check a claim", () => {
+	const flat = assertReviewNeverRunsWholeCheck(buildPrompts.review_spec);
+	assert.match(flat, /To check a claim, run only the tests that the change can reach, and wait for them/, "the spec review changes no file, so it checks a claim rather than proving a fix");
+	assert.doesNotMatch(flat, /To prove a fix, run only the tests that fix can reach/, "the spec review makes no fix to prove");
 });
 
 /** A review finds reached tests in the worktree map the Run's code-map node builds. */
@@ -146,7 +149,8 @@ void test("the spec review finds the tests a change reaches with the code map's 
 });
 
 void test("the standards review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
-	assertReviewNeverRunsWholeCheck(buildPrompts.review_standards);
+	const flat = assertReviewNeverRunsWholeCheck(buildPrompts.review_standards);
+	assert.match(flat, /run only the tests that fix can reach, and wait for them/, "the standards review proves a fix it makes with only the tests that fix can reach");
 });
 
 void test("the standards review finds the tests a change reaches with the code map's tests_for, then a text search where the map finds none", () => {
@@ -633,6 +637,30 @@ void test("every review node receives the checks result the Run gives it", () =>
 	}
 });
 
+void test("each spec review node depends on code-map, so the map it queries is built before it starts", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
+		const specNode = workflowNode(name, "spec");
+		assert.ok(specNode, `${name} has a spec node`);
+		assert.match(specNode, /depends_on: \[[^\]]*\bcode-map\b[^\]]*\]/, `${name}'s spec node depends on code-map, so the map it queries is built before the review starts`);
+	}
+});
+
+/** The Factory spec flattened to one line, read once: several tests below check what it states. */
+const factorySpec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
+
+void test("the Factory spec puts code-map before the spec review, not beside it", () => {
+	assert.doesNotMatch(factorySpec, /beside the spec review|only reads beside a `code-map`/, "the old beside-the-spec order is gone from the Spec");
+	assert.match(factorySpec, /`code-map` shell node rebuilds code-review-graph's map in the Run's worktree before the spec review, which depends on it/, "the Code review paragraph puts the spec review after code-map, depending on it");
+});
+
+void test("the Factory spec's Code review paragraph says reviews never run the project's whole check", () => {
+	const start = factorySpec.indexOf("**Code review.**");
+	const end = factorySpec.indexOf("The Human answers in the Project Manager's pane", start);
+	assert.ok(start >= 0 && end > start, "the spec has a Code review paragraph, ending before The Human answers in the Project Manager's pane");
+	const codeReview = factorySpec.slice(start, end);
+	assert.match(codeReview, /reviews never run the project's whole check/, "the Code review paragraph records that reviews never run the whole check");
+});
+
 void test("both build Workflows gate the standards review on the spec review's approval", () => {
 	for (const name of buildWorkflows) {
 		const standards = workflowNode(name, "standards");
@@ -873,11 +901,10 @@ void test("the Building steps adopt a withheld Run only on the PM's answer", () 
 });
 
 void test("the Factory spec states the new rule for a Run that ends without landing", () => {
-	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and ends its turn/);
-	assert.match(spec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
-	assert.match(spec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
-	assert.doesNotMatch(spec, /exactly two cases|only in the two cases/);
+	assert.match(factorySpec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and ends its turn/);
+	assert.match(factorySpec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until the Project Manager's answer Notice arrives/);
+	assert.match(factorySpec, /the Project Manager reads the Run and the Bead, decides the next step, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
+	assert.doesNotMatch(factorySpec, /exactly two cases|only in the two cases/);
 });
 
 void test("the Notices paragraph sends only an unlanded Run's Decision to the Human through the PM, keeping a landed Run's Decision with the Epic Manager", () => {
@@ -887,10 +914,9 @@ void test("the Notices paragraph sends only an unlanded Run's Decision to the Hu
 });
 
 void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on both Macs, and only the other roles run DeepSeek at maximum", () => {
-	const spec = readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(spec, /the em role runs on DeepSeek v4\.1 Flash at high thinking on both Macs/, "the spec names em in its personal-Mac model list at high thinking on both Macs");
-	assert.match(spec, /Muse Spark always runs at maximum, and DeepSeek always runs at maximum apart from the em role/, "the spec limits always-at-maximum to the roles other than em");
-	assert.doesNotMatch(spec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
+	assert.match(factorySpec, /the em role runs on DeepSeek v4\.1 Flash at high thinking on both Macs/, "the spec names em in its personal-Mac model list at high thinking on both Macs");
+	assert.match(factorySpec, /Muse Spark always runs at maximum, and DeepSeek always runs at maximum apart from the em role/, "the spec limits always-at-maximum to the roles other than em");
+	assert.doesNotMatch(factorySpec, /Muse Spark and DeepSeek always run at maximum/, "the old always-at-maximum line that put em on maximum is gone");
 });
 
 void test("the GM's instructions say an EM reports back in three cases", () => {

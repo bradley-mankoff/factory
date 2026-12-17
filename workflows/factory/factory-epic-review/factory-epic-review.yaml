@@ -103,8 +103,9 @@ nodes:
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
-  # The code map report the standards review reads, as in factory-build: it never fails,
-  # so the Run always reaches the reviews.
+  # The code map report the standards review reads and the map the spec review queries,
+  # as in factory-build: the spec review depends on this node, so its map is built before
+  # that review starts, and it never fails, so the Run always reaches the reviews.
   - id: code-map
     depends_on: [checks]
     bash: '"$HOME/.local/share/factory/bin/code-map"'
@@ -113,7 +114,7 @@ nodes:
   # of its Beads asked needs the Epic Manager's rework, so a withheld spec review ends
   # the Run before the standards review is spent on it.
   - id: spec
-    depends_on: [checks, epic-target]
+    depends_on: [checks, epic-target, code-map]
     context: fresh
     model: ["@spec-review", large]
     idle_timeout: 300000
