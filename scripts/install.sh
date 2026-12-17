@@ -384,52 +384,120 @@ open(path, "a").write("\n")
 EOF
 }
 
-# Whether a session is running in one Factory pi folder ($1): 0 when one is, 1 when none
-# is, and 2 when the running processes cannot be read, so the caller keeps the bundled
-# copy rather than guess (fac-as77.68.1). A running session is a pi or Archon program
-# whose environment names the folder as PI_CODING_AGENT_DIR: a Manager's pi carries the
-# Managers' folder there and Archon and its pi provider carry the Runs' folder, because
-# each project names it in its .archon/.env. The checker's own process and the install
-# shell that launched it are skipped, because both inherit the caller's environment and
-# neither is a session; every other pi or Archon program counts, an ancestor Manager
-# included, because an install run from a Manager's own pane is still an install over a
-# folder that Manager is using. The folder is matched as its real path too, so a
-# /tmp spelling and its /private/tmp target are one folder. A quick ps read, no model.
-session_running_in_folder() {
-	python3 - "$1" "$$" <<'EOF'
-import os, re, subprocess, sys
-folder, installer_pid = sys.argv[1].rstrip("/"), int(sys.argv[2])
+# Whether the Managers' folder is in use by a running Manager (fac-as77.68.1): 0 when
+# a pid record in $pm_dir/pids names a live pid, 1 when none does, and 2 when the
+# records cannot be read, so the caller keeps the bundled copy rather than guess.
+# Every Manager launcher (project-manager/start for a Project Manager and an Epic
+# Manager, project-manager/gm for the GM) writes its record just before exec'ing pi,
+# and exec keeps the pid, so a live record is a running Manager. Real pi sets its
+# process title to "pi", hiding its environment from ps, so the process list cannot
+# say this; the records can. Records whose pid is gone are deleted here, for the next
+# reader. No records folder at all cannot tell: a Manager started before launchers
+# wrote records looks exactly like none running, so the copy stays until a Manager
+# start with records has happened and stopped. A quick script, no model call.
+manager_running() {
+	python3 - "$pm_dir/pids" <<'EOF'
+import os, sys
+folder = sys.argv[1]
 try:
-    listing = subprocess.run(["ps", "eww", "-ax", "-o", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10)
-except Exception:
+    names = os.listdir(folder)
+except OSError:
     sys.exit(2)
-if listing.returncode != 0 or not listing.stdout.strip():
-    sys.exit(2)
-own = {os.getpid(), installer_pid}
-wanted = "PI_CODING_AGENT_DIR=" + folder
-for line in listing.stdout.splitlines():
-    fields = line.strip().split(None, 2)
-    if len(fields) != 3:
+live = cannot = False
+for name in sorted(names):
+    try:
+        pid = int(name)
+    except ValueError:
+        cannot = True
+        continue
+    if pid <= 0:
+        cannot = True
         continue
     try:
-        pid = int(fields[0])
-    except ValueError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        try:
+            os.unlink(os.path.join(folder, name))
+        except OSError:
+            cannot = True
         continue
-    if pid in own:
+    except PermissionError:
+        live = True
         continue
-    command = fields[2]
-    if not any(token.rsplit("/", 1)[-1] in ("pi", "archon", "archon-provider-pi") for token in command.split()):
+    except OSError:
+        cannot = True
         continue
-    start = command.find(wanted)
-    if start >= 0:
-        after = start + len(wanted)
-        if after == len(command) or command[after] == " " or (command[after] == "/" and (after + 1 == len(command) or command[after + 1] == " ")):
-            sys.exit(0)
-    named = re.search(r"PI_CODING_AGENT_DIR=(\S+)", command)
-    if named and os.path.realpath(named.group(1)) == os.path.realpath(folder):
-        sys.exit(0)
+    live = True
+if live:
+    sys.exit(0)
+if cannot:
+    sys.exit(2)
 sys.exit(1)
 EOF
+}
+
+# The Runs still in flight, one `id (status)` a line, or nothing when none is, and a
+# nonzero exit when Archon cannot be read: the same check project-manager/start makes
+# before refreshing the Runs' folder, mirrored here because install.sh stands alone
+# and cannot source the launcher that runs a Manager. `workflow runs --all` lists
+# across all projects, whatever folder it runs in; Archon still needs a git repo to
+# run from, so outside any repo it runs from the first project that is one, and a Mac
+# with no registered project gets a throwaway empty repository instead.
+runs_in_flight() {
+	if [ -n "${archon_bin:-}" ] && [ -x "$archon_bin" ]; then
+		:
+	elif command -v archon >/dev/null 2>&1; then archon_bin=archon;
+	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
+	else return 1; fi
+	archon_cwd=$PWD
+	archon_tmp=
+	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+		archon_cwd=
+		if [ -f "$HOME/.config/factory/projects" ]; then
+			while IFS= read -r project; do
+				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
+			done < "$HOME/.config/factory/projects"
+		fi
+		if [ -z "$archon_cwd" ]; then
+			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
+			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
+			archon_cwd=$archon_tmp
+		fi
+	fi
+	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("runs", [])
+except Exception:
+    sys.exit(1)
+if not isinstance(runs, list):
+    sys.exit(1)
+for r in runs:
+    if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
+        print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
+'
+	runs_status=$?
+	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
+	return $runs_status
+}
+
+# Whether a Factory pi folder ($1) is in use by a running session, each folder told
+# its own way (fac-as77.68.1): 0 when one is, 1 when none is, and 2 when install
+# cannot tell, so the caller keeps the bundled copy rather than guess. The Managers'
+# folder is told by its pid records (manager_running above); the Runs' folder is in
+# use while any Run is in flight (runs_in_flight above), because a Run's pi sessions
+# run from that folder and Archon's runs list is the one record of them. A folder
+# that is neither is never asked about by install_bridge, and answers 2 here so a
+# future caller keeps the copy too. A quick script, no model call.
+folder_in_use() {
+	if [ "$1" = "$pm_dir" ]; then
+		manager_running
+	elif [ "$1" = "$pi_dir" ]; then
+		in_flight=$(runs_in_flight) || return 2
+		if [ -z "$in_flight" ]; then return 1; else return 0; fi
+	else
+		return 2
+	fi
 }
 
 # The bridge is installed without its optional bundled copy (fac-as77.19.2): pi installs a
@@ -461,14 +529,14 @@ install_bridge() {
 	# running Manager at once. Kept, it is named in one line here and a later install
 	# removes it once no session uses the folder; sessions started after this install
 	# read the new bridge settings and use this Mac's own Claude Code instead. When
-	# session_running_in_folder cannot tell (2), the copy stays too.
+	# folder_in_use cannot tell (2), the copy stays too.
 	bundled=
 	for candidate in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
 		if [ -e "$candidate" ]; then bundled=1; fi
 	done
 	[ -n "$bundled" ] || return 0
 	session_status=0
-	session_running_in_folder "$folder" || session_status=$?
+	folder_in_use "$folder" || session_status=$?
 	if [ "$session_status" -eq 1 ]; then
 		rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
 	else

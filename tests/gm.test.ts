@@ -14,16 +14,19 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 type Launch = {
   cwd: string;
+  pid: string;
   args: Array<string>;
   env: Record<string, string>;
 };
 
 function readLaunch(capture: string): Launch {
-  const launch: Launch = { cwd: "", args: [], env: {} };
+  const launch: Launch = { cwd: "", pid: "", args: [], env: {} };
 
   for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
     if (line.startsWith("cwd=")) {
       launch.cwd = line.slice("cwd=".length);
+    } else if (line.startsWith("pid=")) {
+      launch.pid = line.slice("pid=".length);
     } else if (line.startsWith("arg=")) {
       launch.args.push(line.slice("arg=".length));
     } else if (line.startsWith("env.")) {
@@ -76,6 +79,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
     pi,
     `#!/bin/sh
 {
+  printf 'pid=%s\\n' "$$"
   printf 'cwd=%s\\n' "$PWD"
   printf 'env.PI_CODING_AGENT_DIR=%s\\n' "\${PI_CODING_AGENT_DIR-<unset>}"
   printf 'env.PI_CODING_AGENT_SESSION_DIR=%s\\n' "\${PI_CODING_AGENT_SESSION_DIR-<unset>}"
@@ -207,6 +211,28 @@ void test("gm typed inside a scratch project starts pi in the Profile's projects
     fs.realpathSync(h.readLaunch(result.capture).cwd),
     fs.realpathSync(h.projects),
     "pi starts in PROJECTS_DIR even when gm is typed inside a project",
+  );
+});
+
+void test("a GM start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
+  const h = makeHarness();
+  // Gm names the Managers' folder beside itself, so this test runs a copy of the
+  // Factory tree in the harness's scratch folder, the one place its pm-agent folder
+  // can stand without other tests' starts writing into the real checkout's.
+  const factory = path.join(h.root, "factory");
+  const skip = new Set([".git", ".beads", "node_modules", "pm-agent"]);
+  fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !skip.has(path.basename(source)) });
+  fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+
+  const result = h.run(path.join(factory, "project-manager", "gm"));
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const record = path.join(factory, "pm-agent", "pids", launch.pid);
+  assert.equal(
+    fs.readFileSync(record, "utf8").trim(),
+    launch.pid,
+    "the record names the pid pi runs under, the pid the launcher exec'd with",
   );
 });
 
