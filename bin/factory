@@ -3227,21 +3227,26 @@ def unpack_archive(archive):
 
     A source archive carries one top folder; a tree laid down without one is the
     archive's own folder. Either way the tree handed back is the one holding
-    scripts/install.sh, so the install below runs the release's own steps.
+    scripts/install.sh, so the install below runs the release's own steps. The
+    folder holding the tree is handed back beside it, so the caller can remove
+    the unpacked tree once it is installed instead of leaving a whole release
+    in $TMPDIR after every update (fac-as77.53).
     """
-    tmp = tempfile.mkdtemp(prefix="factory-release-")
-    unpacked = subprocess.run(["tar", "-xzf", archive, "-C", tmp])
+    unpacked_folder = tempfile.mkdtemp(prefix="factory-release-")
+    unpacked = subprocess.run(["tar", "-xzf", archive, "-C", unpacked_folder])
     if unpacked.returncode != 0:
+        shutil.rmtree(unpacked_folder, ignore_errors=True)
         sys.exit(f"factory: could not unpack the newest release from {archive}, so nothing was installed")
-    if os.path.isfile(os.path.join(tmp, "scripts", "install.sh")):
-        return tmp
+    if os.path.isfile(os.path.join(unpacked_folder, "scripts", "install.sh")):
+        return unpacked_folder, unpacked_folder
     try:
-        subdirs = [name for name in sorted(os.listdir(tmp)) if os.path.isdir(os.path.join(tmp, name))]
+        subdirs = [name for name in sorted(os.listdir(unpacked_folder)) if os.path.isdir(os.path.join(unpacked_folder, name))]
     except OSError:
         subdirs = []
     for name in subdirs:
-        if os.path.isfile(os.path.join(tmp, name, "scripts", "install.sh")):
-            return os.path.join(tmp, name)
+        if os.path.isfile(os.path.join(unpacked_folder, name, "scripts", "install.sh")):
+            return os.path.join(unpacked_folder, name), unpacked_folder
+    shutil.rmtree(unpacked_folder, ignore_errors=True)
     sys.exit(f"factory: the newest release in {archive} holds no install, so nothing was installed")
 
 
@@ -3277,14 +3282,23 @@ def github_newest(slug):
 
 
 def fetch_github_tree(slug, tag):
-    """Fetches the tag's source archive from GitHub and hands back its unpacked tree."""
-    tmp_dir = tempfile.mkdtemp(prefix="factory-release-")
-    archive = os.path.join(tmp_dir, "release.tar.gz")
+    """Fetches the tag's source archive from GitHub and hands back its unpacked tree,
+    with the folder holding it, as unpack_archive hands back both."""
+    download_folder = tempfile.mkdtemp(prefix="factory-release-")
+    archive = os.path.join(download_folder, "release.tar.gz")
     url = f"https://github.com/{slug}/archive/refs/tags/{tag}.tar.gz"
     fetched = subprocess.run(["curl", "-fsSL", "-o", archive, url])
     if fetched.returncode != 0:
+        shutil.rmtree(download_folder, ignore_errors=True)
         sys.exit(f"factory: could not fetch {tag} from {slug}, so nothing was installed")
-    return unpack_archive(archive)
+    try:
+        tree, unpacked_folder = unpack_archive(archive)
+    finally:
+        # The archive itself has served its turn once unpacked — or the unpack refused
+        # and ended the command — so its folder goes either way, rather than with the
+        # tree the caller removes after installing.
+        shutil.rmtree(download_folder, ignore_errors=True)
+    return tree, unpacked_folder
 
 
 def install_tree(tree, release_version, release_source):
@@ -3375,11 +3389,21 @@ def update(argv):
     if normalize_version(newest) == normalize_version(current):
         print(f"factory: already at the newest release {current}, so factory update changes nothing.")
         return
+    unpacked_folder = None
     if is_local:
-        tree = found if os.path.isdir(found) else unpack_archive(found)
+        if os.path.isdir(found):
+            tree = found
+        else:
+            tree, unpacked_folder = unpack_archive(found)
     else:
-        tree = fetch_github_tree(slug, newest)
-    install_tree(tree, newest, new_source)
+        tree, unpacked_folder = fetch_github_tree(slug, newest)
+    try:
+        install_tree(tree, newest, new_source)
+    finally:
+        # An unpacked tree is this update's scratch, installed or refused: the local
+        # source's own tree (never unpacked here) is the person's and stays.
+        if unpacked_folder:
+            shutil.rmtree(unpacked_folder, ignore_errors=True)
     print(
         f"factory: updated from {current} to {newest} from {new_source}. "
         "Running Project Managers pick the change up at their next start."
