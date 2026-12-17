@@ -185,6 +185,8 @@ nodes:
       $code-map.output
 
       $bead.output
+
+      $checks.output
     output_format:
       type: object
       properties:

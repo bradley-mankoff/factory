@@ -101,11 +101,33 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
-void test("the work prompt tells the agent to run the Bead's scoped tests in the foreground in short calls and never wait on a background check in one long sleep", () => {
-	const line = lineMatching(buildPrompts.work, /scoped tests in the foreground/);
-	assert.match(line, /Run the Bead's scoped tests in the foreground, in short calls/);
-	assert.match(line, /never wait on a background check in a single long sleep/);
-	assert.match(line, /full check is the Run's job after the reviews, not the agent's/);
+void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
+	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
+	assert.match(flat, /run only that one and leave the project's whole check to recheck/);
+	assert.match(flat, /full check is the Run's job after the reviews, not the agent's/);
+	assert.match(flat, /Wait for the results you need/);
+	assert.doesNotMatch(flat, /never wait on a background check/);
+	assert.doesNotMatch(flat, /single long sleep/);
+	assert.doesNotMatch(flat, /short polls/);
+	assert.doesNotMatch(flat, /in short calls/);
+});
+
+/** A review reads the checks result the Run gives it and never runs the whole check itself (fac-as77.61.1). */
+const assertReviewNeverRunsWholeCheck = (prompt: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Never run the project's whole check \(`FACTORY_CHECK` or `scripts\/check`\)/);
+	assert.match(flat, /read the checks result the Run gives you/);
+	assert.match(flat, /recheck runs the full check after this review/);
+	assert.match(flat, /run only the tests that fix can reach, and wait for them/);
+	assert.doesNotMatch(flat, /The check runs again after you, so leave the change passing it/);
+};
+
+void test("the spec review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
+	assertReviewNeverRunsWholeCheck(buildPrompts.review_spec);
+});
+
+void test("the standards review never runs the project's whole check: it reads the checks result and runs only the tests a fix can reach", () => {
+	assertReviewNeverRunsWholeCheck(buildPrompts.review_standards);
 });
 
 void test("the work prompt treats a failed tool call as information, not a reason to stop", () => {
@@ -566,6 +588,16 @@ void test("both build Workflows load the spec and standards review prompts", () 
 			const node = workflowNode(name, id);
 			assert.ok(node, `${name} has a ${id} node`);
 			assert.ok(node.includes(`$prompts.output.${prompt}`), `${name}'s ${id} node reads ${prompt}.md`);
+		}
+	}
+});
+
+void test("every review node receives the checks result the Run gives it", () => {
+	for (const name of [...buildWorkflows, "factory-epic-review"]) {
+		for (const id of ["spec", "standards"] as const) {
+			const node = workflowNode(name, id);
+			assert.ok(node, `${name} has a ${id} node`);
+			assert.ok(node.includes("$checks.output"), `${name}'s ${id} node reads the checks result the Run gives it`);
 		}
 	}
 });
