@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isModelCatalog, isString } from "./fixtures/model-catalog.ts";
+import { isModelCatalog } from "./fixtures/model-catalog.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm launcher given `update --extensions`, with stand-ins for pi and
@@ -15,6 +15,11 @@ import { scratchDir } from "./fixtures/scratch.ts";
 // project (here always idle), with --all it answers the Runs in flight across all
 // projects from the fixture file the test owns.
 const repoRoot = path.resolve(import.meta.dirname, "..");
+
+/** A guard that checks a string before the test reads it as text. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
 
 /** A guard that checks the pi settings before the test reads the pins they hold. */
 function isSettings(value: unknown): value is { packages: Array<string> } {

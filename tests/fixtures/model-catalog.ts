@@ -6,7 +6,7 @@
  */
 
 /** A guard that checks a value is a string before the test reads it as one. */
-export function isString(value: unknown): value is string {
+function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 

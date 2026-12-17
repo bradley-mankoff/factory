@@ -19,7 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
-import { isModelCatalog, isString } from "./fixtures/model-catalog.ts";
+import { isModelCatalog } from "./fixtures/model-catalog.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The model the provider renamed on 2026-12-16, which the Managers saw first (fac-as77.52). */
@@ -28,6 +28,11 @@ const renamedModel = "muse-ember-1.1";
 /** A model catalog naming the given model ids for one provider, as pi's store holds them. */
 const catalogWith = (ids: Array<string>): string =>
 	JSON.stringify({ providers: { "opencode-go": { checkedAt: "2026-12-09T00:00:00Z", models: ids.map((id) => ({ id })) } } }) + "\n";
+
+/** A guard that checks a value is a string before the test reads it as one. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
 
 /** A guard that checks a parsed plist holds the fields the job test reads, each in its checked type. */
 function isModelsJob(value: unknown): value is {
