@@ -69,16 +69,20 @@ type Harness = {
 };
 
 function writePiStub(file: string, log: string): void {
-	// The Factory's pi the way `pi update --extensions` behaves: exactly
-	// `update --extensions` leaves a pinned package alone, while any other command
+	// The Factory's pi the way `pi update --extensions` and `pi update --models`
+	// behave: either leaves a pinned package alone, while any other command
 	// moves the pins, so a launcher that ran anything else would show up in the
-	// folders' settings.
+	// folders' settings. `update --models` also rewrites the folder's
+	// models-store.json from the provider, which now offers muse-ember-1.1.
 	fs.writeFileSync(
 		file,
 		[
 			"#!/bin/sh",
 			`{ printf 'folder=%s\\n' "$PI_CODING_AGENT_DIR"; printf 'args=%s\\n' "$*"; } >> "${log}"`,
-			'if [ "$*" = "update --extensions" ]; then',
+			'if [ "$*" = "update --models" ]; then',
+			'  printf \'%s\\n\' \'{"providers":{"opencode-go":{"models":[{"id":"muse-ember-1.1"}]}}}}\' > "$PI_CODING_AGENT_DIR/models-store.json"',
+			"fi",
+			'if [ "$*" = "update --extensions" ] || [ "$*" = "update --models" ]; then',
 			'  echo "stub pi output for $PI_CODING_AGENT_DIR"',
 			"  exit 0",
 			"fi",
@@ -139,6 +143,8 @@ function makeHarness(): Harness {
 		fs.copyFileSync(path.join(repoRoot, "project-manager", file), path.join(factory, "project-manager", file));
 	}
 	fs.copyFileSync(path.join(repoRoot, "bin", "pm-pane"), path.join(factory, "bin", "pm-pane"));
+	fs.copyFileSync(path.join(repoRoot, "bin", "refresh-models"), path.join(factory, "bin", "refresh-models"));
+	fs.chmodSync(path.join(factory, "bin", "refresh-models"), 0o755);
 
 	const pmDir = path.join(factory, "pm-agent");
 	const runsDir = path.join(factory, "pi-agent");
@@ -269,8 +275,11 @@ void test("pm update --extensions refreshes the Managers' folder with the Factor
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
 		h.piCalls().filter((call) => call.folder === h.pmDir),
-		[{ folder: h.pmDir, args: "update --extensions" }],
-		"the Managers' folder is refreshed with exactly update --extensions, never a bare update that would move pi itself",
+		[
+			{ folder: h.pmDir, args: "update --extensions" },
+			{ folder: h.pmDir, args: "update --models" },
+		],
+		"the Managers' folder is refreshed with exactly update --extensions and update --models, never a bare update that would move pi itself",
 	);
 	assert.deepEqual(h.pathPiCalls(), [], "the Factory's own pi ran, never the pi on PATH");
 	assert.match(result.stdout, new RegExp(h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Managers' folder it changed");
@@ -304,13 +313,15 @@ void test("with no Run in flight it also refreshes the Runs' folder", () => {
 		[
 			{ folder: h.pmDir, args: "update --extensions" },
 			{ folder: h.runsDir, args: "update --extensions" },
+			{ folder: h.pmDir, args: "update --models" },
+			{ folder: h.runsDir, args: "update --models" },
 		],
-		"both folders are refreshed in order, each with the Factory's pi and exactly update --extensions",
+		"both folders' extensions and then both model catalogs are refreshed in order, each with the Factory's pi and exactly update --extensions or update --models",
 	);
 	assert.match(result.stdout, new RegExp(h.runsDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Runs' folder it changed");
 });
 
-void test("with a Run in flight it skips the Runs' folder and says so", () => {
+void test("with a Run in flight it skips the Runs' extensions and says so, but still refreshes the Runs' model catalog", () => {
 	const h = makeHarness();
 	// The Run belongs to another project: the calling repo itself is idle, and the
 	// stand-in archon answers idle to a scoped query, so only a global --all query
@@ -322,37 +333,42 @@ void test("with a Run in flight it skips the Runs' folder and says so", () => {
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
 		h.piCalls(),
-		[{ folder: h.pmDir, args: "update --extensions" }],
-		"the Managers' folder is still refreshed, but the Runs' folder is never touched",
+		[
+			{ folder: h.pmDir, args: "update --extensions" },
+			{ folder: h.pmDir, args: "update --models" },
+			{ folder: h.runsDir, args: "update --models" },
+		],
+		"the Managers' folder is still refreshed, the Runs' extensions are never touched under a live Run, and both model catalogs still refresh because that rewrite interrupts no session",
 	);
-	assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
+	assert.match(fs.readFileSync(path.join(h.runsDir, "models-store.json"), "utf8"), /muse-ember-1\.1/, "the Runs' catalog gained the provider's new model even with the Run in flight");
+	assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs' extensions were skipped");
 	assert.match(result.stdout, /abc123/, "the output names the Run in flight");
 });
 
-void test("a paused Run also holds the Runs' folder back", () => {
+void test("a paused Run also holds the Runs' extensions back", () => {
 	const h = makeHarness();
 	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }));
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a Run waiting at a Human gate resumes onto the same helpers, so the Runs' folder is left alone",
+		h.piCalls().map((call) => `${call.folder} ${call.args}`),
+		[`${h.pmDir} update --extensions`, `${h.pmDir} update --models`, `${h.runsDir} update --models`],
+		"a Run waiting at a Human gate resumes onto the same helpers, so its extensions are left alone while its model catalog still refreshes",
 	);
 	assert.match(result.stdout, /Runs' extensions: skipped/);
 });
 
-void test("a pending Run also holds the Runs' folder back", () => {
+void test("a pending Run also holds the Runs' extensions back", () => {
 	const h = makeHarness();
 	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a pending Run is about to start, so refreshing its helpers under it is never safe",
+		h.piCalls().map((call) => `${call.folder} ${call.args}`),
+		[`${h.pmDir} update --extensions`, `${h.pmDir} update --models`, `${h.runsDir} update --models`],
+		"a pending Run is about to start, so refreshing its helpers under it is never safe, while its model catalog still refreshes",
 	);
 	assert.match(result.stdout, /Runs' extensions: skipped/);
 	assert.match(result.stdout, /ghi789 \(pending\)/, "the output names the pending Run in flight");
@@ -370,14 +386,14 @@ void test("pinned packages keep their versions", () => {
 		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
 	}
 	for (const call of h.piCalls()) {
-		assert.equal(call.args, "update --extensions", "no call moves pi itself or forces a pinned source");
+		assert.ok(call.args === "update --extensions" || call.args === "update --models", "no call moves pi itself or forces a pinned source: " + call.args);
 	}
 });
 
-void test("a command other than exactly update --extensions would move the pins", () => {
+void test("a command other than update --extensions or update --models would move the pins", () => {
 	// The guard behind the pinned test: the stand-in pi moves the pins unless it is
-	// called with exactly `update --extensions`, so the pinned test above can only
-	// pass when the launcher passes exactly those arguments.
+	// called with exactly `update --extensions` or `update --models`, so the pinned
+	// test above can only pass when the launcher passes exactly those arguments.
 	const h = makeHarness();
 	spawnSync(h.factory + "/commands/pi", ["update"], {
 		encoding: "utf8",
@@ -385,7 +401,7 @@ void test("a command other than exactly update --extensions would move the pins"
 	});
 	const packages = packagesOf(path.join(h.pmDir, "settings.json"));
 
-	assert.ok(!packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the stand-in moves the pins when the command is not exactly update --extensions");
+	assert.ok(!packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the stand-in moves the pins when the command is not exactly update --extensions or update --models");
 });
 
 void test("it prints what changed per folder and that running Managers need a restart", () => {
@@ -427,16 +443,16 @@ void test("extra arguments are refused before anything is refreshed", () => {
 	assert.deepEqual(h.piCalls(), [], "nothing runs when the command is not exactly update --extensions");
 });
 
-void test("when Archon cannot be read the Runs' folder is left alone", () => {
+void test("when Archon cannot be read the Runs' extensions are left alone", () => {
 	const h = makeHarness();
 	fs.writeFileSync(h.archonRunsFile, "this is not JSON");
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a check that cannot see the state treats a Run as in flight",
+		h.piCalls().map((call) => `${call.folder} ${call.args}`),
+		[`${h.pmDir} update --extensions`, `${h.pmDir} update --models`, `${h.runsDir} update --models`],
+		"a check that cannot see the state treats a Run as in flight for extensions, while the model catalogs still refresh",
 	);
 	assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/);
 });
@@ -454,13 +470,15 @@ void test("with no project registered it still reads Archon's Runs and refreshes
 		[
 			{ folder: h.pmDir, args: "update --extensions" },
 			{ folder: h.runsDir, args: "update --extensions" },
+			{ folder: h.pmDir, args: "update --models" },
+			{ folder: h.runsDir, args: "update --models" },
 		],
-		"with no project registered and no Run in flight, both folders are refreshed",
+		"with no project registered and no Run in flight, both folders' extensions and model catalogs are refreshed",
 	);
 	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
 });
 
-void test("with no project registered and a Run in flight, the Runs' folder is still left alone", () => {
+void test("with no project registered and a Run in flight, the Runs' extensions are still left alone", () => {
 	const h = makeHarness();
 	// No project is registered either, as in the test above: the projects file is emptied.
 	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
@@ -469,9 +487,9 @@ void test("with no project registered and a Run in flight, the Runs' folder is s
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' folder back",
+		h.piCalls().map((call) => `${call.folder} ${call.args}`),
+		[`${h.pmDir} update --extensions`, `${h.pmDir} update --models`, `${h.runsDir} update --models`],
+		"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' extensions back while its model catalog still refreshes",
 	);
 	assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/);
 	assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
@@ -488,8 +506,10 @@ void test("it works outside any repo and does none of the Project Manager's othe
 		[
 			{ folder: h.pmDir, args: "update --extensions" },
 			{ folder: h.runsDir, args: "update --extensions" },
+			{ folder: h.pmDir, args: "update --models" },
+			{ folder: h.runsDir, args: "update --models" },
 		],
-		"outside any repo the Managers' folder is still refreshed first, then the Runs' folder when no Run is in flight",
+		"outside any repo the Managers' folder is still refreshed first, then the Runs' folder when no Run is in flight, then both model catalogs",
 	);
 	assert.match(result.stdout, new RegExp(h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });

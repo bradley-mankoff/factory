@@ -135,8 +135,11 @@ refresh_extensions() {
 # when one is, because a helper changing under a live Run breaks it. Pinned versions move
 # only through a Factory change to scripts/install.sh: `pi update --extensions` already
 # leaves a pinned source alone. A Profile entry that names a local checkout is the
-# Profile's own exception and is reported as such. Running Managers load their extensions
-# once at start, so the new code reaches each pane only after a restart. This sits before
+# Profile's own exception and is reported as such. It then refreshes both folders'
+# model catalogs through bin/refresh-models, even while a Run is in flight: that
+# refresh only rewrites each folder's models-store.json, so it interrupts no running
+# session the way an extensions change would (fac-as77.52). Running Managers load their
+# extensions once at start, so the new code reaches each pane only after a restart. This sits before
 # the repo precondition below, so it works from any folder and does none of the
 # Project Manager's other work: no pane name, no herdr rename, no registration.
 if [ "$1" = update ] && [ "$2" = --extensions ]; then
@@ -160,6 +163,9 @@ if [ "$1" = update ] && [ "$2" = --extensions ]; then
 	else
 		echo "Runs' extensions: skipped, because there is no Runs' folder at $runs_dir; run scripts/install.sh."
 	fi
+	[ -x "$factory/bin/refresh-models" ] || { echo "update: no model catalog refresh at $factory/bin/refresh-models; run scripts/install.sh" >&2; exit 1; }
+	echo "Model catalogs ($pm_dir, $runs_dir):"
+	"$factory/bin/refresh-models" || exit $?
 	echo "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code."
 	exit 0
 fi
