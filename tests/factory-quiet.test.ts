@@ -117,6 +117,13 @@ type Machine = {
 	 */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/**
+	 * Runs `factory quiet --project <folder>` as a real bin/factory process, its
+	 * real clock running, for the one case that proves a read is cut off at the
+	 * hard deadline the turn names in seconds (fac-as77.50): the module driver's
+	 * controlled clock cannot cut a real read off.
+	 */
+	runRealProcess: (folder?: string) => { status: number | null; stdout: string; stderr: string };
+	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
 	 * `stepSeconds` on each stand-in read, so the read budget runs out mid-turn
 	 * without any real waiting. The answer reads back as the subcommand's exit
@@ -437,6 +444,7 @@ print(json.dumps(answer))
 
 	const runTurn = (folder: string, stepSeconds: number, stripNamedDeadlines = false) => {
 		const childEnv: NodeJS.ProcessEnv = { ...env, PYTHONDONTWRITEBYTECODE: "1" };
+
 		if (stripNamedDeadlines) {
 			// The controlled clock stands at the production defaults, so the generous
 			// seconds an ordinary turn names leave this child's environment: the step
@@ -445,6 +453,7 @@ print(json.dumps(answer))
 			// same reason an ordinary turn names generous seconds (fac-as77.50).
 			withoutNamedQuietDeadlines(childEnv);
 		}
+
 		const result = spawnSync(
 			"python3",
 			["-I", "-c", quietTurnScript, factoryCommand, folder, String(stepSeconds)],
@@ -469,11 +478,15 @@ print(json.dumps(answer))
 	// beside this one; the budget cases below advance it deliberately instead.
 	const run = (folder: string = repo) => runTurn(folder, 0);
 
+	const runRealProcess = (folder: string = repo) =>
+		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
+
 	const runWithClockAdvancingPerRead = (stepSeconds: number) => runTurn(repo, stepSeconds, true);
 
 	return {
 		repo,
 		run,
+		runRealProcess,
 		runWithClockAdvancingPerRead,
 		orderOpenAsks: (beads) => {
 			openAsks = beads.flatMap((bead) => openAsks.filter((ask) => ask.id === bead));
@@ -1280,8 +1293,8 @@ function isTurnAnswer(value: unknown): value is { status: number; stderr: string
 	);
 }
 
-/** What one named budget case answers: nothing, or whether its read started and the deadline it ran to. */
-type BudgetAnswer = null | Array<boolean | number | null>;
+/** What one named budget case answers: nothing, one deadline it ran to, or whether its read started and the deadline it ran to. */
+type BudgetAnswer = null | boolean | number | Array<boolean | number | null>;
 
 /** A guard that checks one word of a budget case's answer before the test compares it whole. */
 function isBudgetWord(value: unknown): value is boolean | number | null {
@@ -1290,19 +1303,22 @@ function isBudgetWord(value: unknown): value is boolean | number | null {
 
 /** A guard that checks a budget case's answer before the test compares it whole. */
 function isBudgetAnswer(value: unknown): value is BudgetAnswer {
-	return value === null || (Array.isArray(value) && value.every(isBudgetWord));
+	return isBudgetWord(value) || (Array.isArray(value) && value.every(isBudgetWord));
 }
 
 /** The one JSON line the named budget case printed, parsed. */
 const factoryModuleAnswer = (scenario: BudgetScenario): BudgetAnswer => {
 	const childEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+
 	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine,
 	// and no inherited quiet deadline either: these deliberate cases stand on the
 	// production defaults, however the shell that launched the check was set.
 	for (const key of Object.keys(childEnv)) {
 		if (key.startsWith("HERDR_")) {delete childEnv[key];}
 	}
+
 	withoutNamedQuietDeadlines(childEnv);
+
 	const result = spawnSync("python3", ["-I", "-c", factoryModuleScript, factoryCommand, scenario], {
 		encoding: "utf8",
 		timeout: MODULE_DRIVER_TIMEOUT_MS,
@@ -1388,7 +1404,7 @@ void test("opening reads past the hard deadline the turn names leave the Ask for
 	machine.setQuietDeadlines(1, 3);
 	machine.setBdLabelSleepSeconds(10);
 
-	const cutOff = machine.run();
+	const cutOff = machine.runRealProcess();
 
 	assert.equal(cutOff.status, 0, "a label read cut off at the named hard deadline sounds for nothing");
 	assert.equal(cutOff.stderr, "", "quiet stays silent");

@@ -853,6 +853,7 @@ const scratchMac = (): Mac => {
 		join(home, ".config", "factory", "profile"),
 		`DEMOS_URL=https://hub-test.example/demos\nHUB_TAILSCALE_LOGIN=${personLogin}\nHUB_TAILSCALE_NAME=${personTailscaleName}\n`,
 	);
+
 	// Gamma's five gated Runs and their questions, the one list the gate videos,
 	// the attention queue and each Run's stand-in answers below are built from, so
 	// a gate added here needs no second list written beside it.
@@ -863,12 +864,15 @@ const scratchMac = (): Mac => {
 		{ run: "run-gate-4", question: gateQuestion4 },
 		{ run: "run-gate-5", question: gateQuestion5 },
 	];
+
 	// The five gate videos on the demo folder, one per gated Run in that list.
 	const demosDir = join(home, ".local", "share", "factory", "demos");
 	mkdirSync(demosDir, { recursive: true });
+
 	for (const { run } of gates) {
 		writeFileSync(join(demosDir, `${run}.mp4`), "video\n");
 	}
+
 	// Alpha's Epic Manager asks its own question, recorded as asked by its pane, so the
 	// Ask belongs at the Epic Manager level rather than the project's.
 	const alphaAsked = spawnSync(factoryCommand, ["ask", alphaEpic, "decision", alphaAskQuestion], {
@@ -1042,17 +1046,14 @@ const scratchMac = (): Mac => {
 	// Each Run's message names gamma's Project Manager pane and the Bead it gates.
 	const attentionDir = join(root, "attention");
 	mkdirSync(attentionDir);
-	const gateItem = (run: string, question: string): Record<string, unknown> => ({
-		kind: "attention",
-		form: "approval",
-		message: question,
-		pausedAt: new Date().toISOString(),
-		run: { id: run, workflow: "factory-build-gated" },
-	});
+
+
 	writeFileSync(join(attentionDir, "gamma.json"), `${JSON.stringify({ ok: true, items: gates.map(({ run, question }) => gateItem(run, question)) })}\n`);
+
 	for (const { run, question } of gates) {
 		writeFileSync(join(attentionDir, `run-${run}.json`), `${JSON.stringify({ ok: true, item: gateItem(run, question) })}\n`);
 	}
+
 	for (const { run } of gates) {
 		getFor(run, {
 			user_message: `pm-gamma \u00b7 ${gammaBead}`,
@@ -1061,6 +1062,7 @@ const scratchMac = (): Mac => {
 			nodes: [{ nodeId: "work", state: "paused" }],
 		});
 	}
+
 	// Every approve or reject the stand-in accepts is written down, so a test can read
 	// back which answer a gate received without reaching inside the hub server.
 	const archonCalls = join(root, "archon-calls.log");
@@ -3153,11 +3155,13 @@ for (const [run, answer] of [["run-gate-3", "Yes, no changes needed."], ["run-ga
 		t.after(hub.stop);
 
 		const page = await hub.ask("/");
+
 		const reply = await answerViaHub(
 			hub,
 			{ project: "gamma", bead: machine.gammaBead, run, answer },
 			{ "X-Hub-Key": pageKey(page.body) },
 		);
+
 		assert.equal(reply.status, 200, reply.body);
 		assert.match(readFileSync(machine.archonCalls, "utf8"), new RegExp(`workflow approve ${run}`), "Archon was told to approve the gate, as factory answer approves it");
 		assert.ok(!openAsksOf(machine, machine.repos.gamma).some((ask) => ask.run === run), "the gate no longer waits");
@@ -3211,11 +3215,13 @@ for (const answer of ["i approve the landing, but not yet", "i approve, but fix 
 		t.after(hub.stop);
 
 		const page = await hub.ask("/");
+
 		const reply = await answerViaHub(
 			hub,
 			{ project: "gamma", bead: machine.gammaBead, run: "run-gate-5", answer },
 			{ "X-Hub-Key": pageKey(page.body) },
 		);
+
 		assert.equal(reply.status, 400, reply.body);
 		assert.match(reply.body, /yes/, "the refusal asks for a yes");
 		assert.ok(openAsksOf(machine, machine.repos.gamma).some((ask) => ask.run === "run-gate-5"), "the gate still waits, neither approved nor rejected by mistake");
@@ -3229,11 +3235,13 @@ void test("answering a gate with 'i can't approve this' from the page rejects it
 	t.after(hub.stop);
 
 	const page = await hub.ask("/");
+
 	const reply = await answerViaHub(
 		hub,
 		{ project: "gamma", bead: machine.gammaBead, run: "run-gate-5", answer: "i can't approve this" },
 		{ "X-Hub-Key": pageKey(page.body) },
 	);
+
 	assert.equal(reply.status, 200, reply.body);
 	assert.match(readFileSync(machine.archonCalls, "utf8"), /workflow reject run-gate-5 --reason i can't approve this/, "Archon was told to reject the gate, because the words negate the approval itself");
 	assert.ok(commentsOn(machine.repos.gamma, machine.gammaBead).some((text) => text.includes("rejected gate Run run-gate-5: i can't approve this")), "the Bead records the rejection and its reason");

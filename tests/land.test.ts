@@ -410,10 +410,13 @@ const waitForFileToHold = (path: string, lines: Array<string>): string => {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		if (existsSync(path)) {
 			const held = readFileSync(path, "utf8");
+
 			if (lines.every((line) => held.includes(line))) {return held;}
 		}
+
 		execFileSync("sleep", ["0.05"]);
 	}
+
 	return readFileSync(path, "utf8");
 };
 

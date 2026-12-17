@@ -52,6 +52,14 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** One comment as bd shows it, before the test reads its text. */
+type CommentRow = { text: string };
+
+/** A guard that checks one comment row before the test reads its text. */
+function isCommentRow(value: unknown): value is CommentRow {
+	return isRecord(value) && typeof value.text === "string";
+}
+
 /** A guard that checks one Bead as bd shows it before the test reads its status. */
 function isShownBead(value: unknown): value is ShownBead {
 	return isRecord(value) && typeof value.status === "string" && (value.close_reason === undefined || typeof value.close_reason === "string");
@@ -109,10 +117,13 @@ const waitForFileToHold = (path: string, lines: Array<string>): string => {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		if (existsSync(path)) {
 			const held = readFileSync(path, "utf8");
+
 			if (lines.every((line) => held.includes(line))) {return held;}
 		}
+
 		execFileSync("sleep", ["0.05"]);
 	}
+
 	return readFileSync(path, "utf8");
 };
 
@@ -396,11 +407,17 @@ if (args[1] === "create") {
 			assert.equal(compared.status, 0, compared.stderr);
 		}
 	};
+
 	const comments = (id: string): Array<string> => {
 		const shown = spawnSync(join(bin, "bd"), ["comments", id, "--json"], { encoding: "utf8", env });
 		assert.equal(shown.status, 0, shown.stderr);
-		const rows = JSON.parse(shown.stdout) as Array<{ text: string }>;
-		return rows.map((row) => row.text);
+		const parsedRows: unknown = JSON.parse(shown.stdout);
+
+		if (!Array.isArray(parsedRows) || !parsedRows.every(isCommentRow)) {
+			throw new Error(`bd comments ${id} answered with no comment rows`);
+		}
+
+		return parsedRows.map((row) => row.text);
 	};
 
 	const bead = (id: string): ShownBead => {
@@ -429,6 +446,7 @@ if (args[1] === "create") {
 		mutate(state);
 		writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
 	};
+
 	const addBead = (id: string, parent: string = epic, options: { labels?: Array<string> } = {}): void => {
 		editState((state) => {
 			state.beads[id] = { id, issue_type: "task", title: `${id} work`, status: "open", parent, labels: options.labels ?? [], comments: [] };

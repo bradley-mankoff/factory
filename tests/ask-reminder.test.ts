@@ -170,6 +170,7 @@ function startPi(machine: Machine) {
 	const inherited = (process.env.PATH ?? "")
 		.split(":")
 		.filter((entry) => entry && !fs.existsSync(path.join(entry, "factory")));
+
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: machine.home,
@@ -208,6 +209,7 @@ function startPi(machine: Machine) {
 		],
 		{ cwd: machine.repo, stdio: ["pipe", "pipe", "pipe"], env },
 	);
+
 	child.stdin?.on("error", () => {});
 
 	let buffer = "";
@@ -225,6 +227,7 @@ function startPi(machine: Machine) {
 			newline = buffer.indexOf("\n");
 
 			if (!line) {continue;}
+
 			const parsed: unknown = JSON.parse(line);
 
 			if (isRecord(parsed) && parsed.type === "agent_settled") {settled += 1;}
@@ -345,6 +348,7 @@ void test("a Manager that put an Ask in during its turn is sent no reminder", as
 		{ bash: 'factory ask fac-1 decision "Should I delete the 351 GB on the T7?"' },
 		{ text: "Should I delete the 351 GB on the T7?" },
 	]);
+
 	const pi = startPi(machine);
 
 	try {
@@ -368,6 +372,7 @@ void test("the reminder turn itself is not reminded again when it also ends in a
 		{ text: "Should I delete them?" },
 		{ text: "Should I delete them?" },
 	]);
+
 	const pi = startPi(machine);
 
 	try {

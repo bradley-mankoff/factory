@@ -67,13 +67,16 @@ function isTextPart(value: unknown): value is { type: string; text: string } {
 	return value.type === "text" && isString(value.text);
 }
 
+/** An agent message as the reminder reads it: its role fixes it, its content stays parsed. */
+type ContextMessage = { readonly role: string; readonly content?: unknown };
+
 /** The text an assistant message carries, the way the Scout gate reads a message. */
-function textOf(message: unknown): string {
-	if (!isObject(message) || !("content" in message)) {
+function textOf(message: ContextMessage): string {
+	const content: unknown = message.content;
+
+	if (content === undefined) {
 		return "";
 	}
-
-	const content: unknown = message.content;
 
 	if (isString(content)) {
 		return content;
@@ -175,8 +178,8 @@ export default function askReminder(pi: ExtensionAPI): void {
 		// and a provider's error are read from the run's last assistant message, the way
 		// the Notices reader reads its ending.
 		const replies = event.messages.filter((message) => message.role === "assistant");
-		const last: unknown = replies.at(-1);
-		finalText = textOf(last);
+		const last = replies.at(-1);
+		finalText = last === undefined ? "" : textOf(last);
 		runFailed = isObject(last) && "stopReason" in last && last.stopReason === "error";
 	});
 

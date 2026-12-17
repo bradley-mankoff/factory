@@ -86,6 +86,7 @@ type Planned = { text: string } | { bash: string };
 /** The planned replies REPLY_TEST_SCRIPT names, or none when it names no readable array. */
 const planned = (): Array<Planned> => {
 	if (!scriptFile) {return [];}
+
 	let parsed: unknown;
 
 	try {
@@ -96,12 +97,14 @@ const planned = (): Array<Planned> => {
 
 	if (!Array.isArray(parsed)) {return [];}
 
-	return parsed.flatMap((step: unknown): Array<Planned> => {
+	return parsed.flatMap((step): Array<Planned> => {
 		if (!isRecord(step)) {return [];}
+
 		const text: unknown = step.text;
 		const bash: unknown = step.bash;
 
 		if (isString(text)) {return [{ text }];}
+
 		if (isString(bash)) {return [{ bash }];}
 
 		return [];
@@ -169,10 +172,12 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 		// or failing request spends none. Past the plan the reply is "answered" again.
 		const steps = planned();
 		const step = plannedUsed < steps.length ? steps[plannedUsed] : undefined;
+
 		if (step) {plannedUsed += 1;}
 
 		if (step && "bash" in step) {
 			const toolCall = { type: "toolCall" as const, id: `call-${plannedUsed}`, name: "bash", arguments: { command: step.bash } };
+
 			const toolReply: AssistantMessage = {
 				...reply,
 				content: [toolCall],
