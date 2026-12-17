@@ -61,8 +61,6 @@ profile=$HOME/.config/factory/profile
 	exit 1
 }
 . "$profile"
-protected=${PROTECTED_TARGETS:-}
-
 hold=
 base=
 keep_branch=
@@ -233,22 +231,26 @@ pull-request | squash) ;;
 *) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
-# The repo's entry in PROTECTED_TARGETS, <repo>:<branches> or the bare <repo> for a repo
-# with no protected branch, says which of its branches no landing may move.
-entry=
-for candidate in $protected; do
-	case $candidate in
-	"$repo" | "$repo:"*) entry=$candidate ;;
-	esac
-done
-protected_branches=
-if [ -n "$entry" ]; then
-	protected_branches=${entry#"$repo"}
-	protected_branches=${protected_branches#:}
+# Whether the repo's entry in PROTECTED_TARGETS protects the base, and whether the repo
+# is named there at all, is answered by bin/protected-target, the one owner of that
+# Profile rule; a landing asks it before any branch moves. It answers 0 for yes and 1
+# for no, so any other exit is an answer that never arrived and refuses the landing
+# too, rather than reading as no.
+protected_status=0
+"$here/protected-target" "$repo" "$base" || protected_status=$?
+if [ "$protected_status" -eq 0 ]; then
+	refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it"
+elif [ "$protected_status" -ne 1 ]; then
+	refuse "bin/protected-target could not check whether $profile protects $repo's $base, so nothing was landed"
 fi
-case ",$protected_branches," in
-*",$base,"*) refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it" ;;
-esac
+named_in_profile=
+named_status=0
+"$here/protected-target" --named "$repo" || named_status=$?
+if [ "$named_status" -eq 0 ]; then
+	named_in_profile=1
+elif [ "$named_status" -ne 1 ]; then
+	refuse "bin/protected-target could not check whether $profile names $repo, so nothing was landed"
+fi
 # An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
 # a pull request is never opened into it. The protected check above has already refused a
 # protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
@@ -259,7 +261,7 @@ if is_epic_branch "$base"; then
 	epic=1
 	landing=squash
 fi
-if [ "$landing" = squash ] && [ -z "$entry" ] && [ -z "$epic" ]; then
+if [ "$landing" = squash ] && [ -z "$named_in_profile" ] && [ -z "$epic" ]; then
 	refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
 fi
 # The branch the landing moves. Both landings need it, so it is refused once here rather
