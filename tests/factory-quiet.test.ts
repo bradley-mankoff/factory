@@ -19,13 +19,8 @@
  * Asks and gates, names the pane quiet asks for, locks the console, ages the last
  * input, names the quiet window, makes a read fail, and counts the reads a turn
  * makes, without a real Beads
- * database, Archon, presence read or the Mac's own sounded-Asks record. A turn's
- * clock stands still unless a test steps it (below), so no turn's outcome depends
- * on how loaded the Mac is: through a real subprocess clock, one turn's reads
- * share the 1.65-second hard deadline, and under load — several Runs checking
- * at once — the opening reads were cut off there and the same new Ask was
- * deferred turn after turn in tests whose asserted behaviour had not changed.
- * The read budget a batch of new Asks is read inside is also checked directly, at
+ * database, Archon, presence read or the Mac's own sounded-Asks record. The
+ * read budget a batch of new Asks is read inside is also checked directly, at
  * the module seam bin/report-pm uses: python3 loads bin/factory as a module
  * with a controlled clock, so no test waits for real time to pass, and the
  * cut-off case runs one sleeping child only until its deadline cuts it off.

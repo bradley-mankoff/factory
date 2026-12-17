@@ -910,7 +910,7 @@ void test("factory gm-send with a top-level file really named ._... prints the p
 	const errorLine = oneErrorLine(result.stderr);
 	assert.equal(
 		errorLine,
-		"factory: gm-send: the GM at peer-mac did not take the line and files: gm-receive: any copies it made were removed and no Notice was left: gm-receive: the sent files did not name the expected items; nothing was left",
+		"factory: gm-send: the GM at peer-mac did not take the line and files: gm-receive: any copies it made were removed and no Notice was left: the sent files did not name the expected items; nothing was sent",
 		"the one error is clean: the peer's single assurance is not repeated in other words",
 	);
 	assert.deepEqual(h.listDownloads(), [], "no copies and no staging remain in Downloads");

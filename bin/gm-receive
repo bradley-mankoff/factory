@@ -257,11 +257,11 @@ try:
                     raise ValueError("data follows the tar's end blocks")
 except Exception as error:
     detail = describe(error, "the tar could not be read")
-    print(f"gm-receive: could not read the sent files ({detail}); nothing was left.", file=sys.stderr)
+    print(f"could not read the sent files ({detail})", file=sys.stderr)
     sys.exit(1)
 
 if [top for top, _ in occurrences] != expected:
-    print("gm-receive: the sent files did not name the expected items; nothing was left.", file=sys.stderr)
+    print("the sent files did not name the expected items", file=sys.stderr)
     sys.exit(1)
 
 try:
@@ -276,7 +276,7 @@ try:
             placed.write(final + "\n")
 except Exception as error:
     detail = describe(error, "the files could not be placed")
-    print(f"gm-receive: could not place the sent files in ~/Downloads ({detail}); nothing was left.", file=sys.stderr)
+    print(f"could not place the sent files in ~/Downloads ({detail})", file=sys.stderr)
     sys.exit(1)
 PYEOF
 py_status=$?
