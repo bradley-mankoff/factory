@@ -72,7 +72,11 @@ nodes:
   # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from
   # $land.output: Archon refuses to splice a failed node's output, and a failed landing is
   # what the Project Manager most needs to hear about.
+  # always_run: true makes Archon rerun this node on every resume of the Run instead of
+  # counting it done from an earlier pass, so a resumed pass that fails again or lands
+  # sends its own one Notice through bin/finish (fac-as77.69.1).
   - id: tell-project-manager
     depends_on: [land]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-task'
