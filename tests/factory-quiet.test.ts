@@ -9,9 +9,10 @@
  * Heeler quiet path's presence rule. An Ask seen while away is remembered, so
  * returning to the Mac does not sound for it. A Human gate in Archon's attention
  * queue counts as this pane's Ask when the Run's message names this pane. The seam
- * is bin/factory's own `main` dispatch to its `quiet` subcommand, run against a
- * temporary project with stand-ins for `bd`, `archon` and the presence read `ioreg` first on
- * PATH, a temporary HOME holding a
+ * is bin/factory's own `main` dispatch to its `quiet` subcommand, run by python3
+ * loading bin/factory as a module the way bin/report-pm loads it, against a
+ * temporary project with stand-ins for `bd`, `archon` and the presence read
+ * `ioreg` first on PATH, a temporary HOME holding a
  * fixture Heeler notify.json when a test writes one, and a scratch state folder:
  * each stand-in answers its reads from a fixture a test can rewrite between runs,
  * and the bd and archon stand-ins write down every call, so a test puts and answers

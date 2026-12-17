@@ -10,7 +10,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
@@ -140,6 +141,10 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 const patternFor = (text: string): RegExp =>
 	new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
 
+/** The factory-release folders in $TMPDIR holding a file named `holding`: what an update that unpacks a release leaves behind if it does not remove its scratch. */
+const releaseFoldersHolding = (holding: string): Array<string> =>
+	readdirSync(tmpdir()).filter((name) => name.startsWith("factory-release-") && existsSync(join(tmpdir(), name, holding)));
+
 /** Removes the temporary Mac and the local release source beside it. */
 const cleanUp = (mac: Mac, releases?: string): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -171,6 +176,55 @@ void test("against a local source holding a newer release, factory update instal
 		assert.match(result.stdout, /pick the change up at their next start/, "running Managers are told a restart picks the change up");
 	} finally {
 		cleanUp(mac, releases);
+	}
+});
+
+void test("against a local source holding a newer release as an archive, factory update installs it and leaves no unpacked tree behind", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		// The 1.1 release as one archive, as a local source also holds them: the tree with
+		// its marker, tarred whole, to be unpacked under $TMPDIR by the update itself.
+		const copy = unpackedCopy();
+		writeFileSync(join(copy, "RELEASE_MARKER"), "release 1.1\n");
+		execFileSync("tar", ["-czf", join(releases, "1.1.tar.gz"), "-C", copy, "."]);
+		rmSync(copy, { recursive: true, force: true });
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases });
+		assert.equal(readFileSync(join(releaseDir(mac), "RELEASE_MARKER"), "utf8"), "release 1.1\n", "the release folder carries the archived tree");
+		assert.deepEqual(releaseFoldersHolding("RELEASE_MARKER"), [], "the unpacked archive tree is removed from $TMPDIR once installed, not left behind");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("against a GitHub source whose release archive cannot be unpacked, factory update ends and leaves no downloaded archive folder behind", () => {
+	const mac = makeMac({});
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", "https://github.com/example/repo");
+		// The GitHub channel at the edge stand-ins own: gh names the newest tag and curl
+		// serves bytes that are no archive, so the unpack itself is what refuses.
+		const bin = join(dirname(mac.home), "bin");
+		stub(join(bin, "gh"), String.raw`printf 'v1.1\n'`);
+		stub(join(bin, "curl"), [
+			"out=",
+			"while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; out=$1; fi; shift; done",
+			String.raw`printf 'not an archive\n' > "$out"`,
+		].join("\n"));
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+		assert.notEqual(result.status, 0, `the update refuses the archive it cannot unpack: ${result.stdout}${result.stderr}`);
+		assert.match(`${result.stdout}${result.stderr}`, /could not unpack/, "the refusal names the unpack that failed");
+		assert.deepEqual(releaseFoldersHolding("release.tar.gz"), [], "the folder holding the downloaded archive is removed even when the unpack refuses, not left in $TMPDIR");
+	} finally {
+		cleanUp(mac);
 	}
 });
 

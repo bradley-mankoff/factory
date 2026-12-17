@@ -59,6 +59,8 @@ void test("the instructions say what the GM may do, naming each thing it keeps a
   const mayDo = mayDoText();
   assert.match(mayDo, /Answer questions about how the Factory works and what state it is in/, "it answers questions about how the Factory works and what state it is in");
   assert.match(mayDo, /report-pm/, "it passes words to a Manager with report-pm");
+  assert.match(mayDo, /factory gm-send/, "it sends a line to the other Mac's GM with factory gm-send");
+  assert.match(mayDo, /GM_PEER/, "it names the Profile line that names the other Mac");
   assert.match(mayDo, /open a Manager|open the .* Manager/i, "it opens a Manager with no session");
   assert.match(mayDo, /factory new/, "it runs factory new on the person's word");
   assert.match(mayDo, /factory spaces/, "it tidies spaces with factory spaces");

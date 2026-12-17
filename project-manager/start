@@ -444,4 +444,17 @@ print(text, end="")
 fi
 set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 
+# The pid record an install reads before removing a bundled Claude Code copy from this
+# folder (fac-as77.68.1): named by this launcher's pid and written just before the exec
+# below, which keeps the pid, so the running pi is the pid the record names. Real pi
+# sets its process title to "pi", hiding its environment from the process list, so no
+# process list can say which folder a Manager runs in; the record can. A record stays
+# after its Manager stops, naming a pid nothing holds, and the next install deletes it.
+# A folder that cannot be written leaves no record, and an install that finds no records
+# folder keeps the copy rather than guess.
+if [ -d "$PI_CODING_AGENT_DIR" ]; then
+	mkdir -p "$PI_CODING_AGENT_DIR/pids" 2>/dev/null || true
+	printf '%s\n' "$$" >"$PI_CODING_AGENT_DIR/pids/$$" 2>/dev/null || true
+fi
+
 exec "$pi" "$@"
