@@ -58,6 +58,15 @@ const lineContaining = (text: string, needle: string): string => {
 const sectionBetween = (flat: string, from: string, to: string): string | undefined =>
 	flat.split(from)[1]?.split(to)[0];
 
+/** A planning skill's short-name rule, checked the same way wherever the skill writes or opens an Epic: the `bd update` that sets it, the two-to-four-word length, and what the name is for. */
+const assertSkillSetsShortName = (name: string, update: RegExp): void => {
+	const text = installedSkill(name);
+	const line = lineContaining(text, "--set-metadata short_name");
+	assert.match(line, update, `${name} sets the short name with bd update --set-metadata`);
+	assert.match(line, /two to four words/, `the short name ${name} asks for is two to four words`);
+	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, `${name} says the short name names what the Epic is about rather than restating its title`);
+};
+
 void test("each engineering skill names only files that install puts in place", () => {
 	for (const name of skillNames) {
 		const named = namedFactoryFiles(installedSkill(name));
@@ -187,27 +196,15 @@ void test("the to-spec skill says what FACTORY_SPEC_REVIEW=ask and =auto each do
 });
 
 void test("the to-spec skill tells the Manager to set an Epic's short_name where it writes or creates the Epic", () => {
-	const text = installedSkill("to-spec");
-	const line = lineContaining(text, "--set-metadata short_name");
-	assert.match(line, /bd update <epic id> --set-metadata short_name=/, "to-spec sets the short name with bd update --set-metadata");
-	assert.match(line, /two to four words/, "the short name to-spec asks for is two to four words");
-	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "to-spec says the short name names what the Epic is about rather than restating its title");
+	assertSkillSetsShortName("to-spec", /bd update <epic id> --set-metadata short_name=/);
 });
 
 void test("the grilling skill tells the Manager to set an Epic's short_name where it opens the Epic", () => {
-	const text = installedSkill("grilling");
-	const line = lineContaining(text, "--set-metadata short_name");
-	assert.match(line, /bd update <[^>]+> --set-metadata short_name=/, "grilling sets the short name with bd update --set-metadata");
-	assert.match(line, /two to four words/, "the short name grilling asks for is two to four words");
-	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "grilling says the short name names what the Epic is about rather than restating its title");
+	assertSkillSetsShortName("grilling", /bd update <epic id> --set-metadata short_name=/);
 });
 
 void test("the wayfinder skill tells the Manager to set an Epic's short_name where it creates the Map Epic", () => {
-	const text = installedSkill("wayfinder");
-	const line = lineContaining(text, "--set-metadata short_name");
-	assert.match(line, /bd update <[^>]+> --set-metadata short_name=/, "wayfinder sets the short name with bd update --set-metadata");
-	assert.match(line, /two to four words/, "the short name wayfinder asks for is two to four words");
-	assert.match(text.replaceAll(/\s+/g, " "), /naming what the Epic is about rather than restating its title/, "wayfinder says the short name names what the Epic is about rather than restating its title");
+	assertSkillSetsShortName("wayfinder", /bd update <map id> --set-metadata short_name=/);
 });
 
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
