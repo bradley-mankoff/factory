@@ -264,8 +264,12 @@ of the Mac's full-check slots while the check runs — two at once unless the Pr
 `FULL_CHECKS` names another number, across every project on the Mac (fac-as77.44.2): in the
 builds that is this node when no scoped check is given, recheck, and `bin/land`'s squash
 check at the landing. A scoped check takes no slot, so the builds' checks node above runs it
-directly. `factory-task` keeps its one check instead: its checks node and its landing
-run the scoped command when given, as its snippet shows, and its checks node goes through
+directly. Either way the check's whole output stands in the Run's artifacts as
+`checks-output` — `bin/full-check` writes it on the full path and the node itself on
+the scoped path — and the lines shown end with one naming that file, so a failing
+test printed early is still on record for the reviews (fac-as77.67.1). `factory-task` keeps
+its one check instead: its checks node and its landing run the scoped command when given, as
+its snippet shows, and its checks node goes through
 `bin/full-check` like the epic review's checks and recheck do. An empty check command fails a node
 that runs the check, naming the missing `FACTORY_CHECK` (and, where a scoped check could fill
 it, the missing `check_command`), rather than passing a check that never ran: `sh -c ""` exits 0.
@@ -278,8 +282,10 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+        printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
+        out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
       elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
-      printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
+      printf 'CHECKS %s\n%s\n' "$r" "$out"
 ```
 
 A Workflow whose node may answer instead of commit has no check to run: it marks the Run so the
@@ -295,7 +301,9 @@ research answer from a change.
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK"
+        out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        printf '%s\n' "$out"
+        exit $status
       fi
 ```
 
@@ -321,7 +329,7 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
       out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
-      printf '%s\n' "$out" | tail -40
+      printf '%s\n' "$out"
       exit $status
 ```
 
@@ -352,11 +360,13 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
-      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$(cat <<'FEEDBACK'
-      Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+      feedback=$(cat <<'FEEDBACK'
       $spec.output.feedback
       FEEDBACK
-      )" || exit $?
+      )
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   - id: standards-withheld
@@ -381,7 +391,8 @@ push in one node. A build's landing node gives it only the ambient `FACTORY_CHEC
 Run's scoped check_command, so the squash it checks is judged by the full check even on a Run
 scoped for the work and reviews. That squash check runs through `bin/full-check` inside
 `bin/land`, holding one of the Mac's full-check slots like every other full check
-(fac-as77.44.2). A passed full check records the tree it passed and the command it ran in
+(fac-as77.44.2), and saves its whole output as `squash-check-output`, named in the
+refusal when it fails (fac-as77.67.1). A passed full check records the tree it passed and the command it ran in
 the Run's artifacts through `bin/full-check-record`, the one holder of that record's format
 and match, so when the squash tree and the check command are
 exactly the tree and command this Run's recheck already passed — the base has not moved

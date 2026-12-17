@@ -682,6 +682,32 @@ void test("under the squash landing a failing check is reported and the base bra
 	}
 });
 
+/** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
+const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+void test("under the squash landing a failing check saves its whole output in the Run's artifacts, and the refusal names the saved file", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: failingCheck });
+
+	try {
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.notEqual(result.status, 0, "a failing check stops the landing");
+		assert.match(result.stderr, /check failed on the squashed tree/, "the refusal says the check failed");
+		assert.doesNotMatch(result.stderr, /early failing test/, "the refusal shows only the squash check's last lines");
+		assert.match(result.stderr, /output line 50/, "the refusal shows the last line the check printed");
+		assert.ok(result.stderr.includes(`whole output is saved at ${join(mac.artifacts, "squash-check-output")}`), "the refusal names the file holding the whole output");
+
+		const saved = readFileSync(join(mac.artifacts, "squash-check-output"), "utf8");
+		assert.match(saved, /FAILURE the early failing test/, "the saved file holds the failure the check printed first");
+		assert.match(saved, /FAILURE a stderr line/, "the saved file holds the check's error output too");
+		assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("bin/land refuses to land with an empty check even when the Run carries a scoped check_command, naming the missing FACTORY_CHECK instead of running true", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "" });
 

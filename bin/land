@@ -210,7 +210,9 @@ for bead in beads:
 	return 1
 }
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
-# then refuse, so a failure reads as one message instead of a bare exit.
+# then refuse, so a failure reads as one message instead of a bare exit. For the check
+# below the output already ends with bin/full-check's line naming the file holding the
+# check's whole output, so the refusal names that file too (fac-as77.67.1).
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
