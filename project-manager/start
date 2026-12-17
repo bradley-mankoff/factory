@@ -379,8 +379,10 @@ fi
 # label rather than in it. An Epic Manager's start leaves its tab alone, because em
 # labelled that tab with the Epic's name when it opened it; the GM never reaches here, as
 # project-manager/gm is its own launcher. The tab is the one HERDR_TAB_ID names, the same
-# tab the blocked mark renames, so a waiting mark still goes in front of PM. A herdr that
-# fails or is missing changes nothing, as with the pane rename above.
+# tab the blocked mark renames, so a waiting mark still goes in front of PM. Asking herdr
+# pane list for this pane's tab was passed over: it would couple a start to a second herdr
+# answer format for no gain, when HERDR_TAB_ID already names the tab. A herdr that fails or
+# is missing changes nothing, as with the pane rename above.
 if [ -z "$em_epic" ] && [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_TAB_ID:-}" ]; then
 	herdr tab rename "$HERDR_TAB_ID" PM >/dev/null 2>&1 || true
 fi
