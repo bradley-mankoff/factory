@@ -1268,13 +1268,26 @@ ACTION_KEY = secrets.token_urlsafe(32)
 HUB_PORT = None
 # How a gate reads the person's typed words: the reading factory answer gives
 # a landing Ask's answer (landing_answer_truthiness in bin/factory, beside this
-# server), where the opening words decide, case and punctuation aside, so "Yes,
-# looks good" approves and "Not yet: tighten the gap" rejects, exactly as a pane
-# answer's opening decides a landing. Words opening with neither a yes nor a no
-# read as neither, and approving or rejecting on them would guess. The one
-# reading lives in bin/factory and is loaded from there, not copied here: a copy
-# would drift from factory answer's own reading the day either side changed, and
-# a gate would then approve or reject on words a pane answer reads the other way.
+# server), where the opening words decide first, case and punctuation aside, so
+# "Yes, no changes needed" approves and "Not yet: tighten the gap" rejects,
+# exactly as a pane answer decides a landing — a clear sentence of approval
+# included, such as "i do approve the landing", while a sentence negating
+# approval itself or opening with a plain rework request, such as "i do not approve the
+# landing", "i can't approve this" or "please rework the heading", rejects
+# (fac-mre8.30). A rework mention in any other shape ("rework isn't needed,
+# approve", "rework: looks good, land it", "rework approved") reads as
+# neither, so it cannot reject a gate by mistake. A no word elsewhere in a yes
+# answer does not change it: "yes, no objections" still approves. A held-back
+# or conditional approval ("i approve the landing, but not yet", "i approve,
+# but fix the heading first", "i approve, not without changes", "i approve,
+# no fix yet") and a negation
+# governing something else ("i have no objection to landing it") read as neither,
+# so they neither approve nor reject a gate. Words reading as neither a yes nor
+# a no read as neither, and approving or rejecting on them would guess. The one
+# reading lives in bin/factory and is loaded from
+# there, not copied here: a copy would drift from factory answer's own reading
+# the day either side changed, and a gate would then approve or reject on words
+# a pane answer reads the other way.
 def _load_factory_command():
     """The factory command as a module, loaded from the bin/factory beside this server."""
     # Loading the sibling factory command must write no bytecode: the loader
@@ -1419,10 +1432,17 @@ def answer_ask(payload):
     not the asking pane, so the asking Manager gets its Notice, as it does
     when the person answers anywhere but its own pane. A gate reads the words
     the way factory answer reads a landing's (FACTORY.landing_answer_truthiness):
-    words that read as yes approve it in Archon, words that read as no reject it
-    with those words as the reason, and words that read as neither are refused here,
-    asking for a yes or a no with what to change, so typed words can never
-    reject a gate by mistake the way a pane answer never would. Returns
+    words that read as yes approve it in Archon, and only words that read as a
+    plain no — an opening no word, a negation directly governing the approval
+    itself, or a plain rework request opening the answer — reject it with those words
+    as the reason. A rework mention in any other shape reads as neither, so it
+    cannot reject a gate by mistake, and a symbol after a sentence of approval
+    reads as neither, so it neither approves nor rejects on such a sentence.
+    Words that read as neither, a held-back or conditional approval included,
+    are refused here, asking for a
+    yes or a no with what to change, exactly as a pane answer holds such words
+    back from a landing.
+    Returns
     (status, message): the status the page is answered with, and factory
     answer's own line when it refuses.
     """
