@@ -362,6 +362,21 @@ void test("the models step asks for each role's models, offers only the models t
 	});
 });
 
+void test("the models step still saves the roles when the model catalog refresh fails, and says the hourly job will retry", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, {});
+		signIn(mac);
+		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
+		stub(join(mac.home, ".local", "share", "factory", "bin", "refresh-models"), `printf '%s\\n' refreshed >> "${standin.refreshLog}"; exit 7`);
+
+		const printed = runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
+
+		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "the refresh was attempted after the Chains file was written");
+		assert.ok(printed.includes("Your model roles are saved"), "the step says plainly that the roles were saved even though the refresh failed");
+		assert.ok(printed.includes("hourly job will refresh them within the hour"), "the step says the hourly job retries the refresh");
+	});
+});
+
 void test("a blank answer at the models step keeps the role's whole Chain and writes nothing for that role", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, testChains);

@@ -597,8 +597,14 @@ PY
 	# catalogs refresh at once (fac-as77.52): a model an answer named reaches the Runs'
 	# catalog now rather than at the next hourly refresh, and a running session keeps the
 	# list it loaded. The refresh is bin/refresh-models, the one the hourly job and a
-	# /chains save also run.
-	"$factory_root/bin/refresh-models"
+	# /chains save also run. A refresh that cannot run, such as pi.dev being out of
+	# reach, leaves the saved roles standing, so it is reported in one line and the
+	# step still ends as what it was: the roles are saved.
+	if [ -x "$factory_root/bin/refresh-models" ] && "$factory_root/bin/refresh-models"; then
+		:
+	else
+		echo "Your model roles are saved in $chains. The model catalogs could not be refreshed now, so the hourly job will refresh them within the hour."
+	fi
 }
 
 # The folder new projects go in (fac-amz.3): ~/Projects unless the person picks another,
