@@ -7,12 +7,13 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { repoRoot } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
 
 const helper = join(repoRoot, "skills", "gm-council", "scripts", "watch-panes.py");
 
@@ -29,7 +30,9 @@ const runWithoutHerdr = (args: Array<string>): RunResult => {
 	const result = spawnSync("python3", ["-I", helper, ...args], {
 		encoding: "utf8",
 		timeout: 10_000,
-		env: { ...process.env, HERDR_SOCKET_PATH: join(tmpdir(), "gm-council-no-such-herdr.sock") },
+		// A short name, as the stand-in's socket below: a socket path past macOS's limit
+		// cannot be bound, and the check parent already prefixes every path here.
+		env: { ...process.env, HERDR_SOCKET_PATH: join(tmpdir(), "gm-no-herdr.sock") },
 	});
 
 	return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
@@ -45,7 +48,11 @@ const runAgainstStandIn = async (
 	args: Array<string>,
 	{ closeAfterReply = true }: { closeAfterReply?: boolean } = {},
 ): Promise<RunResult> => {
-	const dir = mkdtempSync(join(tmpdir(), "gm-council-"));
+	// Through the scratch helper, so the folder is removed at file end and, under a check
+	// parent, swept with it when a check is killed (fac-as77.53) — the afterEach removal
+	// below stays for the stand-in server's own lifetime. The short prefix keeps the
+	// socket path inside the folder under macOS's socket-path limit.
+	const dir = scratchDir("gm-");
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 	const socketPath = join(dir, "herdr.sock");
 
