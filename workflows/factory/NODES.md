@@ -402,8 +402,9 @@ lands unchecked (fac-as77.44.3). A passed check records nothing while uncommitte
 untracked work stands in the folder it ran in, since that work is not in the tree a record
 would name; such a Run's squash is therefore still checked in full. The epic review's
 recheck follows the same rule against its checks node's pass, its standards node changing
-nothing, and its landing node names that same pass record to `factory land`, which hands
-it to its `bin/land` call, whose squash check then skips on the same match — so the joined
+nothing, and its landing node names that same pass record to `factory land`, which gives
+its `bin/land` call this Run's folder, so `bin/land` reads the record where it stands there
+and its squash check then skips on the same match — so the joined
 tree gets one full check and not two, not three. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
 of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`: Archon refuses
 `--base` with `--adopt`, so an adopting Run's own `$BASE_BRANCH` is the project's default branch
@@ -480,8 +481,13 @@ pull request opened. Otherwise `land-epic` lands the Epic through
 reviews judged — so a review started with `--base main` lands on main, never on factory
 land's by-hand landing-branch choice — which closes the Epic Bead, the Epic Manager's tab
 and its worktree. When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the `landing`
-note `bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a
-folder of their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
+note `bin/finish` reads, since `factory land`'s own line is the one that names the landing;
+`factory land` gives its `bin/land` call this Run's artifacts folder, so a failing squash
+check there saves its whole output as `squash-check-output` in this Run's artifacts, at the
+path its refusal names (fac-as77.67.2). When `bin/land` refuses the landing, `land-epic` exits before
+it writes that note, so the refusal `bin/land` left in the `landing` note stands there and
+`bin/finish` carries that refusal reason in the Run's Notice instead of saying only that the
+Run ended without a landing. No landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
   - id: epic-target
