@@ -44,7 +44,7 @@ Questions you can tell are coming but cannot yet state precisely.
 - <gist> (<id of the closed map Bead, if any>): why it lies beyond the Destination.
 ```
 
-Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then create the Map under the project's root Bead with `bd create --type=epic --parent=<root id> --no-inherit-labels --labels=wayfinder:map --title="<the Idea in a few words>" --stdin`, the description in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. Change it with `bd update <map id> --stdin`, passing the whole new description.
+Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then create the Map under the project's root Bead with `bd create --type=epic --parent=<root id> --no-inherit-labels --labels=wayfinder:map --title="<the Idea in a few words>" --stdin`, the description in a quoted heredoc. Give that Map Epic its short name at once with `bd update <map id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title, since an Epic Manager's tab shows that short name and nothing else. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. Change it with `bd update <map id> --stdin`, passing the whole new description.
 
 ## Map Beads
 
