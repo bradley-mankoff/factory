@@ -148,6 +148,14 @@ PM_PACKAGES=
 #                 run the check again, and push that branch
 LANDING=pull-request
 
+# How many full checks may run at the same moment on this Mac. Default: 2, the value below.
+# Every place a core Workflow or bin/land runs a project's full check goes through
+# bin/full-check, which holds one of these slots while the check runs, machine-wide across
+# every project; a check that finds no free slot waits and says for whom it waits, and the
+# time it waited is recorded apart from the time it ran. A Run's scoped check_command takes
+# no slot. Hand-edited; no setup step writes it.
+FULL_CHECKS=2
+
 # The priority floor: the lowest project priority this Mac wakes and sets to work.
 # Default: none, the empty value below, so every project is woken, as on a new install.
 # Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that

@@ -17,6 +17,7 @@ const readme = readFileSync(join(root, "README.md"), "utf8");
 const at = (marker: string): number => {
 	const index = readme.indexOf(marker);
 	assert.ok(index >= 0, `the README names ${marker}`);
+
 	return index;
 };
 
@@ -40,6 +41,7 @@ void test("one Mermaid diagram shows both the nesting of the tools and the chain
 	for (const word of ["Terminal", "herdr", "pi", "Beads", "Archon"]) {
 		assert.match(diagram, new RegExp(word, "i"), `the diagram names ${word}`);
 	}
+
 	for (const word of ["GM", "PM", "EM", "Run", "Notice", "Human"]) {
 		assert.match(diagram, new RegExp(`\\b${word}\\b`), `the diagram names ${word}`);
 	}
@@ -54,6 +56,7 @@ void test("the first screen runs in order: apart, diagram, what you need, the on
 		at("15 to 35 minutes"),
 		at("factory new <name>"),
 	];
+
 	for (let i = 1; i < order.length; i++) {
 		assert.ok(order[i] > order[i - 1], `first-screen item ${i} comes after item ${i - 1}`);
 	}

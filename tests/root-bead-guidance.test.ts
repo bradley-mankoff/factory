@@ -151,6 +151,7 @@ void test("the map names each other project in one line pointing to its root Bea
 		"archon-bar",
 		"opencode_go_newsletter",
 	];
+
 	for (const name of otherProjects) {
 		assertOneLinePointsToRootBead(mapPaths, `~/Developer/projects/${name}  —`, `the map's ${name} line`);
 	}

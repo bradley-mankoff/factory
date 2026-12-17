@@ -29,16 +29,30 @@ function isReceipt(value: unknown): value is { tag: string } {
 	return typeof value.tag === "string";
 }
 
+/** A guard that checks the provider receipt before the test reads the protocol it names. */
+function isReceiptProtocol(value: unknown): value is { descriptor: { protocol: number } } {
+	if (typeof value !== "object" || value === null || Array.isArray(value) || !("descriptor" in value)) {
+		return false;
+	}
+
+	const descriptor: unknown = value.descriptor;
+
+	if (typeof descriptor !== "object" || descriptor === null || Array.isArray(descriptor) || !("protocol" in descriptor)) {
+		return false;
+	}
+
+	const protocol: unknown = descriptor.protocol;
+
+	return typeof protocol === "number";
+}
+
 /** The path of the pi provider's receipt in a test Mac's Archon home. */
 const receiptPath = (home: string): string =>
 	join(home, ".local", "share", "factory", "archon", "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
 
-/** What a test Mac's pi provider receipt says, as untyped JSON for the guards below to check. */
-const readReceipt = (home: string): unknown => JSON.parse(readFileSync(receiptPath(home), "utf8"));
-
 /** The version the pi provider's receipt names; Archon writes it when `provider add pi` runs. */
 const receiptTag = (home: string): string => {
-	const parsed: unknown = readReceipt(home);
+	const parsed: unknown = JSON.parse(readFileSync(receiptPath(home), "utf8"));
 
 	if (!isReceipt(parsed)) {
 		throw new Error("the provider receipt names no tag");
@@ -49,18 +63,12 @@ const receiptTag = (home: string): string => {
 
 /** The provider protocol the pi provider's receipt names. */
 const receiptProtocol = (home: string): number => {
-	const parsed: unknown = readReceipt(home);
-	if (
-		typeof parsed !== "object" ||
-		parsed === null ||
-		!("descriptor" in parsed) ||
-		typeof parsed.descriptor !== "object" ||
-		parsed.descriptor === null ||
-		!("protocol" in parsed.descriptor) ||
-		typeof parsed.descriptor.protocol !== "number"
-	) {
+	const parsed: unknown = JSON.parse(readFileSync(receiptPath(home), "utf8"));
+
+	if (!isReceiptProtocol(parsed)) {
 		throw new Error("the provider receipt names no protocol");
 	}
+
 	return parsed.descriptor.protocol;
 };
 
@@ -414,6 +422,7 @@ void test("install seeds Archon's update cache at the pinned version, so a workf
 		assert.equal(cache.latestVersion, pinned, "the cache names the pinned release as the latest");
 		assert.equal(cache.releaseUrl, `https://github.com/coleam00/Archon/releases/tag/v${pinned}`, "the cache's release address is the pinned release's");
 		const installedAt = Date.now();
+
 		for (const offsetMs of [0, 2 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, 366 * 24 * 60 * 60 * 1000, 5 * 366 * 24 * 60 * 60 * 1000]) {
 			assert.equal(pinnedArchonStaysQuiet(cache, pinned, installedAt + offsetMs), true, `at ${offsetMs} ms after install the pinned Archon neither fetches a newer release nor announces one`);
 		}

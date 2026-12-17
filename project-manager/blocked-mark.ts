@@ -229,8 +229,9 @@ export default function blockedMark(pi: ExtensionAPI): void {
 		// Ask naming no asking pane, or a session naming no pane, keeps the old count of every
 		// open Ask in the project.
 		const ownPane = process.env.FACTORY_PM_AGENT;
+
 		const ownAsks = ownPane
-			? asks.filter((ask) => ask.asking_pane == null || ask.asking_pane === ownPane)
+			? asks.filter((ask) => ask.asking_pane === null || ask.asking_pane === undefined || ask.asking_pane === ownPane)
 			: asks;
 
 		if (ownAsks.length > 0) {
@@ -238,6 +239,7 @@ export default function blockedMark(pi: ExtensionAPI): void {
 				marked = true;
 				pi.events.emit("herdr:blocked", { active: true, label: askLabel(ownAsks[0]) });
 			}
+
 			// The tab mark follows the pane mark, but never holds it up: it is placed after
 			// the event above, and a tab herdr cannot reach leaves the pane mark standing.
 			await syncTabMark(thisCheck, true);
@@ -246,6 +248,7 @@ export default function blockedMark(pi: ExtensionAPI): void {
 				marked = false;
 				pi.events.emit("herdr:blocked", { active: false });
 			}
+
 			await syncTabMark(thisCheck, false);
 		}
 	}

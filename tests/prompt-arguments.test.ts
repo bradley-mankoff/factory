@@ -50,8 +50,10 @@ void test("every shipped prompt template with an argument-hint carries $ARGUMENT
 	// itself, which names the flag but places nothing, from passing the test.
 	const hinted = templateFiles().filter((file) => {
 		const frontmatter = frontmatterOf(readFileSync(file, "utf8"));
+
 		return frontmatter !== undefined && /^argument-hint:/m.test(frontmatter);
 	});
+
 	assert.ok(hinted.length > 0, "project-manager/ ships at least one template with an argument-hint");
 
 	for (const file of hinted) {

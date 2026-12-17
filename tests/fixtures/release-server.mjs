@@ -43,7 +43,7 @@ const server = createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => {
 	const address = server.address();
 
-	if (address === null || typeof address === "string") {
+	if (address === null || !Number.isInteger(address.port)) {
 		throw new Error("the release server is not listening");
 	}
 

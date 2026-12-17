@@ -137,9 +137,11 @@ const makeMachine = (): Machine => {
 	const archonDir = join(dir, "archon-state");
 	const herdrDir = join(dir, "herdr-state");
 	const herdrLog = join(dir, "herdr.log");
+
 	for (const stateDir of [beadsDir, archonDir, herdrDir]) {
 		mkdirSync(join(stateDir, "shows"), { recursive: true });
 	}
+
 	writeFileSync(join(beadsDir, "open.json"), "[]\n");
 	writeFileSync(join(beadsDir, "answered.json"), "[]\n");
 	writeFileSync(join(beadsDir, "all.json"), "[]\n");
@@ -154,9 +156,11 @@ const makeMachine = (): Machine => {
 	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Manager's
 	// pane id, and the stand-in herdr above must be the only herdr answered.
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` };
+
 	for (const key of Object.keys(env)) {
 		if (key.startsWith("HERDR_")) {delete env[key];}
 	}
+
 	delete env.BEADS_DIR;
 	delete env.FACTORY_PM_AGENT;
 	env.SPACES_BEADS_DIR = beadsDir;
@@ -169,11 +173,13 @@ const makeMachine = (): Machine => {
 		epicWorktree: (epic: string): string => {
 			const worktree = join(dir, "epics", "repo", epic);
 			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+
 			return worktree;
 		},
 		linkedWorktree: (name: string): string => {
 			const worktree = join(dir, "worktrees", name);
 			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+
 			return worktree;
 		},
 		listRepo: (repoPath: string) => {
@@ -184,15 +190,18 @@ const makeMachine = (): Machine => {
 			writeFileSync(join(beadsDir, "open.json"), `${JSON.stringify(state.openAsks ?? [])}\n`);
 			writeFileSync(join(beadsDir, "answered.json"), `${JSON.stringify(state.answeredAsks ?? [])}\n`);
 			writeFileSync(join(beadsDir, "all.json"), `${JSON.stringify(Object.values(state.beads ?? {}))}\n`);
+
 			for (const bead of Object.values(state.beads ?? {})) {
 				writeFileSync(join(beadsDir, "shows", `${bead.id}.json`), `${JSON.stringify([bead])}\n`);
 			}
+
 			if (state.fail) {writeFileSync(join(beadsDir, "fail"), "fail\n");}
 			else {rmSync(join(beadsDir, "fail"), { force: true });}
 		},
 		archon: (state: ArchonState) => {
 			writeFileSync(join(archonDir, "running.json"), `${JSON.stringify({ runs: state.running ?? [] })}\n`);
 			writeFileSync(join(archonDir, "paused.json"), `${JSON.stringify({ runs: state.paused ?? [] })}\n`);
+
 			if (state.fail) {writeFileSync(join(archonDir, "fail"), "fail\n");}
 			else {rmSync(join(archonDir, "fail"), { force: true });}
 		},
@@ -244,7 +253,7 @@ const sidebarPane = (machine: Machine): Pane => ({
 });
 
 /** The one unfocused space of the scratch project, holding the panes it is given. */
-const oneSpace = (panes: Array<Pane>): { workspaces: Array<Workspace>; panes: Array<Pane> } => ({
+const oneSpace = (panes: Array<Pane>) => ({
 	workspaces: [{ workspace_id: "w1", label: "repo", focused: false }],
 	panes,
 });
@@ -574,7 +583,9 @@ for (const listed of [true, false]) {
 	void test(`a linked checkout's Project Manager belongs to that checkout, so its space brings it back there, ${listed ? "listed" : "not on the project list"}`, () => {
 		const machine = makeMachine();
 		const linked = machine.linkedWorktree("repo-build");
+
 		if (listed) {machine.listRepo(linked);}
+
 		machine.beads({});
 		machine.archon({});
 		machine.herdr(oneSpace([pmPane(machine, { label: "pm-repo-build", cwd: linked })]));

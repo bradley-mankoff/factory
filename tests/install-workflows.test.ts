@@ -68,6 +68,7 @@ const coreWorkflows = ["factory-build", "factory-build-gated", "factory-epic-rev
  */
 const assertCoreWorkflowsLoad = (stdout: string) => {
 	for (const name of coreWorkflows) {assert.match(stdout, new RegExp(`→ ${name}$`, "m"), `${name} loaded`);}
+
 	assert.match(stdout, /, 0 failed$/m, "no fixture failed");
 };
 

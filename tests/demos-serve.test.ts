@@ -51,6 +51,7 @@ const freePort = (): Promise<number> =>
 			const address = listener.address();
 
 			if (address === null || isString(address)) {return reject(new Error("the kernel named no port"));}
+
 			listener.close(() => resolve(address.port));
 		});
 	});
@@ -194,6 +195,7 @@ void test("the demo server answers on the loopback address only", async (t) => {
 		.find((each) => each !== undefined && each.family === "IPv4" && !each.internal);
 
 	if (other === undefined) {return t.skip("this Mac has no address besides the loopback one");}
+
 	assert.equal(await server.refusedAt(other.address), true, `nothing answers at ${other.address}:${server.port}`);
 });
 

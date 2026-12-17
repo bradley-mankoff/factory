@@ -32,6 +32,7 @@ const nodeBash = (id: string): string => {
 
 	for (const line of lines.slice(block + 1)) {
 		if (!line.startsWith("      ")) {break;}
+
 		body.push(line.slice(6));
 	}
 
