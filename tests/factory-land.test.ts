@@ -36,7 +36,7 @@ type BeadState = {
 	comments: Array<{ text: string }>;
 };
 
-type ShownBead = Pick<BeadState, "status" | "close_reason">;
+type ShownBead = Pick<BeadState, "status" | "close_reason" | "labels">;
 
 type BeadsState = {
 	beads: Record<string, BeadState>;
@@ -62,7 +62,7 @@ type Mac = {
 	addWaitingExtra: (entry: unknown) => void;
 	/** Takes the raw extra entries off bd's waiting-on-human list, so it names only Beads again. */
 	clearWaitingExtras: () => void;
-	approveEpicReview: (head?: string) => void;
+	approveEpicReview: (head?: string, base?: string) => void;
 	herdrCalls: () => Array<string>;
 	bead: (id: string) => ShownBead;
 	ghCalls: () => string;
@@ -82,7 +82,9 @@ const fileAt = (mac: Mac, branch: string, path: string): string =>
  * commits (one per Bead, as a built Epic's branch carries) pushed to a bare remote, the
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
-const makeMac = (options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean } = {}): Mac => {
+const makeMac = (
+	options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string } = {},
+): Mac => {
 	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
 	const bin = join(dir, "bin");
@@ -243,6 +245,15 @@ if (args[1] === "create") {
 		git(repo, "commit", "-qm", "develop work");
 		git(repo, "checkout", "-q", "main");
 	}
+	if (options.landingBranch) {
+		// The project's named landing branch: its own work on main's history, pushed
+		// to the remote, named in .archon/.env below the way a project names it.
+		git(repo, "checkout", "-q", "-b", options.landingBranch, "main");
+		writeFileSync(join(repo, "landing.txt"), "from the landing branch\n");
+		git(repo, "add", "landing.txt");
+		git(repo, "commit", "-qm", "landing branch work");
+		git(repo, "checkout", "-q", "main");
+	}
 	const base = options.develop ?? true ? "develop" : "main";
 	git(repo, "checkout", "-q", "-b", epicBranch, base);
 	writeFileSync(join(repo, "epic.txt"), "the Epic's work\n");
@@ -258,10 +269,12 @@ if (args[1] === "create") {
 	git(repo, "remote", "add", "origin", remote);
 	git(repo, "push", "-q", "origin", "main", epicBranch);
 	if (options.develop ?? true) {git(repo, "push", "-q", "origin", "develop");}
+	if (options.landingBranch) {git(repo, "push", "-q", "origin", options.landingBranch);}
 	mkdirSync(join(repo, ".archon"), { recursive: true });
 	writeFileSync(
 		join(repo, ".archon", ".env"),
-		options.pullRequest ? "FACTORY_PM_AGENT=pm-repo\n" : "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=squash\n",
+		(options.pullRequest ? "FACTORY_PM_AGENT=pm-repo\n" : "FACTORY_PM_AGENT=pm-repo\nFACTORY_LANDING=squash\n") +
+			(options.landingBranch ? `FACTORY_LANDING_BRANCH=${options.landingBranch}\n` : ""),
 	);
 
 	mkdirSync(join(epicWorktree, ".."), { recursive: true });
@@ -309,13 +322,20 @@ if (args[1] === "create") {
 
 	// The epic review's approval, as its Workflow's approval node writes it: a label
 	// naming the Epic branch head both reviews approved, and the landing-used mark
-	// of an earlier landing taken off, as a fresh landing Ask takes it off.
-	const approveEpicReview = (head?: string): void => {
+	// of an earlier landing taken off, as a fresh landing Ask takes it off. Where a
+	// base is named, the second label naming the head and base branch together
+	// (`epic-review-approved-on:<base>:<head>`) stands beside it, as approve-epic
+	// writes both in one ending.
+	const approveEpicReview = (head?: string, base?: string): void => {
 		const approvedHead = head ?? execFileSync("git", ["-C", epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 		const unspent = spawnSync(join(bin, "bd"), ["label", "remove", epic, "landing-used"], { encoding: "utf8", env });
 		assert.equal(unspent.status, 0, unspent.stderr);
 		const labelled = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved:${approvedHead}`], { encoding: "utf8", env });
 		assert.equal(labelled.status, 0, labelled.stderr);
+		if (base !== undefined) {
+			const compared = spawnSync(join(bin, "bd"), ["label", "add", epic, `epic-review-approved-on:${base}:${approvedHead}`], { encoding: "utf8", env });
+			assert.equal(compared.status, 0, compared.stderr);
+		}
 	};
 	const bead = (id: string): ShownBead => {
 		const shown = spawnSync(join(bin, "bd"), ["show", id, "--json"], { encoding: "utf8", env });
@@ -569,6 +589,209 @@ void test("factory land refuses an Epic whose only approval is an earlier head, 
 	}
 });
 
+void test("factory land --onto lands the Epic branch on the named branch, not on develop where the project has one", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview(undefined, "main");
+		const before = { develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic, "--onto", "main"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before.main, "main moved: the named branch is the landing target");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "the Epic's work reached main");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --onto refuses a branch the recorded approval did not compare against, moves nothing and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview(undefined, "develop");
+		const before = { develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic, "--onto", "main"]);
+
+		assert.notEqual(result.status, 0, "an approval against develop does not land on main");
+		assert.match(result.stderr, /approved fac-9 against develop, not main/, "the refusal names the compared branch and the named one");
+		assert.match(result.stderr, /nothing was landed/, "the refusal says nothing was landed");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		// The approval was left unused: the same approval lands the Epic on the branch it compared against.
+		const landed = mac.run(["land", epic, "--onto", "develop"]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic on develop");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --onto refuses a head the recorded approval did not review, moves nothing and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview("0000000000000000000000000000000000000001", "develop");
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic, "--onto", "develop"]);
+
+		assert.notEqual(result.status, 0, "an approval of another head does not land through --onto");
+		assert.match(result.stderr, /against develop at head 0000000000000000000000000000000000000001, not this head/, "the refusal names the reviewed head and this one");
+		assert.match(result.stderr, /nothing was landed/, "the refusal says nothing was landed");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		// The approval was left unused in the only way a moved head allows: no landing-used mark stands,
+		// so a fresh review approving the current head against develop lands the Epic.
+		mac.approveEpicReview(undefined, "develop");
+		const landed = mac.run(["land", epic, "--onto", "develop"]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "a fresh approval of the current head lands the Epic on develop");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --onto refuses a branch the Profile protects, moves nothing and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview(undefined, "develop");
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:develop"\n`);
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic, "--onto", "develop"]);
+
+		assert.notEqual(result.status, 0, "a protected destination is refused");
+		assert.match(result.stderr, /Profile protects repo's develop/, "the refusal names the protection");
+		assert.match(result.stderr, /nothing was landed/, "the refusal says nothing was landed");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+
+		// The approval was left unused: once the Profile no longer protects develop, the same approval lands it.
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo"\n`);
+		const landed = mac.run(["land", epic, "--onto", "develop"]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic once develop is unprotected");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land with no --onto lands on the project's landing branch when it names one", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		const before = { landing: ref(mac, "owner/poc"), develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "owner/poc"), before.landing, "the landing branch moved: it is the landing target");
+		assert.equal(fileAt(mac, "owner/poc", "epic.txt"), "the Epic's work\n", "the Epic's work reached the landing branch");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land with no --onto refuses a landing branch the Profile protects, by name, moves nothing and leaves the approval unused", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:owner/poc"\n`);
+		const before = { landing: ref(mac, "owner/poc"), develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "a protected landing branch is refused");
+		assert.match(result.stderr, /owner\/poc/, "the refusal names the landing branch");
+		assert.match(result.stderr, /PROTECTED_TARGETS/, "the refusal names the setting that protects it");
+		assert.equal(ref(mac, "owner/poc"), before.landing, "the landing branch does not move");
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land with no --onto lands on a protected landing branch once the Profile no longer protects it, on the approval the refusal left unused", () => {
+	const mac = makeMac({ landingBranch: "owner/poc" });
+
+	try {
+		mac.approveEpicReview();
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:owner/poc"\n`);
+		const refused = mac.run(["land", epic]);
+		assert.notEqual(refused.status, 0, "a protected landing branch is refused first, leaving the approval unused");
+
+		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo"\n`);
+		const landed = mac.run(["land", epic]);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(fileAt(mac, "owner/poc", "epic.txt"), "the Epic's work\n", "the unused approval lands the Epic on the landing branch once it is unprotected");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --onto reads a recorded base branch carrying a slash whole", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview(undefined, "team/review-base");
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic, "--onto", "develop"]);
+
+		assert.notEqual(result.status, 0, "an approval against team/review-base does not land on develop");
+		assert.match(result.stderr, /approved fac-9 against team\/review-base, not develop/, "the refusal names the whole slash branch the approval compared against");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --onto refuses an Epic with no recorded approval at all, and nothing moves", () => {
+	const mac = makeMac();
+
+	try {
+		const before = { develop: ref(mac, "develop"), main: ref(mac, "main") };
+
+		const result = mac.run(["land", epic, "--onto", "main"]);
+
+		assert.notEqual(result.status, 0, "an Epic no review approved is refused through --onto");
+		assert.match(result.stderr, /review has not approved this head/);
+		assert.equal(ref(mac, "develop"), before.develop, "develop does not move");
+		assert.equal(ref(mac, "main"), before.main, "main does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory land ignores a landing Ask answered yes on the Epic when the epic review has not approved", () => {
 	const mac = makeMac();
 
@@ -811,7 +1034,9 @@ void test("a refused landing leaves the Epic Bead open", () => {
 
 	try {
 		mac.approveEpicReview();
-		// The landing itself refuses: the Profile now protects develop, so bin/land lands nothing.
+		// The landing itself refuses: the Profile now protects develop, which is this
+		// project's landing branch, so bin/landing-branch refuses it by name and
+		// nothing lands (bin/land's own protected check stands behind that).
 		writeFileSync(join(mac.home, ".config", "factory", "profile"), `LANDING=squash\nPROTECTED_TARGETS="repo:develop"\n`);
 		const before = ref(mac, "develop");
 

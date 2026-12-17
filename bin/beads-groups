@@ -19,9 +19,27 @@ and whether the checkout is its repo's main checkout (`main`) or a linked worktr
 output, the same limit the one-path-per-line projects file already has. Given no
 checkout it prints nothing.
 """
+import importlib.machinery
+import importlib.util
 import os
 import subprocess
 import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+_factory_command = None
+
+
+def factory_command():
+    """bin/factory's shared helpers, loaded from the copy beside this command."""
+    global _factory_command
+    if _factory_command is None:
+        sys.dont_write_bytecode = True
+        loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        loaded = importlib.util.module_from_spec(spec)
+        loader.exec_module(loaded)
+        _factory_command = loaded
+    return _factory_command
 
 
 def git_output(folder, *args):
@@ -47,22 +65,6 @@ def database_key(folder):
     return os.path.realpath(folder)
 
 
-def main_checkout(folder):
-    """The main checkout of the repo a checkout belongs to, or the folder itself.
-
-    git lists the main checkout first in `worktree list`, linked worktrees after.
-    A folder that is no repo, and a git that cannot answer, are their own main
-    checkout, so an ordinary project, a submodule and an unreadable folder are
-    each `main` rather than linked to anything.
-    """
-    shown = git_output(folder, "worktree", "list", "--porcelain")
-    if shown is not None:
-        for line in shown.splitlines():
-            if line.startswith("worktree "):
-                return line[len("worktree ") :]
-    return folder
-
-
 def same_folder(one, other):
     """True when two spellings name the same folder, links and ~ resolved."""
     return os.path.realpath(os.path.expanduser(one)) == os.path.realpath(
@@ -77,7 +79,7 @@ def main(argv):
     for checkout in checkouts:
         folder = os.path.expanduser(checkout)
         key = database_key(folder)
-        main_of = main_checkout(folder)
+        main_of = factory_command().main_checkout(folder)
         kind = "main" if same_folder(main_of, folder) else "linked"
         rows.append([checkout, key, None, kind, main_of])
         groups.setdefault(key, []).append(len(rows) - 1)

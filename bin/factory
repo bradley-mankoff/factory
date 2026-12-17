@@ -15,6 +15,7 @@ reads it from there instead of from a label.
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory land <epic id>                                         land an approved Epic
+    factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
     factory roadmap [--json]                                       every project in priority order, from its root Bead
     factory floor [<priority>|none]                                show, set or remove this Mac's priority floor
@@ -89,18 +90,31 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
-`factory land <epic id>` lands a finished Epic on develop, or on main where the project
-has no develop, only after the epic review approves the Epic branch's current head: the
+`factory land <epic id>` lands a finished Epic on the project's landing branch (its
+`FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
+one, else main; bin/landing-branch is the one reader, and a landing branch the Profile
+protects is refused by name), only after the epic review approves the Epic branch's
+current head: the
 factory-epic-review Workflow records that approval as an `epic-review-approved:<head>`
-label on the Epic once both of its reviews approve, and lands nothing without it, saying
-the review has not approved this head. It also lands nothing while an open Ask waits on the
-Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
+label on the Epic once both of its reviews approve, beside a second label
+`epic-review-approved-on:<base branch>:<head>` naming the head and the base branch the
+reviews compared it with. Without the head label it lands nothing, saying the review has
+not approved this head. `factory land <epic id> --onto <branch>` lands the
+Epic on that named branch instead, only when the second label names that branch and the
+Epic branch's current head; it refuses, in one plain sentence each before any branch
+moves and leaving the approval unused, a branch the recorded approval did not compare
+against, a head the approval did not review, and a branch the Profile protects. The epic
+review's own landing passes the base it judged as --onto, so a review started with --base
+main lands on main, while `factory land <epic id>` with no destination lands on the
+project's landing branch, for a landing run by hand. It also lands nothing while an open Ask
+waits on the Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
 unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
-the way the project lands, so protected targets still apply;
+the way the project lands, so protected targets still apply (and, under --onto, are
+refused here first);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
@@ -257,6 +271,13 @@ LANDING_USED = "landing-used"
 # lands only the head this label names, so a head that moved after the review landed
 # nothing until a fresh review approves it.
 EPIC_REVIEW_APPROVED = "epic-review-approved:"
+# The second label the same approval node writes beside that one, naming the base branch
+# the reviews compared the Epic with together with the head they approved:
+# `epic-review-approved-on:<base branch>:<head sha>` (fac-as77.51.1). `factory land --onto
+# <branch>` reads it back: it lands only where a label names both the branch it was asked
+# for and the Epic branch's current head, so a verdict for one comparison is never used
+# for another. A branch name carries no colon, so the last colon splits base from head.
+EPIC_REVIEW_APPROVED_ON = "epic-review-approved-on:"
 # The label an Epic carries from landing on develop until a promotion moves it onto
 # main, which is how `factory land --promote` lists what develop carries.
 CARRIED_ON_DEVELOP = "carried-on-develop"
@@ -296,7 +317,7 @@ USAGE = (
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
-    "| factory land <epic id> | factory land --promote "
+    "| factory land <epic id> [--onto <branch>] | factory land --promote "
     "| factory sessions [--source manager|run] [--json] | factory new <name> | factory publish [<name>]"
     " | factory version | factory update [--extensions]"
 )
@@ -2956,15 +2977,13 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
-def require_epic_review_approved(repo, epic, head):
-    """Ends the command unless the epic review approved this exact Epic branch head.
+def epic_review_labels(repo, epic):
+    """The Epic's labels as bd lists them, with an unreadable or spent approval refused.
 
-    The factory-epic-review Workflow's approval node labels the Epic
-    `epic-review-approved:<head sha>` once its spec and standards reviews both approve,
-    so the approval this gate reads names a head, not a moment: a branch head that moved
-    after the review carries no such label and refuses, saying the review has not
-    approved this head, and lands nothing. An approval a landing already used refuses
-    too, however it still names the head: one approval lands once (fac-mre8.28).
+    Both epic-review gates read the approval through this one helper, so a reading
+    bd could not answer and an approval a landing already used refuse in the same
+    words whichever gate lands: one approval lands once (fac-mre8.28), however a
+    label still names the head it approved.
     """
     labels = bd_json("-C", repo, "label", "list", epic, "--json")
     if not isinstance(labels, list):
@@ -2974,11 +2993,121 @@ def require_epic_review_approved(repo, epic, head):
             f"factory: {epic}'s epic review approval was already used to land, so nothing was landed. "
             "It lands only on a fresh epic review approving the new head."
         )
+    return labels
+
+
+def require_head_label(epic, head, labels):
+    """Ends the command unless `labels` holds the epic review's approval of this head.
+
+    The approval node labels the Epic `epic-review-approved:<head sha>` once its spec
+    and standards reviews both approve, so a branch head that moved after the review
+    carries no such label and refuses, saying the review has not approved this head,
+    and lands nothing.
+    """
     if f"{EPIC_REVIEW_APPROVED}{head}" not in labels:
         sys.exit(
             f"factory: the epic review has not approved this head ({head}) of {epic}, so nothing was landed. "
             "Start factory-epic-review on the Epic and let both of its reviews approve this head first."
         )
+
+
+def require_epic_review_approved(repo, epic, head):
+    """Ends the command unless the epic review approved this exact Epic branch head.
+
+    The approval names a head, not a moment, so this gate reads the labels with
+    `epic_review_labels` and asks `require_head_label` for that head's label.
+    """
+    require_head_label(epic, head, epic_review_labels(repo, epic))
+
+
+def require_epic_review_approved_on(repo, epic, head, onto):
+    """Ends the command unless the recorded approval compared this Epic head with `onto`.
+
+    The approval node labels the Epic `epic-review-approved-on:<base branch>:<head>`
+    beside `epic-review-approved:<head>` (fac-as77.51.1), and this gate reads that second
+    label back: a label naming both the branch named with --onto and the Epic branch's
+    current head lets the landing proceed, and anything else refuses in one plain
+    sentence before any branch moves and before the approval is spent, so the same
+    approval is still unused afterwards. A head the approval reviewed against this very
+    branch is named as the reviewed head, not this head; a branch no approval compared
+    against is named with the branch or branches that were compared; an Epic with no
+    such label at all is answered by the head-label gate, whose sentence also covers a
+    head-only approval that names no base. An approval a landing already used refuses
+    too, however it still names the branch and head: one approval lands once.
+    """
+    labels = epic_review_labels(repo, epic)
+    compared = []
+    for label in labels:
+        if not isinstance(label, str) or not label.startswith(EPIC_REVIEW_APPROVED_ON):
+            continue
+        base, separator, approved_head = label[len(EPIC_REVIEW_APPROVED_ON) :].rpartition(":")
+        if separator and base and approved_head:
+            compared.append((base, approved_head))
+    if (onto, head) in compared:
+        return
+    for base, approved_head in compared:
+        if base == onto:
+            sys.exit(
+                f"factory: the epic review approved {epic} against {onto} at head {approved_head}, "
+                f"not this head ({head}), so nothing was landed."
+            )
+    if compared:
+        bases = ", ".join(dict.fromkeys(base for base, _approved in compared))
+        sys.exit(f"factory: the epic review approved {epic} against {bases}, not {onto}, so nothing was landed.")
+    # No label names a base: the head-label gate answers an unapproved head in its own
+    # words, and a head-only approval that stands leaves a comparison against no
+    # recorded base.
+    require_head_label(epic, head, labels)
+    sys.exit(
+        f"factory: the epic review approved {epic}'s head {head} without comparing it with {onto}, "
+        "so nothing was landed."
+    )
+
+
+def require_target_not_protected(repo, onto):
+    """Ends the command when the Profile protects the branch --onto names for this repo.
+
+    Whether the Profile's PROTECTED_TARGETS protects the branch is answered by
+    bin/protected-target, the one owner of that rule, asked here before bin/land is called
+    at all; bin/land's own check stands behind it. This gate keeps factory land's one
+    sentence for the refusal.
+    """
+    project = project_name(repo)
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "protected-target"), project, onto], capture_output=True, text=True
+        )
+    except OSError as failure:
+        sys.exit(f"factory: could not ask bin/protected-target whether {project}'s {onto} is protected: {failure}")
+    if done.returncode == 0:
+        sys.exit(f"factory: the Profile protects {project}'s {onto}, so nothing was landed onto {onto}.")
+    if done.returncode != 1:
+        sys.exit(f"factory: bin/protected-target failed while reading PROTECTED_TARGETS: {done.stderr.strip()}")
+
+
+def project_landing_branch(repo):
+    """The project's landing branch, answered by bin/landing-branch, the one reader.
+
+    The reader names FACTORY_LANDING_BRANCH from the project's .archon/.env where it
+    names one, else develop where the project has it, else main, and refuses by name
+    a landing branch the Profile's PROTECTED_TARGETS protects for this repo. A landing
+    refused that way ends this command with the reader's sentence, before any branch
+    moves and before the epic review's approval is spent, exactly as em refuses it
+    when it cuts a new Epic branch from that branch (fac-as77.51.4).
+    """
+    reader = os.path.join(BIN, "landing-branch")
+    try:
+        done = subprocess.run([reader, repo], capture_output=True, text=True)
+    except OSError:
+        done = None
+    if done is not None and done.returncode == 0 and done.stdout.strip():
+        return done.stdout.strip().splitlines()[0].strip()
+    refusal = done.stderr.strip() if done is not None else ""
+    if refusal:
+        sys.exit(f"factory: {refusal}")
+    sys.exit(
+        f"factory: {project_name(repo)}'s landing branch could not be read, so nothing was landed."
+    )
 
 
 def bead_under_epic(repo, bead_id, epic):
@@ -3218,16 +3347,23 @@ def remove_worktree(main, worktree):
     return not os.path.exists(worktree)
 
 
-def land_epic(epic):
-    """Lands one Epic's branch on develop, or main where there is none, after approval.
+def land_epic(epic, onto=None):
+    """Lands one Epic's branch on the named branch, or on the landing branch, after approval.
 
-    The gates are read before any branch moves: an open Ask on the Epic or a Bead under
-    it refuses first, naming each one and leaving the approval unused, and the epic
-    review must have approved the Epic branch's current head, or the landing refuses
-    with a plain sentence saying the review has not approved this head. No landing Ask
-    is put to the Human for an Epic (fac-mre8.28). With approval the Epic Manager's own
-    worktree lands its branch through bin/land, and only a landing that happened closes
-    the Epic Bead with the landing as its reason, closes the Epic Manager's tab and removes its worktree
+    With no `--onto` the target is the project's landing branch (bin/landing-branch:
+    FACTORY_LANDING_BRANCH where the project names one, else develop where it has one,
+    else main, and a protected landing branch refused by name), and the epic review must
+    have approved the Epic branch's current head.
+    With `--onto <branch>` the named branch is the target instead, and the recorded
+    approval must name that branch and the current head together, refusing any other
+    branch, a head the approval did not review, and a branch the Profile protects,
+    in one plain sentence each before any branch moves and leaving the approval
+    unused (fac-as77.51.2). The gates are read before any branch moves either way:
+    an open Ask on the Epic or a Bead under it refuses first, naming each one and
+    leaving the approval unused. No landing Ask is put to the Human for an Epic
+    (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
+    through bin/land, and only a landing that happened closes the Epic Bead with the
+    landing as its reason, closes the Epic Manager's tab and removes its worktree
     (fac-as77.1.5, fac-as77.1.10).
     """
     main = land_main_checkout()
@@ -3251,7 +3387,7 @@ def land_epic(epic):
     # Manager settles the question first (fac-as77.34.1).
     require_no_open_ask(main, epic)
     git_at(main, "fetch", "-q", "origin")
-    target = "develop" if has_branch(main, "develop") else "main"
+    target = onto or project_landing_branch(main)
     # The approval gate reads the branch's head where the repo names it, before the
     # Epic Manager's worktree is consulted: a landing that already happened removed
     # that worktree, and the refusal for landing again on the spent approval must
@@ -3259,7 +3395,11 @@ def land_epic(epic):
     head = branch_head(main, branch)
     if not head:
         sys.exit(f"factory: {epic}'s Epic branch {branch} could not be read, so nothing was landed.")
-    require_epic_review_approved(main, epic, head)
+    if onto:
+        require_epic_review_approved_on(main, epic, head, onto)
+        require_target_not_protected(main, onto)
+    else:
+        require_epic_review_approved(main, epic, head)
     worktree = os.path.join(
         os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
     )
@@ -3395,24 +3535,42 @@ def land_promote():
 
 
 def land(argv):
-    """Lands an approved Epic, or promotes develop onto main with --promote."""
+    """Lands an approved Epic, on --onto's branch where one is named, or promotes with --promote."""
     promote = False
     epic = None
-    for arg in argv:
+    onto = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
         if arg == "--promote":
             promote = True
+        elif arg == "--onto" or arg.startswith("--onto="):
+            if onto is not None:
+                sys.exit(f"factory: land names one --onto branch at most\n{USAGE}")
+            if arg == "--onto":
+                if index + 1 >= len(argv) or not argv[index + 1]:
+                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
+                onto = argv[index + 1]
+                index += 1
+            else:
+                onto = arg[len("--onto=") :]
+                if not onto:
+                    sys.exit(f"factory: land --onto needs a branch\n{USAGE}")
         elif arg.startswith("-"):
             sys.exit(f"factory: land does not take '{arg}'\n{USAGE}")
         elif epic is None:
             epic = arg
         else:
             sys.exit(f"factory: land names one Epic at most\n{USAGE}")
+        index += 1
+    if promote and onto is not None:
+        sys.exit(f"factory: land --promote takes no --onto branch\n{USAGE}")
     if promote and epic is not None:
         sys.exit(f"factory: land --promote takes no Epic id\n{USAGE}")
     if promote:
         land_promote()
     elif epic is not None:
-        land_epic(epic)
+        land_epic(epic, onto)
     else:
         sys.exit(f"factory: land needs an Epic id, or --promote\n{USAGE}")
 
