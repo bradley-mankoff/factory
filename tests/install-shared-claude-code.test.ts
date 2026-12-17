@@ -210,6 +210,7 @@ const seedBundledBridge = (home: string, agent: "pi-agent" | "pm-agent"): void =
 	mkdirSync(platform, { recursive: true });
 	writeFileSync(join(platform, "claude"), "the bundled Claude Code\n");
 	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [bridge] }, null, 2)}\n`);
+
 	if (agent === "pm-agent") {
 		mkdirSync(join(folder, "pids"), { recursive: true });
 	}
@@ -227,6 +228,9 @@ const seedStoppedManagerRecord = (home: string): string => {
 	return record;
 };
 
+/** What a test does with a stand-in Manager session: stop it, in a finally. */
+type RunningManagerSession = { stop: () => void };
+
 /** A stand-in Manager session running in the Managers' folder: a pi program that stays
  * running with that folder as its PI_CODING_AGENT_DIR, as a Manager's pi does. Like real
  * pi it sets its process title to "pi" at its start, which hides its environment from
@@ -236,7 +240,7 @@ const seedStoppedManagerRecord = (home: string): string => {
  * exec keeps the pid, so the running pi and its record are one process. The record is
  * written here, synchronously at spawn, never by the session itself, so it stands
  * before any install the test runs reads it. Returns a stop for the test's finally. */
-const runningManagerSession = (mac: Mac): { stop: () => void } => {
+const runningManagerSession = (mac: Mac): RunningManagerSession => {
 	const sessionFolder = join(dirname(mac.home), "session-bin");
 	mkdirSync(sessionFolder, { recursive: true });
 	const sessionPi = join(sessionFolder, "pi");
@@ -247,13 +251,17 @@ const runningManagerSession = (mac: Mac): { stop: () => void } => {
 			"setTimeout(() => {}, 60000);\n",
 	);
 	chmodSync(sessionPi, 0o755);
+
 	const child = spawn(sessionPi, [], {
 		detached: true,
 		stdio: "ignore",
 		env: { ...mac.env, PI_CODING_AGENT_DIR: piFolder(mac.home, "pm-agent") },
 	});
+
 	child.unref();
+
 	if (!child.pid) {throw new Error("the stand-in Manager session did not start");}
+
 	const recordFolder = join(piFolder(mac.home, "pm-agent"), "pids");
 
 	mkdirSync(recordFolder, { recursive: true });
@@ -341,6 +349,7 @@ void test("a folder that already holds the bundled Claude Code loses it on the n
 				`the ${agent} bridge settings now name the found claude`,
 			);
 		}
+
 		assert.equal(
 			existsSync(staleRecord),
 			false,
@@ -535,7 +544,7 @@ void test("a folder an earlier install left with a bridge and no bundled copy lo
 
 void test("install over a folder a session is running in keeps its bundled Claude Code copy and says a later install removes it, while a folder with no session running in it loses its copy", () => {
 	const mac = makeMac({ bare: true, claudeOnPath: true });
-	let session: { stop: () => void } | undefined;
+	let session: RunningManagerSession | undefined;
 
 	try {
 		seedBundledBridge(mac.home, "pi-agent");
@@ -571,6 +580,7 @@ void test("install over a folder a session is running in keeps its bundled Claud
 		);
 	} finally {
 		if (session) {session.stop();}
+
 		removeMac(mac);
 	}
 });
@@ -648,6 +658,7 @@ void test("when install cannot tell whether a session is running in a folder, it
 				`the ${agent} folder keeps its bundled Claude Code copy when install cannot tell whether a session runs there`,
 			);
 		}
+
 		const keepLines = keptBundledLines(result);
 
 		assert.equal(keepLines.length, 2, "install says in one line per folder that the bundled copy stays for a later install");
