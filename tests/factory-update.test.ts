@@ -212,11 +212,11 @@ void test("against a GitHub source whose release archive cannot be unpacked, fac
 		// The GitHub channel at the edge stand-ins own: gh names the newest tag and curl
 		// serves bytes that are no archive, so the unpack itself is what refuses.
 		const bin = join(dirname(mac.home), "bin");
-		stub(join(bin, "gh"), "printf 'v1.1\\n'");
+		stub(join(bin, "gh"), String.raw`printf 'v1.1\n'`);
 		stub(join(bin, "curl"), [
 			"out=",
 			"while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; out=$1; fi; shift; done",
-			"printf 'not an archive\\n' > \"$out\"",
+			String.raw`printf 'not an archive\n' > "$out"`,
 		].join("\n"));
 
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }));

@@ -14,8 +14,11 @@
 # still runs is another check's live scratch — checks run in parallel on this Mac — and
 # stays. A direct factory-* folder carries no pid to judge — the folders checks from before
 # one parent per check left when killed outright — so one untouched for six hours is swept
-# as a leftover, while a fresh one stands. tests/fixtures/scratch.ts keeps the same rules
-# for a bare `node --test` run.
+# as a leftover, while a fresh one stands. The six-hour sweep is not limited to test
+# folders: it also takes the Factory's production scratch in $TMPDIR (factory-land-*,
+# factory-promote-* holding a git worktree, factory-em-merge.*, factory-runs*) once one
+# has stood untouched for six hours, which those short-lived folders never reach in
+# normal use. tests/fixtures/scratch.ts keeps the same rules for a bare `node --test` run.
 set -e
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}

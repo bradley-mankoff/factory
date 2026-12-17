@@ -20,6 +20,10 @@
  * check. A direct factory-* folder carries no pid to judge that way — the folders checks
  * before one-parent-per-check left when they were killed outright — so one untouched for
  * six hours is swept as a leftover, while a fresh one, a test still writing to it, stands.
+ * That six-hour sweep is not limited to test folders: it also takes the Factory's own
+ * production scratch in $TMPDIR (factory-land-*, factory-promote-* holding a git worktree,
+ * factory-em-merge.*, factory-runs*) once one has stood untouched for six hours. Those
+ * folders are short-lived, so a folder that old is a leftover either way.
  */
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,10 +49,11 @@ const running = (pid: number): boolean => {
 		process.kill(pid, 0);
 
 		return true;
-	} catch (failure) {
-		// SAFETY: Node's process.kill failure carries the reason as its code, and only
-		// EPERM — a live process another person owns — is read from it here.
-		return (failure as NodeJS.ErrnoException).code === "EPERM";
+	} catch (error) {
+		// Node's process.kill failure is an error carrying the reason as its code, and only
+		// EPERM — a live process another person owns — counts as still running here. An
+		// error with no code is simply not EPERM.
+		return error instanceof Error && "code" in error && error.code === "EPERM";
 	}
 };
 

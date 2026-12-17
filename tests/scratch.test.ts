@@ -156,7 +156,7 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 const checkParentName = /^factory-check-\d+-[A-Za-z0-9]+$/;
 
 /** Wait a little between polls, for a marker a child process writes. */
-const waitBetweenPolls = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
+const waitBetweenPolls = (): Promise<void> => new Promise((resolve) => {setTimeout(resolve, 50);});
 
 /** Read a marker file a child process writes once it is running, waiting until it appears
  * with content; a child that never gets there fails this test by the deadline, not by
@@ -195,6 +195,13 @@ const signalGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
 	}
 };
 
+/** What the hanging child writes in its marker: its scratch folder, its pid and that folder's parent. */
+type RecordedChild = { dir: string; pid: number; parent: string };
+
+/** Whether a parsed marker holds the three fields the child wrote, so the test reads them by that shape or fails naming it. */
+const isRecordedChild = (value: unknown): value is RecordedChild =>
+	typeof value === "object" && value !== null && "dir" in value && typeof value.dir === "string" && "pid" in value && typeof value.pid === "number" && "parent" in value && typeof value.parent === "string";
+
 void test("a test file killed outright leaves its check parent, which the next test file sweeps at its start", { timeout: 120_000 }, async () => {
 	// A check killed outright (SIGKILL, a cancel) never runs its file-end cleanup, so its
 	// parent and every folder in it stay in $TMPDIR. The next test file to import the helper
@@ -212,29 +219,34 @@ void test("a test file killed outright leaves its check parent, which the next t
 		'import { dirname } from "node:path";',
 		'import { test } from "node:test";',
 		"const dir = scratchDir(\"factory-scratch-child-\");",
-		"writeFileSync(process.env.SCRATCH_MARKER, JSON.stringify({ dir, pid: process.pid, parent: dirname(dir) }) + \"\\n\");",
+		String.raw`writeFileSync(process.env.SCRATCH_MARKER, JSON.stringify({ dir, pid: process.pid, parent: dirname(dir) }) + "\n");`,
 		"void test(\"a test that never ends, as a killed check leaves it\", async () => {",
 		"\tawait new Promise((resolve) => setTimeout(resolve, 120_000));",
 		"});",
 		"",
 	].join("\n");
+
 	const hangingFile = join(holder, "hanging.test.ts");
 	writeFileSync(hangingFile, hanging);
 
 	const env = { ...process.env, TMPDIR: childTmp, SCRATCH_MARKER: marker };
 	delete env.NODE_TEST_CONTEXT;
+
 	const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", hangingFile], {
-		encoding: "utf8",
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 
-	let recorded: { dir: string; pid: number; parent: string } | undefined;
+	let recorded: RecordedChild | undefined;
 
 	try {
-		// SAFETY: the child writes this marker itself, as JSON holding its scratch folder,
-		// its pid and its parent, so the three fields read here are the ones it wrote.
-		recorded = JSON.parse(await waitForMarker(marker)) as { dir: string; pid: number; parent: string };
+		// The child writes this marker itself, as JSON holding its scratch folder, its pid
+		// and its parent; the guard takes the value only when it holds those three fields.
+		const parsed: unknown = JSON.parse(await waitForMarker(marker));
+
+		if (!isRecordedChild(parsed)) {assert.fail("the child marker holds its scratch folder, its pid and its parent");}
+
+		recorded = parsed;
 		// The test runner spawns the test file as its own child, and that child — not the
 		// runner this test spawned — owns the check parent and is the process a killed
 		// check takes with it.
@@ -258,12 +270,15 @@ void test("a test file killed outright leaves its check parent, which the next t
 			"});",
 			"",
 		].join("\n");
+
 		const nextFile = join(holder, "next.test.ts");
 		writeFileSync(nextFile, next);
+
 		const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
 			encoding: "utf8",
 			env,
 		});
+
 		assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 		assert.equal(existsSync(recorded.parent), false, "the next start swept the killed child's check parent");
 		assert.deepEqual(readdirSync(childTmp), [], "nothing factory-* is left under the tmpdir after the sweep and the next file's own cleanup");
@@ -281,7 +296,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 });
 
 /** Seed a direct factory folder in `folder`, one untouched for seven hours and one fresh, each holding the file a killed check would leave. */
-const seedStaleAndFreshFolders = (folder: string): { stale: string; fresh: string } => {
+const seedStaleAndFreshFolders = (folder: string) => {
 	const stale = join(folder, "factory-install-stale0");
 	const fresh = join(folder, "factory-install-fresh0");
 	mkdirSync(stale, { recursive: true });
@@ -317,14 +332,17 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 		"});",
 		"",
 	].join("\n");
+
 	const nextFile = join(holder, "next.test.ts");
 	writeFileSync(nextFile, next);
 	const env = { ...process.env, TMPDIR: childTmp };
 	delete env.NODE_TEST_CONTEXT;
+
 	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
 		encoding: "utf8",
 		env,
 	});
+
 	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the next start");
 	assert.equal(readFileSync(join(fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct factory folder is left alone, with its contents");
@@ -354,7 +372,7 @@ const checkStandIn = (): CheckStandIn => {
 			// the record can trust the folder is there: under load the two writes are not
 			// one step, and the record alone once raced ahead of the folder.
 			"mkdir -p \"$TMPDIR/factory-from-node\"",
-			"printf '%s\\n' \"$TMPDIR\" > \"$CHECK_TMP_RECORD\"",
+			String.raw`printf '%s\n' "$TMPDIR" > "$CHECK_TMP_RECORD"`,
 			"if [ \"$CHECK_STUB_MODE\" = hang ]; then sleep 60; fi",
 			"exit \"${CHECK_STUB_EXIT:-0}\"",
 			"",
@@ -375,16 +393,18 @@ const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang") => {
 		CHECK_STUB_MODE: mode,
 		CHECK_TMP_RECORD: standIn.tmpdirRecord,
 	};
+
 	delete env.NODE_TEST_CONTEXT;
+
 	const child = spawn("sh", [join(root, "scripts", "check")], {
 		detached: true,
-		encoding: "utf8",
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
+
 	let output = "";
-	child.stdout?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
-	child.stderr?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+	child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+	child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString(); });
 
 	return { child, output: (): string => output };
 };
@@ -432,7 +452,7 @@ void test("the next scripts/check sweeps a parent left by a check killed outrigh
 	writeFileSync(join(liveParent, "leftover"), "still in use\n");
 
 	const first = spawnCheck(standIn, "hang");
-	let killedParent = "";
+	let killedParent: string;
 
 	try {
 		killedParent = (await waitForMarker(standIn.tmpdirRecord)).trim();
