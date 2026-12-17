@@ -382,7 +382,8 @@ Run's scoped check_command, so the squash it checks is judged by the full check 
 scoped for the work and reviews. That squash check runs through `bin/full-check` inside
 `bin/land`, holding one of the Mac's full-check slots like every other full check
 (fac-as77.44.2). A passed full check records the tree it passed and the command it ran in
-the Run's artifacts (`full-check-passed`), so when the squash tree and the check command are
+the Run's artifacts through `bin/full-check-record`, the one holder of that record's format
+and match, so when the squash tree and the check command are
 exactly the tree and command this Run's recheck already passed — the base has not moved
 since — `bin/land` skips the squash check and its landing note says it skipped it for that
 reason; any other squash tree is checked in full as before, refusing on failure, so nothing

@@ -9,10 +9,12 @@
  *
  * The seam is the helper itself, run as a Workflow node runs it: in a temporary HOME holding
  * the Profile under test, with the check a stub shell command that writes its starts and ends
- * to a log, never the real suite. Each test's scratch folder is removed when the file ends.
+ * to a log, never the real suite. A stub that must hold its slot waits on a release file this
+ * test creates when it has seen what it came to see, so no test proves waiting by sleeping or
+ * by the wall clock. Each test's scratch folder is removed when the file ends.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -45,16 +47,23 @@ const makeMac = (profile: string | null): Mac => {
 
 type Outcome = { status: number | null; stdout: string; stderr: string };
 
+type RunningFullCheck = {
+	done: Promise<Outcome>;
+	/** Everything the helper has printed to its stderr so far, so a test can release a holder once a waiter has said it is waiting. */
+	stderrSoFar: () => string;
+};
+
 /** Run bin/full-check with a label and a stub check command, the way a shell node runs it. */
-const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): Promise<Outcome> =>
-	new Promise((resolve, reject) => {
+const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): RunningFullCheck => {
+	let stderr = "";
+
+	const done = new Promise<Outcome>((resolve, reject) => {
 		const child = spawn(helper, [label, command], {
 			cwd,
 			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, ...env },
 		});
 
 		let stdout = "";
-		let stderr = "";
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString();
 		});
@@ -65,12 +74,23 @@ const runFullCheck = (mac: Mac, label: string, command: string, env: Record<stri
 		child.on("close", (status) => resolve({ status, stdout, stderr }));
 	});
 
+	return { done, stderrSoFar: () => stderr };
+};
+
 /** The starts and ends a stub check wrote to its log, one per line. */
 const events = (log: string): Array<string> => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
 
-/** A stub check that writes `start <word>`, sleeps, then writes `end <word>`. */
-const sleepingCheck = (word: string, seconds: number, log: string): string =>
-	`printf '%s\\n' 'start ${word}' >> '${log}'; sleep ${seconds}; printf '%s\\n' 'end ${word}' >> '${log}'`;
+/** A stub check that writes `start <word>` and `end <word>` to its log, one after the other. */
+const instantCheck = (word: string, log: string): string =>
+	`printf '%s\\n' 'start ${word}' >> '${log}'; printf '%s\\n' 'end ${word}' >> '${log}'`;
+
+/**
+ * A stub check that writes `start <word>`, then waits until <release> exists before writing
+ * `end <word>`: it holds its slot until the test creates that file, however long the test
+ * takes to look, and ends at once when the test does.
+ */
+const blockedCheck = (word: string, log: string, release: string): string =>
+	`printf '%s\\n' 'start ${word}' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done; printf '%s\\n' 'end ${word}' >> '${log}'`;
 
 /** Wait until the condition holds, polling the stub checks' log the way a person watches a Run. */
 const until = async (holds: () => boolean, what: string): Promise<void> => {
@@ -85,52 +105,159 @@ const until = async (holds: () => boolean, what: string): Promise<void> => {
 
 void test("two full checks run at once and a third waits until one ends, then runs, on a Mac whose Profile names no number", async () => {
 	const mac = makeMac("LANDING=pull-request\n");
+	const log = join(mac.dir, "events.log");
+	const releaseFirst = join(mac.dir, "release-first");
+	const releaseSecond = join(mac.dir, "release-second");
+	const running: Array<RunningFullCheck> = [];
 
 	try {
-		const log = join(mac.dir, "events.log");
-		const first = runFullCheck(mac, "first check", sleepingCheck("first", 2, log), { WORKFLOW_ID: "run-first" });
-		const second = runFullCheck(mac, "second check", sleepingCheck("second", 2, log), { WORKFLOW_ID: "run-second" });
+		const first = runFullCheck(mac, "first check", blockedCheck("first", log, releaseFirst), { WORKFLOW_ID: "run-first" });
+		const second = runFullCheck(mac, "second check", blockedCheck("second", log, releaseSecond), { WORKFLOW_ID: "run-second" });
+		running.push(first, second);
 		await until(() => events(log).includes("start first") && events(log).includes("start second"), "both checks to start");
 
-		const third = runFullCheck(mac, "third check", sleepingCheck("third", 0, log), { WORKFLOW_ID: "run-third" });
-		await new Promise((resolve) => { setTimeout(resolve, 600); });
+		const third = runFullCheck(mac, "third check", instantCheck("third", log), { WORKFLOW_ID: "run-third" });
+		running.push(third);
+		await until(() => third.stderrSoFar().includes("waiting for a free slot"), "the third check to say it is waiting");
 		assert.equal(events(log).includes("start third"), false, "the third check has not started while both slots are held");
 
-		// Read the log only once every check has ended, so each end the ordering below
-		// compares against is a line the log really holds, never a missing indexOf.
-		await Promise.all([first, second, third]);
+		writeFileSync(releaseFirst, "");
+		const thirdOutcome = await third.done;
+
+		assert.equal(thirdOutcome.status, 0, thirdOutcome.stderr);
 		const done = events(log);
-		const firstEnd = Math.min(done.indexOf("end first"), done.indexOf("end second"));
-		assert.ok(done.indexOf("start third") > firstEnd, "the third check started only after a held slot ended");
+		assert.ok(done.indexOf("end first") >= 0, "the first check ended into the log");
+		assert.ok(done.indexOf("start third") > done.indexOf("end first"), "the third check started only after a held slot ended");
+	} finally {
+		writeFileSync(releaseFirst, "");
+		writeFileSync(releaseSecond, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a waiting check prints that it is waiting and for whom", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder" });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "waiting check", "printf ran", { WORKFLOW_ID: "run-waiter" });
+		running.push(waiter);
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the waiting check to say it is waiting");
+
+		writeFileSync(releaseHolder, "");
+		const waited = await waiter.done;
+		await holder.done;
+
+		assert.equal(waited.status, 0, waited.stderr);
+		assert.match(waited.stderr, /waiting for a free slot: waiting check/, "the waiting line names the waiting check");
+		assert.match(waited.stderr, /run-waiter/, "the waiting line names the waiting Run");
+		assert.match(waited.stderr, /held by holder check/, "the waiting line names the check holding the slot");
+		assert.match(waited.stderr, /run-holder/, "the waiting line names the Run holding the slot");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a waiting check records the time it waited apart from the time it ran", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder" });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "waiting check", "printf ran", { WORKFLOW_ID: "run-waiter" });
+		running.push(waiter);
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the waiting check to say it is waiting");
+
+		writeFileSync(releaseHolder, "");
+		const waited = await waiter.done;
+		await holder.done;
+
+		assert.equal(waited.status, 0, waited.stderr);
+		const summary = /waiting check.*waited ([\d.]+)s, ran [\d.]+s/.exec(waited.stderr);
+
+		assert.ok(summary, `the helper records the waited and run times apart: ${waited.stderr}`);
+		assert.ok(Number(summary[1]) > 0, `the waiting check waited for the held slot: waited ${summary[1]}s`);
+		const timings = readFileSync(join(mac.artifacts, "full-check-timings"), "utf8");
+		assert.match(timings, /waiting check.*waited [\d.]+s, ran [\d.]+s/, "the Run's artifacts record the waited and run times apart");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a Profile read as a shell file can name its full checks through another of its lines", async () => {
+	const mac = makeMac("ONE=1\nFULL_CHECKS=$ONE\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder" });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "waiting check", "printf ran", { WORKFLOW_ID: "run-waiter" });
+		running.push(waiter);
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the waiting check to wait behind the one slot the Profile named");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a Profile naming FULL_CHECKS=1_0 says so instead of reading it as ten", async () => {
+	const mac = makeMac("FULL_CHECKS=1_0\n");
+
+	try {
+		const checked = await runFullCheck(mac, "some check", "printf checked").done;
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.match(checked.stderr, /FULL_CHECKS='1_0'/, "the warning names the unusable value");
+		assert.match(checked.stderr, /not a positive whole number/, "the warning says the value cannot be used");
 	} finally {
 		mac.remove();
 	}
 });
 
-void test("a Profile naming one full check lets only one run at once, and a waiting check prints that it is waiting and for whom, with the waited time recorded apart from the run time", async () => {
-	const mac = makeMac("FULL_CHECKS=1\n");
+void test("a Profile that ends the shell before FULL_CHECKS can be taken says so instead of silently using two", async () => {
+	const mac = makeMac("FULL_CHECKS=1\nexit 0\n");
 
 	try {
-		const started = join(mac.dir, "holder-started");
-		const holder = runFullCheck(mac, "holder check", `touch '${started}'; sleep 2`, { WORKFLOW_ID: "run-holder" });
-		await until(() => existsSync(started), "the holder to take the slot");
+		const checked = await runFullCheck(mac, "some check", "printf checked").done;
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.match(checked.stdout + checked.stderr, /checked/, "the check still ran");
+		assert.match(checked.stderr, /could not be read as a shell file/, "the warning says the Profile could not be read");
+		assert.match(checked.stderr, /2 full checks run at once/, "the warning says the two the check uses instead");
+	} finally {
+		mac.remove();
+	}
+});
 
-		const waited = await runFullCheck(mac, "waiting check", "sleep 0.1", { WORKFLOW_ID: "run-waiter" });
-		await holder;
+void test("a Profile naming an unusable FULL_CHECKS says so instead of silently using two", async () => {
+	const mac = makeMac("FULL_CHECKS=banana\n");
 
-		assert.match(waited.stderr, /waiting/, "the waiting check says it is waiting");
-		assert.match(waited.stderr, /waiting check/, "the waiting line names the waiting check");
-		assert.match(waited.stderr, /run-waiter/, "the waiting line names the waiting Run");
-		assert.match(waited.stderr, /holder check/, "the waiting line names the check holding the slot");
-		assert.match(waited.stderr, /run-holder/, "the waiting line names the Run holding the slot");
-
-		const summary = /waited ([\d.]+)s, ran ([\d.]+)s/.exec(waited.stderr);
-		assert.ok(summary, `the helper records the waited and run times apart: ${waited.stderr}`);
-		assert.ok(Number(summary[1]) >= 1, `the waiter waited about the holder's stay, not moments: waited ${summary[1]}s`);
-		assert.ok(Number(summary[2]) < 1, `the waiter's own check ran briefly: ran ${summary[2]}s`);
-
-		const timings = readFileSync(join(mac.artifacts, "full-check-timings"), "utf8");
-		assert.match(timings, /waiting check.*waited [\d.]+s, ran [\d.]+s/, "the Run's artifacts record the waited and run times apart");
+	try {
+		const checked = await runFullCheck(mac, "some check", "printf checked").done;
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.match(checked.stdout + checked.stderr, /checked/, "the check still ran");
+		assert.match(checked.stderr, /FULL_CHECKS='banana'/, "the warning names the unusable value");
+		assert.match(checked.stderr, /not a positive whole number/, "the warning says the value cannot be used");
+		assert.match(checked.stderr, /2 full checks run at once/, "the warning says the two the check uses instead");
 	} finally {
 		mac.remove();
 	}
@@ -141,20 +268,21 @@ void test("a slot held by a check that was killed is freed, so a later check run
 
 	try {
 		const pidFile = join(mac.dir, "check.pid");
-		const doomed = runFullCheck(mac, "doomed check", `printf '%s' $$ > '${pidFile}'; exec sleep 30`, { WORKFLOW_ID: "run-doomed" });
+		const release = join(mac.dir, "release-doomed");
+		const doomed = runFullCheck(mac, "doomed check", `printf '%s' $$ > '${pidFile}'; while [ ! -f '${release}' ]; do sleep 0.05; done`, { WORKFLOW_ID: "run-doomed" });
 		await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "", "the doomed check to name its pid");
 
 		process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGKILL");
 
 		const killed = await Promise.race([
-			doomed,
+			doomed.done,
 			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("the helper did not end when its check was killed")), 5000); }),
 		]);
 
 		assert.notEqual(killed.status, 0, "the killed check's helper ends as a failure");
 
 		const later = await Promise.race([
-			runFullCheck(mac, "later check", "printf later", { WORKFLOW_ID: "run-later" }),
+			runFullCheck(mac, "later check", "printf later", { WORKFLOW_ID: "run-later" }).done,
 			new Promise<Outcome>((_resolve, reject) => { setTimeout(() => reject(new Error("a later check waited forever on the killed check's slot")), 5000); }),
 		]);
 
@@ -167,14 +295,22 @@ void test("a slot held by a check that was killed is freed, so a later check run
 
 void test("a Profile naming three full checks lets three run at once", async () => {
 	const mac = makeMac("FULL_CHECKS=3\n");
+	const log = join(mac.dir, "events.log");
+	const release = join(mac.dir, "release-all");
+	const running: Array<RunningFullCheck> = [];
 
 	try {
-		const log = join(mac.dir, "events.log");
-		const runs = ["one", "two", "three"].map((word) => runFullCheck(mac, `${word} check`, sleepingCheck(word, 1.5, log), { WORKFLOW_ID: `run-${word}` }));
+		for (const word of ["one", "two", "three"]) {
+			running.push(runFullCheck(mac, `${word} check`, blockedCheck(word, log, release), { WORKFLOW_ID: `run-${word}` }));
+		}
+
 		await until(() => ["start one", "start two", "start three"].every((event) => events(log).includes(event)), "all three checks to start");
 		assert.equal(events(log).some((event) => event.startsWith("end ")), false, "no check had ended while all three were starting");
-		await Promise.all(runs);
+		writeFileSync(release, "");
+		await Promise.all(running.map((check) => check.done));
 	} finally {
+		writeFileSync(release, "");
+		await Promise.allSettled(running.map((check) => check.done));
 		mac.remove();
 	}
 });
@@ -183,7 +319,7 @@ void test("a full check's own output and exit status pass through the slot helpe
 	const mac = makeMac(null);
 
 	try {
-		const failed = await runFullCheck(mac, "failing check", String.raw`printf 'the check says no\n' >&2; exit 7`);
+		const failed = await runFullCheck(mac, "failing check", String.raw`printf 'the check says no\n' >&2; exit 7`).done;
 		assert.equal(failed.status, 7, "the helper exits with the check's own status, so a node that reads it fails as the check failed");
 		assert.match(failed.stderr, /the check says no/, "the check's output reaches the caller");
 	} finally {
@@ -214,7 +350,7 @@ void test("a passed full check records the tree and command it passed in the Run
 	try {
 		const repo = gitRepo(mac);
 		const command = "printf checked";
-		const passed = await runFullCheck(mac, "recheck", command, {}, repo);
+		const passed = await runFullCheck(mac, "recheck", command, {}, repo).done;
 		assert.equal(passed.status, 0, passed.stderr);
 
 		const record = readFileSync(join(mac.artifacts, "full-check-passed"), "utf8");
@@ -233,7 +369,7 @@ void test("a passed full check in a dirty worktree records nothing in the Run's 
 		// as it stands, but HEAD's tree does not contain helper.sh, so naming that tree
 		// would let a landing skip checking a squash that lacks it (fac-as77.44.3).
 		writeFileSync(join(repo, "helper.sh"), "printf helper\n");
-		const passed = await runFullCheck(mac, "recheck", "test -f helper.sh", {}, repo);
+		const passed = await runFullCheck(mac, "recheck", "test -f helper.sh", {}, repo).done;
 		assert.equal(passed.status, 0, passed.stderr);
 
 		assert.equal(existsSync(join(mac.artifacts, "full-check-passed")), false, "a check that passed only with uncommitted work standing leaves no pass naming HEAD's tree");
@@ -247,9 +383,104 @@ void test("a failed full check records nothing in the Run's artifacts", async ()
 
 	try {
 		const repo = gitRepo(mac);
-		const failed = await runFullCheck(mac, "recheck", "printf nope >&2; exit 3", {}, repo);
+		const failed = await runFullCheck(mac, "recheck", "printf nope >&2; exit 3", {}, repo).done;
 		assert.notEqual(failed.status, 0, "the failed check fails as before");
 		assert.equal(existsSync(join(mac.artifacts, "full-check-passed")), false, "a check that did not pass leaves no pass for a landing to trust");
+	} finally {
+		mac.remove();
+	}
+});
+
+/** bin/full-check-record, the one helper holding a passed full check's record: its name in an artifacts folder, its format, and the match a landing asks it for (fac-as77.44.5). */
+const recordHelper = join(root, "bin", "full-check-record");
+
+/** Run bin/full-check-record the way its callers in bin/land, bin/factory, bin/full-check and the epic review Workflow do. */
+const recordCall = (args: Array<string>) => spawnSync(recordHelper, args, { encoding: "utf8" });
+
+void test("the pass-record helper names the record in an artifacts folder", () => {
+	const mac = makeMac(null);
+
+	try {
+		const named = recordCall(["path", mac.artifacts]);
+		assert.equal(named.status, 0, named.stderr);
+		assert.equal(named.stdout, `${join(mac.artifacts, "full-check-passed")}\n`, "the path is the record's own name in the folder it was given");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper writes the tree first and the command after it", () => {
+	const mac = makeMac(null);
+
+	try {
+		const written = recordCall(["write", mac.artifacts, "tree-abc", "printf checked"]);
+		assert.equal(written.status, 0, written.stderr);
+		assert.equal(readFileSync(join(mac.artifacts, "full-check-passed"), "utf8"), "tree-abc\nprintf checked\n", "the record holds the tree on its first line and the command after it");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper matches the tree and command it recorded", () => {
+	const mac = makeMac(null);
+
+	try {
+		assert.equal(recordCall(["write", mac.artifacts, "tree-abc", "printf checked"]).status, 0);
+		const matched = recordCall(["matches", mac.artifacts, "tree-abc", "printf checked"]);
+		assert.equal(matched.status, 0, "the recorded tree and command match");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper does not match a different command", () => {
+	const mac = makeMac(null);
+
+	try {
+		assert.equal(recordCall(["write", mac.artifacts, "tree-abc", "printf checked"]).status, 0);
+		const matched = recordCall(["matches", mac.artifacts, "tree-abc", "printf other"]);
+		assert.notEqual(matched.status, 0, "a different command is not the pass that was recorded");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper does not match a different tree", () => {
+	const mac = makeMac(null);
+
+	try {
+		assert.equal(recordCall(["write", mac.artifacts, "tree-abc", "printf checked"]).status, 0);
+		const matched = recordCall(["matches", mac.artifacts, "tree-other", "printf checked"]);
+		assert.notEqual(matched.status, 0, "a different tree is not the pass that was recorded");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper does not match where no record stands", () => {
+	const mac = makeMac(null);
+
+	try {
+		const matched = recordCall(["matches", mac.artifacts, "tree-abc", "printf checked"]);
+		assert.notEqual(matched.status, 0, "no record is no pass a landing may trust");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("the pass-record helper places a named record in an artifacts folder under the record's name", () => {
+	const mac = makeMac(null);
+
+	try {
+		const source = join(mac.dir, "named-record");
+		const landingArtifacts = join(mac.dir, "landing-artifacts");
+		mkdirSync(landingArtifacts, { recursive: true });
+		writeFileSync(source, "tree-abc\nprintf checked\n");
+
+		const placed = recordCall(["place", source, landingArtifacts]);
+		assert.equal(placed.status, 0, placed.stderr);
+		assert.equal(readFileSync(join(landingArtifacts, "full-check-passed"), "utf8"), "tree-abc\nprintf checked\n", "the placed record stands where a landing looks for it, word for word");
+		assert.equal(recordCall(["matches", landingArtifacts, "tree-abc", "printf checked"]).status, 0, "and it matches there");
 	} finally {
 		mac.remove();
 	}
@@ -259,4 +490,24 @@ void test("the one shipped Profile names two full checks, the default a Mac with
 	const shipped = readFileSync(join(root, "config", "profile"), "utf8");
 	assert.match(shipped, /^FULL_CHECKS=2$/m, "the shipped Profile names FULL_CHECKS=2");
 	assert.match(shipped, /full checks/i, "a comment says what the number governs");
+});
+
+void test("the glossary defines a full check as the project's FACTORY_CHECK", () => {
+	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+	assert.match(glossary, /^- \*\*Full check\*\*:.*FACTORY_CHECK/m, "a full check is the project's FACTORY_CHECK");
+});
+
+void test("the glossary defines a scoped check as the check_command a Run is given, and says it is not a Scoped edit", () => {
+	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+	const scopedCheck = glossary.split("\n").find((line) => line.startsWith("- **Scoped check**:"));
+
+	assert.ok(scopedCheck, "the glossary has a scoped check entry");
+	assert.match(scopedCheck, /^- \*\*Scoped check\*\*:.*check_command/, "a scoped check is the check_command a Run is given");
+	assert.match(scopedCheck, /not \*\*Scoped\*\*/, "the scoped check entry says it is not a Scoped edit");
+	assert.match(scopedCheck, /chains file/, "the scoped check entry names what a Scoped edit is instead");
+});
+
+void test("the glossary defines a full-check slot by the Profile's FULL_CHECKS", () => {
+	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
+	assert.match(glossary, /^- \*\*Full-check slot\*\*:.*FULL_CHECKS/m, "a full-check slot is one of the FULL_CHECKS full checks a Mac allows at once");
 });

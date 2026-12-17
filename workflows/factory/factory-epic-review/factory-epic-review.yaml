@@ -16,10 +16,12 @@ provider: pi
 # --input check_command='<command>'; every check and the landing then use it. Each check
 # here goes through bin/full-check, which holds one of the Mac's full-check slots (two
 # unless the Profile's FULL_CHECKS names another) while it runs (fac-as77.44.2). Its recheck
-# skips that check when tree and command are exactly the pass its checks node recorded in
-# this Run's artifacts, and its landing node names that record to `factory land`, so the
-# squash check there skips on the same match too: the joined tree gets one full check and
-# not two, not three (fac-as77.44.3).
+# skips that check when bin/full-check-record — the one holder of a pass record's name,
+# format and match — says this tree and command are exactly the pass its checks node
+# recorded in this Run's artifacts, and its landing node names that record to
+# `factory land` by the path the same helper prints, so the squash check there skips on
+# the same match too: the joined tree gets one full check and not two, not three
+# (fac-as77.44.3, fac-as77.44.5).
 inputs:
   check_command:
     default: ""
@@ -160,10 +162,10 @@ nodes:
 
   # The check again after the reviews, as in factory-build, except that the standards node
   # here changes nothing: the checks node already ran this check on this joined tree, and
-  # bin/full-check recorded its pass in this Run's artifacts. When this tree and this command
-  # are exactly that pass, this node skips the check, so the joined tree gets one full check
-  # and not two; otherwise it runs it as before, failing the node, and so stopping the
-  # landing, when the check fails (fac-as77.44.3).
+  # bin/full-check recorded its pass in this Run's artifacts. When bin/full-check-record
+  # says this tree and this command are exactly that pass, this node skips the check, so
+  # the joined tree gets one full check and not two; otherwise it runs it as before,
+  # failing the node, and so stopping the landing, when the check fails (fac-as77.44.3).
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -171,13 +173,9 @@ nodes:
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       tree=$(git rev-parse 'HEAD^{tree}')
-      if [ -f "$ARTIFACTS_DIR/full-check-passed" ]; then
-        passed_tree=$(sed -n '1p' "$ARTIFACTS_DIR/full-check-passed")
-        passed_command=$(tail -n +2 "$ARTIFACTS_DIR/full-check-passed")
-        if [ "$passed_tree" = "$tree" ] && [ "$passed_command" = "$FACTORY_CHECK" ]; then
-          echo "CHECKS SKIPPED: skipping the full check because this tree and check command already passed in this Run"
-          exit 0
-        fi
+      if "$HOME/.local/share/factory/bin/full-check-record" matches "$ARTIFACTS_DIR" "$tree" "$FACTORY_CHECK"; then
+        echo "CHECKS SKIPPED: skipping the full check because this tree and check command already passed in this Run"
+        exit 0
       fi
       out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
@@ -211,14 +209,15 @@ nodes:
   # prefix, is left in the `landing` note bin/finish reads, since `factory land`'s own
   # bin/land calls keep their notes in a folder of their own. That folder of its own is
   # also why this node names this Run's full-check pass record in
-  # FULL_CHECK_PASSED_FILE: `factory land` hands the record to its bin/land call, whose
-  # squash check then skips on the same tree-and-command match the recheck skipped on,
-  # instead of checking the joined tree a second time (fac-as77.44.3).
+  # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it:
+  # `factory land` hands the record to its bin/land call through the same helper,
+  # whose squash check then skips on the same tree-and-command match the recheck
+  # skipped on, instead of checking the joined tree a second time (fac-as77.44.3).
   - id: land-epic
     depends_on: [approve-epic]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      export FULL_CHECK_PASSED_FILE="$ARTIFACTS_DIR/full-check-passed"
+      export FULL_CHECK_PASSED_FILE=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
       out=$("$HOME/.local/share/factory/bin/factory" land "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")") || exit $?
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"

@@ -128,12 +128,18 @@ const checkCommand = (word: string, log: string) => `printf '%s' ${word} >> '${l
 
 const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
 
+type NodeOutcome = { status: number | null; stdout: string; stderr: string };
+
 type Run = {
 	checkLog: string;
 	/** The temporary HOME whose Profile and slot folder a node's full check takes its slot from. */
 	home: string;
+	/** The Run's artifacts folder, where a full check leaves its timings. */
+	artifacts: string;
 	/** Run one shell node of a core Workflow the way Archon does: its own bash, in the Run's repo. */
-	node: (workflow: string, id: string, env: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
+	node: (workflow: string, id: string, env: Record<string, string>) => NodeOutcome;
+	/** Run one shell node without waiting for it, so a test can hold a slot beside it and release the holder only once the node is waiting on it. */
+	nodeAsync: (workflow: string, id: string, env: Record<string, string>) => { done: Promise<NodeOutcome> };
 	/** Which check command ran, one word per run. */
 	ran: () => string;
 	remove: () => void;
@@ -176,27 +182,47 @@ const makeRun = (): Run => {
 	git(repo, ["add", "two.txt"]);
 	git(repo, ["commit", "-q", "-m", "two"]);
 
+	const envFor = (given: Record<string, string>): NodeJS.ProcessEnv => {
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: home,
+			ARTIFACTS_DIR: artifacts,
+			BASE_BRANCH: "main",
+			WORKFLOW_ID: "run-123",
+			LIBRARY: join(root, "workflows"),
+		};
+
+		delete env.INPUTS_CHECK_COMMAND;
+		delete env.FACTORY_CHECK;
+		// The Run this test shapes adopts nothing, so it must not inherit the folder of
+		// whatever Run started the shell the tests run in (fac-02k).
+		delete env.ADOPTED_RUN_DIR;
+
+		return { ...env, ...given };
+	};
+
 	return {
 		checkLog,
 		home,
+		artifacts,
 		node: (workflow, id, given) => {
-			const env: NodeJS.ProcessEnv = {
-				...process.env,
-				HOME: home,
-				ARTIFACTS_DIR: artifacts,
-				BASE_BRANCH: "main",
-				WORKFLOW_ID: "run-123",
-				LIBRARY: join(root, "workflows"),
-			};
-
-			delete env.INPUTS_CHECK_COMMAND;
-			delete env.FACTORY_CHECK;
-			// The Run this test shapes adopts nothing, so it must not inherit the folder of
-			// whatever Run started the shell the tests run in (fac-02k).
-			delete env.ADOPTED_RUN_DIR;
-			const result = spawnSync("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, encoding: "utf8", env: { ...env, ...given } });
+			const result = spawnSync("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, encoding: "utf8", env: envFor(given) });
 
 			return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+		},
+		nodeAsync: (workflow, id, given) => {
+			let stdout = "";
+			let stderr = "";
+
+			const done = new Promise<NodeOutcome>((resolve, reject) => {
+				const child = spawn("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, env: envFor(given) });
+				child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+				child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+				child.on("error", reject);
+				child.on("close", (status) => resolve({ status, stdout, stderr }));
+			});
+
+			return { done };
 		},
 		ran: () => (existsSync(checkLog) ? readFileSync(checkLog, "utf8") : ""),
 		remove: () => rmSync(dir, { recursive: true, force: true }),
@@ -377,31 +403,108 @@ void test("a Run given no check_command names the ambient FACTORY_CHECK in its c
 	}
 });
 
+type SlotHolder = {
+	done: Promise<number | null>;
+	/** Let the holder's stub check end, freeing the slot it holds. */
+	release: () => void;
+};
+
+/**
+ * Poll `holds` until it holds, giving up after `boundMs`. The bound is only a failure
+ * deadline for a thing that never happens, never the proof: callers assert on what
+ * holding — or, for a promise that settles, on its settling before the bound — let
+ * them see, not on how long the polling took.
+ */
+const waitUntil = async (holds: () => boolean, boundMs: number): Promise<boolean> => {
+	for (let waited = 0; waited < boundMs; waited += 25) {
+		if (holds()) {return true;}
+
+		await new Promise((resolve) => { setTimeout(resolve, 25); });
+	}
+
+	return holds();
+};
+
 /**
  * Hold this Run's one full-check slot (its Profile names FULL_CHECKS=1) with a stub full
- * check, resolving once a node run beside it can only proceed by waiting for the slot.
- * The hold ends when the stub's sleep does, a couple of seconds on.
+ * check, resolving once the stub is running in the slot. The stub waits on a release file
+ * rather than a clock, so it holds the slot for exactly as long as the test beside it
+ * takes: the test releases it once the node it is watching has come to wait on the slot,
+ * and the node then runs with no timed hold to outlast or fall short of.
  */
-const holdTheSlot = async (run: Run): Promise<{ done: Promise<number | null> }> => {
-	const started = join(dirname(run.checkLog), "holder-started");
+const holdTheSlot = async (run: Run): Promise<SlotHolder> => {
+	const folder = dirname(run.checkLog);
+	const started = join(folder, "holder-started");
+	const releaseFile = join(folder, "holder-release");
+	const holderArtifacts = join(folder, "holder-artifacts");
+	mkdirSync(holderArtifacts, { recursive: true });
 
 	const done = new Promise<number | null>((resolve, reject) => {
-		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; sleep 2`], {
+		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; while [ ! -f '${releaseFile}' ]; do sleep 0.05; done`], {
 			cwd: run.home,
-			env: { ...process.env, HOME: run.home, WORKFLOW_ID: "holder-run" },
+			env: { ...process.env, HOME: run.home, ARTIFACTS_DIR: holderArtifacts, WORKFLOW_ID: "holder-run" },
 		});
 
 		child.on("error", reject);
 		child.on("close", (status) => resolve(status));
 	});
 
-	for (let waited = 0; waited < 5000 && !existsSync(started); waited += 25) {
-		await new Promise((resolve) => { setTimeout(resolve, 25); });
+	const tookTheSlot = await waitUntil(() => existsSync(started), 5000);
+
+	assert.ok(tookTheSlot, "the holder took the slot");
+
+	return { done, release: () => { writeFileSync(releaseFile, ""); } };
+};
+
+/**
+ * Wait until a second process holds this Run's one slot file open beside the holder: the
+ * check that opened it is bin/full-check trying for the lock it already found held, about
+ * to print that it is waiting. Releasing the holder on that sighting — never on a clock —
+ * is what makes the node's own waiting line, or its recorded waited time, the proof this
+ * file asserts on below.
+ */
+const untilCheckWaitsAtSlot = async (run: Run): Promise<void> => {
+	const lock = join(run.home, ".local", "share", "factory", "check-slots", "slot-1.lock");
+
+	const waitsAtSlot = await waitUntil(() => {
+		const listing = spawnSync("lsof", ["-t", lock], { encoding: "utf8" });
+		const holders = new Set((listing.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean));
+
+		return holders.size >= 2;
+	}, 10_000);
+
+	assert.ok(waitsAtSlot, "no full check came to wait at the held slot: no second process opened its lock file");
+};
+
+/** Whether a promise settled within the bound, polling it rather than racing a timer that outlives the test. */
+const settledWithin = async <T>(promise: Promise<T>, boundMs: number): Promise<boolean> => {
+	let settled = false;
+	void promise.then(() => { settled = true; }, () => { settled = true; });
+
+	return waitUntil(() => settled, boundMs);
+};
+
+/**
+ * Run one full-check site behind a held slot and return its outcome, releasing the
+ * holder only once the site's own full check has come to wait at the slot. What the
+ * caller asserts on afterwards is the site's own evidence of that wait — its waiting
+ * line, or a landing's recorded waited time — never anything this helper observed
+ * while the site was held.
+ */
+const runHeldFullCheckSite = async (run: Run, workflow: string, node: string, given: Record<string, string>): Promise<NodeOutcome> => {
+	const holder = await holdTheSlot(run);
+
+	try {
+		const running = run.nodeAsync(workflow, node, given);
+
+		await untilCheckWaitsAtSlot(run);
+		holder.release();
+
+		return await running.done;
+	} finally {
+		holder.release();
+		await holder.done;
 	}
-
-	assert.ok(existsSync(started), "the holder took the slot");
-
-	return { done };
 };
 
 /** The env for a site given no scoped check: the ambient FACTORY_CHECK alone. */
@@ -411,10 +514,13 @@ const ambientOnly = (log: string) => ({ FACTORY_CHECK: checkCommand("ambient", l
 const ambientWithScoped = (workflow: string) => (log: string) => ({ FACTORY_CHECK: checkCommand("ambient", log), ...scopedCheckEnv(workflow, checkCommand("scoped", log)) });
 
 /**
- * Every site that runs a project's full check (fac-as77.44.2): a build's checks node given
- * no scoped check, recheck in both builds, factory-epic-review's checks and recheck,
- * factory-task's checks, and bin/land's squash check through a build's land node. Each
- * runs the ambient FACTORY_CHECK — never a scoped check_command a build was given.
+ * Every site that runs a project's full check and shows its waiting line in the output
+ * its node captures (fac-as77.44.2): a build's checks node given no scoped check,
+ * recheck in both builds, factory-epic-review's checks and recheck, and
+ * factory-task's checks. Each runs the ambient FACTORY_CHECK — never a scoped
+ * check_command a build was given. Bin/land's squash check through a build's land
+ * node waits the same way but shows no waiting line on success, so it has its own
+ * test below, asserting on the waited time its landing's record holds.
  */
 const fullCheckSites = [
 	{ workflow: "factory-build", node: "checks", given: ambientOnly },
@@ -424,46 +530,80 @@ const fullCheckSites = [
 	{ workflow: "factory-epic-review", node: "checks", given: ambientOnly },
 	{ workflow: "factory-epic-review", node: "recheck", given: ambientOnly },
 	{ workflow: "factory-task", node: "checks", given: ambientOnly },
-	{ workflow: "factory-build", node: "land", given: ambientWithScoped("factory-build") },
 ];
 
-void test("every full-check site waits for the Mac's full-check slot while another full check holds it, then runs the full check", async () => {
-	for (const site of fullCheckSites) {
+/**
+ * One full-check site, held behind another full check: the holder is released only once
+ * this site's own full check has come to wait at the slot, and the waiting line its
+ * captured output carries, naming the holder, is the proof. No test here measures the
+ * wall clock.
+ */
+for (const site of fullCheckSites) {
+	void test(`${site.workflow}'s ${site.node} waits for the full-check slot another full check holds, says so, then runs the full check`, async () => {
 		const run = makeRun();
 
 		try {
-			const holder = await holdTheSlot(run);
-			const began = Date.now();
-			const result = run.node(site.workflow, site.node, site.given(run.checkLog));
-			const elapsed = Date.now() - began;
-			await holder.done;
+			const result = await runHeldFullCheckSite(run, site.workflow, site.node, site.given(run.checkLog));
+
 			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
-			assert.ok(elapsed >= 1000, `${site.workflow}'s ${site.node} waited for the held slot instead of running at once (${elapsed}ms)`);
 			assert.equal(run.ran(), "ambient", `${site.workflow}'s ${site.node} ran the full check once the slot freed`);
+			assert.match(result.stdout + result.stderr, /waiting for a free slot: .*held by holder check/, `${site.workflow}'s ${site.node} printed that it was waiting, and for the holder`);
 		} finally {
 			run.remove();
 		}
+	});
+}
+
+void test("factory-build's land waits for the full-check slot another full check holds, records the time it waited, then runs the full check", async () => {
+	const run = makeRun();
+
+	try {
+		const given = ambientWithScoped("factory-build");
+		const result = await runHeldFullCheckSite(run, "factory-build", "land", given(run.checkLog));
+
+		assert.equal(result.status, 0, `factory-build's land: ${result.stderr}`);
+		assert.equal(run.ran(), "ambient", "factory-build's land ran the full check once the slot freed");
+
+		// Bin/land keeps a successful check's output to itself, so the waited time
+		// full-check recorded in this Run's artifacts is the wait it can show.
+		const timings = readFileSync(join(run.artifacts, "full-check-timings"), "utf8");
+		const summary = /waited ([\d.]+)s, ran [\d.]+s/.exec(timings);
+
+		assert.ok(summary, `the landing's full check recorded its waited and run times: ${timings}`);
+		assert.ok(Number(summary[1]) > 0, `the landing's full check waited for the slot: waited ${summary[1]}s`);
+	} finally {
+		run.remove();
 	}
 });
 
-void test("a build's scoped check takes no full-check slot: it runs at once while another full check holds the slot", async () => {
-	for (const workflow of ["factory-build", "factory-build-gated"]) {
+for (const workflow of ["factory-build", "factory-build-gated"]) {
+	void test(`${workflow}'s scoped check takes no full-check slot: it runs while another full check holds the slot`, async () => {
 		const run = makeRun();
+		let holder: SlotHolder | undefined;
 
 		try {
-			const holder = await holdTheSlot(run);
-			const began = Date.now();
-			const result = run.node(workflow, "checks", { FACTORY_CHECK: checkCommand("ambient", run.checkLog), ...scopedCheckEnv(workflow, checkCommand("scoped", run.checkLog)) });
-			const elapsed = Date.now() - began;
-			await holder.done;
+			holder = await holdTheSlot(run);
+			const running = run.nodeAsync(workflow, "checks", { FACTORY_CHECK: checkCommand("ambient", run.checkLog), ...scopedCheckEnv(workflow, checkCommand("scoped", run.checkLog)) });
+			const ranWithoutSlot = await settledWithin(running.done, 10_000);
+
+			if (!ranWithoutSlot) {
+				holder.release();
+				await running.done;
+				assert.fail(`${workflow}'s scoped checks node waited for a slot a scoped check never takes`);
+			}
+
+			const result = await running.done;
 			assert.equal(result.status, 0, `${workflow}'s checks: ${result.stderr}`);
-			assert.ok(elapsed < 1000, `${workflow}'s scoped checks node did not wait for the slot (${elapsed}ms)`);
 			assert.equal(run.ran(), "scoped", `${workflow}'s scoped checks node ran the scoped check`);
+			const holderState = await Promise.race([holder.done.then(() => "done"), Promise.resolve("holding")]);
+			assert.equal(holderState, "holding", "the scoped check ran while the holder still held the slot, so it never waited for it");
 		} finally {
+			holder?.release();
+			await holder?.done;
 			run.remove();
 		}
-	}
-});
+	});
+}
 
 void test("a Run given no check_command runs the ambient FACTORY_CHECK at every check and landing site, as before", () => {
 	for (const [workflow, nodes] of Object.entries(buildScopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}

@@ -12,19 +12,23 @@ whose check it was.
 
 At most the number of full checks named by the Profile's FULL_CHECKS line run at the
 same moment on the Mac, across every project: the slots live in one folder under the
-Factory root, `~/.local/share/factory/check-slots`, whoever runs the check. A Profile
-that names no number, or no usable number, gets two, the default the study behind this
-helper chose. A check that finds no free slot waits, printing that it is waiting, for
-which Run and project it is, and which checks hold the slots. When the check ends, the
-helper prints — and, when the Run names its artifacts folder, appends one line there —
-the time the check waited for its slot apart from the time it ran, so a Run's record
-says the Mac was busy rather than that the check was slow.
+Factory root, `~/.local/share/factory/check-slots`, whoever runs the check. The Profile
+is a shell file, so this helper reads it the way a shell script does, by sourcing it in
+`sh` and taking the value that leaves; a Profile that names no number gets two, the
+default the study behind this helper chose, and one that names a number no check can
+use — words, or fewer than one — says so on its stderr and gets two as well,
+rather than waiting forever on slots that can never free. A check that finds no free
+slot waits, printing that it is waiting, for which Run and project it is, and which
+checks hold the slots. When the check ends, the helper prints — and, when the Run names
+its artifacts folder, appends one line there — the time the check waited for its slot
+apart from the time it ran, so a Run's record says the Mac was busy rather than that
+the check was slow.
 
 A check that passes also records, in the Run's artifacts folder when it names one, the git
-tree it passed and the command it ran, in `full-check-passed`: the tree on the first line and
-the command after it. A check that fails records nothing there, so a landing or a later node
-in the same Run skips its own full check only for a tree and command this helper already
-passed (fac-as77.44.3). The check runs on the working folder, so nothing is recorded while
+tree it passed and the command it ran, through `bin/full-check-record`, the one holder of
+that record's name, format and match. A check that fails records nothing there, so a landing
+or a later node in the same Run skips its own full check only for a tree and command this
+helper already passed (fac-as77.44.3). The check runs on the working folder, so nothing is recorded while
 that folder differs from HEAD's tree — uncommitted or untracked work standing there is not
 in the tree a record would name, and a landing trusting it could skip checking a squash
 that lacks it. Outside a git repository there is no tree to record, so nothing is
@@ -41,7 +45,6 @@ directly, so only a project's full check takes a slot.
 """
 import fcntl
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -53,22 +56,60 @@ POLL_SECONDS = 0.25
 
 
 def slot_count(home):
-    """The full checks this Mac allows at once: the Profile's FULL_CHECKS, else two."""
+    """The full checks this Mac allows at once: the Profile's FULL_CHECKS, else two.
+
+    The Profile is a plain shell file of KEY=value lines, so it is read by sourcing it
+    in `sh` — the way bin/land sources it — and taking the FULL_CHECKS that leaves:
+    a quoted value, or one named through another of the Profile's own lines, counts
+    exactly as it would for a shell script. A missing Profile, or one naming no
+    FULL_CHECKS, gets the default two in silence, as a Profile written before the key
+    existed must. A value that names no positive whole number is said plainly on
+    stderr and gets the default too: zero slots would wait forever, and words would
+    wait on a guess nobody was told about. A reading that leaves no value to take
+    at all — the shell could not source the file, or the file ended the shell before
+    the value could be printed — is said plainly in those terms instead of silently
+    using two.
+    """
     profile = home / ".config" / "factory" / "profile"
-    try:
-        text = profile.read_text()
-    except OSError:
+    if not profile.is_file():
         return DEFAULT_SLOTS
-    for line in text.splitlines():
-        matched = re.match(r"""\s*FULL_CHECKS=['"]?([^'"\s#]+)['"]?\s*(#.*)?$""", line)
-        if matched:
-            try:
-                count = int(matched.group(1))
-            except ValueError:
-                return DEFAULT_SLOTS
-            # Zero slots would wait forever, so an unusable number is no number.
-            return count if count > 0 else DEFAULT_SLOTS
-    return DEFAULT_SLOTS
+    try:
+        sourced = subprocess.run(
+            ["/bin/sh", "-c", 'unset FULL_CHECKS; . "$1"; printf "\\n__FULL_CHECKS__=%s\\n" "${FULL_CHECKS-}"', "sh", str(profile)],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        sourced = None
+    # No marker line at all means the reading left no FULL_CHECKS to take: the shell
+    # failed or was ended by the file itself. An empty value after the marker is a
+    # Profile naming none, which keeps the silent default above.
+    value = None
+    if sourced is not None and sourced.returncode == 0:
+        for line in sourced.stdout.splitlines():
+            if line.startswith("__FULL_CHECKS__="):
+                value = line[len("__FULL_CHECKS__="):]
+    if value is None:
+        print(
+            f"full-check: the Profile at {profile} could not be read as a shell file, "
+            f"so {DEFAULT_SLOTS} full checks run at once",
+            file=sys.stderr, flush=True,
+        )
+        return DEFAULT_SLOTS
+    text = value.strip()
+    if not text:
+        return DEFAULT_SLOTS
+    # Only an optional plus and plain digits name a number a shell script could use:
+    # int() alone would also read 1_0 as ten, which no shell arithmetic accepts.
+    digits = text[1:] if text.startswith("+") else text
+    count = int(digits, 10) if digits.isascii() and digits.isdigit() else 0
+    if count <= 0:
+        print(
+            f"full-check: the Profile at {profile} names FULL_CHECKS='{value.strip()}', "
+            f"which is not a positive whole number, so {DEFAULT_SLOTS} full checks run at once",
+            file=sys.stderr, flush=True,
+        )
+        return DEFAULT_SLOTS
+    return count
 
 
 def head_tree_if_clean():
@@ -218,10 +259,15 @@ def main(argv):
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
         # to trust. The folder must still be exactly that tree when the check ends, so work
         # the check itself left standing cannot make the record name a tree it never saw
-        # checked. Best effort, like the timings line below.
+        # checked. The record itself is written by bin/full-check-record beside this
+        # helper, the one place its name and format live (fac-as77.44.5). Best effort,
+        # like the timings line below.
         try:
-            (Path(artifacts) / "full-check-passed").write_text(f"{tree}\n{command}\n")
-        except OSError:
+            subprocess.run(
+                [str(Path(__file__).resolve().parent / "full-check-record"), "write", artifacts, tree, command],
+                capture_output=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
             pass
     if artifacts:
         try:

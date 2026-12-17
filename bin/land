@@ -388,21 +388,19 @@ squash)
 	git -C "$tmp/tree" commit -q -m "$message"
 	# The squash is not checked again when this Run already passed this very tree with this
 	# very check command: bin/full-check records a passed check's tree and command in the
-	# Run's artifacts, and the squash tree is that tree exactly when the base has not moved
-	# since the recheck that passed it (fac-as77.44.3). `factory land` copies the record its
-	# caller names into the folder it gives this landing for its note, so an epic review
-	# landing through it skips on the same match. Any other squash — the base moved, so
+	# Run's artifacts through bin/full-check-record, the one holder of that record's name,
+	# format and match, which this landing asks here, and the squash tree is that tree
+	# exactly when the base has not moved since the recheck that passed it
+	# (fac-as77.44.3). `factory land` places the record its caller names into the folder it
+	# gives this landing for its note through the same helper, so an epic review landing
+	# through it skips on the same match. Any other squash — the base moved, so
 	# its tree differs, or no check passed this tree and command here — is checked in full
 	# below, so nothing lands unchecked; a gate inside the project's check therefore still
 	# runs on every tree that can land.
 	squash_tree=$(git -C "$tmp/tree" rev-parse 'HEAD^{tree}')
 	skipped_check=
-	if [ -n "${ARTIFACTS_DIR:-}" ] && [ -f "$ARTIFACTS_DIR/full-check-passed" ]; then
-		passed_tree=$(sed -n '1p' "$ARTIFACTS_DIR/full-check-passed")
-		passed_command=$(tail -n +2 "$ARTIFACTS_DIR/full-check-passed")
-		if [ "$passed_tree" = "$squash_tree" ] && [ "$passed_command" = "$FACTORY_CHECK" ]; then
-			skipped_check=1
-		fi
+	if [ -n "${ARTIFACTS_DIR:-}" ] && "$here/full-check-record" matches "$ARTIFACTS_DIR" "$squash_tree" "$FACTORY_CHECK"; then
+		skipped_check=1
 	fi
 	# The words a skipped check adds to a landing note, in one place: the hold note
 	# and the pushed note below both carry them, and a wording change edits one line.

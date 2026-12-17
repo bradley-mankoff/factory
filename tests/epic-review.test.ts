@@ -5,13 +5,15 @@
  * cannot be landed by their approval. The seam is the Workflow's own nodes as the YAML
  * writes them, read out and run in a real repository the way Archon runs them, with the
  * real bin/bead and a stand-in `bd` at the Beads edge holding its labels in one file, so
- * a test reads back what approve-epic wrote through that edge. `factory land` reading the
- * label back is covered at its own seam in factory-land.test.ts.
+ * a test reads back what approve-epic wrote through that edge. The land-epic node runs
+ * the real `factory land` at that same seam — its own seam in factory-land.test.ts covers
+ * the refusals — so a test reads back what its landing did through the bare remote and
+ * the Beads edge, never through a stand-in for a command this repo owns.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -53,13 +55,15 @@ function isText(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** A guard that checks the stand-in bd's state file before the test reads its labels and comments. */
-function isBdState(value: unknown): value is { labels: Array<string>; comments: Array<string> } {
+/** A guard that checks the stand-in bd's state file before the test reads its labels, comments and close. */
+function isBdState(value: unknown): value is { labels: Array<string>; comments: Array<string>; status?: string; close_reason?: string } {
 	return (
 		typeof value === "object" &&
 		value !== null &&
 		"labels" in value &&
 		"comments" in value &&
+		(!("status" in value) || value.status === undefined || isText(value.status)) &&
+		(!("close_reason" in value) || value.close_reason === undefined || isText(value.close_reason)) &&
 		Array.isArray(value.labels) &&
 		value.labels.every(isText) &&
 		Array.isArray(value.comments) &&
@@ -69,7 +73,9 @@ function isBdState(value: unknown): value is { labels: Array<string>; comments: 
 
 type Run = {
 	dir: string;
+	home: string;
 	repo: string;
+	remote: string;
 	artifacts: string;
 	/** The Epic branch's head in the repo, read back through git. */
 	head: () => string;
@@ -81,6 +87,10 @@ type Run = {
 	labels: () => Array<string>;
 	/** The comments the stand-in bd holds for the Epic. */
 	comments: () => Array<string>;
+	/** The Epic's status in the stand-in bd, as a landing leaves it closed. */
+	status: () => string;
+	/** The reason the stand-in bd closed the Epic with, or nothing while it stands open. */
+	closeReason: () => string;
 	/** One more commit on the Epic branch, as a late Run landing there would make. */
 	advanceEpicBranch: () => void;
 	remove: () => void;
@@ -104,24 +114,50 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 	symlinkSync(join(root, "bin", "bead"), join(factoryBin, "bead"));
-	writeFileSync(stateFile, JSON.stringify({ labels: [`epic-branch:${labelledBranch}`], comments: [] }) + "\n");
+	writeFileSync(stateFile, JSON.stringify({ labels: [`epic-branch:${labelledBranch}`], comments: [], status: "open" }) + "\n");
+	// The Profile and projects file a real `factory land` reads in this HOME: this Mac
+	// lands by squash, and the squash landing reaches the repo named `repo`, which is
+	// this scratch repo's folder name.
+	mkdirSync(join(home, ".config", "factory"), { recursive: true });
+	writeFileSync(join(home, ".config", "factory", "projects"), `${repo}\n`);
+	writeFileSync(join(home, ".config", "factory", "profile"), 'LANDING=squash\nPROTECTED_TARGETS="repo"\n');
 
 	// Beads, at the edge: `label list` prints one label per line the way the real bd
-	// does, and add, remove and comments keep their state in the one file.
+	// does (and the labels as JSON when asked), `show` answers the one Epic as bd
+	// would, `list` answers the label reads a landing makes, and add, remove,
+	// comments and close keep their state in the one file, `-C <repo>` set aside the
+	// way the real bd sets its folder aside.
 	const bdStub = [
 		"#!/usr/bin/env node",
 		'const fs = require("node:fs");',
 		"const state = JSON.parse(fs.readFileSync(process.env.BD_STATE, \"utf8\"));",
 		String.raw`const save = () => fs.writeFileSync(process.env.BD_STATE, JSON.stringify(state) + "\n");`,
-		"const args = process.argv.slice(2);",
+		"let args = process.argv.slice(2);",
+		'if (args[0] === "-C") args = args.slice(2);',
+		'const epicRecord = () => ({ id: "fac-9", issue_type: "epic", title: "Build the Epic work", status: state.status || "open", close_reason: state.close_reason, labels: state.labels, created_at: "2026-12-01T00:00:00Z" });',
 		'if (args[0] === "label" && args[1] === "list") {',
-		String.raw`  process.stdout.write(state.labels.map((l) => " - " + l + "\n").join(""));`,
+		String.raw`  if (args.includes("--json")) process.stdout.write(JSON.stringify(state.labels) + "\n");`,
+		String.raw`  else process.stdout.write(state.labels.map((l) => " - " + l + "\n").join(""));`,
 		'} else if (args[0] === "label" && args[1] === "add") {',
 		"  if (!state.labels.includes(args[3])) state.labels.push(args[3]); save();",
 		'} else if (args[0] === "label" && args[1] === "remove") {',
 		"  state.labels = state.labels.filter((l) => l !== args[3]); save();",
 		'} else if (args[0] === "comments" && args[1] === "add") {',
 		"  state.comments.push(args[3]); save();",
+		'} else if (args[0] === "comments") {',
+		String.raw`  process.stdout.write(JSON.stringify(state.comments.map((text) => ({ text }))) + "\n");`,
+		'} else if (args[0] === "show") {',
+		String.raw`  process.stdout.write(JSON.stringify([epicRecord()]) + "\n");`,
+		'} else if (args[0] === "list") {',
+		"  const flagValue = (name) => { const found = args.indexOf(name); return found === -1 ? null : args[found + 1]; };",
+		"  const pattern = flagValue(\"--label-pattern\");",
+		"  const label = flagValue(\"--label\");",
+		String.raw`  const prefix = pattern === null ? null : pattern.replace(/:\*$/, ":");`,
+		"  const rows = (label === null || state.labels.includes(label)) && (prefix === null || state.labels.some((name) => name.startsWith(prefix))) ? [epicRecord()] : [];",
+		String.raw`  process.stdout.write(JSON.stringify(rows) + "\n");`,
+		'} else if (args[0] === "close") {',
+		"  const reasonAt = args.indexOf(\"--reason\");",
+		"  state.status = \"closed\"; state.close_reason = reasonAt === -1 ? \"\" : args[reasonAt + 1]; save();",
 		"} else {",
 		String.raw`  process.stderr.write("bd stand-in: unhandled " + args.join(" ") + "\n"); process.exit(1);`,
 		"}",
@@ -129,6 +165,9 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	].join("\n");
 
 	writeFileSync(join(stubBin, "bd"), bdStub, { mode: 0o755 });
+	// herdr, at the edge: a real `factory land` closes the Epic Manager's tab through
+	// it, and a pane list naming no pane is the whole of its part here.
+	writeFileSync(join(stubBin, "herdr"), "#!/bin/sh\nif [ \"$1 $2\" = \"pane list\" ]; then printf '{\"result\":{\"panes\":[]}}\\n'; fi\nexit 0\n", { mode: 0o755 });
 
 	git(dir, ["init", "-q", "-b", "main", repo]);
 	git(repo, ["config", "user.email", "run@example.com"]);
@@ -142,6 +181,17 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	git(repo, ["commit", "-q", "-m", "Epic work"]);
 	git(repo, ["checkout", "-q", "main"]);
 
+	// The bare remote a real landing pushes to, and the project's own landing beside
+	// it, kept out of git's sight through info/exclude the way a project set up by
+	// the Factory keeps its `.archon/.env`.
+	const remote = join(dir, "remote.git");
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	git(repo, ["remote", "add", "origin", remote]);
+	git(repo, ["push", "-q", "origin", "main", epicBranch]);
+	mkdirSync(join(repo, ".archon"), { recursive: true });
+	writeFileSync(join(repo, ".archon", ".env"), "FACTORY_LANDING=squash\n");
+	writeFileSync(join(repo, ".git", "info", "exclude"), ".archon/.env\n");
+
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: home,
@@ -154,9 +204,11 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 
 	delete env.ADOPTED_RUN_DIR;
 	delete env.FACTORY_CHECK;
+	delete env.FACTORY_LANDING;
 	delete env.INPUTS_CHECK_COMMAND;
+	delete env.FULL_CHECK_PASSED_FILE;
 
-	const readState = (): { labels: Array<string>; comments: Array<string> } => {
+	const readState = (): { labels: Array<string>; comments: Array<string>; status?: string; close_reason?: string } => {
 		const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
 
 		if (!isBdState(parsed)) {
@@ -168,7 +220,9 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 
 	return {
 		dir,
+		home,
 		repo,
+		remote,
 		artifacts,
 		factoryBin,
 		head: () => git(repo, ["rev-parse", `refs/heads/${epicBranch}`]).trim(),
@@ -179,6 +233,8 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 		},
 		labels: () => readState().labels,
 		comments: () => readState().comments,
+		status: () => readState().status ?? "open",
+		closeReason: () => readState().close_reason ?? "",
 		advanceEpicBranch: () => {
 			git(repo, ["checkout", "-q", epicBranch]);
 			writeFileSync(join(repo, "late.txt"), "a late commit\n");
@@ -227,6 +283,7 @@ void test("epic-target fails when the Epic branch label names a branch the repo 
  */
 const standOnEpicTree = (run: Run): void => {
 	symlinkSync(join(root, "bin", "full-check"), join(run.factoryBin, "full-check"));
+	symlinkSync(join(root, "bin", "full-check-record"), join(run.factoryBin, "full-check-record"));
 	git(run.repo, ["checkout", "-q", epicBranch]);
 };
 
@@ -336,38 +393,71 @@ void test("approve-epic refuses when the Epic branch moved after the reviews jud
 	}
 });
 
-void test("land-epic passes the check --input check_command gives it to factory land, ahead of FACTORY_CHECK", () => {
+/**
+ * Stand up what a real `factory land` needs beside this Run, with this repo standing
+ * anywhere but on the Epic branch: the real bin/factory where the Workflow finds it,
+ * the Epic Manager's worktree on the Epic branch under this HOME, and the approval
+ * this Workflow's own epic-target and approve-epic nodes record for that head. The
+ * landing that follows is the real command's, at the seam the Workflow crosses.
+ */
+const prepareRealLanding = (run: Run): void => {
+	symlinkSync(join(root, "bin", "factory"), join(run.factoryBin, "factory"));
+	const worktree = join(run.home, ".local", "share", "factory", "epics", "repo", epic);
+	mkdirSync(dirname(worktree), { recursive: true });
+	git(run.repo, ["worktree", "add", "-q", worktree, epicBranch]);
+	assert.equal(run.node("epic-target").status, 0, "epic-target saved the head for the reviews' approval");
+	assert.equal(run.node("approve-epic").status, 0, "approve-epic labelled the reviewed head");
+};
+
+void test("land-epic passes the check --input check_command gives it to the real factory land, ahead of FACTORY_CHECK, so its squash check runs that check", () => {
 	const run = makeRun();
 
 	try {
-		// `factory land` at the edge: it prints the check its environment carries, so the
-		// test reads back what land-epic passed on without landing anything.
-		writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf 'factory: landed with check %s\\n' \"${FACTORY_CHECK-<unset>}\"\n", { mode: 0o755 });
+		const log = join(run.dir, "check.log");
+		prepareRealLanding(run);
 
-		const result = run.node("land-epic", { FACTORY_CHECK: "printf ambient", INPUTS_CHECK_COMMAND: "printf scoped" });
+		const result = run.node("land-epic", {
+			FACTORY_CHECK: 'printf ambient >> "$CHECK_LOG"',
+			INPUTS_CHECK_COMMAND: 'printf scoped >> "$CHECK_LOG"',
+			CHECK_LOG: log,
+		});
 
-		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /landed with check printf scoped/, "factory land received the scoped check");
-		assert.doesNotMatch(result.stdout, /ambient/, "factory land did not receive the ambient FACTORY_CHECK");
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "scoped", "the real landing's squash check ran the scoped check land-epic passed it, never the ambient FACTORY_CHECK");
+		assert.match(result.stdout, /landed fac-9 on main/, "the real factory land landed the Epic");
+		assert.match(readFileSync(join(run.artifacts, "landing"), "utf8"), /landed fac-9 on main/, "the landing note land-epic leaves names the landing");
+		assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", "the Epic's work reached main on the bare remote");
+		assert.equal(run.status(), "closed", "the real landing closed the Epic");
+		assert.match(run.closeReason(), /squashed onto main and pushed it/, "the close reason names the squash");
 	} finally {
 		run.remove();
 	}
 });
 
-void test("land-epic names this Run's full-check pass record to factory land, so its squash check skips on the checks node's pass", () => {
+void test("land-epic names this Run's full-check pass record to the real factory land, so its squash check skips on the checks node's pass", () => {
 	const run = makeRun();
 
 	try {
-		// `factory land` at the edge, as the test above stands it in: it prints the pass
-		// record its environment names, so the test reads back what land-epic handed it.
-		// `factory land` passes that record to its bin/land call, whose own seam
-		// (tests/factory-land.test.ts) proves the squash check then skips.
-		writeFileSync(join(run.factoryBin, "factory"), "#!/bin/sh\nprintf 'factory: landed with record %s\\n' \"${FULL_CHECK_PASSED_FILE-<unset>}\"\n", { mode: 0o755 });
+		standOnEpicTree(run);
+		const log = join(run.dir, "check.log");
+		const env = { FACTORY_CHECK: 'printf ran >> "$CHECK_LOG"', CHECK_LOG: log };
 
-		const result = run.node("land-epic", { FACTORY_CHECK: "printf ambient" });
+		const checks = run.node("checks", env);
+		assert.equal(checks.status, 0, checks.stderr);
+		assert.equal(checkLog(log), "ran", "the checks node passed the joined tree once");
+		writeFileSync(log, "");
 
-		assert.equal(result.status, 0, result.stderr);
-		assert.ok(result.stdout.includes(`landed with record ${join(run.artifacts, "full-check-passed")}`), "factory land received the Run's pass record, the one its checks node wrote");
+		git(run.repo, ["checkout", "-q", "main"]);
+		prepareRealLanding(run);
+
+		const result = run.node("land-epic", env);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "", "the squash check did not run again: the record the checks node wrote reached the real landing's bin/land");
+		assert.match(result.stdout, /skipping the full check because this tree and check command already passed/, "the landing says it skipped for that reason");
+		assert.match(run.closeReason(), /skipping the full check because this tree and check command already passed/, "the close reason carries the same skip");
+		assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", "the Epic still landed on main");
+		assert.equal(run.status(), "closed", "the real landing closed the Epic");
 	} finally {
 		run.remove();
 	}
