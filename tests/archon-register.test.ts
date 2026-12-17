@@ -19,9 +19,10 @@ const root = join(import.meta.dirname, "..");
 const register = join(root, "bin", "archon-register");
 
 /** A scratch repo with a main checkout and one linked worktree, ready to register. */
-const scratchRepo = (scratch: string): { main: string; worktree: string } => {
+const scratchRepo = (scratch: string) => {
 	const main = join(scratch, "main");
 	mkdirSync(main, { recursive: true });
+
 	const env = {
 		...process.env,
 		GIT_AUTHOR_NAME: "Test",
@@ -29,9 +30,11 @@ const scratchRepo = (scratch: string): { main: string; worktree: string } => {
 		GIT_COMMITTER_NAME: "Test",
 		GIT_COMMITTER_EMAIL: "test@example.invalid",
 	};
+
 	const git = (...args: Array<string>): void => {
 		execFileSync("git", ["-C", main, ...args], { encoding: "utf8", env });
 	};
+
 	git("init", "-b", "main", "-q");
 	writeFileSync(join(main, "README.md"), "scratch\n");
 	git("add", "README.md");
@@ -43,7 +46,7 @@ const scratchRepo = (scratch: string): { main: string; worktree: string } => {
 };
 
 /** A stand-in Archon under a scratch Archon home that records every call's arguments. */
-const standInArchon = (scratch: string): { archonHome: string; log: string } => {
+const standInArchon = (scratch: string) => {
 	const archonHome = join(scratch, "archon-home");
 	const bin = join(archonHome, "bin");
 	const log = join(scratch, "archon-calls.log");
@@ -55,7 +58,7 @@ const standInArchon = (scratch: string): { archonHome: string; log: string } => 
 };
 
 /** Runs bin/archon-register for the linked worktree against the stand-in Archon. */
-const runRegister = (archonHome: string, worktree: string): { status: number | null; stderr: string } => {
+const runRegister = (archonHome: string, worktree: string) => {
 	const result = spawnSync(register, [worktree], {
 		encoding: "utf8",
 		env: { ...process.env, ARCHON_HOME: archonHome },

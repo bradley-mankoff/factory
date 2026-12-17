@@ -22,7 +22,7 @@ type RunResult = { status: number | null; stdout: string; stderr: string };
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
-	for (const cleanup of cleanups.splice(0)) cleanup();
+	for (const cleanup of cleanups.splice(0)) {cleanup();}
 });
 
 /** Run the helper with no stand-in herdr: for the errors decided before connecting, and for a herdr that is not reachable. The socket path names nothing, so connecting would fail. */
@@ -34,6 +34,7 @@ const runWithoutHerdr = (args: Array<string>): RunResult => {
 		// cannot be bound, and the check parent already prefixes every path here.
 		env: { ...process.env, HERDR_SOCKET_PATH: join(tmpdir(), "gm-no-herdr.sock") },
 	});
+
 	return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 };
 
@@ -60,12 +61,16 @@ const runAgainstStandIn = async (
 		connection.on("data", (chunk) => {
 			buffer += chunk.toString();
 			const newline = buffer.indexOf("\n");
-			if (newline === -1) return;
+
+			if (newline === -1) {return;}
+
 			connection.write(reply());
-			if (closeAfterReply) connection.end();
+
+			if (closeAfterReply) {connection.end();}
 		});
 	});
-	await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+	await new Promise<void>((resolve) => { server.listen(socketPath, resolve); });
 	cleanups.push(() => server.close());
 
 	// Spawned, not spawnSync: this process holds the stand-in server, so its
@@ -74,17 +79,22 @@ const runAgainstStandIn = async (
 		const child = spawn("python3", ["-I", helper, ...args], {
 			env: { ...process.env, HERDR_SOCKET_PATH: socketPath },
 		});
+
 		let stdout = "";
 		let stderr = "";
 		const timer = setTimeout(() => child.kill(), 10_000);
-		child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
-		child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+		child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+		child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
 		child.on("error", (error) => { clearTimeout(timer); resolve({ status: null, stdout, stderr: stderr + String(error) }); });
 		child.on("close", (status) => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
 	});
 };
 
 const ackReply = (): string => `${JSON.stringify({ id: "gm_watch", result: {} })}\n`;
+
+const notJsonReply = (): string => "this is not json\n";
+
+const arrayReply = (): string => "[1]\n";
 
 /** The one documented line and exit for a herdr line that is not a JSON object, with no traceback. */
 const assertInvalidJsonFromHerdr = (result: RunResult): void => {
@@ -101,8 +111,10 @@ void test("the watcher prints ack for an accepted subscription", async () => {
 
 void test("the watcher prints the time and the shortened event data for a status event", async () => {
 	const event = { data: { pane_id: "w1", agent_status: "idle", note: "x".repeat(400) } };
+
 	const reply = (): string =>
 		ackReply() + `${JSON.stringify(event)}\n`;
+
 	const result = await runAgainstStandIn(reply, ["5", "w1"]);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	const line = result.stdout.split("\n")[1];
@@ -136,17 +148,15 @@ void test("the watcher exits 1 with an error line when herdr is not reachable", 
 });
 
 void test("the watcher exits 1 with an error line when herdr sends a line that is not JSON", async () => {
-	const reply = (): string => "this is not json\n";
-	assertInvalidJsonFromHerdr(await runAgainstStandIn(reply, ["5", "w1"]));
+	assertInvalidJsonFromHerdr(await runAgainstStandIn(notJsonReply, ["5", "w1"]));
 });
 
 void test("the watcher exits 1 with an error line when herdr sends JSON that is not an object", async () => {
-	const reply = (): string => "[1]\n";
-	assertInvalidJsonFromHerdr(await runAgainstStandIn(reply, ["5", "w1"]));
+	assertInvalidJsonFromHerdr(await runAgainstStandIn(arrayReply, ["5", "w1"]));
 });
 
 void test("the watcher exits 1 at once on a refused subscription, printing the error line", async () => {
-	const error = { code: -32602, message: "unknown pane" };
+	const error = { code: -32_602, message: "unknown pane" };
 	const reply = (): string => `${JSON.stringify({ id: "gm_watch", error })}\n`;
 	// 30 seconds of waiting, but the run must come back at once: the spawn
 	// timeout kills a watcher that waits the timeout out, leaving no status.

@@ -24,6 +24,24 @@ const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "fac
 /** The unpacked release tree install keeps inside the Factory root. */
 const releaseDir = (mac: Mac): string => join(factoryRoot(mac), "release");
 
+/** The JSON values a settings file can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a text value before the test reads it. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a settings document before the test reads or rewrites its package list. */
+function isPackageList(value: unknown): value is { packages: Array<string> } {
+	return isRecord(value) && Array.isArray(value.packages) && value.packages.every(isString);
+}
+
 /** The installed factory command. */
 const factoryCommand = (mac: Mac): string => join(factoryRoot(mac), "bin", "factory");
 
@@ -53,6 +71,7 @@ const installRelease = (mac: Mac, version: string, source: string): void => {
 			encoding: "utf8",
 			env: { ...mac.env, FACTORY_VERSION: version, FACTORY_SOURCE: source },
 		});
+
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 	} finally {
 		rmSync(copy, { recursive: true, force: true });
@@ -114,12 +133,13 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 		.filter(Boolean)
 		.map((line) => {
 			const tab = line.indexOf("\t");
+
 			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
 		});
 
 /** A pattern matching the given text literally, for naming a folder or package in output. */
 const patternFor = (text: string): RegExp =>
-	new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
 
 /** The factory-release folders in $TMPDIR holding a file named `holding`: what an update that unpacks a release leaves behind if it does not remove its scratch. */
 const releaseFoldersHolding = (holding: string): Array<string> =>
@@ -225,6 +245,7 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 		const mine = join(library, "other", "mine", "mine.yaml");
 		const projects = join(mac.home, ".config", "factory", "projects");
 		const projectEnv = join(repo, ".archon", ".env");
+
 		const before = new Map([
 			["profile", readFileSync(profile, "utf8")],
 			["chains", readFileSync(chains, "utf8")],
@@ -475,7 +496,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		installRelease(mac, "1.0", releases);
 		const settings = join(managersFolder(mac), "settings.json");
 		const parsed: unknown = JSON.parse(readFileSync(settings, "utf8"));
-		assert.ok(parsed !== null && typeof parsed === "object" && "packages" in parsed && Array.isArray(parsed.packages), "install left a package list");
+		assert.ok(isPackageList(parsed), "install left a package list");
 		const local = "file:/Users/me/work/pi-thing";
 		writeFileSync(settings, JSON.stringify({ ...parsed, packages: [...parsed.packages, local] }) + "\n");
 
@@ -488,7 +509,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		);
 		const after: unknown = JSON.parse(readFileSync(settings, "utf8"));
 		assert.ok(
-			after !== null && typeof after === "object" && "packages" in after && Array.isArray(after.packages) && after.packages.includes(local),
+			isPackageList(after) && after.packages.includes(local),
 			"the local checkout the Profile chose is still in the package list, left as it is",
 		);
 	} finally {

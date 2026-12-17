@@ -148,13 +148,21 @@ export function startPi(
 	// for that answer, so it must not take the test process down with it.
 	child.stdin?.on("error", () => {});
 
+	const stdoutStream = child.stdout;
+	const stderrStream = child.stderr;
+	const stdinStream = child.stdin;
+
+	if (stdoutStream === null || stderrStream === null || stdinStream === null) {
+		throw new Error("pi's streams are not piped");
+	}
+
 	const pending = new Map<string, (response: JsonRecord) => void>();
 	let buffer = "";
 	let stderr = "";
 	let nextId = 0;
 
-	child.stdout!.setEncoding("utf8");
-	child.stdout!.on("data", (chunk: string) => {
+	stdoutStream.setEncoding("utf8");
+	stdoutStream.on("data", (chunk: string) => {
 		buffer += chunk;
 		let newline = buffer.indexOf("\n");
 
@@ -164,6 +172,7 @@ export function startPi(
 			newline = buffer.indexOf("\n");
 
 			if (!line) {continue;}
+
 			const parsed: unknown = JSON.parse(line);
 
 			if (!isRecord(parsed)) {
@@ -174,16 +183,19 @@ export function startPi(
 			const idValue: unknown = record.id;
 			const id = isString(idValue) ? idValue : undefined;
 
-			if (record.type === "response" && id && pending.has(id)) {
-				const resolve = pending.get(id)!;
-				pending.delete(id);
-				resolve(record);
-				continue;
+			if (record.type === "response" && id !== undefined) {
+				const resolve = pending.get(id);
+
+				if (resolve !== undefined) {
+					pending.delete(id);
+					resolve(record);
+					continue;
+				}
 			}
 		}
 	});
-	child.stderr!.setEncoding("utf8");
-	child.stderr!.on("data", (chunk: string) => {
+	stderrStream.setEncoding("utf8");
+	stderrStream.on("data", (chunk: string) => {
 		stderr += chunk;
 	});
 
@@ -200,56 +212,64 @@ export function startPi(
 				clearTimeout(timer);
 				resolve(response);
 			});
-			child.stdin!.write(`${JSON.stringify({ ...command, id })}\n`);
+			stdinStream.write(`${JSON.stringify({ ...command, id })}\n`);
 		});
 	};
 
 	/** The session is up, so the extension has started on the file it reads. */
 	const ready = (): Promise<JsonRecord> => request({ type: "get_state" });
 
-	// Declared here, assigned below once stop exists; no exit or close event can fire before
-	// startPi returns, so settle always sees the assigned session.
-	let session: { stop: () => Promise<void> } | undefined;
+	// Stopping is idempotent, and a crashed session is already gone: the test's own stop,
+	// its `t.after` stop and the file-end stop below all call this, and only the first acts.
+	let stopPromise: Promise<void> | undefined;
+
+	const stop = (): Promise<void> => {
+		stopPromise ??= (async (): Promise<void> => {
+			if (child.exitCode !== null || child.signalCode !== null) {return;}
+
+			try {
+				stdinStream.end();
+			} catch {
+				// The pipe is already gone with the process; the kill below ends the session.
+			}
+
+			const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+			await exited();
+			clearTimeout(killer);
+		})();
+
+		return stopPromise;
+	};
+
+	const session = { stop };
+
+	live.add(session);
 
 	/** Waits for the session to exit, the way a pane closing ends it. The promise is settled
 	 * by either event, attached at spawn: a session that fails to spawn reports `close`
 	 * without `exit`, and one that ended before anyone waited has already settled it. */
 	const gone = new Promise<void>((resolve) => {
 		let settled = false;
+
 		const settle = (): void => {
 			if (settled) {return;}
+
 			settled = true;
-			if (session) {live.delete(session);}
+
+			live.delete(session);
+
 			resolve();
 		};
+
 		child.once("exit", settle);
 		child.once("close", settle);
 	});
+
 	const exited = async (): Promise<void> => {
 		if (child.exitCode !== null || child.signalCode !== null) {return;}
+
 		await gone;
 	};
-
-	// Stopping is idempotent, and a crashed session is already gone: the test's own stop,
-	// its `t.after` stop and the file-end stop below all call this, and only the first acts.
-	let stopPromise: Promise<void> | undefined;
-	const stop = (): Promise<void> => {
-		stopPromise ??= (async (): Promise<void> => {
-			if (child.exitCode !== null || child.signalCode !== null) {return;}
-			try {
-				child.stdin!.end();
-			} catch {
-				// The pipe is already gone with the process; the kill below ends the session.
-			}
-			const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
-			await exited();
-			clearTimeout(killer);
-		})();
-		return stopPromise;
-	};
-
-	session = { stop };
-	live.add(session);
 
 	// A session is stopped when its test ends, pass or fail (fac-hotw): a test that fails or
 	// times out before its own stop used to leave pi alive, and its open stdio pipes kept the
@@ -283,6 +303,7 @@ export function startPi(
 			if (!state.isStreaming && state.pendingMessageCount === 0) {return;}
 
 			if (Date.now() - start > 15_000) {throw new Error(`the session never finished its turns\n${stderr}`);}
+
 			await sleep(20);
 		}
 	};

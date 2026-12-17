@@ -16,7 +16,15 @@ description: >-
   that piece, and this review is the whole Epic's validation.
 provider: pi
 # An Epic review whose honest check is narrower than the project's passes it with
-# --input check_command='<command>'; every check and the landing then use it, as the builds do.
+# --input check_command='<command>'; every check and the landing then use it. Each check
+# here goes through bin/full-check, which holds one of the Mac's full-check slots (two
+# unless the Profile's FULL_CHECKS names another) while it runs (fac-as77.44.2). Its recheck
+# skips that check when bin/full-check-record — the one holder of a pass record's name,
+# format and match — says this tree and command are exactly the pass its checks node
+# recorded in this Run's artifacts, and its landing node names that record to
+# `factory land` by the path the same helper prints, so the squash check there skips on
+# the same match too: the joined tree gets one full check and not two, not three
+# (fac-as77.44.3, fac-as77.44.5).
 inputs:
   check_command:
     default: ""
@@ -91,7 +99,7 @@ nodes:
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      if out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
@@ -197,18 +205,29 @@ nodes:
       printf '%s\n' "the standards review finished" >"$ARTIFACTS_DIR/standards-finished"
       "$HOME/.local/share/factory/bin/git-config-guard" restore
 
-  # The check again after the reviews, as in factory-build. It fails the node, and so
-  # stops the landing, when the check fails. It also saves the result as recheck-result,
-  # where the initial checks node saved check-result, so record-verdict can tell a failed
-  # recheck (Check: FAILED) from a recheck that never ran because the git-config node
-  # failed (no recheck-result at all).
+  # The check again after the reviews, as in factory-build, except that the standards node
+  # here changes nothing: the checks node already ran this check on this joined tree, and
+  # bin/full-check recorded its pass in this Run's artifacts. When bin/full-check-record
+  # says this tree and this command are exactly that pass, this node skips the check, so
+  # the joined tree gets one full check and not two; otherwise it runs it as before,
+  # failing the node, and so stopping the landing, when the check fails (fac-as77.44.3).
+  # Either way it saves the result as recheck-result, where the initial checks node saved
+  # check-result, so record-verdict can tell a failed recheck (Check: FAILED) from a
+  # recheck that never ran because the git-config node failed (no recheck-result at all).
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
+      tree=$(git rev-parse 'HEAD^{tree}')
+      if "$HOME/.local/share/factory/bin/full-check-record" matches "$ARTIFACTS_DIR" "$tree" "$FACTORY_CHECK"; then
+        echo "CHECKS SKIPPED: skipping the full check because this tree and check command already passed in this Run"
+        printf '%s\n' PASSED >"$ARTIFACTS_DIR/check-result"
+        printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
+        exit 0
+      fi
+      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       if [ $status -eq 0 ]; then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
@@ -339,10 +358,16 @@ nodes:
   # its reason, closes the Epic Manager's tab and removes its worktree. Its last line,
   # without its `factory:` prefix, is left in the `landing` note bin/finish reads,
   # since `factory land`'s own bin/land calls keep their notes in a folder of their own.
+  # That folder of its own is also why this node names this Run's full-check pass record in
+  # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it: `factory land`
+  # hands the record to its bin/land call through the same helper, whose squash check then
+  # skips on the same tree-and-command match the recheck skipped on, instead of checking
+  # the joined tree a second time (fac-as77.44.3).
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      export FULL_CHECK_PASSED_FILE=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
       protected_base=
