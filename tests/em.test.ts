@@ -46,6 +46,10 @@ function git(repo: string, ...args: Array<string>): string {
 	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
 }
 
+/** The non-blank lines of a harness log file, or no lines when the file is not there. */
+const logLines = (file: string): Array<string> =>
+	(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
+
 function remoteRef(remote: string, ref: string): string {
 	return execFileSync("git", ["--git-dir", remote, "rev-parse", ref], { encoding: "utf8" }).trim();
 }
@@ -66,7 +70,7 @@ type Fixture = {
 	seed: (repo: string, remote: string) => Seed;
 	envLines: Array<string>;
 	profileLines: Array<string>;
-	chains: Record<string, unknown>;
+	chains: Record<string, Array<{ model: string; thinking: string }>>;
 	issueType: string;
 	title: string;
 	labels: Array<string>;
@@ -78,8 +82,10 @@ function commitFiles(repo: string, files: Record<string, string>, message: strin
 	for (const [name, contents] of Object.entries(files)) {
 		fs.writeFileSync(path.join(repo, name), contents);
 	}
+
 	git(repo, "add", ...Object.keys(files));
 	git(repo, "commit", "-q", "-m", message);
+
 	return git(repo, "rev-parse", "HEAD");
 }
 
@@ -94,6 +100,7 @@ function addDevelop(repo: string): string {
 	git(repo, "checkout", "-q", "-b", "develop");
 	const tip = commitFiles(repo, { "dev.txt": "from develop\n" }, "develop work");
 	git(repo, "checkout", "-q", "main");
+
 	return tip;
 }
 
@@ -101,6 +108,7 @@ function addLanding(repo: string, fromRef: string): string {
 	git(repo, "checkout", "-q", "-b", "owner/poc", fromRef);
 	const tip = commitFiles(repo, { "landing.txt": "from the landing branch\n" }, "landing branch work");
 	git(repo, "checkout", "-q", "main");
+
 	return tip;
 }
 
@@ -108,12 +116,14 @@ function addExistingBranch(repo: string): string {
 	git(repo, "checkout", "-q", "-b", "feature-already-under-way");
 	const tip = commitFiles(repo, { "feature.txt": "from the branch\n" }, "branch work");
 	git(repo, "checkout", "-q", "main");
+
 	return tip;
 }
 
 function addRemote(repo: string, remote: string, branches: Array<string>): void {
 	execFileSync("git", ["init", "-q", "--bare", remote]);
 	git(repo, "remote", "add", "origin", remote);
+
 	for (const branch of branches) {
 		git(repo, "push", "-q", "-u", "origin", branch);
 	}
@@ -124,6 +134,7 @@ function seedStandard(repo: string, remote: string): Seed {
 	const developTip = addDevelop(repo);
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop"]);
+
 	return { mainTip, developTip, landingTip: "" };
 }
 
@@ -131,6 +142,7 @@ function seedWithoutDevelop(repo: string, remote: string): Seed {
 	initRepo(repo);
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main"]);
+
 	return { mainTip, developTip: "", landingTip: "" };
 }
 
@@ -139,6 +151,7 @@ function seedWithoutRemote(repo: string, remote: string): Seed {
 	const developTip = addDevelop(repo);
 	const mainTip = git(repo, "rev-parse", "main");
 	execFileSync("git", ["init", "-q", "--bare", remote]);
+
 	return { mainTip, developTip, landingTip: "" };
 }
 
@@ -148,6 +161,7 @@ function seedLanding(repo: string, remote: string): Seed {
 	const landingTip = addLanding(repo, "main");
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+
 	return { mainTip, developTip, landingTip };
 }
 
@@ -157,6 +171,7 @@ function seedLandingFromDevelop(repo: string, remote: string): Seed {
 	const landingTip = addLanding(repo, "develop");
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+
 	return { mainTip, developTip, landingTip };
 }
 
@@ -170,6 +185,7 @@ function seedLandingConflict(repo: string, remote: string): Seed {
 	git(repo, "checkout", "-q", "main");
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop", "owner/poc"]);
+
 	return { mainTip, developTip, landingTip };
 }
 
@@ -180,6 +196,7 @@ function seedLandingWithExisting(repo: string, remote: string): Seed {
 	addExistingBranch(repo);
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop", "owner/poc", "feature-already-under-way"]);
+
 	return { mainTip, developTip, landingTip };
 }
 
@@ -189,6 +206,7 @@ function seedExisting(repo: string, remote: string): Seed {
 	addExistingBranch(repo);
 	const mainTip = git(repo, "rev-parse", "main");
 	addRemote(repo, remote, ["main", "develop", "feature-already-under-way"]);
+
 	return { mainTip, developTip, landingTip: "" };
 }
 
@@ -211,10 +229,11 @@ exit 0
 `,
 	);
 	fs.chmodSync(hook, 0o755);
+
 	return { mainTip, developTip, landingTip };
 }
 
-const completeChains: Record<string, Array<{ model: string; thinking: string }>> = {
+const completeChains = {
 	pm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	em: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	gm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
@@ -376,7 +395,7 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 			"import json, os, re, subprocess, sys, uuid",
 			"agent_dir, cwd, mode = sys.argv[1], sys.argv[2], sys.argv[3]",
 			"real = os.path.realpath(cwd)",
-			"safe = '--' + re.sub(r'[/\\\\:]', '-', re.sub(r'^[/\\\\]', '', real)) + '--'",
+			String.raw`safe = '--' + re.sub(r'[/\\:]', '-', re.sub(r'^[/\\]', '', real)) + '--'`,
 			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
 			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
 			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
@@ -387,11 +406,11 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 			"if mode not in ('blocked', 'crashed'):",
 			"    os.makedirs(session_dir, exist_ok=True)",
 			"    with open(path, 'w', encoding='utf8') as f:",
-			"        f.write(json.dumps(header) + '\\n')",
+			String.raw`        f.write(json.dumps(header) + '\n')`,
 			"        if mode == 'started':",
-			"            f.write(json.dumps(user) + '\\n')",
+			String.raw`            f.write(json.dumps(user) + '\n')`,
 			"if mode == 'delayed':",
-			"    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], \"a\", encoding=\"utf8\").write(sys.argv[2] + \"\\\\n\")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)",
+			String.raw`    subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(2); open(sys.argv[1], "a", encoding="utf8").write(sys.argv[2] + "\\n")', path, json.dumps(user)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)`,
 			"print(path)",
 			"",
 		].join("\n"),
@@ -588,17 +607,15 @@ exit 0
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr, capture };
 	}
 
-	const calls = (log: string): Array<string> =>
-		(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").split("\n").filter(Boolean);
 	const worktree = path.join(home, ".local", "share", "factory", "epics", "repo", "fac-123");
 
-	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, calls };
+	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, logLines };
 }
 
 function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: string, followsBefore: string): void {
 	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
-	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.logLines(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
 	assert.ok(!git(h.repo, "branch", "--format=%(refname:short)").split("\n").includes("fac-123-build-the-epic-manager"), "no Epic branch is made");
 	assert.equal(remoteRef(h.remote, "refs/heads/owner/poc"), landingBefore, "the landing branch is unmoved");
 	assert.equal(remoteRef(h.remote, "refs/heads/develop"), followsBefore, "the followed branch's ref never moves");
@@ -611,7 +628,7 @@ void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project'
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
-	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
 	assert.match(creates[0], /--label Build the Epic Manager · fac-123/);
@@ -626,7 +643,7 @@ void test("em caps a long Epic title in its tab label so the label stays usable,
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
-	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.ok(creates[0].includes("--label One owner for Run cleanup, and an Epic M · fac-123"), `the title is capped at 40 characters before the Epic id: ${creates[0]}`);
 	assert.doesNotMatch(creates[0], /Notice reaches its Project Manager/, "the full long title is not put in the tab label");
@@ -638,7 +655,7 @@ void test("em opens its tab without taking focus, so the person keeps typing whe
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
-	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.ok(creates[0].includes("--no-focus"), "the tab is created without focus");
 	assert.doesNotMatch(creates[0], /(^| )--focus( |$)/, "the tab does not take focus");
@@ -679,7 +696,7 @@ void test("em names the EM pane em-<project>-<epic id>", () => {
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.ok(
-		h.calls(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"),
+		h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"),
 		"start renames the new tab's pane through bin/pm-pane's rule",
 	);
 });
@@ -692,12 +709,14 @@ void test("em cuts a new Epic branch from develop, pushes it, and labels the Epi
 	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.developTip, "the branch is cut from develop");
 	assert.ok(fs.existsSync(path.join(h.worktree, "dev.txt")), "develop's work is in the worktree");
+
 	const pushed = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/fac-123-build-the-epic-manager"], {
 		encoding: "utf8",
 	}).trim();
+
 	assert.equal(pushed, h.developTip, "the new branch is pushed to the remote");
 	assert.ok(
-		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
+		h.logLines(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
 		"the Epic carries its branch label",
 	);
 });
@@ -720,9 +739,11 @@ void test("em cuts a new Epic branch from the project's landing branch origin ti
 	assert.equal(git(h.worktree, "branch", "--show-current"), "fac-123-build-the-epic-manager");
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.landingTip, "the branch is cut from the landing branch's origin tip, not develop");
 	assert.ok(fs.existsSync(path.join(h.worktree, "landing.txt")), "the landing branch's work is in the worktree");
+
 	const pushed = execFileSync("git", ["--git-dir", h.remote, "rev-parse", "refs/heads/fac-123-build-the-epic-manager"], {
 		encoding: "utf8",
 	}).trim();
+
 	assert.equal(pushed, h.landingTip, "the new branch is pushed at the landing branch tip");
 });
 
@@ -743,8 +764,8 @@ void test("em refuses a landing branch the Profile protects, by name, before any
 	assert.match(result.stderr, /owner\/poc/, "the refusal names the landing branch");
 	assert.match(result.stderr, /PROTECTED_TARGETS/, "the refusal names the setting that protects it");
 	assert.ok(!fs.existsSync(h.worktree), "no worktree is made");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
-	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.logLines(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
 	const remoteBranches = execFileSync("git", ["--git-dir", h.remote, "branch", "--format=%(refname:short)"], { encoding: "utf8" });
 	assert.ok(!remoteBranches.includes("fac-123-"), "no Epic branch reaches the remote");
 	assert.equal(
@@ -759,12 +780,13 @@ void test("em uses the last PROTECTED_TARGETS assignment in the Profile when jud
 		...landingFixture(),
 		profileLines: profileLines('PROTECTED_TARGETS="repo:owner/poc"', 'PROTECTED_TARGETS="repo:develop"'),
 	});
+
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), h.landingTip, "the later PROTECTED_TARGETS line protects develop, not the landing branch, so the Epic branch is cut from owner/poc");
 	assert.ok(
-		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
+		h.logLines(h.bdLog).some((line) => line.includes("--add-label epic-branch:fac-123-build-the-epic-manager")),
 		"the Epic is labelled with its new branch",
 	);
 });
@@ -899,7 +921,7 @@ void test("em --branch adopts the existing branch instead of cutting one", () =>
 	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way");
 	assert.ok(fs.existsSync(path.join(h.worktree, "feature.txt")), "the adopted branch's work is in the worktree");
 	assert.ok(
-		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		h.logLines(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
 		"the Epic is labelled with the adopted branch",
 	);
 	const branches = execFileSync("git", ["--git-dir", h.remote, "branch", "--format=%(refname:short)"], { encoding: "utf8" });
@@ -928,7 +950,7 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 		"the EM's Notice file is its scratch pane's, never an inherited live one",
 	);
 	assert.ok(
-		h.calls(h.archonLog).some((line) => line.includes("workflow run factory-register")),
+		h.logLines(h.archonLog).some((line) => line.includes("workflow run factory-register")),
 		"the EM's start registers its repo with the scratch Archon stand-in",
 	);
 	const link = path.join(h.worktree, ".archon", ".env");
@@ -970,15 +992,17 @@ void test("the EM starts on chain/em with no fallback when the Chains file names
 
 void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
 	const h = makeHarness();
+
 	const running = [
 		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t9" },
 	];
+
 	const result = h.run({ env: { HERDR_PANES: JSON.stringify(running) } });
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.ok(!fs.existsSync(result.capture), "no second pi starts");
-	const calls = h.calls(h.herdrLog);
+	const calls = h.logLines(h.herdrLog);
 	assert.deepEqual(calls, ["pane list", "workspace focus w9", "tab focus w9:t9"]);
 	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "epics")), "no second worktree is made");
 });
@@ -995,7 +1019,7 @@ void test("em refuses --branch naming a branch other than the one its standing w
 	assert.match(second.stderr, /feature-already-under-way/);
 	assert.match(second.stderr, new RegExp(branch));
 	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the standing worktree still leads its own branch");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens");
 	assert.ok(!fs.existsSync(second.capture), "no second pi starts on the wrong branch");
 });
 
@@ -1017,17 +1041,18 @@ void test("em --branch overrides the branch an earlier em labelled the Epic with
 		...existingBranchFixture(),
 		labels: ["epic-branch:develop"],
 	});
+
 	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the explicit branch is adopted, not the labelled one");
 	assert.equal(readLaunch(result.capture).env.FACTORY_PM_BRANCH, "feature-already-under-way");
 	assert.ok(
-		h.calls(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--remove-label epic-branch:develop")),
+		h.logLines(h.bdLog).some((line) => line.includes("update fac-123") && line.includes("--remove-label epic-branch:develop")),
 		"the stale epic-branch label is removed",
 	);
 	assert.ok(
-		h.calls(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		h.logLines(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
 		"the Epic is labelled with the adopted branch",
 	);
 });
@@ -1039,8 +1064,8 @@ void test("em refuses a Bead that is not an Epic before making anything", () => 
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /not an Epic/);
 	assert.ok(!fs.existsSync(h.worktree), "no worktree is made for a task");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
-	assert.ok(!h.calls(h.bdLog).some((line) => line.includes("--add-label")), "the task is not labelled an Epic branch");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.logLines(h.bdLog).some((line) => line.includes("--add-label")), "the task is not labelled an Epic branch");
 });
 
 void test("em refuses a project with no origin remote before making anything, since the branch could not be pushed", () => {
@@ -1050,7 +1075,7 @@ void test("em refuses a project with no origin remote before making anything, si
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /no origin remote/);
 	assert.ok(!fs.existsSync(h.worktree), "no worktree is made on an unpushable branch");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
 });
 
 void test("install links em beside pm when the commands add-on is on", () => {
@@ -1060,6 +1085,7 @@ void test("install links em beside pm when the commands add-on is on", () => {
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		for (const name of ["pm", "em"]) {
 			const link = path.join(mac.home, ".local", "bin", name);
 			assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
@@ -1085,7 +1111,7 @@ void test("em again after the EM stopped reuses its worktree and branch in a new
 	assert.equal(second.status, 0, second.stderr);
 	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the same branch leads again");
 	assert.equal(git(h.worktree, "rev-parse", "HEAD"), head, "no new branch was cut");
-	assert.equal(h.calls(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 2, "a new tab opens for the restarted EM");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 2, "a new tab opens for the restarted EM");
 	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch);
 });
 
@@ -1093,6 +1119,7 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 	const printed = execFileSync(path.join(repoRoot, "bin", "pm-pane"), ["/somewhere/repo", "fac-123"], {
 		encoding: "utf8",
 	});
+
 	assert.equal(printed, "em-repo-fac-123\n");
 
 	const long = execFileSync(
@@ -1100,6 +1127,7 @@ void test("bin/pm-pane names an EM pane em-<project>-<epic id> within herdr's li
 		[`/somewhere/${"a".repeat(40)}`, "fac-123"],
 		{ encoding: "utf8" },
 	).trim();
+
 	assert.ok(long.length <= 32, `the long name stops at herdr's limit: ${long}`);
 	assert.match(long, /^em-a+-fac-123$/);
 });
@@ -1145,7 +1173,7 @@ void test("em does not report a blocked Epic Manager as started when pi exits wi
 	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
 	assert.match(lines[0], /not running blocked/, "the sentence says pi is not running blocked in the pane, not merely that no first message arrived");
 	assert.match(lines[0], /Trust project folder\?/, "the sentence names what the pane last shows");
-	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
+	assert.ok(h.logLines(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
 	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
 });
 
@@ -1161,7 +1189,7 @@ void test("em fails naming the pane and what it last shows when the new Epic Man
 	assert.match(lines[0], /em-repo-fac-123/, "the sentence names the pane");
 	assert.match(lines[0], /first message/, "the sentence says the first message never arrived");
 	assert.match(lines[0], /Trust project folder\?/, "the sentence names the question the pane shows, not only pi's footer on its last line");
-	assert.ok(h.calls(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
+	assert.ok(h.logLines(h.herdrLog).includes("pane read w1:p9"), "em read what the pane last shows with herdr pane read");
 	assert.ok(!result.stdout.split("\n").includes("em-repo-fac-123"), "em does not print the pane as started");
 });
 

@@ -62,6 +62,7 @@ void test("the shipped Profile is a neutral example, and its comments offer the 
 	for (const choice of ["LANDING=squash", "myrepo"]) {
 		assert.ok(profile.includes(choice), `the example mentions ${choice}`);
 	}
+
 	assert.ok(!profile.includes("OUTER_LAYER"), "the example holds no outer-layer key");
 	assert.ok(!profile.includes("FACTORYCLAW_MODEL"), "the example holds no FactoryClaw model key");
 	assert.ok(!profile.includes("FACTORYCLAW_THINKING"), "the example holds no FactoryClaw thinking key");

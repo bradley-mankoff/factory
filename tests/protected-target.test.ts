@@ -18,7 +18,7 @@ const helper = join(import.meta.dirname, "..", "bin", "protected-target");
 const runProtectedTarget = (
 	profileText: string,
 	...args: Array<string>
-): { status: number | null; stdout: string; stderr: string } => {
+) => {
 	const home = join(scratchDir("factory-protected-target-"), "home");
 	const config = join(home, ".config", "factory");
 	mkdirSync(config, { recursive: true });

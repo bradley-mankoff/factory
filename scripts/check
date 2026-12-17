@@ -1,10 +1,21 @@
 #!/bin/sh
-# The Factory's check, which Runs on this repo run as FACTORY_CHECK: every test under
-# tests/ (Node's test runner, which reads TypeScript by stripping its types, the way pi
-# loads extensions), then a syntax check of every shell script. Fast by design; a long test
-# belongs in the background with this reading its saved result.
+# The Factory's check, which Runs on this repo run as FACTORY_CHECK: the linter first,
+# which fails the check on any error-level finding, then every test under tests/ (Node's
+# test runner, which reads TypeScript by stripping its types, the way pi loads
+# extensions), then a syntax check of every shell script. The linter goes first so a
+# lint break fails in seconds instead of after the whole suite. Fast by design; a long
+# test belongs in the background with this reading its saved result.
 set -e
 cd "$(dirname "$0")/.."
+# The linter reads oxlint.config.ts, which imports the packages package.json pins, and a
+# fresh checkout or Run worktree has no node_modules, so install them once, exactly as
+# package-lock.json pins them, and reuse that install on every later run in this checkout.
+# node_modules is gitignored build tooling, so installing it here never dirties the tree.
+if [ ! -x node_modules/.bin/oxlint ]; then
+	echo "installing the pinned lint tools (npm ci) ..."
+	npm ci --ignore-scripts
+fi
+./node_modules/.bin/oxlint .
 tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
 [ -z "$tests" ] || node --experimental-strip-types --no-warnings --test $tests
 for f in $(grep -lE '^#!/bin/(ba)?sh' bin/* project-manager/* scripts/* 2>/dev/null); do

@@ -161,6 +161,7 @@ for (const step of ["github", "models", "projects", "addons", "phone"]) {
 
 void test("SETUP.md installs nothing the one command installed and asks no yes per core tool", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
+
 	for (const step of ["archon", "beads", "herdr", "factory"]) {
 		assert.equal(
 			guide.includes(`scripts/setup ${step} --yes`),
@@ -168,7 +169,9 @@ void test("SETUP.md installs nothing the one command installed and asks no yes p
 			`SETUP.md names no ${step} install`,
 		);
 	}
+
 	assert.equal(guide.includes("scripts/setup gh --yes"), false, "SETUP.md names no GitHub tool install");
+
 	for (const reason of Object.values(reasons)) {
 		assert.equal(guide.includes(reason), false, "SETUP.md gives no core tool's one-line install reason");
 	}

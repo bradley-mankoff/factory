@@ -254,6 +254,7 @@ export default function modelRoles(pi: ExtensionAPI): void {
 		const availableModels = ctx.modelRegistry.getAvailable();
 		const stepAwayTargets = [...availableModels, ...ctx.modelRegistry.getAll().filter((model) => model.provider === "chain")];
 		const seenModelKeys = new Set<string>([`${current.provider}/${current.id}`]);
+
 		const distinctStepAwayTargets = stepAwayTargets.filter((model) => {
 			const modelKey = `${model.provider}/${model.id}`;
 
@@ -263,10 +264,12 @@ export default function modelRoles(pi: ExtensionAPI): void {
 
 			return true;
 		});
+
 		const chainTargetsFirst = [
 			...distinctStepAwayTargets.filter((model) => model.provider === "chain"),
 			...distinctStepAwayTargets.filter((model) => model.provider !== "chain"),
 		];
+
 		let steppedAway = false;
 
 		for (const stepAwayTarget of chainTargetsFirst) {
