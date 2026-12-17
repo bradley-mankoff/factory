@@ -33,15 +33,16 @@ PM_MODEL=chain/pm
 # The model an Epic Manager starts on. Default: chain/em, the middle tier between the
 # Project Manager's smartest model and the GM's cheap fast one. It names the role's Chain
 # in the Chains file the same way PM_MODEL does. Changed the same way, with
-# scripts/setup models --yes --edit or by hand in any pane with the setup skill. A Mac
-# whose Chains file names no em role starts its Epic Managers on PM_MODEL instead, with
-# one line saying so when an EM starts.
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Manager still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
-# the same way PM_MODEL does, and is changed the same way. A Mac whose Chains file names
-# no gm role starts its GM on PM_MODEL instead, with one line saying so.
+# the same way PM_MODEL does, and is changed the same way. While any role has no model
+# the GM still starts on this Chain and is blocked, with a warning naming the missing
+# roles (fac-as77.29.3).
 GM_MODEL=chain/gm
 
 # The port the Beads board listens on, and the one a Bead id's link in a Project Manager's
@@ -50,11 +51,22 @@ GM_MODEL=chain/gm
 BOARD_PORT=3917
 
 # The Chains file: each role's ordered models and thinking levels, the one place a model
-# is changed. Default: ~/.config/factory/chains.json. install.sh copies config/chains.json
-# here when it is missing and never overwrites it. Pointed at with scripts/setup models
-# --yes, changed with scripts/setup models --yes --edit or by hand in any pane with the
-# setup skill.
+# is changed. Default: ~/.config/factory/chains.json. Install ships no models: install.sh
+# writes a blank Chains file (no roles) here when it is missing and never overwrites it.
+# Asked for with scripts/setup models --yes, which offers only models this Mac is signed
+# in to; an answer there names a role's models in order, separated by commas, and replaces
+# its whole Chain, a blank keeps it, and scripts/setup models --yes --edit opens this file
+# afterwards, or a person changes it by hand in any pane with the setup skill.
 CHAINS=$HOME/.config/factory/chains.json
+
+# Whether Claude is used on this Mac, through the Claude bridge. Default: none, so a plain
+# install ships no Claude bridge in either Factory pi folder and writes a blank Chains file
+# naming no model. Set it by installing with scripts/install.sh --claude (or the one-command
+# installer with --claude), which writes CLAUDE=yes here; later installs and updates keep the
+# bridge without the flag. A Mac whose Factory pi folders already hold the bridge gains
+# CLAUDE=yes on its next install. Remove CLAUDE=yes by hand only for a Mac whose bridge you
+# also take out of those folders; install on its own never does that.
+CLAUDE=
 
 # The folder new projects go in. Default: ~/Projects. Set it with
 # scripts/setup projects --yes [--path <folder> | --choose], which asks once and suggests
@@ -68,13 +80,18 @@ PROJECTS_DIR=$HOME/Projects
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
 # checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
 # names none, and setup writes the person's ticks here, so the two agree once setup runs.
-# install.sh acts on three of the Factory's own at the next install: `commands` links the
+# install.sh acts on four of the Factory's own at the next install: `commands` links the
 # Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
 # install left in the shared skills folder, `login-jobs` writes the launchd jobs that
-# start the herdr server and the Beads board at login, and `archon-web` writes the launchd
+# start the herdr server and the Beads board at login, `archon-web` writes the launchd
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16). `archon-bar` is recorded here for its own installer, which install.sh
+# (fac-mre8.16), and `hub` writes the launchd job factory.hub that runs the hub page's
+# server (bin/hub-serve) at login on the loopback address at the port install.sh pins
+# and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
+# path of this Mac's Tailscale address to it, so the phone reaches the page from
+# anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
+# `archon-bar` is recorded here for its own installer, which install.sh
 # neither builds nor writes. One login job needs no tick here: install.sh always
 # writes factory.gm, which starts the GM's pane at login on every Mac, because the GM
 # runs whenever the Mac is on (fac-as77.31.4).
@@ -132,6 +149,14 @@ PM_PACKAGES=
 #                 run the check again, and push that branch
 LANDING=pull-request
 
+# How many full checks may run at the same moment on this Mac. Default: 2, the value below.
+# Every place a core Workflow or bin/land runs a project's full check goes through
+# bin/full-check, which holds one of these slots while the check runs, machine-wide across
+# every project; a check that finds no free slot waits and says for whom it waits, and the
+# time it waited is recorded apart from the time it ran. A Run's scoped check_command takes
+# no slot. Hand-edited; no setup step writes it.
+FULL_CHECKS=2
+
 # The priority floor: the lowest project priority this Mac wakes and sets to work.
 # Default: none, the empty value below, so every project is woken, as on a new install.
 # Set it to P0 to P4 and the GM sets going only projects whose root Bead is at that
@@ -181,7 +206,18 @@ PROTECTED_TARGETS=
 # before it plays an mp4. Without this key install starts no server and publishes nothing to
 # the tailnet. Hand-edited; no setup step writes it.
 # DEMOS_SERVE=tailscale
-
+#
+# The person's Tailscale login and this Mac's own Tailscale name, recorded by install when
+# it forwards the hub page to the tailnet as above: install reads both from
+# `tailscale status --json` and writes these two lines, replacing any an earlier install
+# recorded. The hub page's server accepts an answer sent over Tailscale only at this Mac's
+# name, only when the identity Tailscale passes with the request is this login, and only
+# carrying the key the page itself carries, as every answer must; on the Mac alone the
+# loopback address at the hub port is the name that counts. No lines here when
+# Tailscale cannot say who owns this Mac, and then no answer is taken over Tailscale.
+# HUB_TAILSCALE_LOGIN='you@example.com'
+# HUB_TAILSCALE_NAME='your-mac.your-tailnet.ts.net'
+#
 # Where Archon's home and the Workflow library live on this Mac. Default: the Factory's
 # own folders below. The library holds the core group factory/ that install writes, and
 # the person's own groups beside it. A Mac whose Profile chooses otherwise gives its own

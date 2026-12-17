@@ -36,6 +36,10 @@ type Options = {
 	scratchBin?: boolean;
 };
 
+/** The non-blank lines of a harness file, or none when the file is not there. */
+const linesOf = (file: string): Array<string> =>
+	fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
 function makeHarness(options: Options = {}) {
 	const root = scratchDir("factory-report-pm-");
 	const home = path.join(root, "home");
@@ -50,8 +54,10 @@ function makeHarness(options: Options = {}) {
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(project, { recursive: true });
 	const scratchBin = options.scratchBin ? path.join(root, "bin-copy") : null;
+
 	if (scratchBin) {
 		fs.mkdirSync(scratchBin, { recursive: true });
+
 		for (const name of ["report-pm", "factory", "pm-pane", "pm-find-manager", "tell-pm"]) {
 			const from = path.join(repoRoot, "bin", name);
 			const to = path.join(scratchBin, name);
@@ -59,29 +65,35 @@ function makeHarness(options: Options = {}) {
 			fs.chmodSync(to, 0o755);
 		}
 	}
+
 	const command = scratchBin ? path.join(scratchBin, "report-pm") : reportPm;
 	execFileSync("git", ["init", "-q", project]);
 	// git prints the repo top without the /tmp -> /private/tmp symlink, so the harness
 	// uses the resolved path throughout, the way start's `cd "$top"` does.
 	project = fs.realpathSync(project);
+
 	if (options.beads || options.rootPriority !== undefined) {
 		execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
 		execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
 		execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+
 		if (options.rootPriority !== undefined) {
 			const created = spawnSync(
 				"bd",
 				["create", "--silent", "--type=epic", "--title=radio-silence", "--labels=project-root", `-p=${options.rootPriority}`],
 				{ cwd: project, encoding: "utf8" },
 			);
+
 			assert.equal(created.status, 0, `bd create: ${created.stderr || created.stdout}`);
 		}
 	}
+
 	if (options.floor !== undefined) {
 		const profileDir = path.join(home, ".config", "factory");
 		fs.mkdirSync(profileDir, { recursive: true });
 		fs.writeFileSync(path.join(profileDir, "profile"), `PRIORITY_FLOOR=${options.floor}\n`);
 	}
+
 	const herdr = path.join(bin, "herdr");
 	fs.writeFileSync(
 		herdr,
@@ -129,6 +141,7 @@ exit 0
 		for (const key of Object.keys(base)) {
 			if (key.startsWith("HERDR_")) {delete base[key];}
 		}
+
 		// A runner that sets PYTHONDONTWRITEBYTECODE would hide a bytecode cache this command writes itself.
 		delete base.PYTHONDONTWRITEBYTECODE;
 		// The sending Manager is named per run, so a runner pane's own name never leaks in.
@@ -155,10 +168,6 @@ exit 0
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
-
-	/** The non-blank lines of a harness file, or none when the file is not there. */
-	const linesOf = (file: string): Array<string> =>
-		fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
 	const calls = (): Array<string> => linesOf(herdrLog);
 	const notices = (): Array<string> => linesOf(noticeFile);
@@ -382,7 +391,7 @@ void test("a folder that is no project is refused before herdr is asked anything
 
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /is not a project/, "the person is told the folder is no project");
-	assert.match(result.stderr, new RegExp(plain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the refusal names the folder it would have used");
+	assert.match(result.stderr, new RegExp(plain.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)), "the refusal names the folder it would have used");
 	assert.deepEqual(h.calls(), [], "herdr is not asked about a folder that is no project");
 	assert.deepEqual(h.notices(), [], "no Notice is written for a folder that is no project");
 });

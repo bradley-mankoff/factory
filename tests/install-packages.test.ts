@@ -270,7 +270,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "notices.ts", "out-of-work.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent"],
+			["activity.ts", "blocked-mark.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -285,7 +285,7 @@ void test("the Manager folder holds the seven extensions that make a Manager a M
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "out-of-work"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "out-of-work", "model-roles"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -559,7 +559,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "out-of-work.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {

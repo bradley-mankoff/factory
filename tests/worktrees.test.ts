@@ -28,6 +28,7 @@ function step6(): string {
 	assert.ok(start >= 0, "the instructions hold step 6");
 	const rest = instructions.slice(start);
 	const next = rest.slice("6. Run".length).search(/\n[0-9]+\. /);
+
 	return next < 0 ? rest : rest.slice(0, "6. Run".length + next);
 }
 
@@ -766,7 +767,7 @@ void test("an adopted Run's dead worktree removes the path with git before archo
 	// The git half of the offered command is the proof: it removes the worktree.
 	execFileSync("git", ["worktree", "remove", "--force", row.path], { cwd: mac.main });
 	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
-	assert.doesNotMatch(left as string, /factory-build-1795000000029/);
+	assert.doesNotMatch(left, /factory-build-1795000000029/);
 });
 
 void test("a DEAD archon/ worktree carries --force so the status check removes it without asking", () => {
@@ -781,7 +782,7 @@ void test("a DEAD archon/ worktree carries --force so the status check removes i
 
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD");
-	assert.match(row.reason, /without asking/, "the DEAD archon/ row says it goes without asking");
+	assert.match(row.reason, /the status check removes it without asking when no Epic Manager for its Epic is running/, "the DEAD archon/ row says it goes without asking only when no Epic Manager for its Epic is running");
 	assert.equal(
 		row.command,
 		"archon complete --force archon/task-factory-build-1795000000030",
@@ -843,6 +844,23 @@ void test("the instructions remove a DEAD archon/ worktree directly and report w
 	assert.match(step, /without asking/, "step 6 removes them without asking");
 	assert.match(step, /archon complete --force/, "step 6 removes with archon complete --force");
 	assert.match(step, /report.*removed|removed.*report/i, "step 6 reports what was removed");
+});
+
+void test("the instructions' step 6 removes a DEAD archon/ row only when no Epic Manager pane for that Run's Epic is running, and proposes a live-owned row as that Epic Manager's step 10 work", () => {
+	const step = step6().replaceAll(/\s+/g, " ");
+	assert.match(step, /Only when no Epic Manager pane for that Run's Epic is running/, "step 6 removes a DEAD archon/ row without asking only when no Epic Manager pane for that Run's Epic is running");
+	assert.match(step, /proposes it as that Epic Manager's step 10 work instead/, "a live-owned row is proposed as that Epic Manager's step 10 work, not run by the Project Manager");
+	assert.match(step, /does not run a row whose Epic's Epic Manager pane is running/, "the caller does not run a row its live Epic Manager owns");
+	assert.match(step, /An Epic Manager running this check removes its own Epic's/, "an Epic Manager running the check still removes its own Epic's rows itself, as its step 10 work");
+	assert.match(step, /bin\/pm-pane/, "step 6 names bin/pm-pane as the pane name that tells whether the Epic's Epic Manager runs");
+});
+
+void test("the status check removes a DEAD archon/ row only when no Epic Manager pane for that Run's Epic is running, and proposes a live-owned row as that Epic Manager's step 10 work", () => {
+	const flat = statusCheck.replaceAll(/\s+/g, " ");
+	assert.match(flat, /Only when no Epic Manager pane for that Run's Epic is running/, "the check removes a DEAD archon/ row without asking only when no Epic Manager pane for that Run's Epic is running");
+	assert.match(flat, /proposes a live-owned row as that Epic Manager's step 10 work instead of running its removal command/, "the check proposes a live-owned row as that Epic Manager's step 10 work instead of running it");
+	assert.match(flat, /Epic Manager running this check removes its own Epic's rows itself/, "an Epic Manager running the check still removes its own Epic's rows itself, as its step 10 work");
+	assert.match(flat, /bin\/pm-pane/, "the check names bin/pm-pane as the pane name that tells whether the Epic's Epic Manager runs");
 });
 
 void test("the instructions leave REVIEW, LANE, dirty and non-Archon worktrees for the Human", () => {

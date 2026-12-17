@@ -14,21 +14,29 @@ import { test } from "node:test";
 import { logOf, makeMac, profileValue, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
-/** The Chains a test writes, with models and levels that are not the shipped example's. */
+/** The Chains a test writes, with models and levels that are not any Mac's shipped example's. */
 const testChains = {
 	pm: [{ model: "test-provider/pm-model", thinking: "high" }],
 	em: [{ model: "test-provider/em-model", thinking: "medium" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
-	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
+	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
+	"standards-review": [{ model: "test-provider/standards-model", thinking: "medium" }],
+	demo: [{ model: "test-provider/demo-model", thinking: "low" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
 };
+
+/** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+
+/** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
+const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
 
 /** The Chains file a Mac with no Profile reads. */
 const chainsFile = (mac: Mac): string => join(mac.home, ".config", "factory", "chains.json");
 
 /** Write a Chains file with known models, so a test's expected lines come from itself. */
-const writeChains = (mac: Mac, chains: typeof testChains): string => {
+const writeChains = (mac: Mac, chains: Partial<typeof testChains>): string => {
 	const path = chainsFile(mac);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(chains, null, 2)}\n`);
@@ -75,6 +83,135 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 	}
 };
 
+/** A stand-in pi-chains-config program: the settings program another repo ships, at the system's edge. Its get document offers only the given models, and its set records each document it is fed and keeps the roles and Chains it was set, so a later get shows them. Each call also records its arguments and the Chains file it was given. */
+type ChainsConfigStandin = { program: string; log: string; calls: string };
+
+/** The stand-in program's kept state: the roles it holds, and each role's Chain entries. */
+type ChainsConfigState = {
+	roles: Array<string>;
+	chains: Record<string, Array<{ model: string; thinking: string; seats: Array<string>; fast: boolean }>>;
+};
+
+/** Make the stand-in program and its starting Chains state, in the roles the Mac already has. */
+const makeChainsConfigStandin = (mac: Mac, initial: ChainsConfigState): ChainsConfigStandin => {
+	const program = join(mac.home, "bin", "pi-chains-config");
+	const statePath = join(mac.home, "pi-chains-config-state.json");
+	const log = join(mac.home, "pi-chains-config.log");
+	const calls = join(mac.home, "pi-chains-config-calls.log");
+	writeFileSync(statePath, JSON.stringify(initial));
+
+	const body = [
+		`const fs = require("node:fs");`,
+		`const statePath = ${JSON.stringify(statePath)};`,
+		`const logPath = ${JSON.stringify(log)};`,
+		`const callsPath = ${JSON.stringify(calls)};`,
+		`fs.appendFileSync(callsPath, process.argv.slice(2).join(" ") + " PI_CHAINS_FILE=" + (process.env.PI_CHAINS_FILE || "") + "\\n");`,
+		`const choices = ${JSON.stringify(offeredModels)};`,
+		`const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];`,
+		`const state = JSON.parse(fs.readFileSync(statePath, "utf8"));`,
+		`const doc = (s) => {`,
+		`  const fields = [{ id: "roles", name: "Roles", kind: "entries", group: "Chains", entryFields: [{ id: "name", name: "Name", kind: "text" }], value: s.roles.map((name) => ({ name })) }];`,
+		`  for (const role of s.roles) {`,
+		`    fields.push({ id: "chain." + role, name: role, kind: "entries", group: "Chains", entryFields: [`,
+		`      { id: "model", name: "Model", kind: "choice", choices: choices.map((id) => ({ id, text: id })) },`,
+		`      { id: "thinking", name: "Thinking", kind: "choice", choices: levels.map((id) => ({ id, text: id })) },`,
+		`      { id: "seats", name: "Seats", kind: "choices", choices: [] },`,
+		`      { id: "fast", name: "Fast", kind: "toggle" }], value: s.chains[role] || [] });`,
+		`  }`,
+		`  return { schema: "bar-config/1", source: "pi-chains", title: "Chains", fields };`,
+		`};`,
+		`const command = process.argv.slice(2).find((a) => a === "get" || a === "set");`,
+		`if (command === "set") {`,
+		`  const input = fs.readFileSync(0, "utf8");`,
+		`  fs.appendFileSync(logPath, input + "\\n---\\n");`,
+		`  const values = JSON.parse(input).values || {};`,
+		`  if (Array.isArray(values.roles)) { state.roles = values.roles.map((r) => r.name); for (const role of state.roles) { if (!state.chains[role]) state.chains[role] = []; } }`,
+		`  for (const key of Object.keys(values)) { if (key.startsWith("chain.")) state.chains[key.slice(6)] = values[key]; }`,
+		`  fs.writeFileSync(statePath, JSON.stringify(state));`,
+		`}`,
+		`process.stdout.write(JSON.stringify(doc(state), null, 2) + "\\n");`,
+	].join("\n");
+
+	stub(program, body, "/usr/bin/env node");
+
+	return { program, log, calls };
+};
+
+/** The starting Chains state in which every role already runs on its testChains model. */
+const currentState = (): ChainsConfigState => ({
+	roles: [...factoryRoles],
+	chains: Object.fromEntries(
+		factoryRoles.map((role) => [
+			role,
+			(testChains[role] ?? []).map((entry) => ({ ...entry, seats: [], fast: false })),
+		]),
+	),
+});
+
+/** One models step feeding it the person's answers on standard input, whatever it decides. */
+const runModels = (
+	mac: Mac,
+	standin: ChainsConfigStandin,
+	answers: string,
+	envExtra: NodeJS.ProcessEnv = {},
+	...rest: Array<string>
+) =>
+	spawnSync(join(repoRoot, "scripts", "setup"), ["models", "--yes", ...rest], {
+		cwd: mac.home,
+		encoding: "utf8",
+		env: { ...mac.env, FACTORY_PI_CHAINS_CONFIG: standin.program, ...envExtra },
+		input: answers,
+	});
+
+/** One models step that must succeed, and returning what it printed. */
+const runModelsAsking = (
+	mac: Mac,
+	standin: ChainsConfigStandin,
+	answers: string,
+	envExtra: NodeJS.ProcessEnv = {},
+	...rest: Array<string>
+): string => {
+	const result = runModels(mac, standin, answers, envExtra, ...rest);
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout;
+};
+
+/** The JSON values a set document can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** One document the stand-in program was fed by a set call. */
+type SetDocument = { schema: string; values: Record<string, JsonValue> };
+
+/** A guard that checks one set document before the test compares it whole. */
+function isSetDocument(value: unknown): value is SetDocument {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"schema" in value &&
+		"values" in value &&
+		typeof value.schema === "string" &&
+		typeof value.values === "object" &&
+		value.values !== null &&
+		!Array.isArray(value.values)
+	);
+}
+
+/** Every set document the stand-in program was fed, in the order it got them. */
+const setDocuments = (standin: ChainsConfigStandin): Array<SetDocument> =>
+	logOf(standin.log)
+		.split("\n---\n")
+		.filter((part) => part.trim() !== "")
+		.map((part) => {
+			const parsed: unknown = JSON.parse(part);
+
+			if (!isSetDocument(parsed)) {
+				throw new Error("the stand-in was fed a document that is not a set document");
+			}
+
+			return parsed;
+		});
+
 /** A Mac's environment with the provider keys removed, so only its auth.json decides. */
 const withoutApiKeys = (mac: Mac): NodeJS.ProcessEnv => {
 	const env = { ...mac.env };
@@ -101,11 +238,14 @@ void test("an API key in the shell is not a sign-in, since a Manager that launch
 	});
 });
 
-void test("the models step explains each role with its model and the file that sets them", () => {
+void test("the models step without a yes explains each role with its model, names the Chains file, and changes nothing", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
-		writeChains(mac, testChains);
+		const path = writeChains(mac, testChains);
+		const before = readFileSync(path, "utf8");
 		signIn(mac);
-		const printed = setupWithYes(mac, "models");
+		const result = setup(mac, "models");
+		assert.notEqual(result.status, 0, "without a yes the step changes nothing");
+		const printed = result.stdout;
 		assert.ok(
 			printed.includes("pm: plans the project and starts its Runs (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
@@ -119,29 +259,181 @@ void test("the models step explains each role with its model and the file that s
 			"the GM's role and model are one line",
 		);
 		assert.ok(
+			printed.includes("work: builds each Bead (test-provider/work-model at max)"),
+			"the work agent's role and model are one line",
+		);
+		assert.ok(
 			printed.includes("spec-review: checks that a Run did what its Bead asked (test-provider/spec-model at medium)"),
 			"the spec review's role and model are one line",
 		);
 		assert.ok(
-			printed.includes("work: builds each Bead (test-provider/work-model at max)"),
-			"the work agent's role and model are one line",
+			printed.includes("standards-review: checks a Run against the coding standards, and fixes what it finds (test-provider/standards-model at medium)"),
+			"the standards review's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("demo: records a demo of the change working (test-provider/demo-model at low)"),
+			"the demo's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("scout: looks up one question and hands back a short answer (test-provider/scout-model at low)"),
 			"the Scout's role and model are one line",
 		);
 		assert.ok(printed.includes(chainsFile(mac)), "the person is pointed to the Chains file");
+		assert.equal(readFileSync(path, "utf8"), before, "the Chains file is unchanged without a yes");
 	});
 });
 
-void test("the models step says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+for (const [label, contents] of [
+	["not JSON", "not json\n"],
+	["a top level that is a list, not each role's Chain", "[]\n"],
+	["a role whose Chain is not a list", '{"pm": "test-provider/pm-model"}\n'],
+	["a Chain entry that is not an object", '{"pm": [1]}\n'],
+] as const) {
+	void test(`the models step without a yes refuses a malformed Chains file (${label}) in one sentence, with no traceback and no change`, () => {
+		onMac(makeMac({ bare: true }), (mac) => {
+			const path = chainsFile(mac);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, contents);
+			const result = setup(mac, "models");
+			assert.equal(result.status, 1, "a malformed Chains file ends the step with exit code 1, not a crash");
+			assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /Traceback/, "no Python traceback is printed");
+			assert.equal(result.stderr.trim().split("\n").length, 1, "the refusal is one sentence on one line");
+			assert.ok(result.stderr.includes(path), "the refusal names the Chains file");
+			assert.match(result.stderr, /repair/i, "the refusal says to repair the file");
+			assert.match(result.stderr, /start over/i, "the refusal says how to start over");
+			assert.equal(readFileSync(path, "utf8"), contents, "the malformed Chains file is left unchanged");
+		});
+	});
+}
+
+void test("the models step asks for each role's models, offers only the models the Mac is signed in to, and writes each answer through pi-chains-config", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, {});
+		signIn(mac);
+		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
+
+		const answers = [
+			"1 high",
+			"test-provider/beta-model medium",
+			"2 low",
+			"test-provider/alpha-model max",
+			"1 medium",
+			"2 high",
+			"1 low",
+			"2 xhigh",
+		].join("\n") + "\n";
+
+		const printed = runModelsAsking(mac, standin, answers);
+
+		for (const role of factoryRoles) {
+			assert.ok(printed.includes(`${role}:`), `the person is asked for the ${role} role`);
+		}
+
+		assert.ok(printed.includes("test-provider/alpha-model"), "the first signed-in model is offered");
+		assert.ok(printed.includes("test-provider/beta-model"), "the second signed-in model is offered");
+		assert.deepEqual(setDocuments(standin), [
+			{ schema: "bar-config/1", values: { roles: factoryRoles.map((name) => ({ name })) } },
+			{ schema: "bar-config/1", values: { "chain.pm": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.spec-review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.standards-review": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },
+		], "one set adds the roles, then one set writes each role's answer");
+		// Every call — get and set alike — works on the Chains file the Profile names
+		// and discovers signed-in models in the pi folder that holds the sign-in, which
+		// is the contract the real pi-chains-config reads (PI_CHAINS_FILE, --agent-dir).
+		const calls = logOf(standin.calls).trim().split("\n");
+		assert.ok(calls.length > 0, "the settings program was called");
+
+		for (const call of calls) {
+			assert.ok(call.includes(`PI_CHAINS_FILE=${chainsFile(mac)}`), "each call names the Profile's Chains file");
+			assert.ok(call.includes(`--agent-dir ${join(mac.home, ".pi", "agent")}`), "each call discovers signed-in models in the signed-in pi folder");
+		}
+	});
+});
+
+void test("a blank answer at the models step keeps the role's whole Chain and writes nothing for that role", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, testChains);
 		signIn(mac);
-		const printed = setupWithYes(mac, "models");
+		const standin = makeChainsConfigStandin(mac, currentState());
+		const printed = runModelsAsking(mac, standin, ["", "1 medium", "", "", "", "", "", ""].join("\n") + "\n");
+		assert.ok(printed.includes("pm: plans the project and starts its Runs (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
+		assert.deepEqual(setDocuments(standin), [
+			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
+		], "only the role the person answered for is written");
+	});
+});
+
+void test("an answer at the models step names a role's models in order and replaces its whole Chain, and the walk says so before it writes", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, testChains);
+		signIn(mac);
+		const state = currentState();
+		state.chains["pm"] = [...state.chains["pm"], { model: "test-provider/old-fallback", thinking: "low", seats: [], fast: false }];
+		const standin = makeChainsConfigStandin(mac, state);
+		const printed = runModelsAsking(mac, standin, ["2 medium, 1 high", "", "", "", "", "", "", ""].join("\n") + "\n");
 		assert.ok(
-			printed.includes("Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once"),
-			"the step names the bridge and the sign-in that unlocks it",
+			printed.includes("replaces that role's whole Chain"),
+			"the walk says plainly before writing that an answer replaces the role's whole Chain",
+		);
+		assert.ok(
+			printed.includes("(test-provider/pm-model at high, then test-provider/old-fallback at low)"),
+			"the Chain the person is replacing is shown whole before they answer",
+		);
+		assert.ok(
+			printed.includes("pm: plans the project and starts its Runs (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
+			"the written Chain is shown in the order the person typed it",
+		);
+		assert.deepEqual(setDocuments(standin), [
+			{
+				schema: "bar-config/1",
+				values: {
+					"chain.pm": [
+						{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false },
+						{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false },
+					],
+				},
+			},
+		], "one set writes exactly the models the person typed, in order, and no other role is written");
+	});
+});
+
+void test("the models step refuses a model it did not offer and makes no set call", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, testChains);
+		signIn(mac);
+		const standin = makeChainsConfigStandin(mac, currentState());
+		const result = runModels(mac, standin, "other/not-signed-in high\n");
+		assert.notEqual(result.status, 0, "a model the Mac is not signed in to is refused");
+		assert.match(result.stderr, /other\/not-signed-in is not one of the models offered for the pm role/, "the refusal names the model and the role");
+		assert.deepEqual(setDocuments(standin), [], "no set call is made for a refused answer");
+	});
+});
+
+void test("the models step refuses a whole answer when a later model in it was not offered, and writes none of it", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, testChains);
+		signIn(mac);
+		const standin = makeChainsConfigStandin(mac, currentState());
+		const result = runModels(mac, standin, "1 high, other/not-signed-in medium\n");
+		assert.notEqual(result.status, 0, "an answer naming a model that was not offered is refused whole");
+		assert.match(result.stderr, /other\/not-signed-in is not one of the models offered for the pm role/, "the refusal names the model that was not offered");
+		assert.deepEqual(setDocuments(standin), [], "no set call writes the part of the answer that was offered");
+	});
+});
+
+void test("the models step says Claude is used only on a Mac installed with --claude, through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+	onMac(makeMac({ bare: true }), (mac) => {
+		writeChains(mac, testChains);
+		signIn(mac);
+		const printed = setup(mac, "models").stdout;
+		assert.ok(
+			printed.includes("Claude is used only on a Mac installed with --claude, through the Claude bridge, which uses the Claude Code sign-in: run claude auth login once"),
+			"the step says Claude is used only on a Mac installed with --claude, and names the bridge and the sign-in that unlocks it",
 		);
 		assert.ok(
 			printed.includes("Without that sign-in Claude is simply not used, and each role runs on the next model in its Chain, with no other harm."),
@@ -150,16 +442,10 @@ void test("the models step says Claude runs only through the bridge after a Clau
 	});
 });
 
-void test("a fresh setup's Chains name Claude only through the bridge, never pi's own anthropic route", () => {
+void test("a fresh setup's install ships no models, so the Chains file it leaves is blank", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
-		const chains = JSON.parse(readFileSync(chainsFile(mac), "utf8"));
-		const models: Array<string> = Object.values(chains).flat().map((entry: { model: string }) => entry.model);
-		assert.ok(models.includes("claude-bridge/claude-opus-5-5"), "Claude is named through the bridge, which uses the Claude Code sign-in");
-		assert.ok(
-			models.every((model) => !model.startsWith("anthropic/")),
-			"no role's Chain names pi's own anthropic route, which Anthropic can bill as extra usage",
-		);
+		assert.deepEqual(JSON.parse(readFileSync(chainsFile(mac), "utf8")), {}, "the Chains file a fresh Mac gets has no roles");
 	});
 });
 
@@ -167,7 +453,8 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 	onMac(makeMac({ bare: true }), (mac) => {
 		installFactory(mac);
 		signIn(mac);
-		setupWithYes(mac, "models");
+		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
+		runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
 		const personal = readFileSync(join(mac.home, ".pi", "agent", "auth.json"), "utf8");
 		const factory = join(mac.home, ".local", "share", "factory");
 		assert.equal(
@@ -187,7 +474,8 @@ void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
 		mkdirSync(dirname(pmAuth), { recursive: true });
 		writeFileSync(pmAuth, '{"test-provider":{"type":"oauth","access":"token"}}\n');
 		assert.ok(!existsSync(join(mac.home, ".pi", "agent", "auth.json")), "the person's own pi has no sign-in");
-		const printed = setupWithYes(mac, "models");
+		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
+		const printed = runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
 		assert.match(printed, /now reaches the Factory's Project Managers and Runs/, "the step says the sign-in reaches both folders");
 		assert.equal(
 			readFileSync(join(factory, "pi-agent", "auth.json"), "utf8"),
@@ -206,8 +494,8 @@ void test("the models step offers to open the Chains file for editing", () => {
 		mkdirSync(dirname(editor), { recursive: true });
 		writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${editorLog}"\n`);
 		chmodSync(editor, 0o755);
-		const result = setupWith(mac, { ...mac.env, EDITOR: editor }, "models", "--yes", "--edit");
-		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const standin = makeChainsConfigStandin(mac, currentState());
+		runModelsAsking(mac, standin, Array(8).fill("").join("\n") + "\n", { EDITOR: editor }, "--edit");
 		assert.equal(logOf(editorLog).trim(), path, "the offer opens the Chains file, the one place models are set");
 	});
 });
@@ -267,6 +555,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.match(result.stdout, /\[x\] archon-bar — a menu bar item that lists the Runs in flight/);
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
+		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
 		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
@@ -277,7 +566,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 void test("the add-ons step records every Factory add-on and no vetted extension by default", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web commands login-jobs", "the Factory's add-ons are ticked");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-bar archon-web commands hub login-jobs", "the Factory's add-ons are ticked");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "", "no vetted extension is ticked");
 	});
 });
@@ -285,7 +574,7 @@ void test("the add-ons step records every Factory add-on and no vetted extension
 void test("the add-ons step records the ticks and unticks the person asks for", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		setupWithYes(mac, "addons", "--on", "pi-soft-delete", "--off", "archon-bar");
-		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web commands login-jobs", "the Factory add-on the person unticked is off");
+		assert.equal(profile(mac, "FACTORY_ADDONS"), "archon-web commands hub login-jobs", "the Factory add-on the person unticked is off");
 		assert.equal(profile(mac, "VETTED_EXTENSIONS"), "pi-soft-delete", "the vetted extension the person ticked is on");
 	});
 });
@@ -409,19 +698,21 @@ void test("the factory step finishes when herdr's pi integration fails", () => {
 	});
 });
 
-void test("SETUP.md sends an unsigned-in person to pi's own /login and points at the Chains", () => {
+void test("SETUP.md sends an unsigned-in person to pi's own /login, points at the Chains, and says install ships no models and setup asks for each role's", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
 	assert.ok(guide.includes("scripts/setup models --yes"), "SETUP.md runs the models step only after the yes");
 	assert.match(guide, /`\/login`/, "SETUP.md names pi's own sign-in");
 	assert.ok(guide.includes("~/.config/factory/chains.json"), "SETUP.md points at the file that sets the models");
 	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
-	assert.match(guide, /changes no model/, "SETUP.md says the step changes no model");
+	assert.match(guide, /ships no models/, "SETUP.md says install ships no models");
+	assert.match(guide, /asks.*each role's models|each role's models.*asks/, "SETUP.md says setup asks for each role's models");
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 
-void test("SETUP.md says Claude runs only through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
+void test("SETUP.md says Claude is used only on a Mac installed with --claude, through the bridge after a Claude Code sign-in, and skipping it leaves Claude unused", () => {
 	const guide = readFileSync(join(repoRoot, "SETUP.md"), "utf8");
-	assert.match(guide, /Claude runs only through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
+	assert.match(guide, /Claude is used only on a Mac installed with --claude/, "SETUP.md says Claude is used only on a Mac installed with --claude");
+	assert.match(guide, /through the Claude bridge/, "SETUP.md names the bridge as Claude's only route");
 	assert.match(guide, /claude auth login/, "SETUP.md names the Claude Code sign-in");
 	assert.match(guide, /Claude is simply not used/, "SETUP.md says skipping the sign-in leaves Claude unused");
 });

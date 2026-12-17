@@ -53,6 +53,7 @@ void test("step 10 keeps the withheld rule to adopt first and never force", () =
 function unlandedSection(): string {
 	const section = step10().match(/For a Run whose work never landed[\s\S]*?(?= For any other worktree)/);
 	assert.ok(section, "step 10 names the unlanded Run's cleanup");
+
 	return section[0];
 }
 

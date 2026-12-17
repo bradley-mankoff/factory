@@ -87,10 +87,13 @@ export type Mac = {
 		uv: string;
 		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
 		providerAdd: string;
+		// What the Archon stand-in read from standard input on `provider add pi`, when a
+		// test asks it to read, so a test sees whether install fed it a terminal's input.
+		providerAddStdin: string;
 		swift: string;
 		codesign: string;
 	};
-	install: () => { status: number | null; stdout: string; stderr: string };
+	install: (argsOrInput?: Array<string> | string) => { status: number | null; stdout: string; stderr: string };
 };
 
 /** Every key a Profile may set, so a test never inherits the live Factory through its own shell.
@@ -118,6 +121,7 @@ const profileKeys = [
 	"FACTORYCLAW_MODEL",
 	"FACTORYCLAW_THINKING",
 	"LANDING",
+	"FULL_CHECKS",
 	"PROTECTED_TARGETS",
 	"OUTER_LAYER",
 	"CONNECTORS",
@@ -125,6 +129,7 @@ const profileKeys = [
 	"DEMOS_URL",
 	"DEMOS_SERVE",
 	"LIBRARY_REPO",
+	"CLAUDE",
 ];
 
 /** The value a Profile gives a key, read the way the scripts read it: source it and ask. */
@@ -187,7 +192,34 @@ if (args[0] === "install") {
 	// installs twice reads that copy to tell a second install asking again from none.
 	const source = args[1];
 	if (source.startsWith("git:github.com/")) {
-		fs.mkdirSync(path.join(dir, "git", ...source.slice(4).split("@")[0].split("/")), { recursive: true });
+		const gitDir = path.join(dir, "git", ...source.slice(4).split("@")[0].split("/"));
+		fs.mkdirSync(gitDir, { recursive: true });
+		// As real pi does through npm, the bridge's dependencies include the Agent SDK
+		// and, unless optional dependencies are skipped on the npm command line, the
+		// SDK's platform package carrying the bundled Claude Code for this Mac's
+		// platform. Real pi runs a git package's dependencies as <npmCommand> install
+		// --omit=dev --legacy-peer-deps --no-audit --no-fund, where npmCommand is the
+		// folder settings' npmCommand or plain npm: an --omit on that command line
+		// replaces the npm_config_omit the pi process inherited, and repeated --omit
+		// flags add up beside it. A download also leaves a line in the folder's
+		// bundled-downloads.log in the folder root, outside the platform
+		// package, so a test can tell never-downloaded from downloaded-then-removed.
+		if (source.includes("pi-claude-bridge")) {
+			const sdkRoot = path.join(gitDir, "node_modules", "@anthropic-ai");
+			fs.mkdirSync(path.join(sdkRoot, "claude-agent-sdk"), { recursive: true });
+			fs.writeFileSync(path.join(sdkRoot, "claude-agent-sdk", "package.json"), '{"name": "@anthropic-ai/claude-agent-sdk"}\\n');
+			const npmCommand = Array.isArray(settings.npmCommand) ? settings.npmCommand : ["npm"];
+			const commandLine = [...npmCommand, "install", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund"];
+			const cliOmit = commandLine.flatMap((arg, i) => arg.startsWith("--omit=") ? [arg.slice(7)] : arg === "--omit" && commandLine[i + 1] ? [commandLine[i + 1]] : []);
+			const omit = cliOmit.length > 0 ? cliOmit : (process.env.npm_config_omit || process.env.NPM_CONFIG_OMIT || "").split(",").map((part) => part.trim());
+			if (!omit.includes("optional")) {
+				const platformName = "claude-agent-sdk-" + process.platform + "-" + process.arch;
+				const platformDir = path.join(sdkRoot, platformName);
+				fs.mkdirSync(platformDir, { recursive: true });
+				fs.writeFileSync(path.join(platformDir, "claude"), "the bundled Claude Code\\n");
+				fs.appendFileSync(path.join(dir, "bundled-downloads.log"), platformName + "\\n");
+			}
+		}
 	} else if (source.startsWith("npm:")) {
 		const spec = source.slice(4);
 		const at = spec.indexOf("@", 1);
@@ -210,6 +242,25 @@ export const makeMac = (options: {
 	// it never answer, as the download that held install for half an hour did (fac-mre8.24).
 	providerAddFailures?: number | "always";
 	providerAddHangs?: boolean;
+	// Makes the Archon stand-in read `provider add pi`'s standard input into a log, so a
+	// test can read back whether install gave the command the input install itself got
+	// (fac-mre8.50).
+	providerAddReadsStdin?: boolean;
+	// Makes the Archon stand-in take Archon's plugin lock on `provider add pi` and leave
+	// it behind when that call fails or is killed, the way the timed-out attempt on
+	// gui-run left $ARCHON_HOME/plugins/.mutation-lock behind (fac-mre8.50). "empty" is
+	// the empty directory Archon left; "nonempty" puts a file in it, so no install may
+	// take it for a stale lock. A call that finds a lock fails as Archon does, naming the
+	// lock, and a call that succeeds takes its empty lock away again.
+	providerAddLeavesLock?: "empty" | "nonempty";
+	// Hangs only the first `provider add pi` attempt, unlike providerAddHangs, which
+	// hangs them all, so a test can watch install time out, clear what the killed attempt
+	// left, and succeed on the retry (fac-mre8.50).
+	providerAddHangFirst?: boolean;
+	// Makes the download of the Archon binary itself fail partway, as GitHub's HTTP/2
+	// reset did (curl 92): a number fails that many first attempts after writing half
+	// the file, and "always" fails every attempt (fac-mre8.42).
+	archonDownloadFailures?: number | "always";
 	bare?: boolean;
 	// A Mac before the one-command installer runs (fac-y6zb.2): Homebrew is present, but
 	// Beads, the GitHub tool, herdr and the JavaScript runtime with npm are all missing.
@@ -219,6 +270,16 @@ export const makeMac = (options: {
 	noBrew?: boolean;
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
+	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
+	// Claude Code installed where the person's shell finds it.
+	claudeOnPath?: boolean;
+	// A claude program only in ~/.local/bin, where Anthropic's installer puts it: not
+	// on the stand-in Mac's PATH, so install finds it in that folder alone.
+	claudeInLocalBin?: boolean;
+	// Anthropic's installer, as the stand-in curl serves it, fails: no claude is put
+	// in place, so a test sees what install does when Claude Code is still missing
+	// after the installer ran (fac-as77.19.3).
+	claudeInstallerFails?: boolean;
 } = {}): Mac => {
 	const dir = scratchDir("factory-install-");
 	const home = join(dir, "home");
@@ -246,12 +307,14 @@ export const makeMac = (options: {
 		tailscale: join(dir, "tailscale.log"),
 		uv: join(dir, "uv.log"),
 		providerAdd: join(dir, "provider-add.log"),
+		providerAddStdin: join(dir, "provider-add.stdin"),
 	};
 
 	mkdirSync(join(home, ".config", "factory"), { recursive: true });
 	const profile = join(home, ".config", "factory", "profile");
 
 	if (options.profile) {writeFileSync(profile, options.profile + (options.profileExtra ?? ""));}
+
 	// The Human's skill folders, where install links the Factory's skills.
 	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
@@ -283,6 +346,9 @@ export const makeMac = (options: {
 	const pinnedArchon = `v${pinnedValue("archon_version")}`;
 	const archonVersion = options.archonVersion ?? pinnedArchon;
 	const receipt = join(archonHome, "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
+	// Archon's plugin mutation lock: a directory a plugin command creates while it runs
+	// and removes when it finishes, so one killed mid-download leaves it behind.
+	const pluginLock = join(archonHome, "plugins", ".mutation-lock");
 
 	/** The provider protocol each known Archon release's pi provider speaks: 0.19.0's is
 	 * protocol 6, which it requires at connect, and 0.18.0's is protocol 4. A release this
@@ -290,8 +356,9 @@ export const makeMac = (options: {
 	 * The stand-in writes the protocol its own release speaks, so a test can read back a
 	 * reinstall. A future release earns its entry here when its protocol is known, the way
 	 * the version pins beside it are recorded only once read. */
-	const knownProtocols: Record<string, number> = { "0.18.0": 4, "0.19.0": 6 };
-	const protocolFor = (version: string): number => knownProtocols[version.replace(/^v/, "")] ?? 3;
+	const knownProtocols = new Map<string, number>([["0.18.0", 4], ["0.19.0", 6]]);
+
+	const protocolFor = (version: string): number => knownProtocols.get(version.replace(/^v/, "")) ?? 3;
 
 	/** An Archon binary that behaves as far as install can tell: it names its version, logs
 	 * each call, writes its provider receipt on `provider add`, adds its archon-cli skill
@@ -315,11 +382,21 @@ case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
 		[ -n "\${PROVIDER_ADD_LOG-}" ] && printf 'provider add pi\n' >> "$PROVIDER_ADD_LOG"
-		[ "\${PROVIDER_ADD_HANG-}" = 1 ] && exec sleep 60
+		[ "\${PROVIDER_ADD_READS_STDIN-}" = 1 ] && cat > "${logs.providerAddStdin}"
+		if [ -e "${pluginLock}" ]; then
+			printf 'Error: Plugin mutation locked at %s\n' "${pluginLock}" >&2
+			exit 1
+		fi
 		count=0
 		if [ -n "\${PROVIDER_ADD_COUNT-}" ] && [ -f "$PROVIDER_ADD_COUNT" ]; then count=$(cat "$PROVIDER_ADD_COUNT"); fi
 		count=$((count + 1))
 		[ -n "\${PROVIDER_ADD_COUNT-}" ] && printf '%s' "$count" > "$PROVIDER_ADD_COUNT"
+		case "\${PROVIDER_ADD_LEAVES_LOCK-}" in
+			empty) mkdir -p "${pluginLock}" ;;
+			nonempty) mkdir -p "${pluginLock}"; : > "${pluginLock}/holder" ;;
+		esac
+		[ "\${PROVIDER_ADD_HANG-}" = 1 ] && exec sleep 60
+		[ "\${PROVIDER_ADD_HANG_FIRST-}" = 1 ] && [ "$count" -eq 1 ] && exec sleep 60
 		limit=\${PROVIDER_ADD_FAILURE_LIMIT:-0}
 		if [ "$limit" = always ] || [ "$count" -le "$limit" ]; then
 			printf 'Error: ECONNRESET: The socket connection was closed unexpectedly\n' >&2
@@ -327,6 +404,7 @@ case "$1 $2" in
 		fi
 		mkdir -p "$(dirname "${receipt}")"
 		printf '{"tag": "${version}", "descriptor": {"protocol": ${protocolFor(version)}}}\\n' > "${receipt}"
+		rmdir "${pluginLock}" 2>/dev/null || true
 		;;
 	"skill add")
 		dest="\${3:-.}"
@@ -372,6 +450,7 @@ exit 0`;
 	const realCurl =
 		["/usr/bin/curl", "/bin/curl", "/opt/homebrew/bin/curl"].find((p) => existsSync(p)) ??
 		"/usr/bin/curl";
+
 	const asset = join(dir, "archon-release");
 	const assetName = `archon-${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 	writeFileSync(asset, `#!/bin/sh\n${archonStub(pinnedArchon)}\n`);
@@ -388,19 +467,49 @@ for arg in "$@"; do
 done
 url=''
 out=''
+resume=''
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-o) out=$2; shift 2 ;;
+		-C) resume=$2; shift 2 ;;
 		-*) shift ;;
 		*) url=$1; shift ;;
 	esac
 done
 case "$url" in
 	*/checksums.txt) printf '%s  %s\\n' "$(shasum -a 256 "${asset}" | cut -d' ' -f1)" "${assetName}" ;;
-	*/${assetName}) cp "${asset}" "$out" ;;
+	*/${assetName})
+		count=0
+		if [ -n "\${ARCHON_DOWNLOAD_COUNT-}" ] && [ -f "$ARCHON_DOWNLOAD_COUNT" ]; then count=$(cat "$ARCHON_DOWNLOAD_COUNT"); fi
+		count=$((count + 1))
+		[ -n "\${ARCHON_DOWNLOAD_COUNT-}" ] && printf '%s' "$count" > "$ARCHON_DOWNLOAD_COUNT"
+		limit=\${ARCHON_DOWNLOAD_FAILURE_LIMIT:-0}
+		if [ "$limit" = always ] || [ "$count" -le "$limit" ]; then
+			if [ -z "$resume" ] || [ ! -s "$out" ]; then
+				half=$(( ($(wc -c < "${asset}" | tr -d ' ') + 1) / 2 ))
+				head -c "$half" "${asset}" > "$out"
+			fi
+			printf 'curl: (92) HTTP/2 stream not closed cleanly\\n' >&2
+			exit 92
+		fi
+		if [ -n "$resume" ] && [ -s "$out" ]; then
+			present_bytes=$(wc -c < "$out" | tr -d ' ')
+			tail -c "+$((present_bytes + 1))" "${asset}" >> "$out"
+		else
+			cp "${asset}" "$out"
+		fi
+		;;
+	*/claude.ai/install.sh)
+		# Anthropic's official Claude Code installer, as a person gets it with
+		# curl -fsSL https://claude.ai/install.sh | bash: it puts claude in
+		# ~/.local/bin. When CLAUDE_INSTALLER_FAILS is set it puts nothing there.
+		[ "\${CLAUDE_INSTALLER_FAILS:-}" = 1 ] && { printf 'curl: (22) Claude installer unavailable\\n' >&2; exit 22; }
+		printf '%s\\n' 'mkdir -p "$HOME/.local/bin"' 'printf "#!/bin/sh\\nexit 0\\n" > "$HOME/.local/bin/claude"' 'chmod +x "$HOME/.local/bin/claude"'
+		;;
 	*) printf 'curl: not a release URL: %s\\n' "$url" >&2; exit 22 ;;
 esac`,
 	);
+
 	if (!options.noLibrary) {
 		mkdirSync(library, { recursive: true });
 		writeFileSync(join(library, ".git"), "gitdir: ../library.git\n");
@@ -424,6 +533,12 @@ esac`,
 	// The Human's plain-voice skill, which the Project Managers read from its repo.
 	mkdirSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice"), { recursive: true });
 	writeFileSync(join(home, "Developer", "projects", "pi-plain-voice", "skills", "plain-voice", "SKILL.md"), "# plain-voice\n");
+
+	// A claude program where the test asks for one (fac-as77.19.2): on PATH, or only in
+	// ~/.local/bin where Anthropic's installer puts it.
+	if (options.claudeOnPath) {stub(join(bin, "claude"), "exit 0");}
+
+	if (options.claudeInLocalBin) {stub(join(home, ".local", "bin", "claude"), "exit 0");}
 
 	// The pi the person already runs, at the version the test gives it, and the pi npm puts
 	// in the Factory's own folder when a Mac has none. On a blank Mac the stubs run on the
@@ -560,8 +675,17 @@ exit 0`,
 		);
 	}
 
-	// tailscale, as far as install can tell: each serve call is logged and accepted.
-	stub(join(bin, "tailscale"), String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"`);
+	// tailscale, as far as install can tell: each call is logged and accepted, and
+	// `status --json` answers as a signed-in Mac's does, naming the person's login
+	// as the owner of this machine (User[Self.UserID].LoginName) and this Mac's own
+	// Tailscale DNS name (Self.DNSName, trailing dot and all, as Tailscale writes it).
+	stub(
+		join(bin, "tailscale"),
+		String.raw`printf "%s\n" "$*" >> "$TAILSCALE_LOG"
+case "$*" in
+"status --json") printf '{"Self":{"UserID":7,"DNSName":"macbook.tailnet-name.ts.net."},"User":{"7":{"LoginName":"person@example.com"}}}\n' ;;
+esac`,
+	);
 	// uv, as far as install can tell: each call is logged, and a code-review-graph install
 	// leaves an executable in the Factory's own tools folder, where a Run's code-map helper
 	// finds it without anything outside the Factory's folders.
@@ -605,6 +729,7 @@ bootout)
 esac
 exit 0`,
 	);
+
 	// beads-ui, as far as install can tell: each project's path is one workspace, keyed by
 	// its path the way the running server keeps them, a start from a folder with no
 	// Beads database registers nothing, and --version reports the version install.sh pins,
@@ -623,6 +748,7 @@ start)
 	;;
 esac
 exit 0`;
+
 	stub(join(bin, "bdui"), bduiBody);
 	writeFileSync(join(dir, "bdui-template"), `#!/bin/sh\n${bduiBody}\n`);
 	chmodSync(join(dir, "bdui-template"), 0o755);
@@ -651,7 +777,10 @@ exit 0`;
 	if (hideBrew) {
 		const real = join(dir, "real-bin");
 		mkdirSync(real, { recursive: true });
-		const absent = new Set(["brew", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
+		// claude is absent too: a Mac built from this Mac's own commands does not inherit
+		// this Mac's own Claude Code, so a test that wants one there asks for it with
+		// claudeOnPath or claudeInLocalBin.
+		const absent = new Set(["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
 
 		for (const folder of (process.env.PATH ?? "").split(":")) {
 			if (!folder) {continue;}
@@ -715,17 +844,45 @@ exit 0`;
 		UV_LOG: logs.uv,
 		PROVIDER_ADD_LOG: logs.providerAdd,
 		PROVIDER_ADD_COUNT: join(dir, "provider-add.count"),
+		ARCHON_DOWNLOAD_COUNT: join(dir, "archon-download.count"),
 		// No test waits out install's pause between pi plugin download attempts.
 		FACTORY_PROVIDER_ADD_PAUSE: "0",
+		// Nor between Archon binary download attempts (fac-mre8.42).
+		FACTORY_ARCHON_DOWNLOAD_PAUSE: "0",
+		// No claude at the absolute Homebrew paths: the test Mac's own /opt/homebrew/bin
+		// is not the stand-in Mac's, so a stand-in Mac with no claude truly has none
+		// anywhere install looks (fac-as77.19.3).
+		FACTORY_CLAUDE_CANDIDATES: join(dir, "no-claude-here", "claude"),
 	};
 
+	if (options.claudeInstallerFails) {env.CLAUDE_INSTALLER_FAILS = "1";}
+
 	if (options.herdrIntegrationFails) {env.HERDR_INTEGRATION_FAILS = "1";}
+
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
+
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
+
+	if (options.providerAddReadsStdin) {env.PROVIDER_ADD_READS_STDIN = "1";}
+
+	if (options.providerAddLeavesLock) {env.PROVIDER_ADD_LEAVES_LOCK = options.providerAddLeavesLock;}
+
+	if (options.providerAddHangFirst) {env.PROVIDER_ADD_HANG_FIRST = "1";}
+
+	if (options.archonDownloadFailures !== undefined) {env.ARCHON_DOWNLOAD_FAILURE_LIMIT = String(options.archonDownloadFailures);}
+
 	// The Profile is the one place a Mac's settings come from, not an inherited shell.
 	for (const profileKey of profileKeys) {delete env[profileKey];}
 
-	const install = () => spawnSync(join(repoRoot, "scripts", "install.sh"), [], { cwd: home, encoding: "utf8", env });
+	const install = (argsOrInput: Array<string> | string = []) => {
+		const args = Array.isArray(argsOrInput) ? argsOrInput : [];
+
+		if (Array.isArray(argsOrInput)) {
+			return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env });
+		}
+
+		return spawnSync(join(repoRoot, "scripts", "install.sh"), args, { cwd: home, encoding: "utf8", env, input: argsOrInput });
+	};
 
 	return { home, profile, env, logs, install };
 };
@@ -784,5 +941,6 @@ export const piCalls = (log: string): Array<{ folder: string; command: string }>
 		.filter((line) => line !== "")
 		.map((line) => {
 			const tab = line.indexOf("\t");
+
 			return tab < 0 ? { folder: line, command: "" } : { folder: line.slice(0, tab), command: line.slice(tab + 1) };
 		});

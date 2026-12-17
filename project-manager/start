@@ -5,8 +5,10 @@
 # (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
 # Notices that carry a Run's ending into the conversation (fac-qpv.2.1), the keeper that
 # keeps the pane named pm-<folder> (fac-mfes.2), the recorder that appends each turn
-# to the session activity store (fac-0r6.5), and the check that ends each turn by
-# telling the GM when this project runs out of work (fac-as77.31.6).
+# to the session activity store (fac-0r6.5), the check that ends each turn by
+# telling the GM when this project runs out of work (fac-as77.31.6), and the
+# model-roles block that warns at start and refuses prompts while any Factory role
+# has no model (fac-as77.29.3).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -15,8 +17,8 @@
 #
 # The folder is ~/.local/share/factory/pm-agent, which scripts/install.sh sets up: the
 # Manager extensions, the Needed pi packages (the Chains, Flows checks, bash timeout,
-# Beads context and Bead links), pi-claude-bridge, the Factory skills, the subagent extension
-# and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
+# Beads context and Bead links), pi-claude-bridge only on a Mac that chose Claude, the Factory skills,
+# the subagent extension and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
 # extensions and sessions and never the person's ~/.pi/agent. Pi is started with --no-skills
 # and a --skill for each skill this role loads, so a Manager loads only its own role's skills
@@ -31,7 +33,8 @@
 #
 # The model, the Workflow library and the Archon home come from
 # ~/.config/factory/profile, this Mac's Profile (fac-qpv.6.3). PM_MODEL names the
-# Project Manager's Chain, chain/pm, whose entry sets the thinking level (fac-qpv.1),
+# Project Manager's Chain, the pm role's Chain named by bin/archon-roles, whose entry sets
+# the thinking level (fac-qpv.1),
 # so no --thinking is passed: it would overrule the Chain. The Profile's LIBRARY and
 # ARCHON_HOME are exported, the paths the instructions name. pi's update
 # notice is off because the install keeps pi on the version Archon bundles (fac-88m.1).
@@ -52,7 +55,7 @@ pi=$factory/commands/pi
 # An Epic Manager start, as project-manager/em starts one in a new tab: FACTORY_EM_EPIC
 # names the Epic it leads and FACTORY_PM_BRANCH its branch. Captured here, before the
 # Profile and the project's .env are read, so neither file can choose or lose them.
-# Reading EM_MODEL below, the EM starts on the EM Chain (chain/em by default) and leads
+# Reading EM_MODEL below, the EM starts on the em role's Chain (by default) and leads
 # its worktree (fac-as77.1.3).
 em_epic=${FACTORY_EM_EPIC:-}
 em_branch=${FACTORY_PM_BRANCH:-}
@@ -62,12 +65,16 @@ em_branch=${FACTORY_PM_BRANCH:-}
 # prints nothing. It exits nonzero when Archon cannot be read, because a check that
 # cannot see the state must leave the Runs alone rather than guess. `workflow runs --all`
 # lists across all projects, whatever folder it runs in; Archon still needs a git repo to
-# run from, so outside any repo it runs from the first project that is one.
+# run from, so outside any repo it runs from the first project that is one. A Mac with
+# no registered project still gets an answer the same way: a throwaway empty repository,
+# removed as soon as Archon has answered, stands in for the missing project instead of
+# blaming Archon for a folder that is not there (bin/factory does the same).
 runs_in_flight() {
 	if command -v archon >/dev/null 2>&1; then archon_bin=archon;
 	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
 	else return 1; fi
 	archon_cwd=$PWD
+	archon_tmp=
 	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
 		archon_cwd=
 		if [ -f "$HOME/.config/factory/projects" ]; then
@@ -75,7 +82,11 @@ runs_in_flight() {
 				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
 			done < "$HOME/.config/factory/projects"
 		fi
-		[ -n "$archon_cwd" ] || return 1
+		if [ -z "$archon_cwd" ]; then
+			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
+			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
+			archon_cwd=$archon_tmp
+		fi
 	fi
 	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
 import json, sys
@@ -89,6 +100,9 @@ for r in runs:
     if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
         print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
 '
+	runs_status=$?
+	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
+	return $runs_status
 }
 
 # A Profile entry that names a local checkout, which `pi update --extensions` cannot
@@ -183,10 +197,11 @@ read_profile() {
 	# the old key is ignored, said once here however often this read runs.
 	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored." >&2; WORKSPACE_NOTED=1; }
 	unset WORKSPACE
-	# The PM's model, chain/pm unless the Profile names one, and the EM's model beside
-	# it, chain/em unless the Profile names another (fac-as77.1.7).
-	PM_MODEL=${PM_MODEL:-chain/pm}
-	EM_MODEL=${EM_MODEL:-chain/em}
+	# The PM's model, the pm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
+	# the Profile names one, and the EM's model beside it likewise unless the Profile names
+	# another (fac-as77.1.7).
+	PM_MODEL=${PM_MODEL:-$("$factory/bin/archon-roles" --chain pm)}
+	EM_MODEL=${EM_MODEL:-$("$factory/bin/archon-roles" --chain em)}
 }
 read_profile
 # The Mac's Spec review setting, saved before the project's file is read, so the
@@ -282,32 +297,17 @@ fi
 
 # An EM leads its worktree and its Epic's branch, which the checks below and the archon
 # wrapper read from FACTORY_PM_BRANCH. Its model is the EM Chain's, named here as PM_MODEL,
-# the variable start execs pi with. A Mac whose Chains file names no em role starts its
-# EMs on PM_MODEL instead, with one line saying which role was missing (fac-as77.1.7);
-# the check runs only when EM_MODEL names a Chain, since a direct model needs no role.
-# It sits here, after the jump to a running Manager above, so only a fresh start prints
-# the line, as the GM launcher does for its own missing role.
+# the variable start execs pi with. While any role has no model the EM still starts on
+# it and the model-roles block in its session warns and refuses prompts (fac-as77.29.3):
+# there is no fallback to the Project Manager's model. When the em role itself has no
+# model, pi-chains registers no chain/em model for it -- and no chain provider at all
+# while no role has one, a blank file or all empty lists -- so the model-roles extension
+# registers a placeholder chain/em model that routes nowhere for pi to open on; once
+# the roles are set pi-chains' re-read registers the real model in its place and the
+# next prompt runs on it, with no restart (fac-as77.29.5). A Project Manager starts on
+# chain/pm the same way.
 if [ -n "$em_epic" ]; then
-	pm_model=$PM_MODEL
 	PM_MODEL=$EM_MODEL
-	case "$EM_MODEL" in
-	chain/*)
-		em_role=${EM_MODEL#chain/}
-		chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
-		if ! python3 -c '
-import json, sys
-try:
-    data = json.load(open(sys.argv[1]))
-    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
-except Exception:
-    sys.exit(1)
-sys.exit(0 if isinstance(entries, list) and entries else 1)
-' "$chains_file" "$em_role" 2>/dev/null; then
-			echo "start: the Chains file names no $em_role role, so the EM starts on PM_MODEL ($pm_model)." >&2
-			PM_MODEL=$pm_model
-		fi
-		;;
-	esac
 	export FACTORY_EM_EPIC=$em_epic PM_MODEL
 fi
 
@@ -360,9 +360,14 @@ BEADS_BOARD_PORT=${BOARD_PORT:-3917}
 export FACTORY_NOTICES_FILE BEADS_BOARD_PORT
 
 # pi-herdr-ding holds a Manager's end-of-turn sound when the command named here exits
-# 0, and `factory quiet --project .` exits 0 exactly while a Run of the project is
-# moving and nothing waits on the person (fac-o2r.2): so every Manager start names
-# it, from its own folder (a Project Manager's checkout, an EM's worktree),
+# 0, and `factory quiet --project .` exits nonzero only when this pane has a new Ask
+# waiting on the person that it has not sounded for yet and only while the person is
+# at the computer, by the Heeler quiet path's presence rule (fac-as77.37.2,
+# fac-as77.37.3): so a Manager sounds once when a question appears to him while the
+# person is there, stays silent for Notices passing between Managers, Runs ending and
+# turns with nothing waiting, and remembers a question seen while the person is away
+# so returning does not sound for it. Every Manager start
+# names it, from its own folder (a Project Manager's checkout, an EM's worktree),
 # unless the environment already names a command, so a person's own choice wins.
 # It costs nothing on a Mac that does not load pi-herdr-ding (fac-as77.6.1).
 PI_HERDR_DING_HOLD_COMMAND=${PI_HERDR_DING_HOLD_COMMAND:-factory quiet --project .}

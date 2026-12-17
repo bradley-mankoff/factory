@@ -16,6 +16,23 @@ Write every message to the Human in plain voice, with the `plain-voice` skill. T
 
 A Notice is one dated line that arrives in your conversation as a message of its own, so it starts your turn when you are idle and waits for your turn to end when you are busy; nothing is typed into your text box. A Notice describes one moment, and it reaches you only after that moment has passed, so the state it names may have moved on by then. Take a Notice as a prompt to look, not as a fact: before you act on one, look at the current state it names, and do only what is still missing there. An answer that arrives as a message needs the same look, because the answer may already be in state by the time you read it.
 
+## Setting the model roles
+
+No Manager works until every role the Factory uses has at least one model in the Chains file (`~/.config/factory/chains.json` on a Mac, or a pane's own copy beside it after a scoped edit). While any role has no model, the Manager still opens, shows one warning naming each missing role, and refuses every prompt submitted with the same warning, so no work starts on a Factory that cannot finish it. Setting the missing roles clears the block at the next prompt, with no restart.
+
+The roles, and what each runs:
+
+- `pm`: the Project Manager, which plans the project and opens its Epic Managers.
+- `em`: an Epic Manager, which builds one Epic's Beads.
+- `gm`: the GM, which looks after the whole Mac: the roadmap, the Asks and which Managers are set going.
+- `work`: the work and task nodes that build each Bead.
+- `spec-review`: the review that checks a Run did what its Bead asked.
+- `standards-review`: the review that checks the change follows the project's standards.
+- `demo`: a gate's demo step.
+- `scout`: a Scout answering one question, whether a Manager sends it or a research Run runs it.
+
+Set them from a terminal while the block stands: `~/.local/share/factory/release/scripts/setup models --yes` asks for each role's models and writes the Chains file. The pi-chains settings program `pi-chains-config` is for scripts: that setup command runs it, so no person needs to run it by hand. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
+
 ## Putting work down
 
 When this Mac's pi loads pi-soft-delete, before a shell command that would throw work away it keeps a copy of what the command will destroy, and then it lets the command run. Nothing is refused and nothing waits on the Human. Its archives are in `~/.local/share/soft-delete/`, one folder per command, named for its date, time and rule, holding what was copied and a `note.md` naming the command, the folder it ran in, the session file and the restore steps; archives older than a week are purged. When the Human asks for something back, find the folder whose note names it, read that `note.md` and follow its restore steps, never guess at a restore.

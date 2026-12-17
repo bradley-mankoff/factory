@@ -37,14 +37,12 @@ const connectedMac = (): Mac => {
 	return mac;
 };
 
-/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane.
- * When HERDR_PANE_OUTPUT is non-empty, a wait-output call answers the way herdr answers: it succeeds only when
- * the wait's match (a literal substring) or regex (searched line by line, the way herdr reports a matched
- * line) finds something in that pane output, and fails as a timeout when it does not. Without it, waits
- * succeed at once, as they always have here. */
+/** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and
+ * on `pane run` touches HERDR_STATUS_FILE, as a started Manager's session taking its Notices would, or
+ * refuses as HERDR_RUN_EXIT says. */
 type HerdrStub = { dir: string; log: string };
 
-const herdrStub = (mac: Mac, exitCode = 0): HerdrStub => {
+const herdrStub = (mac: Mac, createExitCode = 0): HerdrStub => {
 	const dir = join(mac.home, "herdr-stub");
 	const log = join(mac.home, "herdr.log");
 	stub(
@@ -52,31 +50,12 @@ const herdrStub = (mac: Mac, exitCode = 0): HerdrStub => {
 		`printf '%s\\n' "$*" >> "$HERDR_LOG"
 case "$1 $2" in
 	"workspace create")
-		[ "${exitCode}" = 0 ] || exit ${exitCode}
+		[ "${createExitCode}" = 0 ] || exit ${createExitCode}
 		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
 		;;
-	"pane wait-output")
-		[ -n "$HERDR_PANE_OUTPUT" ] || exit 0
-		waitMode=""; waitPattern=""
-		while [ $# -gt 0 ]; do
-			case "$1" in
-				--match) waitMode=match; waitPattern=$2; shift 2 ;;
-				--regex) waitMode=regex; waitPattern=$2; shift 2 ;;
-				*) shift ;;
-			esac
-		done
-		if [ "$waitMode" = "match" ]; then
-			case "$HERDR_PANE_OUTPUT" in *"$waitPattern"*) exit 0 ;; *) echo "timed out waiting for output match" >&2; exit 1 ;; esac
-		fi
-		if [ "$waitMode" = "regex" ]; then
-			HERDR_PATTERN=$waitPattern HERDR_PANE_OUTPUT=$HERDR_PANE_OUTPUT python3 -c '
-import os, re, sys
-shown = any(re.search(os.environ["HERDR_PATTERN"], line) for line in os.environ["HERDR_PANE_OUTPUT"].splitlines())
-sys.exit(0 if shown else 1)
-'
-			exit $?
-		fi
-		exit 0
+	"pane run")
+		[ "\${HERDR_RUN_EXIT:-0}" = 0 ] || { echo "no pane to run in" >&2; exit 1; }
+		if [ -n "$HERDR_STATUS_FILE" ]; then mkdir -p "$(dirname "$HERDR_STATUS_FILE")"; touch "$HERDR_STATUS_FILE"; fi
 		;;
 esac
 exit 0`,
@@ -89,7 +68,15 @@ exit 0`,
  * `envExtra` changes that environment for one call: a key with value undefined is removed,
  * so a test takes away the shell's commit identity the way a Mac with none is missing it. */
 const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac), envExtra: NodeJS.ProcessEnv = {}) => {
-	const env: NodeJS.ProcessEnv = { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log };
+	// The status file a started Manager's session refreshes when it takes its pane's Notices:
+	// the stand-in's pane run touches it. These tests give projects short names, so the pane
+	// is pm-<project>, the name bin/pm-pane prints for them.
+	const env: NodeJS.ProcessEnv = {
+		...mac.env,
+		PATH: `${herdr.dir}:${mac.env.PATH}`,
+		HERDR_LOG: herdr.log,
+		HERDR_STATUS_FILE: join(factoryRoot(mac), "notices", `pm-${args[0]}.status`),
+	};
 
 	for (const [key, value] of Object.entries(envExtra)) {
 		if (value === undefined) {delete env[key];} else {env[key] = value;}
@@ -100,14 +87,6 @@ const newProject = (mac: Mac, args: Array<string>, herdr = herdrStub(mac), envEx
 		encoding: "utf8",
 		env,
 	});
-};
-
-/** Assert that `factory new` reports its Project Manager open against a pane showing `footer`.
- * The folder line under the footer is the pane's own directory line, as pi's pane shows it. */
-const assertManagerOpensWithFooter = (mac: Mac, footer: string): void => {
-	const result = newProject(mac, [name], herdrStub(mac), { HERDR_PANE_OUTPUT: footer + "\n" + folderOf(mac, name) });
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.match(result.stdout, /Its Project Manager is in herdr/, "the command reports the Manager open");
 };
 
 /** Run `factory publish` the same way, so a test reads what moving to GitHub left behind. */
@@ -196,40 +175,30 @@ void test("the project's settings point its Runs at the Factory's own pi folder"
 void test("a blank Project Manager opens in a herdr workspace in the project's folder", () => {
 	onMac(connectedMac(), (mac) => {
 		const herdr = herdrStub(mac);
-		const footer = "0.0%/0 (auto)  (chain) pm\n" + folderOf(mac, name);
-		assert.equal(newProject(mac, [name], herdr, { HERDR_PANE_OUTPUT: footer }).status, 0);
+		assert.equal(newProject(mac, [name], herdr).status, 0);
 		const calls = logOf(herdr.log).split("\n");
 		const create = calls.indexOf(`workspace create --cwd ${folderOf(mac, name)} --label ${name} --no-focus`);
 		const start = calls.indexOf(`pane run w1-1 ${join(factoryRoot(mac), "project-manager", "start")}`);
-		const wait = calls.findIndex((call) => call.startsWith("pane wait-output w1-1 --regex ") && call.endsWith(" --timeout 60000"));
 		assert.ok(create >= 0, "herdr opens a workspace in the project's folder without taking focus");
 		assert.ok(start > create, "the Manager starts in that workspace's pane");
-		assert.ok(wait > start, "the command waits for the Manager's pi to show pm in its footer, the text a new and a resumed Manager both show, with or without the provider prefix");
-		assert.equal(calls.filter((call) => call.startsWith("pane wait-output ")).length, 1, "the command makes one wait for the Manager, not one per footer form");
+		assert.equal(calls.some((call) => call.startsWith("pane wait-output")), false, "no wait for pi's footer text: the session taking its Notices is the readiness proof, whatever the footer shows");
 	});
 });
 
-void test("factory new sees its Project Manager open when the footer shows pm with no provider prefix", () => {
+void test("factory new sees its Project Manager open when the session takes its Notices", () => {
+	// The stand-in touches the pane's status file as a started session taking its Notices
+	// would, and shows no footer text at all: the session, not the pane's text, is the proof
+	// the Manager opened (fac-mre8.44).
 	onMac(connectedMac(), (mac) => {
-		assertManagerOpensWithFooter(mac, "0.0%/0 (auto)  pm");
+		const result = newProject(mac, [name]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /Its Project Manager is in herdr/, "the command reports the Manager open");
 	});
 });
 
-void test("factory new sees its Project Manager open when the footer shows the model the chain routed to, with the provider prefix", () => {
+void test("a pane that refuses the Manager start fails factory new with the start command named", () => {
 	onMac(connectedMac(), (mac) => {
-		assertManagerOpensWithFooter(mac, "12%/1.2k (auto)  (chain) pm → claude-opus-4-8 • medium");
-	});
-});
-
-void test("factory new sees its Project Manager open when the footer shows the model the chain routed to, with no provider prefix", () => {
-	onMac(connectedMac(), (mac) => {
-		assertManagerOpensWithFooter(mac, "12%/1.2k (auto)  pm → claude-opus-4-8 • medium");
-	});
-});
-
-void test("a pane that never shows the footer's pm fails factory new with the start command named", () => {
-	onMac(connectedMac(), (mac) => {
-		const result = newProject(mac, [name], herdrStub(mac), { HERDR_PANE_OUTPUT: "the Manager is starting\n" });
+		const result = newProject(mac, [name], herdrStub(mac), { HERDR_RUN_EXIT: "1" });
 		assert.notEqual(result.status, 0, "the command reports that the Manager did not open");
 		assert.match(result.stderr, /factory: the project is made, but its Project Manager did not open:/, "the failure is today's sentence");
 		assert.ok(result.stderr.includes(`Start it by hand: cd ${folderOf(mac, name)} && ${join(factoryRoot(mac), "project-manager", "start")}`), "the person is told how to start the Manager by hand");
@@ -273,7 +242,9 @@ void test("publishing a local project moves it to a private GitHub repo and swit
 		assert.equal(mac.install().status, 0);
 		assert.equal(newProject(mac, [name]).status, 0);
 		// The person connects GitHub later, after starting local.
-		writeFileSync(mac.env.GH_SIGNED_IN as string, "");
+		const signedInFile = mac.env.GH_SIGNED_IN;
+		assert.ok(signedInFile, "the stand-in Mac names its signed-in marker file");
+		writeFileSync(signedInFile, "");
 		// GitHub's address is a stand-in at the test's edge: git rewrites it to a bare
 		// repo on this Mac, so the push publish runs is a real push that lands somewhere.
 		const standin = join(mac.home, "github-standin", `${name}.git`);
@@ -358,6 +329,7 @@ void test("a herdr failure leaves the project made and says how to open its Mana
 void test("a local start with no identity anywhere removes the half-made project instead of leaving it", () => {
 	onMac(makeMac({ profile: squashProfile }), (mac) => {
 		assert.equal(mac.install().status, 0);
+
 		// No identity anywhere: the Profile names none, the shell's own exports are taken
 		// away, and git's hostname auto-detection is switched off, so the first commit
 		// has no identity to carry however the Mac's hostname resolves (fac-amz.5).
@@ -367,7 +339,9 @@ void test("a local start with no identity anywhere removes the half-made project
 			GIT_CONFIG_KEY_0: "user.useConfigOnly",
 			GIT_CONFIG_VALUE_0: "true",
 		};
+
 		for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) {noIdentity[key] = undefined;}
+
 		const herdr = herdrStub(mac);
 		const result = newProject(mac, [name], herdr, noIdentity);
 		assert.notEqual(result.status, 0, "the command stops when no identity can sign the first commit");

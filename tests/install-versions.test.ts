@@ -29,16 +29,30 @@ function isReceipt(value: unknown): value is { tag: string } {
 	return typeof value.tag === "string";
 }
 
+/** A guard that checks the provider receipt before the test reads the protocol it names. */
+function isReceiptProtocol(value: unknown): value is { descriptor: { protocol: number } } {
+	if (typeof value !== "object" || value === null || Array.isArray(value) || !("descriptor" in value)) {
+		return false;
+	}
+
+	const descriptor: unknown = value.descriptor;
+
+	if (typeof descriptor !== "object" || descriptor === null || Array.isArray(descriptor) || !("protocol" in descriptor)) {
+		return false;
+	}
+
+	const protocol: unknown = descriptor.protocol;
+
+	return typeof protocol === "number";
+}
+
 /** The path of the pi provider's receipt in a test Mac's Archon home. */
 const receiptPath = (home: string): string =>
 	join(home, ".local", "share", "factory", "archon", "plugins", "installed", "coleam00", "Archon", "plugins", "provider-pi", "receipt.json");
 
-/** What a test Mac's pi provider receipt says, as untyped JSON for the guards below to check. */
-const readReceipt = (home: string): unknown => JSON.parse(readFileSync(receiptPath(home), "utf8"));
-
 /** The version the pi provider's receipt names; Archon writes it when `provider add pi` runs. */
 const receiptTag = (home: string): string => {
-	const parsed: unknown = readReceipt(home);
+	const parsed: unknown = JSON.parse(readFileSync(receiptPath(home), "utf8"));
 
 	if (!isReceipt(parsed)) {
 		throw new Error("the provider receipt names no tag");
@@ -49,18 +63,12 @@ const receiptTag = (home: string): string => {
 
 /** The provider protocol the pi provider's receipt names. */
 const receiptProtocol = (home: string): number => {
-	const parsed: unknown = readReceipt(home);
-	if (
-		typeof parsed !== "object" ||
-		parsed === null ||
-		!("descriptor" in parsed) ||
-		typeof parsed.descriptor !== "object" ||
-		parsed.descriptor === null ||
-		!("protocol" in parsed.descriptor) ||
-		typeof parsed.descriptor.protocol !== "number"
-	) {
+	const parsed: unknown = JSON.parse(readFileSync(receiptPath(home), "utf8"));
+
+	if (!isReceiptProtocol(parsed)) {
 		throw new Error("the provider receipt names no protocol");
 	}
+
 	return parsed.descriptor.protocol;
 };
 
@@ -414,6 +422,7 @@ void test("install seeds Archon's update cache at the pinned version, so a workf
 		assert.equal(cache.latestVersion, pinned, "the cache names the pinned release as the latest");
 		assert.equal(cache.releaseUrl, `https://github.com/coleam00/Archon/releases/tag/v${pinned}`, "the cache's release address is the pinned release's");
 		const installedAt = Date.now();
+
 		for (const offsetMs of [0, 2 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000, 366 * 24 * 60 * 60 * 1000, 5 * 366 * 24 * 60 * 60 * 1000]) {
 			assert.equal(pinnedArchonStaysQuiet(cache, pinned, installedAt + offsetMs), true, `at ${offsetMs} ms after install the pinned Archon neither fetches a newer release nor announces one`);
 		}
@@ -456,6 +465,73 @@ void test("install retries the Archon pi plugin download once when it fails, and
 	}
 });
 
+void test("install gives 'archon provider add pi' no input from install's own stdin, so a confirmation prompt cannot wait on a terminal", () => {
+	// Under gui-run the plugin download once hung for its whole timeout, suspected to be
+	// Archon waiting on a confirmation prompt on the terminal install ran under
+	// (fac-mre8.50). The stand-in reads what it is given as stdin and writes it beside
+	// its call log: install is handed the word yes on its own stdin, and a plugin command
+	// inheriting that stdin would read it, while one fed /dev/null reads nothing and
+	// reaches the end of its input at once.
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddReadsStdin: true });
+
+	try {
+		const result = mac.install("yes\n");
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(logOf(mac.logs.providerAddStdin), "", "the plugin command read nothing, so no prompt in it waited on install's terminal");
+		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the pi provider installs");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install removes Archon's empty plugin lock after a timed-out first attempt, so the retry installs the pi provider", () => {
+	// The gui-run rehearsal's first attempt ran out its whole timeout and was killed,
+	// leaving the empty directory $ARCHON_HOME/plugins/.mutation-lock behind; the retry
+	// five seconds later could only fail on that lock, so install stopped (fac-mre8.50).
+	// The stand-in leaves that empty lock on its first call and hangs there until
+	// install's timeout kills it, as the real attempt did. Clearing the stale lock
+	// before the retry -- when no Archon plugin command is still running -- is the only
+	// way the retry can succeed, and the receipt read back is the proof it did.
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddLeavesLock: "empty", providerAddHangFirst: true });
+	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(receiptTag(mac.home), `v${pinnedValue("archon_version")}`, "the retry installs the pi provider once the lock is gone");
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried, timed out, and retried");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install names Archon's plugin lock and its path when the retry fails on the lock, rather than blaming a dropped network", () => {
+	// A lock that is not empty is never a stale lock install may remove -- something may
+	// still own what is in it -- so here the retry meets the lock the first attempt left
+	// and fails on it at once. The rehearsal's install then stopped saying the network
+	// dropped, which sent its reader to the wrong fix. Install's own closing message
+	// must name the lock and where it is; Archon's bare error line above it names the
+	// path too, so the assertions read install's sentence and the network wording's
+	// absence, which the closing message before this fix failed (fac-mre8.50).
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddLeavesLock: "nonempty", providerAddFailures: 1 });
+	const lockPath = join(mac.home, ".local", "share", "factory", "archon", "plugins", ".mutation-lock");
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the retry cannot take the plugin lock away");
+		assert.ok(
+			result.stderr.includes(
+				`error: the Archon pi plugin download from GitHub failed because Archon's plugin lock is held at ${lockPath},`,
+			),
+			"install's closing message names the plugin lock and its path",
+		);
+		assert.doesNotMatch(result.stderr, /network dropped/, "install does not blame a dropped network for a lock");
+		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried once and retried once");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("install names the Archon pi plugin download and says to run the installer again when it always fails", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0", providerAddFailures: "always" });
 
@@ -468,6 +544,61 @@ void test("install names the Archon pi plugin download and says to run the insta
 			"install names the step, says why it usually failed and that running it again resumes",
 		);
 		assert.equal(providerAddAttempts(mac.logs.providerAdd), 2, "the download is tried once and retried once");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+/** A curl stand-in log line asking for the Archon binary itself, not its checksums. */
+const archonBinaryAsk = /archon-(darwin|linux)-(arm64|x64)/;
+
+/** How many times a test's curl stand-in was asked for the Archon binary itself, not its checksums. */
+const archonDownloadAttempts = (log: string): number =>
+	logOf(log).split("\n").filter((line) => archonBinaryAsk.test(line)).length;
+
+/** How many of those asks told curl to resume (-C -) from the file already on disk. */
+const archonDownloadResumes = (log: string): number =>
+	logOf(log).split("\n").filter((line) => archonBinaryAsk.test(line) && line.includes("-C -")).length;
+
+void test("install retries the Archon binary download after GitHub resets it partway, resumes it, and only then installs the file its checksum names", () => {
+	// The rehearsal's download died twice with curl 92 after about 30 minutes each
+	// (fac-mre8.42). The stand-in leaves half the file behind and exits 92 on the
+	// first ask; a retry that resumes from that half completes a file whose checksum
+	// matches, so install puts the pinned binary in place. The test reads the retry's
+	// -C - ask back from the stand-in's log, so a retry that restarted the download
+	// whole would fail it, and either way the checksum stands between the download
+	// and the binary a Mac runs.
+	const mac = makeMac({ archonVersion: "v0.14.0", archonDownloadFailures: 1 });
+	const pinned = `v${pinnedValue("archon_version")}`;
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
+		assert.match(version, new RegExp(`archon ${pinned.replaceAll(".", String.raw`\.`)}`), "the binary at the Archon home is the pinned release, so the resumed download passed its checksum");
+		assert.equal(archonDownloadAttempts(mac.logs.curl), 2, "the binary is asked for twice: the reset attempt and the retry");
+		assert.equal(archonDownloadResumes(mac.logs.curl), 2, "each ask passes -C -, so the retry resumes the half the reset left behind instead of starting over");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install names the Archon binary download and says to run the installer again when GitHub keeps resetting it", () => {
+	const mac = makeMac({ archonVersion: "v0.14.0", archonDownloadFailures: "always" });
+
+	try {
+		const result = mac.install();
+		assert.notEqual(result.status, 0, "install fails when the download never completes");
+		assert.match(
+			result.stderr,
+			/the Archon download from GitHub failed partway through, so run scripts\/install\.sh again to resume the install\./,
+			"install names the download, says it died partway and that running it again resumes it",
+		);
+		assert.equal(archonDownloadAttempts(mac.logs.curl), 3, "the download is tried, then retried twice");
+
+		const version = execFileSync(installedArchon(mac.home), ["--version"], { encoding: "utf8", env: mac.env });
+		assert.match(version, /archon v0\.14\.0/, "the Archon already on the Mac stays in place, never the part-downloaded file");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

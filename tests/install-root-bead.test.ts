@@ -110,6 +110,7 @@ const makeBead = (repo: string, ...args: Array<string>): string => {
 		cwd: repo,
 		encoding: "utf8",
 	});
+
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
 	return result.stdout.trim();
@@ -121,6 +122,7 @@ const makeEpic = (repo: string, title: string): string => {
 		cwd: repo,
 		encoding: "utf8",
 	});
+
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
 	assert.match(result.stdout.trim(), /^[a-z]+-[a-z0-9]+$/, "bd hands back the new Epic's id");
@@ -134,8 +136,9 @@ const runBd = (repo: string, args: Array<string>): void => {
 	assert.equal(result.status, 0, `bd ${args.join(" ")}: ${result.stderr || result.stdout}`);
 };
 
-/** herdr, as far as `factory new` can tell: it logs each call and answers a workspace create with a pane. */
-const herdrStub = (mac: Mac): { dir: string; log: string } => {
+/** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and on `pane run` touches
+ * HERDR_STATUS_FILE, as a started Manager's session taking its Notices would. */
+const herdrStub = (mac: Mac) => {
 	const dir = join(mac.home, "herdr-stub");
 	const log = join(mac.home, "herdr.log");
 	stub(
@@ -144,6 +147,9 @@ const herdrStub = (mac: Mac): { dir: string; log: string } => {
 case "$1 $2" in
 	"workspace create")
 		printf '{"result":{"root_pane":{"pane_id":"w1-1"}}}\\n'
+		;;
+	"pane run")
+		if [ -n "$HERDR_STATUS_FILE" ]; then mkdir -p "$(dirname "$HERDR_STATUS_FILE")"; touch "$HERDR_STATUS_FILE"; fi
 		;;
 esac
 exit 0`,
@@ -159,7 +165,12 @@ const factoryNew = (mac: Mac, name: string) => {
 	return spawnSync(join(factoryRoot(mac), "bin", "factory"), ["new", name], {
 		cwd: mac.home,
 		encoding: "utf8",
-		env: { ...mac.env, PATH: `${herdr.dir}:${mac.env.PATH}`, HERDR_LOG: herdr.log },
+		env: {
+			...mac.env,
+			PATH: `${herdr.dir}:${mac.env.PATH}`,
+			HERDR_LOG: herdr.log,
+			HERDR_STATUS_FILE: join(factoryRoot(mac), "notices", `pm-${name}.status`),
+		},
 	});
 };
 
@@ -308,7 +319,7 @@ void test("setting up a project whose only project-root-labelled Epic is a child
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const byId = new Map(allBeads(repo).map((bead) => [bead["id"], bead]));
-		const roots = rootBeads(repo).filter((bead) => bead["parent"] == null);
+		const roots = rootBeads(repo).filter((bead) => bead["parent"] === null || bead["parent"] === undefined);
 		assert.equal(roots.length, 1, "the project holds exactly one root Bead with no parent");
 		assert.notEqual(roots[0]["id"], child, "the labelled child is not taken for the root Bead");
 		assert.equal(byId.get(child)?.["parent"], parentEpic, "the labelled child stays under its parent Epic");

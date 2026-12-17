@@ -1,0 +1,2818 @@
+#!/usr/bin/env python3
+"""Serves the hub page on the loopback address (fac-ook.1, fac-ook.3, fac-ook.4, fac-ook.6, fac-ook.7, fac-ook.13).
+
+    hub-serve <port>
+
+One phone-first page counts what is in motion and lists each active project
+by priority, then name A to Z. The page asks this server for its data every
+few seconds and
+renders it; a script builds that data from the Factory's own state — the
+project list, each project's root Bead and open Epics (bd), its open Asks
+(`factory asks --open --json --project <repo>`), its Runs (archon, told apart by each
+Run's own codebase registration and recorded paths, never by the folder the list was
+asked from), and which Manager panes herdr has up — an Epic Manager's project is read
+from its working folder under the Factory's epics root, not from its label, whose
+project part bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
+project, and on a Mac with many projects that takes seconds even with the
+projects read in parallel, so the last build is served again for a minute by
+default (HUB_CACHE_SECONDS) and a stale build is refreshed by one build
+running in the background while polls keep serving the last answer: the page
+polling every few seconds then costs about one build a minute, not one a
+poll. The page's own order is priority, then name A to Z, read from each
+project's root Bead priority — the earliest Bead bin/factory recognises as
+the root (the Epic carrying the `project-root` label with no parent) among
+the Beads this build already read, the same pick the roadmap makes, P2 when
+the root names none. Inside each
+project, one
+section per Epic Manager whose pane is up — its project and Epic read from the
+pane's working folder, its heading the Epic Bead's title read from the project's
+Beads (the id when no Bead answers to it), its Run count from the Runs its pane
+started — carries that Epic Manager's in-progress Beads: a Bead with a Run
+running or paused now,
+or whose latest Run ended without landing in the last seven days while the
+Bead is still open (a Run landed when its land node completed, the way
+archon-bar reads a Run's nodes from `archon workflow get --verbose`, models
+and durations included). Each Bead rides along collapsed to its title and its
+state in plain words ("in progress", never Beads' "in_progress"), with its
+Run's node tree and its own text, which the page renders as Markdown. The page
+keeps one section element per project, Epic Manager and Bead across its
+refreshes, so a section the person opens does not snap shut when the next data
+arrives. Every open Ask rides along in full —
+its question word for word as factory asks reads it, its demo video playable on
+the page under the question when it has one — at its published address, or
+through this server's own read-only /demos/ route from the demos folder alone
+when it has none, with a plain line saying the video is gone when the file is
+not there — and the pane that asked
+it — at the project level, or under the Epic Manager that asked it when that
+pane is up, as a plain block the page never collapses. Its project and Epic
+Manager sections start open whenever they hold an Ask, open again when an Ask
+new to them arrives while the page is open, and the person's own open or
+closed choice is kept for the Asks already shown. The person answers one
+from the page with a yes or typed words; a grilling round shows as one card
+per question, each with its recommended answer, its own yes button and its
+own box, and one yes to all for the round (the round's For your information
+part is not shown on the page at all), and submitting it sends the one
+composed answer the grilling skill reads, with a skipped question left out
+so it stays open; a spec-review Ask shows its Epic's Spec — the Epic's
+description, where the Spec lives — rendered as Markdown under its question,
+collapsed to its first section (everything before its second heading) with
+the rest behind a tap in a closed details, and a landing Ask shows its Epic's
+closed Beads — the Beads made from the Spec, hanging directly under the Epic,
+earliest made first — one line each by title with its id, then the change as
+its question gives it — its pull request address as a link where the question
+names one, otherwise the branch the question names as plain text — ahead of
+the demo video it plays there; every other kind shows nothing extra; the
+answer runs `factory answer` in
+the project's folder with the words as given (a gate reads the person's words
+the way factory answer reads a landing's: words that read as yes approve it,
+words that read as no reject it with those words as the reason, and words
+that read as neither are refused), so the answer is recorded exactly as
+answering in the asking Manager's pane would record it and that Manager gets
+its Notice. Only the person can answer: every answer must carry the key the
+page was served with, whatever name it arrives under, and the name itself
+must be this server's own loopback address at its port or this Mac's own
+Tailscale name as recorded at install (HUB_TAILSCALE_NAME in the Profile) —
+so another website open in the Mac's browser, rebound or plain, cannot
+answer for them. A request arriving forwarded through Tailscale Serve — one
+carrying any header Serve stamps on what it forwards, X-Forwarded-For,
+X-Forwarded-Host or Tailscale-User-Login — must arrive at that Tailscale name
+and also carry the identity Serve passes with it, the person's login recorded
+at install (HUB_TAILSCALE_LOGIN), which a tagged tailnet device, given no
+identity headers but free to spoof the copied-through loopback Host, cannot
+show; the key on top of that login is what stops
+a website spending the person's stamped identity on a forged request. The
+person also changes a project's roadmap priority from its header on the page:
+the change updates the project's root Bead — the one record of its priority,
+the same Bead `factory roadmap` reads — through `bd update`, and the next data
+build lists the project in its new place, so reordering needs no pane. A
+priority is P0 to P4 and nothing else; a project with no root Bead has nothing
+to hold a new one and is refused. The same key and identity guard this action
+as every other.
+
+The top of the page is a global section holding only this Mac's priority
+floor and one global go (fac-ook.14). The floor is an editable control: changing
+it runs `factory floor`, the one command that writes the Profile's
+PRIORITY_FLOOR line, under the same key and identity guard as every other
+page action. The global go sets going every active project at or above the
+floor: for each one it leaves that project's Project Manager the get-to-work
+Notice through bin/report-pm, the Notices left in parallel — one report-pm
+that opens a stopped Project Manager can wait a minute for pi to start and
+another for its session to take its Notices, so sending them one by one
+could outlast the browser's request while the Notices were still being
+left. A paused project (its root Bead deferred) and a retired one (its root
+Bead closed) are never set going by the global go, which passes them over
+untouched: the person paused or retired them, and one indiscriminate tap
+must not resume them. Each project section's header carries that project's
+own go, which leaves the same Notice for that project alone, on the person's
+explicit tap on that project. A project below
+the floor is never set going by either go: a go naming one is refused before
+report-pm runs, so it changes nothing and never claims that project's Project
+Manager was told — report-pm alone would only hold its Notice for the
+project's next session. Building the data sends nothing, and nothing starts
+until the person taps.
+
+"In motion" is the Spec's rule: a project is in motion when one of its Epic
+Managers is up or one of its Runs is running or paused, an EM is in motion
+when its pane is up with an agent in it, and the top counts name the projects,
+Epic Managers and Runs in motion. A project gets a section when it has an open
+Epic (a non-root Epic Bead that is not closed), an EM up, a Run in motion or
+an open Ask, by priority then name A to Z. The port is pinned in one place in
+scripts/install.sh (hub_port), which the login job reads; this server binds
+127.0.0.1 alone and answers GET, plus the POSTs that record an answer,
+change a priority, change the priority floor and set projects going.
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+# How many of the slow outside reads, and of a global go's Notice-leavings, run
+# at once: enough to overlap the waits, few enough not to crowd the Mac.
+PARALLEL_LIMIT = 8
+IN_MOTION = ("running", "paused")
+ENDED = ("completed", "failed", "cancelled")
+STALLED_DAYS = 7
+# A Bead's state as the page shows it: plain words, never Beads' raw value
+# ("in_progress"). A state with no known form has its underscores read as spaces.
+READABLE_STATES = {
+    "in_progress": "in progress",
+    "open": "open",
+    "blocked": "blocked",
+    "deferred": "deferred",
+    "closed": "closed",
+}
+# Model ids as archon-bar shows them: the provider prefix dropped, then the words a
+# reader knows the id by. An id with no known form is shown as it is.
+READABLE_MODELS = {
+    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+    "claude-haiku-5-5": "Claude Haiku 5.5",
+    "claude-opus-5-5": "Claude Opus 5.5",
+    "muse-spark-1.3-contributor": "Muse Spark 1.3 Contributor",
+}
+
+
+def run_json(argv, cwd=None):
+    """A command's JSON answer, or None when it could not answer.
+
+    A read that fails — Archon naming no Runs for a folder, bd refusing a
+    project — is no answer, never an empty list the caller mistakes for one:
+    a broken project contributes nothing and hides nothing else.
+    """
+    try:
+        result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def listed_repos():
+    """Every repo on the Mac's project list, in the order the projects file names them."""
+    projects_file = os.path.join(os.path.expanduser("~"), ".config", "factory", "projects")
+    if not os.path.isfile(projects_file):
+        return []
+    with open(projects_file) as handle:
+        return [line.strip() for line in handle if line.strip()]
+
+
+def project_name(repo):
+    """The project a folder is, as the roadmap names it: the folder's own name."""
+    return os.path.basename(os.path.realpath(repo))
+
+
+def name_order(name):
+    """A project name's place A to Z, ignoring case, for the page's order.
+
+    The folded name stands first, so a capitalised name stands by its
+    letter among the lowercase names rather than ahead of every one of
+    them; the name as it stands breaks a folding tie, so two names that
+    fold alike still order the same way on every build.
+    """
+    return (name.casefold(), name)
+
+
+def repo_named(project):
+    """The repo on this Mac's project list with this project's name, or None when no folder there has it."""
+    return next((each for each in listed_repos() if project_name(each) == project), None)
+
+
+def open_asks(repo):
+    """A project's open Asks in full, from `factory asks --open --json --project`.
+
+    Each Ask rides along as factory asks gives it: its Bead, its Run when it is a
+    gate, its kind, its question word for word, its demo video link when it has
+    one, when it was asked and the pane that asked it. An Ask list that cannot be
+    read is no Asks here, never a guess at one.
+    """
+    asks = run_json([os.path.join(BIN, "factory"), "asks", "--open", "--json", "--project", repo])
+    if not isinstance(asks, list):
+        return []
+    found = []
+    for ask in asks:
+        if not isinstance(ask, dict):
+            continue
+        bead = text_or_none(ask.get("bead"))
+        if bead is None:
+            continue
+        entry = {
+            "bead": bead,
+            "run": text_or_none(ask.get("run")),
+            "kind": ask.get("kind") if isinstance(ask.get("kind"), str) else "",
+            "question": ask.get("question") if isinstance(ask.get("question"), str) else "",
+            "video": text_or_none(ask.get("video")),
+            "asking_pane": text_or_none(ask.get("asking_pane")),
+            "asked": text_or_none(ask.get("asked")),
+        }
+        entry["video"], entry["video_gone"] = ask_video_address(entry)
+        found.append(entry)
+    return found
+
+
+def video_file_present(path):
+    """Whether path is a video file with bytes in it: an empty file plays nothing."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def named_video_in(question):
+    """The demo video an Ask's question names, as written, or None.
+
+    A Manager naming a landing or gate video in the question it puts writes the
+    video's private link or its file path there, so the first address or path in
+    the text ending in .mp4 is the video the Ask belongs to.
+    """
+    match = re.search(r"https?://[^\s\"'<>]+\.mp4|/[^\s\"'<>]+\.mp4", question or "")
+    return match.group(0) if match else None
+
+
+def ask_video_address(ask):
+    """An Ask's playable video address and whether its video is gone: (address, gone).
+
+    A published address rides along as `factory asks` gives it, and the page plays
+    it directly. A video in the demos folder with no published address — the
+    Profile names no DEMOS_URL, so no link was made — is addressed through this
+    server's own /demos/ route instead, by the Run's file for a gate or by the
+    path the question names for a landing Ask. A named video that is not in the
+    folder, and a gate whose Run's file is not there, is gone: the page says so
+    in a plain line rather than offering a player for nothing. A video with no
+    address and nothing gone is an Ask with no video at all.
+    """
+    if ask["video"]:
+        return ask["video"], False
+    # FACTORY.FACTORY_DEMOS, loaded from bin/factory rather than named again here,
+    # is the one folder both halves of this server read: the page data that
+    # addresses a video and the /demos/ route that serves it. Reading it from a
+    # project could let the two halves name different folders, so neither does.
+    folder = os.path.realpath(FACTORY.FACTORY_DEMOS)
+    named = named_video_in(ask["question"])
+    if named is not None and named.startswith(("http://", "https://")):
+        return named, False
+    if named is not None:
+        try:
+            resolved = os.path.realpath(named)
+        except ValueError:
+            return None, True
+        if os.path.commonpath([folder, resolved]) == folder:
+            if video_file_present(resolved):
+                return "demos/" + os.path.relpath(resolved, folder).replace(os.sep, "/"), False
+            return None, True
+    run = ask["run"]
+    if run:
+        name = os.path.basename(run)
+        if not name.endswith(".mp4"):
+            name += ".mp4"
+        if video_file_present(os.path.join(folder, name)):
+            return "demos/" + name, False
+        if ask["kind"] == "gate":
+            return None, True
+    return None, False
+
+
+def project_beads(repo):
+    """A project's Beads as data, or [] when bd cannot read them."""
+    beads = run_json(["bd", "-C", repo, "list", "--all", "--json", "--limit", "0"])
+    return beads if isinstance(beads, list) else []
+
+
+def earliest_root_bead(beads):
+    """A project's root Bead among Beads already read, or None when none is the root.
+
+    The pick is bin/factory's own: FACTORY.is_root_bead — the Epic carrying the
+    `project-root` label with no parent, never a labelled Bead hanging under
+    another one or a labelled Bead of another type — and the earliest such
+    Bead wins, the sort FACTORY.root_beads makes, so the page's order and
+    shown priority, the priority write below and `factory roadmap` (through
+    FACTORY.project_roadmap, which a go reads) all name the one root Bead.
+    Filtering the Beads this build already read keeps the pick to that one
+    read instead of asking bd again for every project.
+    """
+    roots = [bead for bead in beads if FACTORY.is_root_bead(bead)]
+    if not roots:
+        return None
+    roots.sort(key=lambda bead: str(bead.get("created_at", "")))
+    return roots[0]
+
+
+def text_or_none(value):
+    """The value when it is a piece of text, or None when it is not or is empty."""
+    return value if isinstance(value, str) and value else None
+
+
+def closed_beads_under(beads, epic_id):
+    """An Epic's closed Beads, one {id, title} each, earliest made first (fac-ook.13).
+
+    The Beads made from an Epic's Spec hang directly under it, so a closed Bead
+    counts here exactly when its parent is the Epic the Ask sits on: an open
+    sibling is work not done, a closed Bead elsewhere is another Epic's work,
+    and a Bead under one of these Beads is that Bead's own work, not the Epic's.
+    A Bead with no title rides along under its id, the way an Epic Manager whose
+    Epic cannot be read is headed by its id. Earliest made first — the order
+    the Beads were built in — rather than bd's list order, which closing a
+    Bead can shuffle between builds.
+    """
+    closed = []
+    for bead in beads:
+        if not isinstance(bead, dict) or bead.get("parent") != epic_id:
+            continue
+        if bead.get("status") != "closed" or bead.get("id") == epic_id:
+            continue
+        bead_id = text_or_none(bead.get("id"))
+        if bead_id is None:
+            continue
+        created = bead.get("created_at")
+        entry = {"id": bead_id, "title": text_or_none(bead.get("title")) or bead_id}
+        closed.append((created if isinstance(created, str) else "", bead_id, entry))
+    closed.sort(key=lambda item: (item[0], item[1]))
+    return [entry for _created, _id, entry in closed]
+
+
+def epic_branch_of(bead):
+    """The branch an Epic's epic-branch label names, or "" when it names none.
+
+    The label is the record an Epic Manager's opening leaves on its Epic
+    (bin/em) and the branch factory land lands, so it is the Epic's branch
+    wherever the question needs checking against it.
+    """
+    if not isinstance(bead, dict):
+        return ""
+    for label in bead.get("labels") or []:
+        if isinstance(label, str) and label.startswith("epic-branch:"):
+            return label[len("epic-branch:") :]
+    return ""
+
+
+def ask_context(asks, beads):
+    """What each Ask adds beyond its question, read from the project's Beads (fac-ook.13).
+
+    A spec-review Ask carries the Spec it asks about — the description of the
+    Epic it sits on, where the Spec lives — and a landing Ask carries that
+    Epic's closed Beads and the branch its Epic lands from, the branch its
+    epic-branch label names, so the person judges each from what is on the
+    page rather than from the question alone. The branch rides along
+    whether or not the question names an address for the change: a landing
+    by squash opens no pull request, so its question names the branch in
+    plain words and no link, and the page shows that branch as plain text
+    where the question gives it word for word. A promotion's landing Ask
+    sits on the project root, which no epic-branch label gives a branch;
+    the branch it promotes is develop — the branch factory land --promote
+    moves onto main — and the page shows it where the question names
+    develop word for word. Every other kind
+    carries neither: its question, video and answer controls stay exactly
+    as they were. The Beads are the ones this build already read for the
+    project, so the context costs no extra read, and an Ask whose Bead
+    cannot be read carries an empty Spec, no closed Beads and no branch
+    rather than a guess.
+    """
+    by_id = beads_by_id(beads)
+    for ask in asks:
+        ask["spec"] = ""
+        ask["closed_beads"] = []
+        ask["change_branch"] = ""
+        if ask["kind"] == "spec-review":
+            epic = by_id.get(ask["bead"])
+            if epic is not None and isinstance(epic.get("description"), str):
+                ask["spec"] = epic["description"]
+        elif ask["kind"] == "landing":
+            ask["closed_beads"] = closed_beads_under(beads, ask["bead"])
+            epic = by_id.get(ask["bead"])
+            ask["change_branch"] = epic_branch_of(epic)
+            if not ask["change_branch"] and FACTORY.is_root_bead(epic):
+                ask["change_branch"] = "develop"
+    return asks
+
+
+@dataclass
+class ArchonRegistration:
+    """One project's Archon registration: the codebase id and name Archon answers for it."""
+
+    codebase_id: str = None
+    codebase_name: str = None
+
+
+def archon_registrations():
+    """Archon's registered projects by their folder: {folder: ArchonRegistration}.
+
+    `archon project list --json` names each registration's folder as `default_cwd`,
+    the folder a project in the Factory's project list sits in. A project with no
+    entry is one Archon has not registered. When the list cannot be read the answer
+    is empty, and a Run's project is then told from the paths the Run itself records.
+    """
+    answer = run_json(["archon", "project", "list", "--json"])
+    projects = answer.get("projects") if isinstance(answer, dict) else None
+    registrations = {}
+    if not isinstance(projects, list):
+        return registrations
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        folder = text_or_none(project.get("default_cwd"))
+        if folder is None:
+            continue
+        registrations[os.path.realpath(folder)] = ArchonRegistration(
+            codebase_id=text_or_none(project.get("id")),
+            codebase_name=text_or_none(project.get("name")) or text_or_none(project.get("key")),
+        )
+    return registrations
+
+
+def run_belongs_to(run, repo, registration):
+    """Whether a Run belongs to the project at `repo`, told from the Run itself (fac-ook.9).
+
+    In a folder Archon has not registered, `archon workflow runs --json` lists every
+    project's Runs, so the folder a list was asked from never decides a Run's project.
+    A Run's codebase id (or name) against this project's registration decides it when
+    both sides record one. Otherwise the paths the Run records decide it: its codebase
+    name, the workspace folder it ran in (`output_root`, and the project segment of its
+    `working_path` under a `workspaces` folder), or a `working_path` inside this
+    project's own folder. A Run recording none of these belongs to no project here.
+    """
+    codebase_id = text_or_none(run.get("codebase_id"))
+    codebase_name = text_or_none(run.get("codebase_name"))
+    if registration is not None:
+        if codebase_id is not None and registration.codebase_id is not None:
+            return codebase_id == registration.codebase_id
+        if codebase_name is not None and registration.codebase_name is not None:
+            return codebase_name == registration.codebase_name
+    name = project_name(repo)
+    recorded_names = []
+    if codebase_name is not None:
+        recorded_names.append(codebase_name.rsplit("/", 1)[-1])
+    output_root = text_or_none(run.get("output_root"))
+    if output_root is not None:
+        recorded_names.append(os.path.basename(output_root.rstrip("/")))
+    working_path = text_or_none(run.get("working_path"))
+    if working_path is not None:
+        recorded = os.path.realpath(working_path)
+        folder = os.path.realpath(repo)
+        if recorded == folder or recorded.startswith(folder + os.sep):
+            return True
+        segments = recorded.split(os.sep)
+        if "workspaces" in segments:
+            workspaces_at = segments.index("workspaces")
+            if len(segments) > workspaces_at + 2:
+                recorded_names.append(segments[workspaces_at + 2])
+    return name in recorded_names
+
+
+def project_runs(repo, registration):
+    """A project's Runs, newest first: Archon's list for its folder, kept to its own Runs.
+
+    The list alone is not trusted, because Archon answers a folder it has not
+    registered with every project's Runs; `run_belongs_to` keeps only the Runs that
+    belong to this project, so an unregistered project keeps none of the others'.
+    """
+    answer = run_json(["archon", "workflow", "runs", "--json", "--limit", "100"], cwd=repo)
+    runs = answer.get("runs") if isinstance(answer, dict) else None
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict) and run_belongs_to(run, repo, registration)]
+
+
+def bead_state_text(status):
+    """A Bead's state in plain words: "in progress", never Beads' "in_progress"."""
+    if not isinstance(status, str) or not status:
+        return "open"
+    return READABLE_STATES.get(status, status.replace("_", " "))
+
+
+def run_message_parts(run):
+    """The pane and Bead a Run's opening message names: `<pane> · <bead id>`.
+
+    A Run started by hand has a sentence instead, which names neither a pane
+    in the form this page trusts nor a Bead in this project, so it can join
+    the counts but never an Epic Manager's Beads.
+    """
+    message = run.get("user_message")
+    if not isinstance(message, str) or " \u00b7 " not in message:
+        return None, None
+    parts = message.split(" \u00b7 ")
+    return parts[0].strip(), parts[-1].strip()
+
+
+def elapsed_text(seconds):
+    """A length in whole seconds as archon-bar shows it: "42s", "4m", "1h4m", "2h"."""
+    length = max(0, int(seconds))
+    if length < 60:
+        return f"{length}s"
+    if length < 3600:
+        return f"{length // 60}m"
+    hours, minutes = divmod(length // 60, 60)
+    return f"{hours}h" if minutes == 0 else f"{hours}h{minutes}m"
+
+
+def em_from_cwd(cwd, project_names):
+    """The project and Epic an Epic Manager pane leads, named by its working folder.
+
+    The folder is ~/.local/share/factory/epics/<project>/<epic id>, so its
+    second segment names the Epic the section is headed by, whole and exact,
+    where the pane's truncated label cannot.
+    """
+    if not isinstance(cwd, str) or not cwd:
+        return None, None
+    epics_root = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "epics")
+    relative = os.path.relpath(cwd, epics_root)
+    if relative == "." or relative.startswith(".." + os.sep) or relative == "..":
+        return None, None
+    segments = relative.split(os.sep)
+    project = segments[0]
+    if project not in project_names:
+        return None, None
+    epic = segments[1] if len(segments) > 1 else None
+    return project, epic
+
+
+def em_panes(repos):
+    """The Epic Manager panes herdr has up, grouped by the project each leads.
+
+    The em- prefix on a pane's label only tells an Epic Manager pane from other
+    panes; its project and Epic come from its working folder, as em_from_cwd
+    reads it, because the label's project part is truncated for long names. A
+    pane whose folder names no listed project still counts at the top, beside
+    no project. A pane with no agent in it is stopped, the way
+    bin/pm-find-manager reads it, and counts for nothing.
+    """
+    answer = run_json(["herdr", "pane", "list"])
+    panes = []
+    if isinstance(answer, dict):
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        panes = result.get("panes") if isinstance(result.get("panes"), list) else answer.get("panes", [])
+    project_names = {project_name(repo) for repo in repos}
+    by_project = {}
+    total = 0
+    if not isinstance(panes, list):
+        return total, by_project
+    for pane in panes:
+        if not isinstance(pane, dict) or not pane.get("agent"):
+            continue
+        label = pane.get("label")
+        if not isinstance(label, str) or not label.startswith("em-"):
+            continue
+        total += 1
+        project, epic = em_from_cwd(pane.get("cwd"), project_names)
+        if project is not None:
+            by_project.setdefault(project, []).append({"label": label, "epic": epic})
+    return total, by_project
+
+
+def profile_value(key):
+    """One value from the Factory Profile, read through bin/factory's file_value.
+
+    FACTORY.file_value is the one Profile reading — the first line naming the
+    key wins, as `factory floor` and the roadmap read it — with $HOME in the
+    value read as this home, as this server's CHAINS and ARCHON_HOME lines
+    are written. A key no line names is None: the caller takes its default.
+    """
+    home = os.path.expanduser("~")
+    value = FACTORY.file_value(FACTORY.PROFILE, key)
+    if value is None:
+        return None
+    return value.strip().replace("${HOME}", home).replace("$HOME", home)
+
+
+@dataclass
+class ModelFiles:
+    """The files a node's model is read from, loaded once for one build, and the Workflow models already read from them."""
+
+    chains: dict
+    aliases: dict
+    library: str
+    pi_agent: str
+    workflows: dict = field(default_factory=dict)
+
+
+def model_files():
+    """The files a node's model is read from, loaded once for one build.
+
+    The Chains file the Profile names (CHAINS, else ~/.config/factory/chains.json)
+    turns a role into its models in order; Archon's config under ARCHON_HOME turns
+    a Workflow's alias into its Chain; the Workflow library the Profile names
+    (LIBRARY, else ARCHON_HOME/workflows) holds each Workflow's own node models;
+    and PI_AGENT_DIR (else the Factory's pi folder) holds the sessions that name
+    the model that answered a started node. A file that is not there names
+    nothing, so the node shows no model rather than a guess.
+    """
+    home = os.path.expanduser("~")
+    archon_home = profile_value("ARCHON_HOME") or os.path.join(home, ".local", "share", "factory", "archon")
+    chains_path = profile_value("CHAINS") or os.path.join(home, ".config", "factory", "chains.json")
+    try:
+        with open(chains_path) as handle:
+            chains = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        chains = {}
+    if not isinstance(chains, dict):
+        chains = {}
+    aliases = {}
+    try:
+        with open(os.path.join(archon_home, "config.yaml")) as handle:
+            config_text = handle.read()
+    except OSError:
+        config_text = ""
+    for alias, model in re.findall(r'"(@[^"]+)"\s*:\s*\{[^{}]*\bmodel\s*:\s*([^,}\s]+)', config_text):
+        aliases[alias] = model.strip("\"'")
+    return ModelFiles(
+        chains=chains,
+        aliases=aliases,
+        library=profile_value("LIBRARY") or os.path.join(archon_home, "workflows"),
+        pi_agent=profile_value("PI_AGENT_DIR") or os.path.join(home, ".local", "share", "factory", "pi-agent"),
+    )
+
+
+def chain_role(model):
+    """The role a requested model names, the part of chain/<role> after chain/, or None."""
+    if isinstance(model, str) and model.startswith("chain/") and len(model) > len("chain/"):
+        return model[len("chain/"):]
+    return None
+
+
+def readable_model(model):
+    """A model id as the page shows it: its last part, in the words a reader knows."""
+    model_id = model.rsplit("/", 1)[-1]
+    return READABLE_MODELS.get(model_id, model_id)
+
+
+def chain_model_text(chain, answered_model=None):
+    """The model text a Chain shows for a node: the model that answered, or the Chain's first.
+
+    With an answered model, the entry naming that same model gives its thinking
+    level; a model outside the Chain shows without a level rather than the
+    first entry's.
+    """
+    entries = [entry for entry in chain if isinstance(entry, dict) and isinstance(entry.get("model"), str)]
+    if answered_model:
+        thinking = next((entry.get("thinking") for entry in entries if entry.get("model") == answered_model), None)
+        text = readable_model(answered_model)
+    elif entries:
+        first = entries[0]
+        thinking = first.get("thinking")
+        text = readable_model(first["model"])
+    else:
+        return None
+    return f"{text} \u00b7 {thinking}" if isinstance(thinking, str) and thinking else text
+
+
+def yaml_scalar(raw):
+    """A Workflow definition value as written: no trailing comment, quotes or spaces."""
+    return raw.split(" #", 1)[0].strip().strip("\"'")
+
+
+def workflow_node_models(workflow_name, loaded_model_files):
+    """Each node's model in a Workflow's definition, by node id, or {} when unread.
+
+    The definition is <library>/<group>/<workflow>/<workflow>.yaml. A Workflow
+    lists its nodes as `- id: <id>` items, and a `model:` line at the item's
+    own key indentation is the node's; a prompt under the node can mention a
+    model too, at a deeper indentation, so it is not read.
+    """
+    if not isinstance(workflow_name, str) or not workflow_name:
+        return {}
+    cache = loaded_model_files.workflows
+    if workflow_name in cache:
+        return cache[workflow_name]
+    library = loaded_model_files.library
+    try:
+        groups = sorted(os.listdir(library))
+    except OSError:
+        groups = []
+    candidates = [
+        os.path.join(library, folder, workflow_name, f"{workflow_name}.{extension}")
+        for folder in ["", *groups]
+        for extension in ("yaml", "yml")
+    ]
+    models = {}
+    for candidate in candidates:
+        if not os.path.isfile(candidate):
+            continue
+        try:
+            with open(candidate) as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue
+        current, node_indent, key_indent = None, 0, None
+        for line in lines:
+            indent = len(line) - len(line.lstrip(" "))
+            trimmed = line.strip()
+            if trimmed.startswith("- id:"):
+                value = yaml_scalar(trimmed[len("- id:"):])
+                current, node_indent, key_indent = value, indent, None
+                continue
+            if current is None or not trimmed:
+                continue
+            if indent <= node_indent:
+                current = None
+                continue
+            if key_indent is None:
+                key_indent = indent
+            if indent == key_indent and trimmed.startswith("model:"):
+                models[current] = yaml_scalar(trimmed[len("model:"):])
+        break
+    cache[workflow_name] = models
+    return models
+
+
+def session_folder_name(working_path):
+    """The folder pi names for a working path: --, every slash, backslash and colon
+    turned to a dash, then --, with one leading slash dropped first."""
+    path = working_path[1:] if working_path[:1] in ("/", "\\") else working_path
+    safe = path.replace("/", "-").replace("\\", "-").replace(":", "-")
+    return f"--{safe}--"
+
+
+def answered_model(session_preview, working_path, agent_dir):
+    """The provider/model on a pi session's last assistant reply, or None.
+
+    pi writes one session file per node session in <agent>/sessions/<folder for
+    the working path>/, named with the session's id after its last underscore.
+    The newest file whose id starts with the preview answered last.
+    """
+    if not isinstance(session_preview, str) or not session_preview or not isinstance(working_path, str):
+        return None
+    folder = os.path.join(agent_dir, "sessions", session_folder_name(working_path))
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    matches = []
+    for name in names:
+        if not name.endswith(".jsonl") or "_" not in name:
+            continue
+        session_id = name[: -len(".jsonl")].rsplit("_", 1)[-1]
+        if session_id.startswith(session_preview):
+            path = os.path.join(folder, name)
+            try:
+                matches.append((os.path.getmtime(path), path))
+            except OSError:
+                continue
+    if not matches:
+        return None
+    path = max(matches)[1]
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        message = entry.get("message")
+        if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "assistant":
+            model = message.get("model")
+            if isinstance(model, str) and model:
+                provider = message.get("provider")
+                return f"{provider}/{model}" if isinstance(provider, str) and provider else model
+    return None
+
+
+def node_model(node_id, node, workflow_models, loaded_model_files, working_path=None):
+    """The model a node shows, or None for a shell node or one no file names.
+
+    A started node shows the model that answered it, at the level its role's
+    Chain sets for that model; one not answered yet shows its role's first
+    choice. A node that has not started names its model in its Workflow,
+    through an alias Archon's config resolves to a Chain.
+    """
+    chains = loaded_model_files.chains
+    if node is None:
+        requested = workflow_models.get(node_id)
+        if isinstance(requested, str) and requested.startswith("@"):
+            requested = loaded_model_files.aliases.get(requested)
+        role = chain_role(requested)
+        if role is None or role not in chains:
+            return readable_model(requested) if isinstance(requested, str) and requested and "/" in requested else None
+        return chain_model_text(chains.get(role) or [])
+    execution = node.get("execution") if isinstance(node.get("execution"), dict) else {}
+    binding = execution.get("binding") if isinstance(execution.get("binding"), dict) else {}
+    model_binding = binding.get("model") if isinstance(binding.get("model"), dict) else {}
+    requested = model_binding.get("requested")
+    role = chain_role(requested)
+    if role is not None:
+        chain = chains.get(role)
+        if not isinstance(chain, list):
+            return None
+        answered = answered_model(binding.get("sessionPreview"), working_path, loaded_model_files.pi_agent)
+        return chain_model_text(chain, answered)
+    if isinstance(requested, str) and requested:
+        return readable_model(requested)
+    return None
+
+
+def run_nodes(run_id, repo, loaded_model_files):
+    """One Run's node tree and whether it landed, from `archon workflow get --verbose`.
+
+    Nodes come in Workflow order from the reply's terminal graph; a node the
+    reply does not list has not been reached and is pending. Each node carries
+    its state, its duration as archon-bar shows it (a finished node's fixed
+    time, a running node's time from its start to now), and its model. A Run
+    landed when its land node completed: a withheld, rejected or failed Run
+    skips or fails that node, so the Bead it left open is stalled work.
+    """
+    reply = run_json(["archon", "workflow", "get", run_id, "--json", "--verbose"], cwd=repo)
+    if not isinstance(reply, dict):
+        return [], False
+    nodes_by_id = {}
+    for node in reply.get("nodes") or []:
+        if isinstance(node, dict) and isinstance(node.get("nodeId"), str):
+            nodes_by_id.setdefault(node["nodeId"], node)
+    graph = reply.get("metadata", {}).get("terminal_graph", {}) if isinstance(reply.get("metadata"), dict) else {}
+    node_order = graph.get("node_ids") if isinstance(graph, dict) else None
+    if not isinstance(node_order, list) or not node_order:
+        node_order = list(nodes_by_id)
+    workflow_models = workflow_node_models(reply.get("workflow_name"), loaded_model_files)
+    now = datetime.now(timezone.utc)
+    nodes = []
+    landed = False
+    for node_id in node_order:
+        if not isinstance(node_id, str):
+            continue
+        listed_node = nodes_by_id.get(node_id)
+        if listed_node is not None and node_id == "land" and listed_node.get("state") == "completed":
+            landed = True
+        state = listed_node.get("state") if listed_node and isinstance(listed_node.get("state"), str) else "pending"
+        duration = None
+        if listed_node is not None:
+            if state in ("completed", "failed") and isinstance(listed_node.get("durationMs"), (int, float)):
+                duration = elapsed_text(listed_node["durationMs"] / 1000)
+            elif state == "running":
+                started = FACTORY.due_moment(listed_node.get("startedAt"))
+                if started is not None:
+                    duration = elapsed_text((now - started).total_seconds())
+        nodes.append({
+            "id": node_id,
+            "state": state,
+            "duration": duration,
+            "model": node_model(node_id, listed_node, workflow_models, loaded_model_files, reply.get("working_path")),
+        })
+    return nodes, landed
+
+
+def run_activity(run):
+    """The moment a Run last moved, as Archon wrote it: an ended Run's finish, a running Run's start."""
+    if run.get("status") in ENDED:
+        return run.get("completed_at") or run.get("started_at") or ""
+    return run.get("started_at") or run.get("completed_at") or ""
+
+
+def beads_by_id(beads):
+    """The project's Beads by id: only a Bead recorded as a dict with a text id can be found."""
+    return {bead.get("id"): bead for bead in beads if isinstance(bead, dict) and isinstance(bead.get("id"), str)}
+
+
+def latest_run_for_each_bead(runs, bead_ids):
+    """Each named Bead's latest Run, by the one ordering both readers share.
+
+    A Run in motion outranks an ended one, then the moment the Run last moved,
+    then its id, so the choice never depends on the order Archon lists Runs in.
+    Runs in neither state, and Runs naming no Bead among `bead_ids`, are left out.
+    """
+    latest = {}
+    for run in runs:
+        _pane, bead_id = run_message_parts(run)
+        if bead_id not in bead_ids:
+            continue
+        status = run.get("status")
+        if status not in IN_MOTION and status not in ENDED:
+            continue
+        key = (1 if status in IN_MOTION else 0, run_activity(run), run.get("id") or "")
+        if bead_id not in latest or key > latest[bead_id][0]:
+            latest[bead_id] = (key, run)
+    return {bead_id: run for bead_id, (_key, run) in latest.items()}
+
+
+def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
+    """A project's in-progress Beads grouped by the Epic Manager pane that started
+    each one's Run: {label: [bead entries]}.
+
+    A Bead is in progress when a Run for it is running or paused now, or its
+    latest Run ended without landing in the last seven days while the Bead is
+    still open. A Run's Bead and pane come from its opening message. A Bead
+    whose latest Run landed is done with that Run even when the Bead stays
+    open for after-landing steps, so it is not in progress.
+    """
+    by_id = beads_by_id(beads)
+    candidates = latest_run_for_each_bead(runs, by_id)
+    grouped = {}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=STALLED_DAYS)
+    for bead_id, run in candidates.items():
+        pane, _named_bead = run_message_parts(run)
+        if pane is None or pane not in em_labels:
+            continue
+        bead = by_id[bead_id]
+        status = run.get("status")
+        if status in ENDED:
+            if bead.get("status") == "closed":
+                continue
+            ended_at = FACTORY.due_moment(run_activity(run))
+            if ended_at is None or ended_at < cutoff:
+                continue
+        nodes, landed = run_nodes(run.get("id"), repo, loaded_model_files) if isinstance(run.get("id"), str) else ([], False)
+        if status in ENDED and landed:
+            continue
+        entry = {
+            "id": bead_id,
+            "title": bead.get("title") if isinstance(bead.get("title"), str) else bead_id,
+            "state": bead_state_text(bead.get("status")),
+            "description": bead.get("description") if isinstance(bead.get("description"), str) else "",
+            "run": {"id": run.get("id"), "status": status, "nodes": nodes},
+        }
+        grouped.setdefault(pane, []).append((run_activity(run), entry))
+    # Work in motion first, most recently begun first, then stalled work by
+    # when its Run ended: what changed last is what the person looks for, and
+    # the order is the Runs', so it does not shuffle between refreshes.
+    def activity_key(item):
+        activity, bead = item
+        moment = FACTORY.due_moment(activity)
+        when = -moment.timestamp() if moment is not None else 0
+        return (0 if bead["run"]["status"] in IN_MOTION else 1, when, bead["id"])
+
+    return {pane: [bead for _activity, bead in sorted(entries, key=activity_key)] for pane, entries in grouped.items()}
+
+
+def roadmap_entry(repo):
+    """One project's roadmap entry, read through bin/factory, or None when it cannot be read.
+
+    The entry is FACTORY.project_roadmap's own: the project's root Bead priority
+    (P2 when the root names none) and its state — active, paused (deferred root)
+    or retired (closed root) — the one reading the roadmap makes, so a go and
+    the roadmap cannot disagree about either. bin/factory reports unreadable
+    Beads on stderr for its own readers; that report is set aside here, as
+    report-pm sets it aside, and an entry that cannot be read at all is None.
+    One project gets one reading per decision: a caller that needs both the
+    entry's state and its place against the floor reads it once, here.
+    """
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            entry = FACTORY.project_roadmap(repo)
+    except OSError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
+def entry_below_floor(entry, floor):
+    """Whether a roadmap entry stands below a priority floor.
+
+    No floor means nothing stands below it. An entry naming no priority — no
+    root Bead, or Beads bd could not read — counts as at or above the floor, so
+    the floor never hides a project the roadmap cannot place.
+    """
+    if floor is None or not isinstance(entry, dict):
+        return False
+    priority = entry.get("priority")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return False
+    return priority > floor
+
+
+def below_priority_floor(repo):
+    """The Mac's priority floor when the project at `repo` stands below it, or None when it does not.
+
+    The reading is bin/report-pm's own, through the factory command loaded below
+    as FACTORY: its priority_floor reads the Profile's PRIORITY_FLOOR line, and
+    roadmap_entry reads the project's root Bead priority (P2 when the root
+    names none), so a go, the roadmap and report-pm cannot disagree
+    about where the floor stands or which Bead is the root (fac-ook.14). No floor
+    means every project is at or above it, and the project's Beads are never read.
+    A project with no root Bead, or whose Beads bd cannot read, counts as at or
+    above the floor, so the floor never hides a project the roadmap cannot place.
+    """
+    floor = FACTORY.priority_floor()
+    if floor is None:
+        return None
+    return floor if entry_below_floor(roadmap_entry(repo), floor) else None
+
+
+def project_state(repo, em_panes, registration):
+    """One project's roadmap entry, open Epics, open Asks, Runs and Epic Managers.
+
+    `em_panes` is the Epic Manager panes up in this project ({label, epic} each);
+    each carries its Runs in motion (those its pane started) and its
+    in-progress Beads. `registration` is this project's Archon registration
+    (codebase id and name, or None when Archon has not registered it), which
+    tells this project's Runs from the Runs Archon lists for its folder.
+
+    The priority is the root Bead's, read the way `factory roadmap` reads it
+    (earliest_root_bead, through FACTORY.is_root_bead on the Beads already
+    read here): P2 when the root names none, None when the project has no
+    root Bead at all. The caller settles the page's order from it: priority,
+    then name A to Z.
+    """
+    beads = project_beads(repo)
+    root = earliest_root_bead(beads)
+    if root is None:
+        priority, due = None, None
+    else:
+        priority = root.get("priority")
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            priority = 2
+        due = root.get("due_at") if isinstance(root.get("due_at"), str) else None
+    root_id = root.get("id") if root else None
+    epics = sum(
+        1
+        for bead in beads
+        if isinstance(bead, dict)
+        and bead.get("issue_type") == "epic"
+        and bead.get("id") != root_id
+        and bead.get("status") != "closed"
+    )
+    asks = ask_context(open_asks(repo), beads)
+    return {
+        "beads": beads,
+        "priority": priority,
+        "due": due,
+        "open_epics": epics,
+        "open_asks": len(asks),
+        "asks": asks,
+        "runs": project_runs(repo, registration),
+        "em_panes": em_panes,
+    }
+
+
+def build_data():
+    """The page's data: the in-motion counts and one entry per active project.
+
+    Each project's Beads, Asks and Runs are read in parallel — the reads are
+    slow commands (bd, archon, factory), not work this server does — so one
+    build over every project takes a few seconds, not a few seconds a project.
+    A project is listed when it has an open Epic, an EM up, a Run in motion or
+    an open Ask, by priority then name A to Z (a project with no root Bead
+    counts at the P2 default). The data also carries this Mac's priority
+    floor (fac-ook.14), read through bin/factory's priority_floor — the one
+    reading the roadmap and report-pm use — for the global section's control.
+    """
+    repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
+    em_total, em_by_project = em_panes(repos)
+    registrations = archon_registrations()
+    loaded_model_files = model_files()
+    def state_for(repo):
+        return project_state(
+            repo,
+            em_by_project.get(project_name(repo), []),
+            registrations.get(os.path.realpath(repo)),
+        )
+
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
+        states = list(pool.map(state_for, repos))
+
+    ordered = []
+    run_total = 0
+    projects_in_motion = 0
+    # A backstop beside run_belongs_to: a Run Archon lists for more than one folder
+    # counts once, under the first project in the projects file it belongs to, in
+    # the project count, the top count and each Epic Manager's count alike.
+    seen_run_ids = set()
+    for repo, state in zip(repos, states):
+        name = project_name(repo)
+        em_panes_up = state["em_panes"]
+        ems = len(em_panes_up)
+        own_runs = []
+        for run in state["runs"]:
+            run_id = run.get("id")
+            if isinstance(run_id, str) and run_id:
+                if run_id in seen_run_ids:
+                    continue
+                seen_run_ids.add(run_id)
+            own_runs.append(run)
+        runs = [run for run in own_runs if run.get("status") in IN_MOTION]
+        run_total += len(runs)
+        if ems or runs:
+            projects_in_motion += 1
+        if state["open_epics"] or ems or runs or state["open_asks"]:
+            labels = {pane["label"] for pane in em_panes_up}
+            grouped = in_progress_beads(state["beads"], own_runs, labels, repo, loaded_model_files)
+            runs_by_pane = {}
+            for run in runs:
+                pane_label, _bead_id = run_message_parts(run)
+                if pane_label is not None:
+                    runs_by_pane[pane_label] = runs_by_pane.get(pane_label, 0) + 1
+            # The Epic a pane leads is headed by that Epic Bead's title, read
+            # from this project's Beads by the id its folder names; a folder
+            # naming no Bead here leaves the title to fall back to the id.
+            titles_by_id = {
+                bead.get("id"): bead.get("title")
+                for bead in state["beads"]
+                if isinstance(bead, dict) and isinstance(bead.get("title"), str) and bead.get("title")
+            }
+            # An Ask sits under the Epic Manager that asked it when that pane is
+            # up, and at the project's level otherwise — a stopped Epic Manager
+            # has no section, and its Ask still waits where the person will see it.
+            em_asks = {
+                pane["label"]: [ask for ask in state["asks"] if ask["asking_pane"] == pane["label"]]
+                for pane in em_panes_up
+            }
+            project_asks = [ask for ask in state["asks"] if ask["asking_pane"] not in em_asks]
+            epic_managers = [
+                {
+                    "epic": pane["epic"],
+                    "epic_title": titles_by_id.get(pane["epic"]),
+                    "label": pane["label"],
+                    "run_count": runs_by_pane.get(pane["label"], 0),
+                    "asks": em_asks.get(pane["label"], []),
+                    "beads": grouped.get(pane["label"], []),
+                }
+                for pane in sorted(em_panes_up, key=lambda pane: (pane["epic"] or "", pane["label"]))
+            ]
+            # The page's order (fac-ook.14): priority, then name A to Z, so
+            # the sections read the same way every time — no due date and no
+            # projects-file place breaks a tie any more. A to Z ignores case:
+            # a capitalised name stands by its letter among the lowercase
+            # names, not ahead of every one of them. A project with no
+            # root Bead counts at the P2 default its header shows as P—.
+            ordered.append(
+                (
+                    (state["priority"] if state["priority"] is not None else 2, *name_order(name)),
+                    {
+                        "project": name,
+                        "priority": state["priority"],
+                        "due": state["due"],
+                        "em_count": ems,
+                        "run_count": len(runs),
+                        "open_epics": state["open_epics"],
+                        "open_asks": state["open_asks"],
+                        "asks": project_asks,
+                        "epic_managers": epic_managers,
+                    },
+                )
+            )
+
+    ordered.sort(key=lambda pair: pair[0])
+    projects = [project for _order, project in ordered]
+    return {
+        "counts": {"projects": projects_in_motion, "ems": em_total, "runs": run_total},
+        "priority_floor": FACTORY.priority_floor(),
+        "projects": projects,
+    }
+
+
+def cache_seconds():
+    """How long a build is served again, from HUB_CACHE_SECONDS or 60 seconds."""
+    try:
+        return max(0.0, float(os.environ.get("HUB_CACHE_SECONDS", "60")))
+    except ValueError:
+        return 60.0
+
+
+_cache = {"at": 0.0, "data": None, "refreshing": False, "generation": 0}
+_cache_lock = threading.Lock()
+
+
+def invalidate_cache():
+    """Forgets the last build, so the next poll rebuilds instead of serving it.
+
+    An action (an answer recorded, a priority changed) is exactly what the
+    served build no longer shows, so the page must not keep reading the build
+    from before it for the rest of the cache's minute. It also raises the
+    cache's generation, so a background rebuild that started before the action
+    throws its result away instead of writing the pre-action build back over
+    the fresh one the next poll makes.
+    """
+    with _cache_lock:
+        _cache["data"] = None
+        _cache["at"] = 0.0
+        _cache["generation"] += 1
+
+
+def _rebuild(generation):
+    """Build fresh data in the background and store it for the next poll.
+
+    The build keeps the generation it started at; if an action invalidated
+    the cache meanwhile (the generation moved), the build's data predates
+    that action, so it is thrown away rather than served.
+    """
+    try:
+        data = build_data()
+    except Exception:
+        data = None
+    with _cache_lock:
+        if data is not None and _cache["generation"] == generation:
+            _cache["data"] = data
+            _cache["at"] = time.monotonic()
+        _cache["refreshing"] = False
+
+
+def page_data():
+    """The page's data: the last build, refreshed in the background when stale.
+
+    The first poll builds synchronously, so the page never shows an empty
+    answer; after that a poll never waits on a build — it serves the last
+    build and, when that build is older than the cache, starts the one
+    background rebuild every later poll then also serves from.
+    """
+    with _cache_lock:
+        if _cache["data"] is None:
+            _cache["data"] = build_data()
+            _cache["at"] = time.monotonic()
+            return _cache["data"]
+        if time.monotonic() - _cache["at"] < cache_seconds():
+            return _cache["data"]
+        if not _cache["refreshing"]:
+            _cache["refreshing"] = True
+            threading.Thread(target=_rebuild, args=(_cache["generation"],), daemon=True).start()
+        return _cache["data"]
+
+
+# The key the page carries, made fresh each time this server starts. The page sends
+# it with every action it posts, and an action without it is refused: another
+# website open in the Mac's browser can reach this loopback address but cannot
+# read the page, so it cannot carry the key or answer for the person. The key is
+# required on every path (authorized), and the name the request arrives under
+# must still be this server's own — the loopback address at its port, or this
+# Mac's recorded Tailscale name — which is what refuses a rebound website that
+# read the key off the page through its own name.
+ACTION_KEY = secrets.token_urlsafe(32)
+# The port this server serves on, set by main from its argument: the port a
+# loopback Host must name for the key to count, which a rebound website's own
+# name at any port, and the loopback name at any other port, both fail.
+HUB_PORT = None
+# How a gate reads the person's typed words: the reading factory answer gives
+# a landing Ask's answer (landing_answer_truthiness in bin/factory, beside this
+# server), where the opening words decide, case and punctuation aside, so "Yes,
+# looks good" approves and "Not yet: tighten the gap" rejects, exactly as a pane
+# answer's opening decides a landing. Words opening with neither a yes nor a no
+# read as neither, and approving or rejecting on them would guess. The one
+# reading lives in bin/factory and is loaded from there, not copied here: a copy
+# would drift from factory answer's own reading the day either side changed, and
+# a gate would then approve or reject on words a pane answer reads the other way.
+def _load_factory_command():
+    """The factory command as a module, loaded from the bin/factory beside this server."""
+    # Loading the sibling factory command must write no bytecode: the loader
+    # would otherwise leave a __pycache__ folder beside bin/factory, dirtying
+    # every checkout, Run worktree and installed copy that runs this server.
+    sys.dont_write_bytecode = True
+    # bin/factory carries no .py ending, so its loader is named rather than guessed.
+    path = os.path.join(BIN, "factory")
+    loader = importlib.machinery.SourceFileLoader("factory_command", path)
+    spec = importlib.util.spec_from_file_location("factory_command", path, loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+FACTORY = _load_factory_command()
+
+
+def recorded_tailscale_identity():
+    """The person's Tailscale login and this Mac's Tailscale name, recorded at install.
+
+    Both are read from the Profile install wrote beside each other
+    (HUB_TAILSCALE_LOGIN and HUB_TAILSCALE_NAME); a value no line names is None.
+    """
+    return text_or_none(profile_value("HUB_TAILSCALE_LOGIN")), text_or_none(profile_value("HUB_TAILSCALE_NAME"))
+
+
+def host_parts(host):
+    """A Host header read as (name, port): the name lowercased with any trailing
+    dot dropped, the port an int or None. An IPv6 name in brackets keeps its
+    colons. A missing or unreadable Host is (None, None)."""
+    if not host:
+        return None, None
+    value = host.strip()
+    if value.startswith("["):
+        closing = value.find("]")
+        if closing < 0:
+            return None, None
+        name, rest = value[1:closing], value[closing + 1:]
+        port_text = rest[1:] if rest.startswith(":") else ""
+    elif ":" in value:
+        name, port_text = value.rsplit(":", 1)
+    else:
+        name, port_text = value, ""
+    try:
+        port = int(port_text)
+    except ValueError:
+        port = None
+    return name.strip().lower().rstrip("."), port
+
+
+def loopback_at_hub_port(host):
+    """Whether a Host header names the loopback address at this server's port.
+
+    The name is 127.0.0.1, localhost or ::1 and the port is the one this server
+    was started on: a website that rebinds its own name to the loopback address
+    arrives under its own name, not this one, and the loopback name at another
+    port is another server's address, not this page's.
+    """
+    if HUB_PORT is None:
+        return False
+    name, port = host_parts(host)
+    return port == HUB_PORT and name in {"127.0.0.1", "localhost", "::1"}
+
+
+def at_recorded_tailscale_name(host, recorded_name):
+    """Whether a Host header names this Mac's own Tailscale name, as recorded at install.
+
+    The name alone decides, whatever port it carries: Tailscale Serve answers
+    on its own front-door port and forwards to this server's port, so the
+    Host it passes is this Mac's name as the person's browser addressed it,
+    not this server's port. A name no install recorded matches nothing.
+    """
+    if not recorded_name:
+        return False
+    name, _port = host_parts(host)
+    return name is not None and name == recorded_name.strip().lower().rstrip(".")
+
+
+def authorized(handler):
+    """Whether a request acting on the page — answering an Ask, changing a priority — comes from the person.
+
+    Every answer carries the key the page was served with, with no exception:
+    a Tailscale login is an email address, not a secret, and any website open
+    in the person's browser can make that browser send a plain cross-origin
+    request to this Mac's Tailscale name, which Serve would stamp with the
+    person's own login — the key is what such a page cannot read, so it alone
+    stops that forgery. On top of the key, which path the request took decides
+    what else it must show. A request carrying none of the headers Tailscale
+    Serve stamps on what it forwards — X-Forwarded-For, X-Forwarded-Host or
+    Tailscale-User-Login — is direct from this Mac, and needs only the loopback
+    address at this server's port as its Host (loopback_at_hub_port). Any other
+    request arrived forwarded, whatever its Host, and needs this Mac's recorded
+    Tailscale name as its Host (at_recorded_tailscale_name) with the person's
+    recorded login in the header Serve passes, which a tagged tailnet device —
+    sent no identity headers at all — cannot show even while spoofing the
+    loopback Host Serve copies through unchanged. Every other Host is refused,
+    rebound websites included, however good the key and login look: a page that
+    rebinds its own name to the loopback address can read the key as
+    same-origin, and only the name it arrived under refuses it.
+    """
+    key = handler.headers.get("X-Hub-Key")
+    if key is None or not secrets.compare_digest(key.encode("utf-8", "ignore"), ACTION_KEY.encode()):
+        return False
+    recorded_login, recorded_name = recorded_tailscale_identity()
+    login = handler.headers.get("Tailscale-User-Login")
+    host = handler.headers.get("Host")
+    # Whether this request arrived forwarded through Tailscale Serve, whatever
+    # Host it carries. Serve stamps X-Forwarded-For and X-Forwarded-Host on every
+    # request it forwards (its addProxyForwardedHeaders), and a request from the
+    # person's own device also carries the Tailscale-User-Login it stamps; a direct
+    # loopback request from the Mac's own browser carries none of the three. The
+    # Host alone cannot tell the two apart: Serve copies the client's Host header
+    # unchanged and routes HTTPS by the TLS server name, so a tagged tailnet device
+    # — sent no identity headers at all — can arrive through Serve reading ACTION_KEY
+    # off the page and naming the loopback address at this server's port as its Host.
+    # Only a request with none of the three headers counts as the Mac itself.
+    forwarded = any(
+        handler.headers.get(name) is not None
+        for name in ("X-Forwarded-For", "X-Forwarded-Host", "Tailscale-User-Login")
+    )
+    if forwarded:
+        return (
+            login is not None
+            and recorded_login is not None
+            and secrets.compare_digest(login.strip().encode("utf-8", "ignore"), recorded_login.encode())
+            and at_recorded_tailscale_name(host, recorded_name)
+        )
+    return loopback_at_hub_port(host)
+
+
+def answer_ask(payload):
+    """Records one answer the way answering in the asking Manager's pane would.
+
+    The payload names the project, the Bead and Run the Ask concerns, and the
+    person's words. The Ask is looked up among the project's open Asks as
+    factory asks reads them now, so an Ask that is no longer open — already
+    answered in a pane, or never there — is refused and nothing is written.
+    The words then go to `factory answer` in the project's folder, with this
+    server's own FACTORY_PM_AGENT taken out of its environment: the page is
+    not the asking pane, so the asking Manager gets its Notice, as it does
+    when the person answers anywhere but its own pane. A gate reads the words
+    the way factory answer reads a landing's (FACTORY.landing_answer_truthiness):
+    words that read as yes approve it in Archon, words that read as no reject it
+    with those words as the reason, and words that read as neither are refused here,
+    asking for a yes or a no with what to change, so typed words can never
+    reject a gate by mistake the way a pane answer never would. Returns
+    (status, message): the status the page is answered with, and factory
+    answer's own line when it refuses.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the answer must name a project, an Ask and the person's words"
+    project = payload.get("project")
+    bead = payload.get("bead")
+    run = payload.get("run")
+    words = payload.get("answer")
+    if not isinstance(project, str) or not project or not isinstance(bead, str) or not bead:
+        return 400, "the answer must name a project and the Bead its Ask concerns"
+    if run is not None and not isinstance(run, str):
+        return 400, "the answer's Run must be named as text or left out"
+    if not isinstance(words, str) or not words.strip():
+        return 400, "the answer needs the person's words"
+    words = words.strip()
+    repo = repo_named(project)
+    if repo is None:
+        return 404, f"no project named {project} is on this Mac's project list"
+    match = None
+    for ask in open_asks(repo):
+        if run:
+            if ask["run"] == run and ask["bead"] == bead:
+                match = ask
+                break
+        elif ask["bead"] == bead and ask["run"] is None:
+            match = ask
+            break
+    if match is None:
+        return 404, "that Ask is no longer open, so nothing was answered"
+    if match["kind"] == "gate":
+        reading = FACTORY.landing_answer_truthiness(words)
+        if reading == "yes":
+            arguments = [match["run"], "approve"]
+        elif reading == "no":
+            arguments = [match["run"], "reject", words]
+        else:
+            return 400, "a gate takes a yes to approve it, or a no with what to change — say yes, or no and what to change"
+    else:
+        arguments = [match["bead"], words]
+    env = {key: value for key, value in os.environ.items() if key != "FACTORY_PM_AGENT"}
+    try:
+        result = subprocess.run(
+            [os.path.join(BIN, "factory"), "answer", *arguments],
+            cwd=repo, env=env, capture_output=True, text=True,
+        )
+    except OSError as error:
+        return 502, f"factory answer could not be run: {error}"
+    if result.returncode != 0:
+        return 409, (result.stderr or result.stdout).strip() or "factory answer refused the answer"
+    # The answered Ask is gone, so the next poll must rebuild rather than serve
+    # the build that still shows it waiting.
+    invalidate_cache()
+    return 200, result.stdout.strip()
+
+
+def is_priority(value):
+    """Whether a value is a whole priority, P0 to P4 as its number.
+
+    A boolean is no priority, though Python holds one as an int, and no
+    other number or type is one either, so the two page actions that take
+    a priority or a floor from the person judge it in this one place.
+    """
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 4
+
+
+def set_priority(payload):
+    """Changes one project's roadmap priority on its root Bead, from the page.
+
+    The payload names the project and the new priority, P0 to P4 as Beads
+    holds it (0 highest). The project's root Bead — the earliest Bead
+    bin/factory recognises as the root (earliest_root_bead, through
+    FACTORY.is_root_bead), the same one the roadmap, a go and this server's
+    own ordering read — is the one record updated, through
+    `bd update` in the project's folder, so every reader of priority sees
+    the same change and the next data build lists the project in its new
+    place. A project with no root Bead has nothing to hold a priority and
+    is refused, as is any priority that is not a whole P0 to P4. Returns
+    (status, message) as answer_ask does.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the change must name a project and its new priority"
+    project = payload.get("project")
+    priority = payload.get("priority")
+    if not isinstance(project, str) or not project:
+        return 400, "the change must name a project and its new priority"
+    if not is_priority(priority):
+        return 400, "a priority is P0 to P4"
+    repo = repo_named(project)
+    if repo is None:
+        return 404, f"no project named {project} is on this Mac's project list"
+    root = earliest_root_bead(project_beads(repo))
+    root_id = root.get("id") if root else None
+    if not isinstance(root_id, str) or not root_id:
+        return 404, f"{project} has no root Bead to hold its priority"
+    try:
+        result = subprocess.run(
+            ["bd", "-C", repo, "update", root_id, f"-p={priority}"],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        return 502, f"bd could not be run: {error}"
+    if result.returncode != 0:
+        return 409, (result.stderr or result.stdout).strip() or "bd refused the priority change"
+    # The project stands in a new place now, so the next poll must rebuild
+    # rather than serve the build that still shows the old order.
+    invalidate_cache()
+    return 200, f"{project} is now P{priority}"
+
+
+# The get-to-work Notice a "go" leaves a Project Manager: the person's own tap,
+# carried to the pane the way the GM's carried words are, so the Project Manager
+# treats it as the person typing "get to work" into its pane — the status review
+# first, then the work, without waiting.
+GO_NOTICE = "From the hub page, on the person's word: get to work"
+
+
+def leave_go_notice(repo):
+    """Leaves the get-to-work Notice with one project's Project Manager, through bin/report-pm.
+
+    report-pm in the project's folder is the one way a report reaches a Project
+    Manager — opening it first when no pi runs in its pane and waiting until its
+    session has taken its Notices — never typed into a pane by this server.
+    Returns (True, "") when the Notice was left, or (False, words) in
+    report-pm's own words when it was not, so a go never claims a Manager was
+    told when it was not.
+    """
+    try:
+        result = subprocess.run(
+            [os.path.join(BIN, "report-pm"), repo, GO_NOTICE],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        return False, f"report-pm could not be run: {error}"
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout).strip() or "report-pm refused the get-to-work Notice"
+    return True, ""
+
+
+def leave_go_notices(repos):
+    """Leaves the get-to-work Notice with every repo's Project Manager at once, in parallel.
+
+    One report-pm for a Project Manager that is not running opens it and waits
+    — up to a minute for pi's footer, then up to another minute for its session
+    to take its Notices — so a global go sending its Notices one by one could
+    run for minutes and outlast the browser's request while the Notices were
+    still being left, leaving the person told the go could not be sent for
+    Notices arriving anyway, and sent again on a retry. Leaving them in
+    parallel bounds the wait by the slowest batch of starts instead of the
+    sum of them. At most PARALLEL_LIMIT run at a time, the bound the data
+    build's parallel reads use. Each (told, words) pair is leave_go_notice's,
+    in the order `repos` names them.
+    """
+    if not repos:
+        return []
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos))) as pool:
+        return list(pool.map(leave_go_notice, repos))
+
+
+def set_project_going(payload):
+    """Sets one project going: its Project Manager gets the get-to-work Notice.
+
+    The payload names the project whose header "go" the person tapped. A
+    project on no project list is refused. A project below this Mac's priority
+    floor is refused before report-pm runs (fac-ook.14): report-pm alone would
+    only hold its Notice for the project's next session, which is neither the
+    project set going nor its Manager told, so the go changes nothing and says
+    the project stands below the floor. Returns (status, message) as
+    answer_ask does.
+    """
+    if not isinstance(payload, dict):
+        return 400, "the go must name a project"
+    project = payload.get("project")
+    if not isinstance(project, str) or not project:
+        return 400, "the go must name a project"
+    repo = repo_named(project)
+    if repo is None:
+        return 404, f"no project named {project} is on this Mac's project list"
+    floor = below_priority_floor(repo)
+    if floor is not None:
+        return 409, f"{project} is below the priority floor P{floor}, so it was not set going and its Project Manager was not told"
+    told, words = leave_go_notice(repo)
+    if not told:
+        return 409, words
+    # The Project Manager has been told to set the project going, so the next
+    # poll must rebuild rather than serve the data built before the tap.
+    invalidate_cache()
+    return 200, f"{project}'s Project Manager has the get-to-work Notice"
+
+
+def set_all_projects_going(payload):
+    """Sets going every active project at or above this Mac's priority floor, for the global go.
+
+    The payload names nothing: the global go takes no project. Every project
+    on this Mac's project list whose folder is there, that does not stand
+    below the floor and is not paused or retired gets the get-to-work Notice
+    through report-pm, the project on the floor included; a project below the
+    floor is passed over untouched (fac-ook.14), never set going and never
+    told, and so is a paused or retired one — its roadmap_entry state, the
+    same one reading that placed it against the floor, says the person
+    deferred or closed its root Bead, and one indiscriminate tap must not
+    resume it. The Notices are left in parallel (leave_go_notices), so the
+    answer waits for the slowest batch of Project Manager starts, not for
+    every one in turn. A project report-pm could not tell is named with report-pm's own
+    words beside the projects that were set going, so the answer never claims
+    more than happened. Returns (status, message) as answer_ask does.
+    """
+    if payload is not None and not isinstance(payload, dict):
+        return 400, "the global go names no project"
+    floor = FACTORY.priority_floor()
+    eligible = []
+    for repo in sorted(
+        (each for each in listed_repos() if os.path.isdir(each)),
+        key=lambda each: name_order(project_name(each)),
+    ):
+        entry = roadmap_entry(repo)
+        if entry is not None and entry.get("state") in ("paused", "retired"):
+            continue
+        if entry_below_floor(entry, floor):
+            continue
+        eligible.append(repo)
+    going = []
+    refused = []
+    for repo, (told, words) in zip(eligible, leave_go_notices(eligible)):
+        name = project_name(repo)
+        if told:
+            going.append(name)
+        else:
+            refused.append(f"{name}: {words}")
+    if going:
+        # Managers have been told to set their projects going, so the next poll
+        # must rebuild rather than serve the data built before the tap.
+        invalidate_cache()
+    if refused:
+        set_going = f"set going: {', '.join(going)}" if going else "nothing was set going"
+        return 409, f"{set_going}; could not set going: {'; '.join(refused)}"
+    if going:
+        return 200, f"set going: {', '.join(going)}"
+    return 200, "no active project at or above the priority floor to set going"
+
+
+def change_priority_floor(payload):
+    """Changes this Mac's priority floor, from the page's global control, through `factory floor`.
+
+    The payload names the new floor: a whole P0 to P4, or null for no floor.
+    The change runs bin/factory's floor command — the one command that writes
+    the Profile's PRIORITY_FLOOR line, changing no other line — so the page
+    holds no second rule for writing the floor, as it holds none for reading
+    it (fac-ook.14). A floor that is neither a priority nor null is refused and
+    changes nothing. Returns (status, message) as answer_ask does.
+    """
+    if not isinstance(payload, dict) or "floor" not in payload:
+        return 400, "the floor change must name the new priority floor"
+    floor = payload.get("floor")
+    if floor is not None and not is_priority(floor):
+        return 400, "a priority floor is P0 to P4, or none"
+    try:
+        result = subprocess.run(
+            [os.path.join(BIN, "factory"), "floor", "none" if floor is None else f"P{floor}"],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        return 502, f"factory floor could not be run: {error}"
+    if result.returncode != 0:
+        return 409, (result.stderr or result.stdout).strip() or "factory floor refused the change"
+    # The floor stands elsewhere now, so the next poll must rebuild rather than
+    # serve the data built before the change.
+    invalidate_cache()
+    return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory — in motion</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; }
+h1 { font-size: 1.25rem; }
+#counts { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
+details { border-top: 1px solid #ccc; padding: 0.6rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+details details { margin-left: 1rem; }
+details details details { margin-left: 1.5rem; }
+.ask { border-top: 1px solid #ddd; padding: 0.5rem 0; margin-top: 0.5rem; }
+.ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; }
+.ask a { overflow-wrap: anywhere; }
+.ask video { max-width: 100%; }
+.demo-video-gone { font-style: italic; }
+.ask button { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
+.ask textarea { font-size: 1rem; margin: 0.25rem 0; width: 100%; box-sizing: border-box; display: block; }
+.ask-message:empty { display: none; }
+.grilling-heading { font-weight: 600; }
+.grilling-question { border-top: 1px solid #ddd; padding: 0.4rem 0; margin-top: 0.4rem; }
+.grilling-yes.selected { font-weight: 700; background: #dde8dd; }
+.spec-review details { margin: 0.25rem 0; }
+.closed-beads { margin: 0.25rem 0; }
+.change-address { overflow-wrap: anywhere; margin: 0.25rem 0; }
+.priority-message, .go-message { display: block; font-weight: 400; margin-top: 0.25rem; }
+.priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
+#global { margin: 0.5rem 0 1rem; }
+#global button, #global select { font-size: 1rem; margin-left: 0.5rem; }
+summary select, summary button { font-size: 1rem; margin-left: 0.5rem; }
+@media (min-width: 721px) {
+body { margin: 1rem auto; padding: 0 1rem; box-sizing: border-box; max-width: 1200px; }
+}
+</style>
+</head>
+<body>
+<h1>Factory</h1>
+<p id="counts">Loading…</p>
+<section id="global"></section>
+<main id="projects"></main>
+<script>
+// The key this page was served with. An action posts it back, and the server
+// refuses an action without it, so another website in the browser cannot
+// act for the person. Made fresh by the server each time it starts.
+const ACTION_KEY = "__HUB_ACTION_KEY__";
+const sections = new Map();
+function escapeHtml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function inlineMarkdown(escaped) {
+  return escaped
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
+}
+// A Bead's own text as Markdown: headings, paragraphs, lists and code blocks,
+// with every word escaped first, so markup in the text shows as text.
+function markdownHtml(markdown) {
+  const lines = String(markdown || '').split('\n');
+  let html = '', paragraph = [], list = null, code = null;
+  const flushParagraph = () => {
+    if (paragraph.length) { html += '<p>' + inlineMarkdown(paragraph.join(' ')) + '</p>'; paragraph = []; }
+  };
+  const flushList = () => { if (list) { html += '</' + list + '>'; list = null; } };
+  const flushCode = () => { if (code !== null) { html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>'; code = null; } };
+  for (const line of lines) {
+    if (code !== null) {
+      if (line.trim().startsWith('```')) { flushCode(); }
+      else { code.push(line); }
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const unordered = /^\s*[-*]\s+(.*)$/.exec(line);
+    const ordered = /^\s*\d+\.\s+(.*)$/.exec(line);
+    if (line.trim().startsWith('```')) { flushParagraph(); flushList(); code = []; continue; }
+    if (heading) {
+      flushParagraph(); flushList();
+      const level = heading[1].length;
+      html += '<h' + level + '>' + inlineMarkdown(escapeHtml(heading[2])) + '</h' + level + '>';
+      continue;
+    }
+    if (unordered || ordered) {
+      flushParagraph();
+      const kind = unordered ? 'ul' : 'ol';
+      if (list !== kind) { flushList(); html += '<' + kind + '>'; list = kind; }
+      html += '<li>' + inlineMarkdown(escapeHtml((unordered || ordered)[1])) + '</li>';
+      continue;
+    }
+    if (!line.trim()) { flushParagraph(); flushList(); continue; }
+    paragraph.push(escapeHtml(line.trim()));
+  }
+  flushCode();
+  flushParagraph(); flushList();
+  return html;
+}
+// One element put in its wanted place among its parent's children, and left
+// exactly where it is when already there: moving a node removes and
+// re-inserts it, and a browser drops keyboard focus from anything inside a
+// moved node, which closed the phone's keyboard every five seconds
+// mid-answer. parent.children is an HTMLCollection, not an Array, so
+// Array's indexOf is borrowed rather than called on it — calling one it
+// does not have throws in a browser the moment an Ask is on the page.
+function placeAt(parent, child, wanted) {
+  const siblings = parent.children;
+  if (Array.prototype.indexOf.call(siblings, child) !== wanted) {
+    parent.insertBefore(child, siblings[wanted] || null);
+  }
+}
+// One Ask's key, by the project it belongs to and the Bead and Run it
+// concerns: the one name an Ask block, a section's seen Asks and a refresh's
+// shown Asks all keep it by.
+function keyForAsk(projectName, ask) {
+  return projectName + '\0' + ask.bead + '\0' + (ask.run || '');
+}
+// One collapsible section under its parent, kept across refreshes by its key,
+// so the element itself — and the open or closed state the person chose for
+// it — survives each poll. position is the section's wanted place among its
+// parent's children in this refresh's data — its priority order at the top
+// level, and likewise for Epic Manager and Bead sections inside their
+// parent — so sections follow that order however often data arrives, a
+// section that becomes active landing at its place rather than at the
+// bottom, moved only when its place really changed (placeAt above).
+// A section already on the page keeps whatever open or closed state it has,
+// until an Ask new to it arrives (openForNewAsks below) — on first load
+// every Ask it holds is new, so no question is hidden then either.
+function section(key, parent, headerText, position) {
+  let entry = sections.get(key);
+  if (!entry) {
+    const element = document.createElement('details');
+    const header = document.createElement('summary');
+    // The header's words in their own span, refreshed in place: a project
+    // header carries its priority control beside this span, and resetting
+    // the whole header's text each poll would take that control — and any
+    // choice open in it — out from under the person every few seconds.
+    const title = document.createElement('span');
+    header.appendChild(title);
+    element.appendChild(header);
+    entry = { section: element, header, title };
+    sections.set(key, entry);
+  }
+  entry.title.textContent = headerText;
+  placeAt(parent, entry.section, position);
+  return entry;
+}
+// The Asks each section held at the last refresh, by section key. A section
+// opens when an Ask new to it appears — on first load every Ask is new, and an
+// Ask arriving while the page is open is new to a section that already sits
+// there closed by default, nobody having chosen it closed — and stays as the
+// person left it while the same Asks are merely shown again, so a closed-by-
+// hand section is not wrenched open every five seconds.
+const seenAsks = new Map();
+function openForNewAsks(sectionKey, entry, projectName, asks) {
+  const previous = seenAsks.get(sectionKey);
+  const current = new Set();
+  for (const ask of asks || []) {
+    const key = keyForAsk(projectName, ask);
+    current.add(key);
+    if (!previous || !previous.has(key)) { entry.section.open = true; }
+  }
+  seenAsks.set(sectionKey, current);
+}
+// The address answers and data are asked for at: this page's own address,
+// slash-ended. The same rule load() builds its data address by, so an answer
+// posts through the /hub/ mount on the phone and to the Mac's root alike.
+function pagePrefix() {
+  return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+}
+// One action sent to the server with the page's key, then the page reloads
+// its data so the action's effect shows. An action that cannot be sent says
+// so in its entry's message span; a refusal shows the server's own message
+// there, where the person is looking, and so does a success: the server's own
+// words — which projects a global go set going, say — stand in that span
+// through the reload and the polls after it (the spans are kept across
+// refreshes, like the blocks holding them), instead of being thrown away
+// the moment the server answers. Both actions' senders below differ only
+// in the path they post to, the body they send and those two wordings, so the
+// mechanics live here once.
+async function postAction(entry, path, body, unsent, refused) {
+  let reply;
+  try {
+    reply = await fetch(pagePrefix() + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Key': ACTION_KEY },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    entry.message.textContent = unsent;
+    return;
+  }
+  const ok = reply.ok !== undefined ? reply.ok : reply.status >= 200 && reply.status < 300;
+  let message = '';
+  try { message = (await reply.json()).message || ''; } catch (error) {}
+  if (!ok) {
+    entry.message.textContent = message || refused;
+    return;
+  }
+  entry.message.textContent = typeof message === 'string' ? message : '';
+  await load();
+}
+// One answer sent to the server in the person's words, then the page reloads
+// its data so the answered question leaves it. The words are the person's,
+// exactly as typed, or 'yes' from its one-tap button; the server records
+// them through factory answer as a pane answer would. A refusal shows the
+// server's own message on the Ask block itself, where the person is looking,
+// and leaves the typed words in their box: the block is kept across
+// refreshes (askBlock below), so neither the words nor the message is wiped
+// by the next poll.
+async function sendAnswer(entry, answer) {
+  await postAction(entry, 'answer',
+    { project: entry.project, bead: entry.ask.bead, run: entry.ask.run, answer },
+    'The answer could not be sent. Try again.', 'The answer was refused.');
+}
+// One priority change sent to the server, then the page reloads its data so
+// the project takes its new place by priority then name. A refusal shows the
+// server's own message in the header, where the person is looking.
+async function sendPriority(entry, priority) {
+  await postAction(entry, 'priority', { project: entry.project, priority },
+    'The priority change could not be sent. Try again.', 'The priority change was refused.');
+}
+// One tap on a project's own go: the server leaves that project's Project
+// Manager the get-to-work Notice through report-pm, and the page reloads its
+// data so the tap's effect shows. The server's own message shows on its
+// own line below the header row, where the person is looking.
+async function sendGo(entry) {
+  await postAction(entry, 'go', { project: entry.project },
+    'The go could not be sent. Try again.', 'The go was refused.');
+}
+// One tap on the one global go: the server leaves every project at or above
+// the priority floor that Notice, and the page reloads its data. A refusal
+// shows the server's own message beside the button.
+async function sendGoAll(entry) {
+  await postAction(entry, 'go-all', {},
+    'The go could not be sent. Try again.', 'The go was refused.');
+}
+// One change of the priority floor control: the server changes the floor
+// through factory floor, and the page reloads its data so the control shows
+// the floor the Profile now names. A refusal shows the server's own message
+// beside the control.
+async function sendFloor(entry, floor) {
+  await postAction(entry, 'floor', { floor },
+    'The floor change could not be sent. Try again.', 'The floor change was refused.');
+}
+// One project's header controls, beside its name and counts: its priority
+// choice (P0 to P4, showing its priority now, changed with one tap) and its
+// own go button. The controls, the counts after them and any answer messages
+// are kept across refreshes in the header that holds them, the way an Ask
+// block is kept, so a poll neither drops the controls nor closes a choice
+// open in one. The messages stand on their own line below the header row
+// (the .priority-message and .go-message rules above), in normal weight
+// rather than the header's bold, so the counts read whole and each message
+// reads as its own sentence instead of running straight into the counts.
+// A project with no root Bead ranks at the roadmap's P2 default but has no
+// Bead to hold a change, so its control stands disabled showing P\u2014 rather
+// than a priority it does not have: there is nothing for a change to update.
+// Opening the control must not toggle the section it sits in, so its click
+// stops there.
+const projectControlEntries = new Map();
+function projectControls(projectName, header, current) {
+  let entry = projectControlEntries.get(projectName);
+  if (!entry) {
+    const control = document.createElement('select');
+    const go = document.createElement('button');
+    go.textContent = 'go';
+    const goMessage = document.createElement('span');
+    goMessage.className = 'go-message';
+    const counts = document.createElement('span');
+    const message = document.createElement('span');
+    message.className = 'priority-message';
+    entry = { control, go, goMessage, counts, message, project: projectName, header: null };
+    // The go speaks through its own entry, whose message span is where its
+    // answer shows, on the line below the header row: not in the priority
+    // message, which speaks for the priority control.
+    entry.goEntry = { project: projectName, message: goMessage };
+    control.onclick = (event) => { if (event) { event.stopPropagation(); } };
+    go.onclick = async (event) => {
+      if (event && event.stopPropagation) { event.stopPropagation(); }
+      await sendGo(entry.goEntry);
+    };
+    control.onchange = async () => {
+      if (control.value === '') { return; }
+      const choice = Number(control.value);
+      if (Number.isInteger(choice)) { await sendPriority(entry, choice); }
+    };
+    projectControlEntries.set(projectName, entry);
+  }
+  const choices = current === null ? [['', 'P\u2014']] : [0, 1, 2, 3, 4].map((value) => [String(value), 'P' + value]);
+  const shown = Array.from(entry.control.children).map((option) => option.textContent);
+  if (shown.length !== choices.length || shown.some((text, index) => text !== choices[index][1])) {
+    entry.control.textContent = '';
+    for (const [value, text] of choices) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      entry.control.appendChild(option);
+    }
+  }
+  entry.control.value = current === null ? '' : String(current);
+  entry.control.disabled = current === null;
+  if (entry.header !== header) {
+    header.appendChild(entry.control);
+    header.appendChild(entry.go);
+    header.appendChild(entry.counts);
+    header.appendChild(entry.message);
+    header.appendChild(entry.goMessage);
+    entry.header = header;
+  }
+  return entry;
+}
+// A grilling round split into its questions, or null when it cannot be split.
+//
+// The grilling skill writes a round as a bold heading, each question opening
+// with an emoji, Qn and a bold title, its context and question under it and a
+// recommended answer on the arrow line, the questions separated by --- and
+// For your information last, with no question after it: that part is parsed
+// only so its lines are never mistaken for a question, and the page never
+// shows it. A round is split only when every such header is whole, no
+// question number repeats and each question carries a recommended answer:
+// anything else returns null and the Ask shows as it always has, never as
+// an error.
+function parseGrillingRound(text) {
+  if (typeof text !== 'string' || !text) { return null; }
+  const questions = [];
+  const numbers = new Set();
+  const headingLines = [];
+  let pastInformationPart = false;
+  let current = null;
+  let inRecommended = false;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (pastInformationPart) { continue; }
+    const informationHeading = /^\*\*For your information\*\*:?/.test(trimmed);
+    if (informationHeading) {
+      if (!questions.length) { return null; }
+      pastInformationPart = true;
+      current = null;
+      continue;
+    }
+    const header = /^\u2753\s*\*\*Q(\d+)\*\*\s*-\s*\*\*(.+?)\*\*\s*$/.exec(trimmed);
+    if (header) {
+      const number = header[1];
+      if (numbers.has(number)) { return null; }
+      numbers.add(number);
+      current = { number, title: header[2], body: [], recommended: [] };
+      questions.push(current);
+      inRecommended = false;
+      continue;
+    }
+    if (trimmed.startsWith('\u2753')) { return null; }
+    const recommended = /^\u27a1\uFE0F?\s*(.*)$/.exec(trimmed);
+    if (recommended) {
+      if (!current) { return null; }
+      inRecommended = true;
+      if (recommended[1]) { current.recommended.push(recommended[1]); }
+      continue;
+    }
+    if (/^---\s*$/.test(trimmed)) { current = null; inRecommended = false; continue; }
+    if (!trimmed) { if (current && !inRecommended) { current.body.push(line); } continue; }
+    if (inRecommended && current) { current.recommended.push(trimmed); continue; }
+    if (current) { current.body.push(line); continue; }
+    if (questions.length) { return null; }
+    headingLines.push(trimmed);
+  }
+  if (!questions.length) { return null; }
+  for (const question of questions) {
+    if (!question.recommended.join(' ').trim()) { return null; }
+  }
+  return {
+    heading: headingLines.join('\n'),
+    questions: questions.map((question) => ({
+      number: question.number,
+      title: question.title,
+      body: question.body.join('\n').trim(),
+      recommended: question.recommended.join(' '),
+    })),
+  };
+}
+// One composed answer for a round, as the grilling skill reads it.
+//
+// Each question with typed words answers with those words: as typed when
+// they already open with yes or no ("Qn: yes.", "Qn: No way, use X."), and
+// with a "no, " in front otherwise ("Qn: no, <words>."), and each one whose
+// Yes was chosen answers "Qn: yes."; a question with neither is left out, so
+// it stays open for the next round. When every question took its
+// recommendation the whole answer is the one word "yes", as Yes to all sends.
+// Typed words win over a chosen Yes on the same card, so a correction typed
+// after tapping Yes is the answer that is recorded.
+function composeGrillingAnswer(round, cards) {
+  const entries = [];
+  let everyRecommendation = round.questions.length > 0;
+  for (const card of cards) {
+    const words = card.typed.value.trim();
+    if (words) {
+      entries.push('Q' + card.number + ': ' + (/^(yes|no)\b/i.test(words) ? words : 'no, ' + words));
+      everyRecommendation = false;
+    } else if (card.accepted) {
+      entries.push('Q' + card.number + ': yes.');
+    } else {
+      everyRecommendation = false;
+    }
+  }
+  if (!entries.length) { return ''; }
+  if (everyRecommendation) { return 'yes'; }
+  return entries.map((entry) => /[.?!]$/.test(entry) ? entry : entry + '.').join(' ');
+}
+// One box for a typed answer, on a plain Ask and on each grilling card alike:
+// a textarea holding several lines, so a long answer is typed and read over
+// more than one line. The caller sets any kept words on it and reads them
+// back exactly as typed.
+function typedAnswerBox(placeholder) {
+  const typed = document.createElement('textarea');
+  typed.rows = 4;
+  typed.placeholder = placeholder;
+  return typed;
+}
+// One parsed round as cards under its Ask block: one card per question with its
+// own Yes button and answer box, and one Yes to all and one submit for the
+// round. The round's For your information part is not shown at all. Choosing
+// Yes on a card only marks that question accepted; nothing is sent until the
+// round is submitted, so the Ask records the one composed answer. A card kept
+// from an earlier build of the same block keeps its typed words and its
+// chosen Yes by question number, so a refresh rebuilding the cards never
+// takes the person's half-typed answer away. The heading, each title, body
+// and recommended answer go through markdownHtml, the page's one Markdown
+// renderer, so the round reads as written instead of showing its asterisks
+// and backticks literally.
+function grillingRoundView(entry, round) {
+  const previous = new Map();
+  for (const card of (entry.grilling ? entry.grilling.cards : [])) {
+    previous.set(card.number, card);
+  }
+  const container = document.createElement('div');
+  container.className = 'grilling-round';
+  // One part of the round as rendered Markdown: the heading, each question's
+  // title, body and recommended answer are all shown the same way.
+  const markdownPart = (markdown) => {
+    const part = document.createElement('div');
+    part.innerHTML = markdownHtml(markdown);
+    return part;
+  };
+  if (round.heading) {
+    const heading = markdownPart(round.heading);
+    heading.className = 'grilling-heading';
+    container.appendChild(heading);
+  }
+  const cards = [];
+  for (const question of round.questions) {
+    const cardElement = document.createElement('div');
+    cardElement.className = 'grilling-question';
+    cardElement.appendChild(markdownPart('**Q' + question.number + '** - **' + question.title + '**'));
+    if (question.body) { cardElement.appendChild(markdownPart(question.body)); }
+    cardElement.appendChild(markdownPart('\u27a1\uFE0F ' + question.recommended));
+    const kept = previous.get(question.number);
+    const card = { number: question.number, accepted: kept ? kept.accepted : false, typed: null };
+    const controls = document.createElement('div');
+    const yes = document.createElement('button');
+    const showChosenYes = () => { yes.className = card.accepted ? 'grilling-yes selected' : 'grilling-yes'; };
+    showChosenYes();
+    yes.textContent = 'Yes';
+    yes.onclick = () => {
+      card.accepted = !card.accepted;
+      showChosenYes();
+    };
+    const typed = typedAnswerBox('Type an answer for Q' + question.number);
+    if (kept) { typed.value = kept.typed.value; }
+    card.typed = typed;
+    controls.appendChild(yes);
+    controls.appendChild(typed);
+    cardElement.appendChild(controls);
+    container.appendChild(cardElement);
+    cards.push(card);
+  }
+  const roundControls = document.createElement('div');
+  const yesToAll = document.createElement('button');
+  yesToAll.textContent = 'Yes to all';
+  yesToAll.onclick = async () => { await sendAnswer(entry, 'yes'); };
+  const submit = document.createElement('button');
+  submit.textContent = 'Submit answers';
+  submit.onclick = async () => {
+    const composed = composeGrillingAnswer(round, cards);
+    if (!composed) {
+      entry.message.textContent = 'Answer at least one question, or choose Yes to all.';
+      return;
+    }
+    await sendAnswer(entry, composed);
+  };
+  roundControls.appendChild(yesToAll);
+  roundControls.appendChild(submit);
+  container.appendChild(roundControls);
+  return { container, cards };
+}
+// One Ask waiting on the person, in full: its question word for word, its
+// demo video playing under the question when it has one (with its link under
+// the player, kept for a screen that cannot play it, and a plain line when the
+// video is gone), and a yes button beside a box for typed words.
+// A plain block, never a collapsible section: what waits on the person is
+// never shut away, at the project or Epic Manager level it belongs to.
+//
+// The block is kept across refreshes by its Ask's key, the way section()
+// keeps a section's element, so the words typed into its boxes — and the
+// focus on them — survive the next poll instead of being rebuilt empty every
+// five seconds. showAskBody below rebuilds a kept block's body only when its
+// kind, question or context changed, keeping each card's typed words and chosen Yes.
+// position is the Ask's place
+// among its section's Asks this refresh: Asks sit directly under the
+// section's summary, ahead of the Epic Manager and Bead sections inside it,
+// on the first load and after every refresh alike, and a block already
+// sitting in its place is left where it is rather than moved.
+const askEntries = new Map();
+// A Spec split at its second heading: the first section — everything before
+// that heading, its own heading and body included — and the rest from it on.
+// A heading inside a fenced code block is the block's text, not a section, so
+// the fence is tracked while looking. A Spec with fewer than two headings is
+// one section whole, with nothing folded away.
+function splitSpec(markdown) {
+  const lines = String(markdown || '').split('\n');
+  let inCode = false;
+  let headings = 0;
+  for (let index = 0; index < lines.length; index++) {
+    if (lines[index].trim().startsWith('```')) { inCode = !inCode; continue; }
+    if (!inCode && /^#{1,6}\s+/.test(lines[index])) {
+      headings++;
+      if (headings === 2) {
+        return { first: lines.slice(0, index).join('\n'), rest: lines.slice(index).join('\n') };
+      }
+    }
+  }
+  return { first: String(markdown || ''), rest: '' };
+}
+// The Spec under a spec-review Ask, rendered as Markdown the way a Bead's own
+// text is: collapsed to its first section, with the rest in a closed details
+// the person taps open, so the question and the shape of the Spec are seen at
+// once without the whole Spec pushing the answer controls down the page.
+// Nothing here for an Ask with no Spec to show.
+function specReviewView(ask) {
+  if (!ask.spec) { return null; }
+  const parts = splitSpec(ask.spec);
+  const container = document.createElement('div');
+  container.className = 'spec-review';
+  const first = document.createElement('div');
+  first.innerHTML = markdownHtml(parts.first);
+  container.appendChild(first);
+  if (parts.rest.trim()) {
+    const restDetails = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Show the rest of the Spec';
+    const rest = document.createElement('div');
+    rest.innerHTML = markdownHtml(parts.rest);
+    restDetails.appendChild(summary);
+    restDetails.appendChild(rest);
+    container.appendChild(restDetails);
+  }
+  return container;
+}
+// The address of the change a landing question names, or null when it names
+// none by address: the first address in the question that is not the demo
+// video's, spelled exactly as the question gives it, any sentence punctuation
+// trailing it left off.
+function changeAddressIn(question) {
+  const matches = String(question || '').match(/https?:\/\/[^\s"'<>]+/g) || [];
+  for (const match of matches) {
+    const address = match.replace(/[.,;:!?)]+$/, '');
+    if (address && !address.endsWith('.mp4')) { return address; }
+  }
+  return null;
+}
+// The branch a landing question names in plain words, or null when it names
+// none that way: the branch-like word after "branch" ("on branch fac-…",
+// "branch: develop", "the branch is fac-…") or before it ("the develop
+// branch", "the fac-… branch"), spelled exactly as the question gives it
+// with any sentence punctuation trailing it left off. Branch-like is
+// develop or main, or a word carrying a hyphen or a slash — the shapes a
+// branch name takes here — so a word that is no branch name is passed over
+// for the next "branch" in the question, and "a demo video of the branch
+// at /…/run.mp4" names no branch by itself. A branch named only in plain
+// words, with no label behind it, is still taken exactly as given.
+function branchIn(question) {
+  const text = String(question || '');
+  const clean = (token) => (token || '').replace(/[.,;:!?/_-]+$/, '');
+  const branchLike = (token) => {
+    const lower = token.toLowerCase();
+    return lower === 'develop' || lower === 'main' || token.includes('-') || token.includes('/');
+  };
+  for (const match of text.matchAll(/\bbranch\b/gi)) {
+    const after = text.slice(match.index + match[0].length);
+    const prefix = (after.match(/^\s*(?:[:=(\[]\s*)?(?:(?:is|was|named|called)\s+)?["'`]?/) || [])[0] || '';
+    const token = clean((after.slice(prefix.length).match(/^([A-Za-z0-9][A-Za-z0-9._/-]*)/) || [])[1]);
+    if (token && branchLike(token) && !token.endsWith('.mp4')) { return token; }
+  }
+  for (const match of text.matchAll(/["'`]?([A-Za-z0-9][A-Za-z0-9._/-]*)["'`]?\s+branch\b/gi)) {
+    const token = clean(match[1]);
+    if (token && branchLike(token) && !token.endsWith('.mp4')) { return token; }
+  }
+  return null;
+}
+// Whether a question gives a branch word for word: the branch stands in it
+// as its own word, not as a piece of a longer word or name — "develop" in
+// "development" is not the develop branch named. A plain scan checking the
+// characters either side, so no pattern is built from the branch itself.
+function namesBranch(question, branch) {
+  if (!branch) { return false; }
+  const text = String(question || '');
+  const inName = (character) => character !== undefined && /[A-Za-z0-9._/-]/.test(character);
+  for (let index = text.indexOf(branch); index !== -1; index = text.indexOf(branch, index + 1)) {
+    if (!inName(text[index - 1]) && !inName(text[index + branch.length])) { return true; }
+  }
+  return false;
+}
+// The change a landing Ask shows: the pull request address its question
+// names, as a link, or otherwise the branch its question names, as plain
+// text — there being no address for a branch to link to. A branch the
+// question gives word for word is the Epic's own branch, the one its
+// epic-branch label names and the Ask carries (develop, for a promotion on
+// the project root), checked against the question itself so the line never
+// shows a branch the question does not give; a branch named only in plain
+// words, with no label behind it, is taken as those words give it.
+function changeIn(ask) {
+  const address = changeAddressIn(ask.question);
+  if (address) { return { text: address, href: address }; }
+  const branch = namesBranch(ask.question, ask.change_branch) ? ask.change_branch : branchIn(ask.question);
+  return branch ? { text: branch, href: null } : null;
+}
+// What a landing Ask shows under its question besides the demo video the page
+// already plays there (fac-ook.12): the Epic's closed Beads, one line each by
+// title with its id, and the change as the question gives it — its pull
+// request address as its own link, or otherwise its branch as plain text,
+// where a squash landing names no pull request and a promotion names the
+// branch it promotes. The video and the answer controls follow it in the
+// block, so the person reads what would land, where it is, and watches it,
+// in that order. Nothing here for a landing with no closed Beads and no change.
+function landingView(ask) {
+  const closed = ask.closed_beads || [];
+  const change = changeIn(ask);
+  if (!closed.length && !change) { return null; }
+  const container = document.createElement('div');
+  container.className = 'landing-context';
+  if (closed.length) {
+    const list = document.createElement('div');
+    list.className = 'closed-beads';
+    for (const bead of closed) {
+      const line = document.createElement('div');
+      const title = bead.title || bead.id;
+      line.textContent = title && title !== bead.id ? title + ' \u00b7 ' + bead.id : bead.id;
+      list.appendChild(line);
+    }
+    container.appendChild(list);
+  }
+  if (change) {
+    const line = document.createElement('div');
+    line.className = 'change-address';
+    const label = document.createElement('span');
+    label.textContent = 'Change: ';
+    line.appendChild(label);
+    if (change.href) {
+      const link = document.createElement('a');
+      link.href = change.href;
+      link.textContent = change.text;
+      line.appendChild(link);
+    } else {
+      const branch = document.createElement('span');
+      branch.textContent = change.text;
+      line.appendChild(branch);
+    }
+    container.appendChild(line);
+  }
+  return container;
+}
+// What an Ask shows beyond its question, by its kind (fac-ook.13): a
+// spec-review Ask shows its Epic's Spec, a landing Ask shows what landing
+// takes, and every other kind shows nothing extra, exactly as it always has.
+function askContextView(ask) {
+  if (ask.kind === 'spec-review') { return specReviewView(ask); }
+  if (ask.kind === 'landing') { return landingView(ask); }
+  return null;
+}
+// What one Ask block currently shows: its kind, question and the context that
+// kind carries, the one set a refresh compares against before touching the
+// block, so a kept block (and the typed words and focus in its boxes) is left
+// exactly as it is while the same Ask is merely shown again. A changed Ask has
+// its old body taken out and the new one — cards for a round it now parses as,
+// the plain question otherwise — put before its message, keeping each card's
+// typed words and chosen Yes and, for a plain Ask, the words already typed
+// into its box, as they were kept before a changed question rebuilt the box
+// at all.
+function askBodySignature(ask) {
+  return (ask.kind || '') + '\0' + ask.question + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change_branch || '');
+}
+function showAskBody(entry, ask) {
+  const keptTyped = entry.typed ? entry.typed.value : '';
+  for (const shown of [entry.question, entry.controls, entry.context, entry.grilling ? entry.grilling.container : null]) {
+    if (shown) { shown.remove(); }
+  }
+  entry.question = null;
+  entry.controls = null;
+  entry.context = null;
+  const round = ask.kind === 'grilling' ? parseGrillingRound(ask.question) : null;
+  if (round) {
+    const view = grillingRoundView(entry, round);
+    entry.grilling = view;
+    // The plain box is gone with the plain body, so no stale typed words of
+    // an earlier plain Ask survive into a later one through entry.typed.
+    entry.typed = null;
+    entry.block.insertBefore(view.container, entry.videoBox || entry.message);
+  } else {
+    entry.grilling = null;
+    const question = document.createElement('p');
+    question.textContent = ask.question;
+    const controls = document.createElement('div');
+    const yes = document.createElement('button');
+    yes.textContent = 'Yes';
+    yes.onclick = async () => { await sendAnswer(entry, 'yes'); };
+    const typed = typedAnswerBox('Type an answer');
+    typed.value = keptTyped;
+    const send = document.createElement('button');
+    send.textContent = 'Answer';
+    send.onclick = async () => {
+      const words = typed.value.trim();
+      if (words) { await sendAnswer(entry, words); }
+    };
+    controls.appendChild(yes);
+    controls.appendChild(typed);
+    controls.appendChild(send);
+    entry.block.insertBefore(question, entry.videoBox || entry.message);
+    // The kind's context stands under the question, ahead of the video and
+    // the answer controls alike, so what the person is judging is read first.
+    const context = askContextView(ask);
+    if (context) { entry.block.insertBefore(context, entry.videoBox || entry.message); }
+    entry.context = context;
+    entry.block.insertBefore(controls, entry.message);
+    entry.question = question;
+    entry.controls = controls;
+    entry.typed = typed;
+  }
+  entry.shownSignature = askBodySignature(ask);
+}
+function askBlock(projectName, ask, parent, position) {
+  const key = keyForAsk(projectName, ask);
+  let entry = askEntries.get(key);
+  if (!entry) {
+    const block = document.createElement('div');
+    block.className = 'ask';
+    const message = document.createElement('p');
+    message.className = 'ask-message';
+    block.appendChild(message);
+    entry = { block, question: null, controls: null, context: null, grilling: null, videoBox: null, video: null, videoAddress: null, link: null, videoGone: null, typed: null, message, project: projectName, ask, shownSignature: null };
+    askEntries.set(key, entry);
+  }
+  entry.project = projectName;
+  entry.ask = ask;
+  if (entry.shownSignature !== askBodySignature(ask)) { showAskBody(entry, ask); }
+  if (ask.video || ask.video_gone) {
+    if (!entry.videoBox) {
+      const box = document.createElement('div');
+      box.className = 'demo-video';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.playsInline = true;
+      if (video.setAttribute) { video.setAttribute('playsinline', ''); video.setAttribute('controls', ''); }
+      video.preload = 'metadata';
+      video.autoplay = false;
+      const link = document.createElement('a');
+      const gone = document.createElement('p');
+      gone.className = 'demo-video-gone';
+      gone.textContent = 'This demo video is gone.';
+      gone.hidden = true;
+      // A video that cannot be played — its file is gone by the time the player
+      // asks for it — shows the plain line instead of an error.
+      video.onerror = () => { gone.hidden = false; };
+      box.appendChild(video);
+      box.appendChild(link);
+      box.appendChild(gone);
+      entry.videoBox = box;
+      entry.video = video;
+      entry.videoAddress = null;
+      entry.link = link;
+      entry.videoGone = gone;
+      // Ahead of the answer controls, so the player stands directly under the
+      // question on the first showing exactly as showAskBody's anchors put it
+      // on every later one.
+      entry.block.insertBefore(box, entry.controls || entry.message);
+    }
+    if (ask.video) {
+      entry.video.hidden = false;
+      entry.link.hidden = false;
+      // Compare with the address the page stored itself, never with video.src:
+      // a browser reads src back resolved against the page, so this server's own
+      // relative demos/<file> address would never match, and setting src again
+      // on every refresh would restart the video and hide the gone line again.
+      if (entry.videoAddress !== ask.video) {
+        entry.videoAddress = ask.video;
+        entry.video.src = ask.video;
+        entry.link.href = ask.video;
+        entry.videoGone.hidden = true;
+      }
+      if (entry.link.textContent !== ask.video) { entry.link.textContent = ask.video; }
+    } else {
+      entry.videoAddress = null;
+      entry.video.hidden = true;
+      entry.link.hidden = true;
+      entry.videoGone.hidden = false;
+    }
+  } else if (entry.videoBox) {
+    entry.videoBox.remove();
+    entry.videoBox = null;
+    entry.video = null;
+    entry.videoAddress = null;
+    entry.link = null;
+    entry.videoGone = null;
+  }
+  // Asks sit under the summary, ahead of the sections inside this one.
+  placeAt(parent, entry.block, 1 + position);
+  return entry.block;
+}
+// The Ask blocks no longer in the data, taken out once the refresh that
+// dropped them has run, so a waiting question is shown once however often
+// data arrives and an answered one leaves the page.
+function clearAsks(shown) {
+  for (const [key, entry] of askEntries) {
+    if (!shown.has(key)) { entry.block.remove(); askEntries.delete(key); }
+  }
+}
+// The global section at the top of the page (fac-ook.14): only this Mac's
+// priority floor control and the one global go button that sets going every
+// project at or above the floor — no project stands here, each project's own
+// go rides in its section's header. The control and the button are kept
+// across refreshes, like an Ask block, so a refusal's message stays beside
+// them through the next poll and a choice open in the control is not dropped.
+// Showing them sends nothing: only tapping the go calls sendGoAll, and only
+// changing the control calls sendFloor.
+let globalEntry = null;
+function renderGlobal(data, container) {
+  if (!container) { return; }
+  if (!globalEntry) {
+    const label = document.createElement('span');
+    label.textContent = 'Priority floor';
+    const control = document.createElement('select');
+    for (const [value, text] of [['', 'no floor'], ['0', 'P0'], ['1', 'P1'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      control.appendChild(option);
+    }
+    const go = document.createElement('button');
+    go.textContent = 'go';
+    const message = document.createElement('span');
+    message.className = 'global-message';
+    globalEntry = { control, message };
+    go.onclick = async () => { await sendGoAll(globalEntry); };
+    control.onclick = (event) => { if (event) { event.stopPropagation(); } };
+    control.onchange = async () => {
+      const floor = control.value === '' ? null : Number(control.value);
+      if (floor === null || Number.isInteger(floor)) { await sendFloor(globalEntry, floor); }
+    };
+    container.appendChild(label);
+    container.appendChild(control);
+    container.appendChild(go);
+    container.appendChild(message);
+  }
+  globalEntry.control.value =
+    data.priority_floor === null || data.priority_floor === undefined ? '' : String(data.priority_floor);
+}
+// A count with the word that agrees with it: '1 project', '2 projects'.
+function counted(count, word) {
+  return count + ' ' + word + (count === 1 ? '' : 's');
+}
+function render(data) {
+  renderGlobal(data, document.getElementById('global'));
+  document.getElementById('counts').textContent =
+    counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
+    counted(data.counts.runs, 'Run') + ' in motion';
+  const main = document.getElementById('projects');
+  const shown = new Set();
+  const shownAsks = new Set();
+  let projectPosition = 0;
+  for (const project of data.projects || []) {
+    shown.add(project.project);
+    // A project section holding an Ask, at its own level or under one of its
+    // Epic Managers, is opened by openForNewAsks below (on first load every
+    // Ask is new to it, so the question is seen); a section already on the
+    // page keeps the person's own choice until an Ask new to it arrives.
+    // The header's words stop where its priority control stands, and the
+    // project's counts follow the controls: name, priority, go, counts.
+    const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
+    const controls = projectControls(project.project, projectEntry.header, project.priority);
+    controls.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
+    // New to the project means new at its own level or under any of its Epic
+    // Managers: opening only the Epic Manager section would leave its Ask
+    // hidden inside this closed one.
+    openForNewAsks(project.project, projectEntry, project.project,
+      (project.asks || []).concat(...(project.epic_managers || []).map((em) => em.asks || [])));
+    // The project's own Asks first, at its level and never collapsed, before
+    // the Epic Manager sections inside it: each block is placed by its
+    // position among them, so they stay first however often data arrives.
+    let askPosition = 0;
+    for (const ask of project.asks || []) {
+      shownAsks.add(keyForAsk(project.project, ask));
+      askBlock(project.project, ask, projectEntry.section, askPosition++);
+    }
+    let emPosition = 0;
+    for (const em of project.epic_managers || []) {
+      const emKey = project.project + '\0' + em.label;
+      shown.add(emKey);
+      // The Epic Manager sections sit under the summary and the project's own
+      // Ask blocks, so their wanted place counts both ahead of them.
+      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (project.asks || []).length + emPosition++);
+      openForNewAsks(emKey, emEntry, project.project, em.asks || []);
+      let emAskPosition = 0;
+      for (const ask of em.asks || []) {
+        shownAsks.add(keyForAsk(project.project, ask));
+        askBlock(project.project, ask, emEntry.section, emAskPosition++);
+      }
+      let beadPosition = 0;
+      for (const bead of em.beads || []) {
+        const beadKey = emKey + '\0' + bead.id;
+        shown.add(beadKey);
+        // The Bead sections sit under the summary and the Epic Manager's own
+        // Ask blocks, ahead of nothing else, so their wanted place counts both.
+        const beadEntry = section(beadKey, emEntry.section, bead.title + ' · ' + bead.state, 1 + (em.asks || []).length + beadPosition++);
+        // The Bead's contents are redrawn each refresh under its kept header:
+        // its Run's node tree, then the Bead's text as Markdown.
+        while (beadEntry.section.children.length > 1) {
+          beadEntry.section.children[beadEntry.section.children.length - 1].remove();
+        }
+        const tree = document.createElement('div');
+        for (const node of bead.run.nodes || []) {
+          const line = document.createElement('div');
+          line.textContent = [node.id, node.state, node.duration, node.model].filter(Boolean).join(' · ');
+          tree.appendChild(line);
+        }
+        beadEntry.section.appendChild(tree);
+        if (bead.description) {
+          const text = document.createElement('div');
+          text.innerHTML = markdownHtml(bead.description);
+          beadEntry.section.appendChild(text);
+        }
+      }
+    }
+  }
+  clearAsks(shownAsks);
+  for (const [key, entry] of sections) {
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); }
+  }
+}
+async function load() {
+  try {
+    // The data address is built from this page's own address, slash-ended, never
+    // from the root: through tailscale serve's /hub/ mount the prefix is stripped
+    // before the server sees the request, so /hub/data.json reaches it as
+    // /data.json, while an absolute /data.json would land outside the mount and
+    // fail — and a bare /hub has no trailing slash to resolve a plain relative
+    // name against. On the Mac alone the page sits at /, so the same build asks
+    // for /data.json there.
+    const answer = await fetch(pagePrefix() + 'data.json');
+    render(await answer.json());
+  } catch (error) {
+    document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
+  }
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
+"""
+
+
+# A Range request's bytes, in the three forms a player uses: a span (bytes=2-5), everything
+# from one byte (bytes=0-) and a number of bytes at the end (bytes=-4). Anything else, such
+# as several spans in one request, is answered as the whole file, which HTTP allows.
+# bin/demos-serve answers its published demos the same way, because Safari on iPhone plays
+# an mp4 only from a server that does.
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+class Hub(BaseHTTPRequestHandler):
+    """Answers GET / with the page, GET /data.json with its data and GET /demos/<file>
+    with a demo video this server itself serves, records an answer at
+    POST /answer, changes a priority at POST /priority, changes the priority
+    floor at POST /floor and sets projects going at POST /go and POST /go-all,
+    from the person alone, and refuses the rest."""
+
+    def log_message(self, *args):
+        """Says nothing: the page asks every few seconds, and a log line each time is noise."""
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/":
+            self.answer(200, "text/html; charset=utf-8", PAGE.replace("__HUB_ACTION_KEY__", ACTION_KEY).encode())
+        elif path == "/data.json":
+            self.answer(200, "application/json", json.dumps(page_data()).encode())
+        elif path.startswith("/demos/"):
+            self.serve_demo(path)
+        else:
+            self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+
+    def serve_demo(self, path):
+        """Answers one GET or HEAD for a file in the demos folder, read only.
+
+        The route exists for a video with no published address: the folder is the
+        whole of what it publishes, so a name resolving outside the folder — by
+        .., an encoded climb or a link — and a missing file are both answered
+        404, never with anything outside the folder. A Range request is answered
+        with only the bytes it names and status 206, as a player that seeks asks.
+        """
+        name = unquote(path[len("/demos/"):])
+        folder = os.path.realpath(FACTORY.FACTORY_DEMOS)
+        try:
+            target = os.path.realpath(os.path.join(folder, name)) if name else folder
+        except ValueError:
+            target = None
+        inside = target is not None and os.path.commonpath([folder, target]) == folder
+        if "\x00" in name or not name or not inside or not os.path.isfile(target):
+            self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+            return
+        size = os.path.getsize(target)
+        start, end, status = 0, size - 1, 200
+        match = RANGE.match(self.headers.get("Range", "").strip())
+        if match and size > 0:
+            begin, last = match.groups()
+            start = int(begin) if begin else max(size - int(last or 0), 0)
+            end = min(int(last), size - 1) if begin and last else size - 1
+            if start >= size or start > end:
+                self.answer(416, "text/plain; charset=utf-8", b"", headers=(("Content-Range", f"bytes */{size}"),))
+                return
+            status = 206
+        length = max(0, end - start + 1)
+        headers = [("Accept-Ranges", "bytes")]
+        if status == 206:
+            headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
+        self.send_response(status)
+        self.send_header("Content-Type", mimetypes.guess_type(target)[0] or "video/mp4")
+        self.send_header("Content-Length", str(length))
+        for header_name, header_value in headers:
+            self.send_header(header_name, header_value)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with open(target, "rb") as video:
+                video.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = video.read(min(remaining, 64 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        """Records one Ask's answer, changes a priority or the floor, or sets projects going, from the person alone.
+
+        Every action is refused — and changes nothing — unless it carries the
+        key the page was served with and arrives at the loopback address at this
+        server's port or at this Mac's recorded Tailscale name with the
+        person's recorded login (authorized). The writes this server ever
+        takes are POST /answer, POST /priority, POST /floor, POST /go and
+        POST /go-all; every other POST is refused as before.
+        """
+        path = urlsplit(self.path).path
+        # Every write this server takes, with the refusal its guard answers in
+        # its own words: one map, so a new action is named once, here.
+        actions = {
+            "/answer": (answer_ask, "only the person can answer from this page"),
+            "/priority": (set_priority, "only the person can change a priority from this page"),
+            "/go": (set_project_going, "only the person can set a project going from this page"),
+            "/go-all": (set_all_projects_going, "only the person can set projects going from this page"),
+            "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
+        }
+        if path not in actions:
+            self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
+            return
+        handler, refused = actions[path]
+        if not authorized(self):
+            self.answer(403, "application/json", json.dumps({"message": refused}).encode())
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length < 0 or length > 65536:
+            self.answer(400, "application/json", json.dumps({"message": "the request is too long to be one reply"}).encode())
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
+        except (ValueError, UnicodeDecodeError):
+            payload = None
+        status, message = handler(payload)
+        self.answer(status, "application/json", json.dumps({"message": message}).encode())
+
+    def read_only(self):
+        """Refuses every request that would change anything but an answer."""
+        self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
+
+    do_DELETE = do_PATCH = do_PUT = read_only
+    do_HEAD = do_GET
+
+    def answer(self, status, content_type, body, headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: hub-serve <port>")
+    global HUB_PORT
+    HUB_PORT = int(sys.argv[1])
+    ThreadingHTTPServer(("127.0.0.1", HUB_PORT), Hub).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

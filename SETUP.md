@@ -34,9 +34,23 @@ If it says no account is signed in, ask the person to type `/login` in this sess
 sign in to the account the Factory should use, then run the step again once they have.
 Do not go on until a sign-in reaches this session. If the person signed in
 after the Factory installed, this step also links that sign-in into the Factory's Project
-Manager and Run folders, so they use it. The step also prints one line for
-each role, naming the model that role uses, so there is no need to run it again in
-step 3 unless the person wants to change a role.
+Manager and Run folders, so they use it.
+
+Install ships no models: the Chains file it leaves, `~/.config/factory/chains.json`, is
+blank, with no roles. So once a sign-in reaches this session, this step asks for each
+role's models, offering only the models this Mac is signed in to, and writes each answer
+through pi-chains-config, the settings program the pi-chains package ships. Ask the person
+in this conversation which models, in order, each of the eight Factory roles should run
+on — the Project Manager, the Epic Manager, the GM, the work agent, the spec review, the
+standards review, the demo and the Scout — one answer per role in that order, naming that
+role's models separated by commas, each a model name with a thinking level after it when
+they want one other than the role's current first level, and pass their answers to the
+command on its standard input. Or let them run the command in a terminal and answer each
+prompt there, where the step lists the signed-in models to choose from by number or name,
+so an answer there can be 1 high, 2 medium. An answer replaces that role's whole Chain
+with the models typed, in order, so the person should list every model they want the role
+to run on, fallbacks included; say that plainly before they answer. A blank answer keeps
+that role's whole Chain as it is, fallbacks included, and writes nothing for it.
 
 ## 2. Connect GitHub
 
@@ -78,15 +92,20 @@ Every project stays on this Mac until they connect later with `~/.local/share/fa
 
 ## 3. Models
 
-Say: "The Factory's roles run on the models you chose in step 1." The step there already
-printed one line for each role, naming the model that role uses and the file that sets all
-of them, `~/.config/factory/chains.json`. The four roles are the Project Manager, the spec
-review, the work agent and the Scout. The step changes no model and installs no sign-in.
-Claude runs only through the Claude bridge, which uses the Claude Code sign-in: run
-`claude auth login` once in a terminal. Without that sign-in Claude is simply not used, and
-each role runs on the next model in its Chain, with no other harm.
+Say: "Install ships no models, and setup asks for each role's models: the models you chose
+in step 1, offered only among the models this Mac is signed in to, are written to
+`~/.config/factory/chains.json`. The eight roles are the Project Manager, the Epic Manager,
+the GM, the work agent, the spec review, the standards review, the demo and the Scout."
+At each prompt, an answer names that role's whole Chain in order, its models separated by
+commas, and replaces its Chain with the models typed; a blank answer keeps its whole
+Chain, fallbacks included. So a person who wants to change only a role's first model and
+keep its fallbacks lists those fallbacks after the new first model in the same answer.
+Claude is used only on a Mac installed with --claude, through the Claude bridge, which
+uses the Claude Code sign-in: run `claude auth login` once in a terminal. Without that
+sign-in Claude is simply not used, and each role runs on the next model in its Chain,
+with no other harm.
 
-Ask: "Do you want to change any role now?"
+Ask: "Do you want to change any role's models now?"
 
 On a yes, run:
 
@@ -94,7 +113,9 @@ On a yes, run:
 ~/.local/share/factory/release/scripts/setup models --yes --edit
 ```
 
-or tell them to edit the Chains file by hand.
+which asks each role again and then opens the Chains file, or tell them to edit the Chains
+file by hand. Say before they answer that what they type for a role replaces its whole
+Chain, and that a blank keeps it as it is.
 
 ## 4. The projects folder
 
@@ -139,11 +160,11 @@ Show the two lists by running:
 ~/.local/share/factory/release/scripts/setup addons
 ```
 
-The first list is the Factory's own add-ons, all ticked: the commands, login jobs and
-Archon's web page install.sh writes outside the Factory's folders, beside archon-bar.
-The second is the vetted extensions and plugins, all unticked, so nothing else outside
-the Factory installs unless the person ticks it. Ask which ones to change,
-then run:
+The first list is the Factory's own add-ons, all ticked: the commands, login jobs,
+Archon's web page and the hub page install.sh writes outside the Factory's folders,
+beside archon-bar. The second is the vetted extensions and plugins, all unticked, so
+nothing else outside the Factory installs unless the person ticks it. Ask which ones
+to change, then run:
 
 ```bash
 ~/.local/share/factory/release/scripts/setup addons --yes
@@ -151,8 +172,8 @@ then run:
 
 with `--on <name>` and `--off <name>` for each change they asked for.
 
-The choice is recorded in the Profile. The commands, login-jobs and archon-web add-ons
-take effect the next time install runs, so run the installed install again now:
+The choice is recorded in the Profile. The commands, login-jobs, archon-web and hub
+add-ons take effect the next time install runs, so run the installed install again now:
 
 ```bash
 ~/.local/share/factory/release/scripts/install.sh

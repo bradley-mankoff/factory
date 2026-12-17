@@ -47,27 +47,32 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 	);
 	fs.chmodSync(bd, 0o755);
 	let panes: Array<Pane> = [];
+
 	const setPanes = (next: Array<Pane>): void => {
 		panes = next;
 	};
+
 	const beads = (fixture: Record<string, { id: string; issue_type: string; parent?: string }>): void => {
 		fs.writeFileSync(bdFixture, JSON.stringify(fixture));
 	};
+
 	/** Records that a Manager has taken this pane, the way its Notices session leaves a .status file. */
 	const managerUsed = (pane: string): void => {
 		fs.mkdirSync(path.join(home, ".local", "share", "factory", "notices"), { recursive: true });
 		fs.writeFileSync(path.join(home, ".local", "share", "factory", "notices", `${pane}.status`), "");
 	};
+
 	/** A git project folder with this name, so bin/pm-pane names its panes for it. */
 	const project = (name: string): string => {
 		const folder = path.join(root, name);
 		fs.mkdirSync(folder, { recursive: true });
 		execFileSync("git", ["init", "-q", folder]);
+
 		return fs.realpathSync(folder);
 	};
 
 	function env(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
-		return {
+		const environment: NodeJS.ProcessEnv = {
 			...process.env,
 			HOME: home,
 			PATH: `${bin}:${process.env.PATH}`,
@@ -76,6 +81,13 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 			BD_FIXTURE: bdFixture,
 			...extraEnv,
 		};
+
+		// The caller's own pane is part of what a test sets up, never the machine's:
+		// without this, a suite run inside a Manager pane would silently route every
+		// Epic-id tell-pm in these tests from that pane instead of the one named here.
+		if (!("FACTORY_PM_AGENT" in extraEnv)) {delete environment.FACTORY_PM_AGENT;}
+
+		return environment;
 	}
 
 	function runTellPm(address: string, message: string, extraEnv: Record<string, string> = {}, cwd = home, flags: Array<string> = []): Result {
@@ -262,6 +274,97 @@ void test("tell-pm given a Bead under an Epic leaves the Notice for that Epic's 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
 	assert.equal(fs.existsSync(harness.noticeFile("em-pi-links-pi-links-age-1-1")), false, "the Bead's own id does not name the pane");
+});
+
+void test("tell-pm \"<epic id>\" from that Epic's Epic Manager pane leaves the Notice for its Project Manager, not back for the sender", () => {
+	// The documented Epic-to-Project-Manager form: an Epic Manager sends its ready-to-land
+	// Notice by its Epic's id, and from its own pane (FACTORY_PM_AGENT is its pane, as
+	// project-manager/start exports it) that address reaches the Project Manager of the
+	// main checkout instead of coming back to the sender (fac-as77.35).
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1", "Epic pi-links-age.1 is ready to land on develop.", { FACTORY_PM_AGENT: "em-pi-links-pi-links-age-1" }, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("pm-pi-links"), "utf8"), /Epic pi-links-age\.1 is ready to land on develop\./, "the Notice is written to the Project Manager pane's file");
+	assert.equal(fs.existsSync(harness.noticeFile("em-pi-links-pi-links-age-1")), false, "no copy comes back to the sending Epic Manager's own pane file");
+});
+
+void test("tell-pm \"<epic id>\" from the Project Manager pane still leaves the Notice for that Epic's Epic Manager", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", { FACTORY_PM_AGENT: "pm-pi-links" }, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
+	assert.equal(fs.existsSync(harness.noticeFile("pm-pi-links")), false, "the Project Manager's own file gets no copy");
+});
+
+void test("tell-pm \"<epic id>\" with FACTORY_PM_AGENT unset still leaves the Notice for that Epic's Epic Manager", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", {}, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
+	assert.equal(fs.existsSync(harness.noticeFile("pm-pi-links")), false, "no Project Manager file is written when the caller names no pane");
+});
+
+void test("tell-pm \"<epic id>\" from another Epic's Epic Manager pane still leaves the Notice for the addressed Epic's Epic Manager", () => {
+	// Only that Epic's own Epic Manager pane turns the address back to the Project
+	// Manager: an Epic Manager of a different Epic naming this Epic still reaches this
+	// Epic's Epic Manager, as the Epic-id form does today.
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+		{ label: "em-pi-links-other-epic-9", agent: "pi", pane_id: "w1:p3", workspace_id: "w1", tab_id: "w1:t3" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", { FACTORY_PM_AGENT: "em-pi-links-other-epic-9" }, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
+	assert.equal(fs.existsSync(harness.noticeFile("pm-pi-links")), false, "another Epic's Epic Manager does not turn the address to the Project Manager");
+});
+
+void test("tell-pm given a Bead under an Epic from that Epic's Epic Manager pane leaves the Notice for its Project Manager", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({
+		"pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" },
+		"pi-links-age.1.1": { id: "pi-links-age.1.1", issue_type: "task", parent: "pi-links-age.1" },
+	});
+	harness.setPanes([
+		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	]);
+
+	const result = harness.runTellPm("pi-links-age.1.1", "Epic pi-links-age.1 is ready to land on develop.", { FACTORY_PM_AGENT: "em-pi-links-pi-links-age-1" }, project);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(fs.readFileSync(harness.noticeFile("pm-pi-links"), "utf8"), /ready to land/);
+	assert.equal(fs.existsSync(harness.noticeFile("em-pi-links-pi-links-age-1")), false, "no copy comes back to the sending Epic Manager's own pane file");
 });
 
 void test("tell-pm refuses a pane name no Manager has used, writes no file, and names this project's Manager panes that exist", () => {

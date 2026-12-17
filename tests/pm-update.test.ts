@@ -65,7 +65,7 @@ type Harness = {
 	runUpdate: (args?: Array<string>, cwd?: string) => { status: number | null; stdout: string; stderr: string };
 	piCalls: () => Array<{ folder: string; args: string }>;
 	pathPiCalls: () => Array<{ folder: string; args: string }>;
-	archonCalls: () => Array<{ cwd: string; args: string }>;
+	archonCalls: () => Array<{ cwd: string; args: string; archonHome: string }>;
 };
 
 function writePiStub(file: string, log: string): void {
@@ -89,10 +89,10 @@ function writePiStub(file: string, log: string): void {
 			"    settings = json.load(open(settings_file))",
 			"except Exception:",
 			"    sys.exit(0)",
-			'seen = [source for source in settings.get(\"packages\", []) if isinstance(source, str) and \"@\" in source]',
+			'seen = [source for source in settings.get("packages", []) if isinstance(source, str) and "@" in source]',
 			"if seen:",
-			'    settings[\"packages\"] = [source.split(\"@\")[0] + \"@9.9.9\" if isinstance(source, str) and \"@\" in source else source for source in settings.get(\"packages\", [])]',
-			'    json.dump(settings, open(settings_file, \"w\"), indent=\"\\t\")',
+			'    settings["packages"] = [source.split("@")[0] + "@9.9.9" if isinstance(source, str) and "@" in source else source for source in settings.get("packages", [])]',
+			String.raw`    json.dump(settings, open(settings_file, "w"), indent="\t")`,
 			"EOF",
 			'echo "stub pi moved the pins for $PI_CODING_AGENT_DIR"',
 			"exit 0",
@@ -100,6 +100,24 @@ function writePiStub(file: string, log: string): void {
 		].join("\n"),
 	);
 	fs.chmodSync(file, 0o755);
+}
+
+/**
+ * Every call a stand-in pi wrote to its log: the folder each call ran in and the
+ * arguments it was handed, in the order the calls landed.
+ */
+function readCalls(log: string): Array<{ folder: string; args: string }> {
+	if (!fs.existsSync(log)) {return [];}
+
+	const calls: Array<{ folder: string; args: string }> = [];
+	let folder = "";
+
+	for (const line of fs.readFileSync(log, "utf8").split("\n")) {
+		if (line.startsWith("folder=")) {folder = line.slice("folder=".length);}
+		else if (line.startsWith("args=")) {calls.push({ folder, args: line.slice("args=".length) });}
+	}
+
+	return calls;
 }
 
 function makeHarness(): Harness {
@@ -138,10 +156,12 @@ function makeHarness(): Harness {
 	for (const file of ["start", "pm"]) {
 		fs.copyFileSync(path.join(repoRoot, "project-manager", file), path.join(factory, "project-manager", file));
 	}
+
 	fs.copyFileSync(path.join(repoRoot, "bin", "pm-pane"), path.join(factory, "bin", "pm-pane"));
 
 	const pmDir = path.join(factory, "pm-agent");
 	const runsDir = path.join(factory, "pi-agent");
+
 	for (const dir of [pmDir, runsDir]) {
 		fs.mkdirSync(path.join(dir, "extensions"), { recursive: true });
 		fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ packages: pinnedPackages }, null, "\t") + "\n");
@@ -168,10 +188,10 @@ function makeHarness(): Harness {
 		path.join(bin, "archon"),
 		[
 			"#!/bin/sh",
-			`{ printf 'cwd=%s\\n' "$PWD"; printf 'args=%s\\n' "$*"; } >> "${archonLog}"`,
+			`{ printf 'cwd=%s\\n' "$PWD"; printf 'archon_home=%s\\n' "\${ARCHON_HOME-<unset>}"; printf 'args=%s\\n' "$*"; } >> "${archonLog}"`,
 			'if [ "$1" = workflow ] && [ "$2" = runs ]; then',
 			'  case " $* " in',
-			'    *\\ --all\\ *) cat "$ARCHON_RUNS_FILE";;',
+			String.raw`    *\ --all\ *) cat "$ARCHON_RUNS_FILE";;`,
 			"    *) cat \"$ARCHON_EMPTY_FILE\";;",
 			"  esac",
 			'else echo "{}"; fi',
@@ -188,46 +208,46 @@ function makeHarness(): Harness {
 		args: Array<string> = ["update", "--extensions"],
 		cwd?: string,
 	): RunResult {
+		// No inherited Manager launch variables and no live Archon home reach the
+		// launcher: a check run from an Epic Manager pane exports them, and the
+		// Runs check start makes would run against the live Archon (fac-as77.41.1).
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: home,
+			PATH: `${bin}:${process.env.PATH}`,
+			PI_LOG: piLog,
+			ARCHON_RUNS_FILE: archonRunsFile,
+			ARCHON_EMPTY_FILE: archonEmptyFile,
+			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
+			// The launcher must ignore this and refresh the Factory's own
+			// folders: in a Manager's pane it names the Managers' folder.
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
+		};
+
+		delete env.FACTORY_EM_EPIC;
+		delete env.FACTORY_PM_BRANCH;
+		delete env.FACTORY_NOTICES_FILE;
+
 		const result = spawnSync(path.join(factory, "project-manager", "pm"), args, {
 			cwd: cwd ?? repo,
 			encoding: "utf8",
-			env: {
-				...process.env,
-				HOME: home,
-				PATH: `${bin}:${process.env.PATH}`,
-				PI_LOG: piLog,
-				ARCHON_RUNS_FILE: archonRunsFile,
-				ARCHON_EMPTY_FILE: archonEmptyFile,
-				// The launcher must ignore this and refresh the Factory's own
-				// folders: in a Manager's pane it names the Managers' folder.
-				PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
-			},
+			env,
 		});
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
 
-	function readCalls(log: string): Array<{ folder: string; args: string }> {
-		if (!fs.existsSync(log)) {return [];}
-		const calls: Array<{ folder: string; args: string }> = [];
-		let folder = "";
-
-		for (const line of fs.readFileSync(log, "utf8").split("\n")) {
-			if (line.startsWith("folder=")) {folder = line.slice("folder=".length);}
-			else if (line.startsWith("args=")) {calls.push({ folder, args: line.slice("args=".length) });}
-		}
-
-		return calls;
-	}
-
-	function archonCalls(): Array<{ cwd: string; args: string }> {
+	function archonCalls(): Array<{ cwd: string; args: string; archonHome: string }> {
 		if (!fs.existsSync(archonLog)) {return [];}
-		const calls: Array<{ cwd: string; args: string }> = [];
+
+		const calls: Array<{ cwd: string; args: string; archonHome: string }> = [];
 		let cwd = "";
+		let archonHome = "";
 
 		for (const line of fs.readFileSync(archonLog, "utf8").split("\n")) {
 			if (line.startsWith("cwd=")) {cwd = line.slice("cwd=".length);}
-			else if (line.startsWith("args=")) {calls.push({ cwd, args: line.slice("args=".length) });}
+			else if (line.startsWith("archon_home=")) {archonHome = line.slice("archon_home=".length);}
+			else if (line.startsWith("args=")) {calls.push({ cwd, args: line.slice("args=".length), archonHome });}
 		}
 
 		return calls;
@@ -263,7 +283,7 @@ void test("pm update --extensions refreshes the Managers' folder with the Factor
 		"the Managers' folder is refreshed with exactly update --extensions, never a bare update that would move pi itself",
 	);
 	assert.deepEqual(h.pathPiCalls(), [], "the Factory's own pi ran, never the pi on PATH");
-	assert.match(result.stdout, new RegExp(h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Managers' folder it changed");
+	assert.match(result.stdout, new RegExp(h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)), "the output names the Managers' folder it changed");
 });
 
 void test("it asks Archon across all projects, so a Run in flight elsewhere still holds the Runs' folder back", () => {
@@ -275,6 +295,14 @@ void test("it asks Archon across all projects, so a Run in flight elsewhere stil
 		h.archonCalls().some((call) => call.args.includes("--all")),
 		"the Runs check lists across all projects, ignoring the calling folder's scope",
 	);
+
+	for (const call of h.archonCalls()) {
+		assert.equal(
+			call.archonHome,
+			path.join(h.home, ".local", "share", "factory", "archon"),
+			"the Runs check runs against the scratch Archon home, never the calling shell's live one",
+		);
+	}
 });
 
 void test("with no Run in flight it also refreshes the Runs' folder", () => {
@@ -290,7 +318,7 @@ void test("with no Run in flight it also refreshes the Runs' folder", () => {
 		],
 		"both folders are refreshed in order, each with the Factory's pi and exactly update --extensions",
 	);
-	assert.match(result.stdout, new RegExp(h.runsDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the output names the Runs' folder it changed");
+	assert.match(result.stdout, new RegExp(h.runsDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)), "the output names the Runs' folder it changed");
 });
 
 void test("with a Run in flight it skips the Runs' folder and says so", () => {
@@ -352,6 +380,7 @@ void test("pinned packages keep their versions", () => {
 		assert.ok(packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the pinned bridge stays at its installed version in " + dir);
 		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
 	}
+
 	for (const call of h.piCalls()) {
 		assert.equal(call.args, "update --extensions", "no call moves pi itself or forces a pinned source");
 	}
@@ -376,8 +405,8 @@ void test("it prints what changed per folder and that running Managers need a re
 	const result = h.runUpdate();
 
 	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, new RegExp(`stub pi output for ${h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-	assert.match(result.stdout, new RegExp(`stub pi output for ${h.runsDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+	assert.match(result.stdout, new RegExp(`stub pi output for ${h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`));
+	assert.match(result.stdout, new RegExp(`stub pi output for ${h.runsDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`));
 	assert.match(
 		result.stdout,
 		/restart each Manager pane with pm/,
@@ -396,7 +425,7 @@ void test("a local checkout the Profile chose is reported and left as it is", ()
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(
 		result.stdout,
-		new RegExp(local.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " is a local checkout the Profile chose"),
+		new RegExp(local.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`) + " is a local checkout the Profile chose"),
 		"the exception the Profile chose is named instead of silently passed over",
 	);
 });
@@ -424,6 +453,43 @@ void test("when Archon cannot be read the Runs' folder is left alone", () => {
 	assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/);
 });
 
+void test("with no project registered it still reads Archon's Runs and refreshes the Runs' folder", () => {
+	const h = makeHarness();
+	// A newcomer's Mac before their first project: the projects file names
+	// nothing, and the call runs from a folder inside no git repository.
+	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
+	const result = h.runUpdate(["update", "--extensions"], h.outside);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		h.piCalls(),
+		[
+			{ folder: h.pmDir, args: "update --extensions" },
+			{ folder: h.runsDir, args: "update --extensions" },
+		],
+		"with no project registered and no Run in flight, both folders are refreshed",
+	);
+	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
+});
+
+void test("with no project registered and a Run in flight, the Runs' folder is still left alone", () => {
+	const h = makeHarness();
+	// No project is registered either, as in the test above: the projects file is emptied.
+	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
+	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
+	const result = h.runUpdate(["update", "--extensions"], h.outside);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(
+		h.piCalls().map((call) => call.folder),
+		[h.pmDir],
+		"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' folder back",
+	);
+	assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/);
+	assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
+	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
+});
+
 void test("it works outside any repo and does none of the Project Manager's other work", () => {
 	const h = makeHarness();
 	const result = h.runUpdate(["update", "--extensions"], h.outside);
@@ -437,5 +503,5 @@ void test("it works outside any repo and does none of the Project Manager's othe
 		],
 		"outside any repo the Managers' folder is still refreshed first, then the Runs' folder when no Run is in flight",
 	);
-	assert.match(result.stdout, new RegExp(h.pmDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+	assert.match(result.stdout, new RegExp(h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)));
 });

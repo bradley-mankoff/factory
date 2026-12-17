@@ -24,6 +24,15 @@
 # watches (fac-mre8.26). The pane name `em` printed when it opened the Epic
 # Manager is the other name a Manager may give, and Manager instructions say so.
 #
+# An Epic Manager sending its Project Manager a Notice uses that same Epic-id
+# form from its own pane: when FACTORY_PM_AGENT names that Epic's own Epic
+# Manager pane, the Notice goes to the project's Project Manager pane (bin/pm-pane
+# of the main checkout) instead of back to the sender, so the ready-to-land Notice
+# reaches the Project Manager and is not delivered to the sender again as a fresh
+# one (fac-as77.35). From the Project Manager's pane, from another Epic's Epic
+# Manager pane, or with FACTORY_PM_AGENT unset, the Epic-id form still reaches
+# that Epic's Epic Manager, as it did before.
+#
 # A pane name given by hand is refused when no Manager has used it — no
 # <pane>.status file in the notices folder and no running pane by that name —
 # because a guessed name would otherwise leave a file nobody reads and exit 0.
@@ -269,6 +278,15 @@ pm-* | em-* | gm | gm-*)
 	}
 	main=$(main_checkout) || main=$PWD
 	pane=$("$here/pm-pane" "$main" "$epic")
+	# That Epic's own Epic Manager sending by its Epic id means its Project Manager:
+	# project-manager/start exports the sender's pane as FACTORY_PM_AGENT, so an exact
+	# match with the pane this address resolved to turns the Notice around to the
+	# Project Manager of the main checkout. Any other caller -- the Project Manager
+	# itself, another Epic's Epic Manager, or a shell naming no pane -- keeps the
+	# Epic Manager as the destination, as the Epic-id form has always done.
+	if [ "${FACTORY_PM_AGENT:-}" = "$pane" ]; then
+		pane=$("$here/pm-pane" "$main")
+	fi
 	;;
 esac
 

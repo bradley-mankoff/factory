@@ -93,13 +93,15 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.PI_CHAINS_FILE=%s\\n' "\${PI_CHAINS_FILE-<unset>}"
 	printf 'env.PI_SKIP_VERSION_CHECK=%s\\n' "\${PI_SKIP_VERSION_CHECK-<unset>}"
 	printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
+	printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
+	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
 	printf 'env.FACTORY_DEMOS=%s\\n' "\${FACTORY_DEMOS-<unset>}"
 	printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
 	printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
-	printf 'env.FACTORY_SPEC_REVIEW=%s\\n' "\${FACTORY_SPEC_REVIEW-<unset>}\"
+	printf 'env.FACTORY_SPEC_REVIEW=%s\\n' "\${FACTORY_SPEC_REVIEW-<unset>}"
 	printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -151,6 +153,12 @@ exit 0
 	// A Run an EM started carries the Epic it leads: start would take this test's PM for
 	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
 	delete baseEnv.FACTORY_EM_EPIC;
+	// The calling shell's live Archon home and Notice file are a Manager's launch
+	// settings, not this test's: start exports the Archon home it inherits when the
+	// Profile names none and registers an Epic's repo there, so the child carries
+	// the scratch home below and no inherited Notice file (fac-as77.41.1).
+	delete baseEnv.ARCHON_HOME;
+	delete baseEnv.FACTORY_NOTICES_FILE;
 	// A Run's shell may carry a hold command of its own; a test reads what start set, and
 	// never one inherited from the Run that runs it, unless the test names one itself.
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
@@ -167,6 +175,11 @@ exit 0
 			PATH: `${bin}:${process.env.PATH}`,
 			HERDR_LOG: herdrLog,
 			ARCHON_LOG: archonLog,
+			// The scratch Archon home inside the test's temporary HOME, where the
+			// stand-in Archon above sits: a Profile naming another home overwrites
+			// it as start reads the Profile, and a Profile naming none leaves this
+			// scratch one standing, never the calling shell's live home (fac-as77.41.1).
+			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
 			// The launcher must replace this, not pass an inherited one through: a Project
 			// Manager runs in the Factory's own pi folder (fac-0r6.1).
 			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
@@ -521,11 +534,13 @@ void test("start points the Notices extension at the pane's Notice file and pi-l
 	assert.equal(launch.env.BEADS_BOARD_PORT, "3999");
 });
 
-void test("a Project Manager started by start holds its end-of-turn sound while a Run of its project moves", () => {
+void test("a Project Manager started by start holds its end-of-turn sound unless its pane has a new Ask", () => {
 	// pi-herdr-ding holds the sound when PI_HERDR_DING_HOLD_COMMAND exits 0, and factory
-	// quiet --project . exits 0 exactly while a Run of the project is moving and nothing
-	// waits on the person (fac-o2r.2, fac-as77.6.1): start names that command for every
-	// Manager it starts, in the Manager's own folder, where . is its project.
+	// quiet --project . exits nonzero only when this pane has a new Ask waiting on the
+	// person that it has not sounded for yet and only while the person is at the computer
+	// (fac-o2r.2, fac-as77.6.1, fac-as77.37.2, fac-as77.37.3):
+	// start names that command for every Manager it starts, in the Manager's own folder,
+	// where . is its project.
 	const h = makeHarness();
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 
@@ -540,6 +555,7 @@ void test("a Project Manager started with a hold command of its own keeps that c
 	// The person's own choice wins over the Factory's default: a Manager started with
 	// PI_HERDR_DING_HOLD_COMMAND already in its environment keeps that value.
 	const h = makeHarness();
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { PI_HERDR_DING_HOLD_COMMAND: "hold-for-my-own-reason" },
 	});
@@ -587,8 +603,55 @@ void test("an inherited live pane id never reaches herdr", () => {
 	} finally {
 		if (savedPane === undefined) {delete process.env.HERDR_PANE_ID;}
 		else {process.env.HERDR_PANE_ID = savedPane;}
+
 		if (savedEnv === undefined) {delete process.env.HERDR_ENV;}
 		else {process.env.HERDR_ENV = savedEnv;}
+	}
+});
+
+void test("a Manager start inherits no live Archon home or Manager launch variables from the calling shell", () => {
+	// The seam is this harness's child environment (fac-as77.41.1): a check run from
+	// an Epic Manager's pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC,
+	// FACTORY_PM_BRANCH and FACTORY_NOTICES_FILE, and start would take the throwaway
+	// repo for that Epic and register it in the live Archon. The Profile here names
+	// no Archon home, so only the harness can name the scratch one. This fails
+	// before the harness change: the child carries the canary Archon home.
+	const saved = {
+		ARCHON_HOME: process.env.ARCHON_HOME,
+		FACTORY_EM_EPIC: process.env.FACTORY_EM_EPIC,
+		FACTORY_PM_BRANCH: process.env.FACTORY_PM_BRANCH,
+		FACTORY_NOTICES_FILE: process.env.FACTORY_NOTICES_FILE,
+	};
+
+	process.env.ARCHON_HOME = "/live/canary/archon-home";
+	process.env.FACTORY_EM_EPIC = "fac-live-canary";
+	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
+	process.env.FACTORY_NOTICES_FILE = "/live/canary/notices.md";
+
+	try {
+		const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\n" });
+		const result = h.run(path.join(repoRoot, "project-manager", "start"));
+
+		assert.equal(result.status, 0, result.stderr);
+		const launch = h.readLaunch(result.capture);
+		assert.equal(
+			launch.env.ARCHON_HOME,
+			path.join(h.home, ".local", "share", "factory", "archon"),
+			"the child carries the scratch Archon home, never the calling shell's live one",
+		);
+		assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the child");
+		assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no inherited branch reaches the child");
+		assert.equal(
+			launch.env.FACTORY_NOTICES_FILE,
+			path.join(h.home, ".local", "share", "factory", "notices", "pm-repo.md"),
+			"the Notice file is the scratch pane's, never the inherited live one",
+		);
+		assert.deepEqual(archonCalls(h.archonLog), [], "a Project Manager start registers nothing with Archon");
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) {delete process.env[key];}
+			else {process.env[key] = value;}
+		}
 	}
 });
 
@@ -661,13 +724,14 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	// real checkout.
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
-	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/shared.md", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/shared.md", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
 		fs.copyFileSync(source, copy);
 		fs.chmodSync(copy, fs.statSync(source).mode);
 	}
+
 	const pmAgent = path.join(factory, "pm-agent");
 	fs.mkdirSync(pmAgent, { recursive: true });
 	const trustFile = path.join(pmAgent, "trust.json");
@@ -769,6 +833,7 @@ void test("pm-pane gives two long folder names sharing their first 29 characters
 	const second = paneName(`/Users/me/Developer/${shared}c-second`).trim();
 
 	assert.notEqual(first, second, "folder names sharing their first 29 characters get different pane names");
+
 	for (const pane of [first, second]) {
 		assert.ok(pane.length <= 32, `the name stops at herdr's limit: ${pane}`);
 		assert.match(pane, /^pm-[a-z0-9_-]+$/, `the name is one herdr accepts: ${pane}`);
@@ -782,6 +847,7 @@ void test("pm-pane names every project pm-<folder>, whatever folders surround it
 	// (fac-as77.7.2).
 	const root = scratchDir("factory-pm-pane-");
 	const projects = path.join(root, "Projects");
+
 	const folders = [
 		path.join(projects, "widget"),
 		path.join(projects, "forks", "acme", "widget"),
@@ -884,15 +950,18 @@ void test("pm in a second pane says where the running Manager is, waits three se
 	// to be read before anything is focused or closed, so a second start never silently
 	// takes the person's pane away (fac-uf8d.2).
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	// The launcher's own words and the herdr stand-in's log go to one ordered file, by
 	// pointing HERDR_LOG at the file the launcher's stdout is appended to, so the order
 	// in that file is the order a person in the pane would see things happen: line out,
 	// wait, focus, close. Reading stdout and the log separately could not prove that.
 	const orderLog = path.join(h.root, "order.log");
 	const capture = path.join(h.root, "capture-order");
+
 	const result = spawnSync("sh", ["-c", 'exec "$0" >>"$1"', path.join(repoRoot, "project-manager", "pm"), orderLog], {
 		cwd: h.repo,
 		encoding: "utf8",
@@ -918,9 +987,11 @@ void test("an EM start in a second pane says where the running Epic Manager is b
 	// already running announces the Epic Manager, its pane, workspace and tab, waits, and
 	// only then jumps and closes its own pane last.
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EM_EPIC: "fac-123" },
 	});
@@ -941,9 +1012,11 @@ void test("pm --session jumps to the running Manager too, instead of resuming be
 	// The same rule holds for pm --session <id> (fac-mfes.1 user story 4): resuming an old
 	// session never puts a second Manager beside the live one.
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		args: ["--session", "old-session-id"],
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -965,9 +1038,11 @@ void test("a launcher started with a first message jumps to the running Manager 
 	// FactoryClaw's "get to work" reaches the launcher as a first message; it jumps like a
 	// bare start rather than opening a second Manager beside the live one.
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		args: ["FactoryClaw: The Human asks you to get to work."],
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
@@ -989,9 +1064,11 @@ void test("pm restarts in its own pane as today when the name is on its own pane
 	// Restarting a Manager in its own pane works as today (fac-mfes.1 user story 5): the
 	// pane the command runs in never counts as another pane.
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
 	});
@@ -1009,9 +1086,11 @@ void test("pm starts as today when the name is on a pane with no agent in it", (
 	// A Manager that has exited frees the project at once: a pane with the name but no
 	// agent in it is not a running Manager.
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
 	});
@@ -1026,9 +1105,11 @@ void test("pm starts as today when the name is on a pane with no agent in it", (
 
 void test("pm starts as today when no pane carries the project's name", () => {
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-other", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
 	});
@@ -1040,6 +1121,7 @@ void test("pm starts as today when no pane carries the project's name", () => {
 void test("pm starts as today when herdr's pane list fails", () => {
 	// The guard never blocks a start because herdr failed (fac-mfes.1).
 	const h = makeHarness();
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_LIST_EXIT: "1" },
 	});
@@ -1061,17 +1143,14 @@ void test("pm starts as today when herdr is missing", () => {
 	fs.mkdirSync(onlyPi, { recursive: true });
 	fs.copyFileSync(path.join(h.root, "bin", "pi"), path.join(onlyPi, "pi"));
 	const capture = path.join(h.root, "capture-missing");
+
+	// The harness's own child environment, with only the PATH narrowed: spreading
+	// process.env here would hand the start the calling shell's live Archon home
+	// and Manager launch variables again (fac-as77.41.1).
 	const result = spawnSync(path.join(repoRoot, "project-manager", "pm"), [], {
 		cwd: h.repo,
 		encoding: "utf8",
-		env: {
-			...process.env,
-			HOME: h.home,
-			PATH: `${onlyPi}:/usr/bin:/bin`,
-			CAPTURE: capture,
-			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
-			FACTORY_DEMOS: "/inherited/demos",
-		},
+		env: h.childEnv({ PATH: `${onlyPi}:/usr/bin:/bin`, CAPTURE: capture }),
 	});
 
 	assert.equal(result.status, 0, result.stderr);
@@ -1081,9 +1160,11 @@ void test("pm starts as today when herdr is missing", () => {
 void test("pm outside herdr prints one line and exits nonzero while the Manager runs in herdr", () => {
 	// Outside herdr there is no pane to focus or close (fac-mfes.1 user story 11).
 	const h = makeHarness();
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
 		env: { HERDR_PANES: panes },
 	});
@@ -1161,11 +1242,11 @@ void test("an Ask put on the new repo's Beads reaches factory asks from the Mana
 			"  prev=$a",
 			"done",
 			"if [ \"$3\" = list ]; then",
-			"  if [ \"$label\" = \"waiting-on-human\" ]; then printf \'%s\\n\' \'[{\"id\": \"t-1\"}]\'; else printf \'%s\\n\' \'[]\'; fi",
+			String.raw`  if [ "$label" = "waiting-on-human" ]; then printf '%s\n' '[{"id": "t-1"}]'; else printf '%s\n' '[]'; fi`,
 			"elif [ \"$3\" = comments ]; then",
-			"  printf \'%s\\n\' \'[{\"text\": \"Ask: decision\\nAsked: 2026-12-07\\nHow to answer: factory answer t-1 \\\"ship it\\\"\\nQuestion: Shall we?\"}]\'",
+			String.raw`  printf '%s\n' '[{"text": "Ask: decision\nAsked: 2026-12-07\nHow to answer: factory answer t-1 \"ship it\"\nQuestion: Shall we?"}]'`,
 			"else",
-			"  printf \'%s\\n\' \'[]\'",
+			String.raw`  printf '%s\n' '[]'`,
 			"fi",
 			"exit 0",
 		].join("\n") + "\n",
@@ -1193,9 +1274,11 @@ void test("starting a Manager in a second worktree does not jump to the main che
 	const h = makeHarness({ worktree: true });
 	const second = path.join(path.dirname(h.worktree), "build-2");
 	execFileSync("git", ["-C", h.repo, "worktree", "add", "-q", "-b", "build-2", second]);
+
 	const panes = JSON.stringify([
 		{ label: "pm-repo", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
 	]);
+
 	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
 		cwd: second,
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },

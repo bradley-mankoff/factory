@@ -23,6 +23,24 @@ const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "fac
 /** The unpacked release tree install keeps inside the Factory root. */
 const releaseDir = (mac: Mac): string => join(factoryRoot(mac), "release");
 
+/** The JSON values a settings file can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A guard that checks a text value before the test reads it. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks a settings document before the test reads or rewrites its package list. */
+function isPackageList(value: unknown): value is { packages: Array<string> } {
+	return isRecord(value) && Array.isArray(value.packages) && value.packages.every(isString);
+}
+
 /** The installed factory command. */
 const factoryCommand = (mac: Mac): string => join(factoryRoot(mac), "bin", "factory");
 
@@ -52,6 +70,7 @@ const installRelease = (mac: Mac, version: string, source: string): void => {
 			encoding: "utf8",
 			env: { ...mac.env, FACTORY_VERSION: version, FACTORY_SOURCE: source },
 		});
+
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 	} finally {
 		rmSync(copy, { recursive: true, force: true });
@@ -113,12 +132,13 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 		.filter(Boolean)
 		.map((line) => {
 			const tab = line.indexOf("\t");
+
 			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
 		});
 
 /** A pattern matching the given text literally, for naming a folder or package in output. */
 const patternFor = (text: string): RegExp =>
-	new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
 
 /** Removes the temporary Mac and the local release source beside it. */
 const cleanUp = (mac: Mac, releases?: string): void => {
@@ -171,6 +191,7 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 		const mine = join(library, "other", "mine", "mine.yaml");
 		const projects = join(mac.home, ".config", "factory", "projects");
 		const projectEnv = join(repo, ".archon", ".env");
+
 		const before = new Map([
 			["profile", readFileSync(profile, "utf8")],
 			["chains", readFileSync(chains, "utf8")],
@@ -271,6 +292,49 @@ void test("with the newest release already installed, factory update says so and
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(result.stdout, /already at the newest release/, "it says the newest is already installed");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, factory update rules out Runs in flight and proceeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		// No project is registered, as on a newcomer's Mac before their first project:
+		// the projects file install left is emptied, and the update runs from the
+		// home folder, which is inside no git repository.
+		installRelease(mac, "1.1", releases);
+		emptyRelease(releases, "1.1");
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /already at the newest release/, "it rules out Runs in flight and reaches the newest-release check");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+		assert.equal(versionRecord(mac), before, "it changes nothing");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, a Run in flight still refuses factory update, naming the Run", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		installRelease(mac, "1.0", releases);
+		// No project is registered either, as in the test above: the projects file is emptied.
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const before = versionRecord(mac);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
+		assert.notEqual(result.status, 0, "a Run in flight refuses even with no project registered");
+		assert.match(`${result.stdout}${result.stderr}`, /unregistered1 \(running\)/, "the refusal names the Run it waits for");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+		assert.equal(versionRecord(mac), before, "the version record is unchanged");
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -378,7 +442,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		installRelease(mac, "1.0", releases);
 		const settings = join(managersFolder(mac), "settings.json");
 		const parsed: unknown = JSON.parse(readFileSync(settings, "utf8"));
-		assert.ok(parsed !== null && typeof parsed === "object" && "packages" in parsed && Array.isArray(parsed.packages), "install left a package list");
+		assert.ok(isPackageList(parsed), "install left a package list");
 		const local = "file:/Users/me/work/pi-thing";
 		writeFileSync(settings, JSON.stringify({ ...parsed, packages: [...parsed.packages, local] }) + "\n");
 
@@ -391,7 +455,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 		);
 		const after: unknown = JSON.parse(readFileSync(settings, "utf8"));
 		assert.ok(
-			after !== null && typeof after === "object" && "packages" in after && Array.isArray(after.packages) && after.packages.includes(local),
+			isPackageList(after) && after.packages.includes(local),
 			"the local checkout the Profile chose is still in the package list, left as it is",
 		);
 	} finally {

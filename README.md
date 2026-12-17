@@ -2,7 +2,7 @@
 
 ## What sets this Factory apart
 
-1. **Several ways in, for different ways of working.** You can work over time on one project, or across many projects at once, and you choose how engaged to be at each moment. A GM sits over all your projects, a PM (Project Manager) leads each project, and an EM leads each Epic inside a project. Talk to the GM to see everything that waits on you across projects, to a PM to work on one project, or to an EM to work on one Epic.
+1. **Several ways in, for different ways of working.** You can work over time on one project, or across many projects at once, and you choose how engaged to be at each moment. A GM sits over all your projects, a PM (Project Manager) leads each project, and an EM leads each Epic inside a project. Open the live page to see everything that waits on you across projects and what is in motion. Talk to the GM, who keeps only conversation — how the Factory works and what state it is in, priority changes in words, and project admin — to work across projects, to a PM to work on one project, or to an EM to work on one Epic.
 2. **It is customizable.** Each Mac's Profile says how its Factory behaves, each role runs on its own Chain of models, and you can add your own Workflows beside the core ones. One Mac's choices never overwrite another's.
 3. **It scales with intelligence.** The judgment lives in models, not in fixed scripts, so agents write their own Archon Workflows for the work at hand instead of forcing every job through one hard-coded path. A stronger model gets a better Workflow, a better review, and a better result.
 4. **It is lean but structured, predictable and consistent.** The Factory is built on tools that already exist — pi, Archon, Beads and herdr — with a small core of its own on top. Every project has the same shape: a PM, Beads for the work, and Runs that build, check and review each Bead before it lands.
@@ -41,15 +41,13 @@ flowchart TD
         PM --> EM
         EM -->|"starts"| Run
         Run -->|"Notice back"| EM
-        EM -->|"Epic ready to land"| PM
+        EM -->|"Epic ready to land, Epic wrong, or Run ended without landing"| PM
         EM -->|"questions to the Human in its own pane"| Human
         PM -->|"questions to the Human in its own pane"| Human
-        GM -.->|"reads every open question"| PM
-        GM -.->|"reads every open question"| EM
     end
 ```
 
-Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane, and the answer goes back to the one that asked. When you prompt it, the GM gathers every open question across projects so you can see them in one place. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land.
+Nothing is forwarded from one tier to the next. Whoever asks a question — an EM, or a PM for a planning question — writes it once on a Bead and shows it in full in its own pane, which goes blocked. You answer in any pane or on the live page in place, and the answer goes back to the one that asked. The live page shows every open question where its project sits, so you see everything that waits on you across projects in one place without visiting panes; the GM keeps only conversation, and points you to the page for what waits on you. Each Run ends with a Notice to its EM only, so the EM always knows how the work ended, and an EM tells its PM only when its Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing.
 
 ## What you need
 
@@ -104,9 +102,9 @@ The Factory holds four pi extensions of its own: `project-manager/status-check.t
 
 ### How the install lays itself out
 
-It follows the Mac's Profile, `~/.config/factory/profile`: the install ships the neutral example when that file is missing and never overwrites it, and a Mac whose Profile chooses otherwise puts its own file in place before its first install. This puts the Factory's installed files under one root, `~/.local/share/factory/` (except Archon's home, which the Profile names): the Project Manager's definition, its skills and the glossary there, the pi packages the Factory depends on, the archon wrapper for the Profile's Archon home in the `commands/` folder under that root linked to `~/.local/bin/archon`, both Factory pi folders there, the Run folder `pi-agent/` and the Managers' folder `pm-agent/`, and herdr's default server as the launchd job `factory.herdr`. The settings a person edits are in `~/.config/factory/`: `profile` (this Mac's Profile: how Runs land, the protected targets, the Chains file, the Archon home and the Workflow library, and the Project Manager's Chain), `chains.json` (the Chains: each role's ordered models and thinking levels, copied to the path the Profile names the first time and never overwritten) and `projects`, the list of Factory projects. Running the command again after a closed terminal carries on and finishes; a second run once the choices are done changes nothing.
+It follows the Mac's Profile, `~/.config/factory/profile`: the install ships the neutral example when that file is missing and never overwrites it, and a Mac whose Profile chooses otherwise puts its own file in place before its first install. This puts the Factory's installed files under one root, `~/.local/share/factory/` (except Archon's home, which the Profile names): the Project Manager's definition, its skills and the glossary there, the pi packages the Factory depends on, the archon wrapper for the Profile's Archon home in the `commands/` folder under that root linked to `~/.local/bin/archon`, both Factory pi folders there, the Run folder `pi-agent/` and the Managers' folder `pm-agent/`, and herdr's default server as the launchd job `factory.herdr`. The settings a person edits are in `~/.config/factory/`: `profile` (this Mac's Profile: how Runs land, the protected targets, the Chains file, the Archon home and the Workflow library, and the Project Manager's Chain), `chains.json` (the Chains: each role's ordered models and thinking levels; install ships no models, writing it blank the first time and never overwriting it, and `scripts/setup models` asks for each role's models) and `projects`, the list of Factory projects. Running the command again after a closed terminal carries on and finishes; a second run once the choices are done changes nothing.
 
-It installs the versions of Archon (with its pi provider), the Factory's own pi and the Claude bridge together; the pi the person runs is never installed over or upgraded. It needs only what a blank Mac has, plus Homebrew once the person has it: the JavaScript runtime comes through Homebrew where the Mac lacks it.
+It installs the versions of Archon (with its pi provider) and the Factory's own pi together, with the Claude bridge added only on a Mac installed with --claude; the pi the person runs is never installed over or upgraded. It needs only what a blank Mac has, plus Homebrew once the person has it: the JavaScript runtime comes through Homebrew where the Mac lacks it.
 
 ## Size
 

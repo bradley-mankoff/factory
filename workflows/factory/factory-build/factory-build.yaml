@@ -8,11 +8,20 @@ description: >-
   with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's .archon/.env.
 provider: pi
 # A Bead whose honest check is narrower than the project's (one test file, say) passes it
-# with --input check_command='<command>'; every check and the landing then use it.
+# with --input check_command='<command>'; that scoped check is the work node's Flow check
+# and the checks node's check, and the full FACTORY_CHECK when none is given. Recheck and
+# the landing always run the full FACTORY_CHECK, never the scoped one (fac-as77.44.1). Every
+# run of that full check — this checks node when none is given, recheck, and bin/land's
+# squash check — goes through bin/full-check, which holds one of the Mac's full-check slots
+# (two unless the Profile's FULL_CHECKS names another) while it runs; a scoped check takes
+# no slot (fac-as77.44.2). A passed full check records its tree and command in the Run's
+# artifacts, and the landing skips its squash check when the squash tree and command are
+# exactly that pass (the base has not moved since recheck), running it otherwise, so the
+# tree recheck passed is not checked twice and no other tree lands unchecked (fac-as77.44.3).
 inputs:
   check_command:
     default: ""
-    description: The check for this Run in place of the project's FACTORY_CHECK.
+    description: This Run's scoped check, for the work node's Flow check and the checks node, in place of the project's FACTORY_CHECK there; recheck and the landing always run FACTORY_CHECK.
 nodes:
   # The shared git config, recorded before any agent node runs (fac-as77.3): this
   # worktree shares the main checkout's config, so the record here is what the
@@ -51,11 +60,16 @@ nodes:
     depends_on: [work]
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
+  # This Run's scoped check when one is given, which takes no full-check slot; otherwise the
+  # project's full check, run through bin/full-check so it holds a slot (fac-as77.44.2).
   - id: checks
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+      if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
+        if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
 
   # The work node's checks (flows/work) ran when its agent tried to finish. When it finished
@@ -128,14 +142,15 @@ nodes:
         feedback: {type: string}
       required: [approved, feedback]
 
-  # The check again, since the standards review may have changed files. It fails the
-  # node, and so stops the landing, when the check fails.
+  # The full check again, since the standards review may have changed files: always the
+  # project's FACTORY_CHECK, never this Run's scoped check_command, so the full check runs
+  # once, here, before the landing. It fails the node, and so stops the landing, when it fails.
   - id: recheck
     depends_on: [standards]
     when: "$standards.output.approved == true"
     bash: |
-      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
-      out=$(sh -c "$FACTORY_CHECK" 2>&1); status=$?
+      if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out" | tail -40
       exit $status
 
@@ -168,12 +183,14 @@ nodes:
 
   # bin/land lands the Run's commits the way this Mac's Profile says (fac-qpv.6.4): a pull
   # request into the base branch and its squash merge, or the commits squashed onto the
-  # base branch, checked again and pushed. Before any git command that moves a branch it
+  # base branch, checked against the full FACTORY_CHECK and pushed. It is given no scoped
+  # check_command, so a scoped check never stands in for the full check at the landing.
+  # Before any git command that moves a branch it
   # refuses a target the Profile protects, so no Run on a Mac whose Profile protects its
   # main or develop branches reaches them.
   - id: land
     depends_on: [recheck]
-    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/land"'
+    bash: '"$HOME/.local/share/factory/bin/land"'
 
   # A clean landing needs no Project Manager judgment, so this node reads the Bead's labels,
   # comments the Run's record on the Bead and closes it, before any Notice exists (fac-enj).

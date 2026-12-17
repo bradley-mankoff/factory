@@ -1,16 +1,34 @@
 #!/bin/sh
 # Opens an Epic Manager for one Epic: a new tab in the project's herdr space, labelled
-# em-<epic id> after the Project Manager's tab, with a Manager started in it by
-# project-manager/start as an EM (fac-as77.1.3).
+# "<Epic title> · <epic id>" so the person can tell its Epics apart in the sidebar (an
+# id-only label was unreadable there), with the title capped at 40 characters so the
+# label stays usable, while the pane inside keeps the bin/pm-pane machine name routing
+# uses. A Manager is started in it by project-manager/start as an EM (fac-as77.1.3).
 #
 #   em <epic id> [--branch <name>]
 #
 # Run in a project, by its Project Manager or the person. The EM leads a worktree under
 # the Factory's root, ~/.local/share/factory/epics/<project>/<epic id>, never in the
 # projects folder, on the Epic's own branch: a new branch <epic id>-<short slug of the
-# Epic's title> cut from develop where the project has one, otherwise from main, and
-# pushed so Archon can cut Runs from it; --branch <name> adopts an existing branch
-# instead. An explicit --branch is honoured before any branch a standing worktree or an
+# Epic's title> cut from the project's landing branch (its FACTORY_LANDING_BRANCH in
+# .archon/.env where it names one, answered by bin/landing-branch, else develop where
+# the project has one, otherwise main), and pushed so Archon can cut Runs from it;
+# --branch <name> adopts an existing branch instead. A landing branch the Profile's
+# PROTECTED_TARGETS protects is refused by name before any worktree or branch is made.
+# A project that names its landing branch may also name the branch that landing
+# branch follows, as FACTORY_LANDING_BRANCH_FOLLOWS in its own .archon/.env (read
+# through bin/landing-branch --follows, and only where FACTORY_LANDING_BRANCH
+# itself names a landing branch): before em cuts a new Epic branch it merges that
+# followed branch's origin tip into the landing branch's origin tip with a merge
+# commit and pushes the landing branch, then cuts the Epic branch from the merged
+# result, so every Epic begins from current work. A landing branch that already
+# contains the followed branch is not pushed, and adopting a branch or restarting
+# on a standing worktree merges nothing. The followed branch is only read, never
+# written, and it may be one PROTECTED_TARGETS protects. A merge that conflicts or
+# a push origin refuses ends em with one plain sentence naming the conflicting
+# paths or the refusal, before any Epic worktree, branch or label is made and
+# with the landing branch unmoved, for the person or the Project Manager to resolve.
+# An explicit --branch is honoured before any branch a standing worktree or an
 # earlier em's label names: a worktree standing on another branch refuses it by name
 # rather than starting the EM on the wrong branch. The Epic is labelled
 # epic-branch:<name>, so every command finds its branch. Only a Bead bd calls an epic
@@ -27,8 +45,12 @@
 # telling the EM to get to work on it, so the EM starts working instead of sitting
 # idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
 # about a minute, until the new EM's session records its first message, and only then
-# prints the pane name and exits 0; a start that stalls (a question pi stops at, say)
-# exits nonzero with one sentence naming the pane and what it last shows, read with
+# prints the pane name and exits 0 -- unless a Factory role has no model, in which
+# case the model-roles block refuses that first message, pi writes no session file
+# for the blocked start, and em prints the pane once herdr shows pi running in the
+# pane, deciding the blocked start from the Chains file and that running pi together
+# (fac-as77.29.3, fac-as77.29.5); a start that stalls (a question
+# pi stops at, say) exits nonzero with one sentence naming the pane and what it last shows, read with
 # herdr pane read, so the stall is visible at once instead of an idle pane (fac-mre8.34).
 # FACTORY_EM_START_TIMEOUT names that wait in seconds, for a caller that must not wait a minute.
 #
@@ -233,9 +255,82 @@ add_worktree() {
 	fi
 }
 
-# Fresh remote refs choose the base: a develop the project has is the base, else main.
-# The origin check above has already refused a project with none, so the fetch and the
-# push below can name origin plainly.
+# Remove the temporary worktree the followed-branch merge stands in, its folder and
+# git's record of it, so neither a made merge nor a refused one leaves a worktree
+# behind in the project.
+remove_merge_worktree() {
+	git -C "$main" worktree remove --force "$merge_tree" >/dev/null 2>&1 || true
+	rm -rf "$merge_tmpdir"
+	git -C "$main" worktree prune >/dev/null 2>&1 || true
+}
+
+# Bring the landing branch current with the branch it follows, $1: merge the
+# followed branch's origin tip into the landing branch's origin tip in a
+# temporary detached worktree, with a merge commit, push the landing branch
+# with a plain (never forced) push, and set $base to the merged result, so the
+# caller cuts the Epic branch from it. The followed branch is only read, so
+# its ref never moves, protected or not, and the landing branch need not be
+# free in any checkout. A landing branch that already contains the followed
+# branch is left as it is and not pushed, with $base its origin tip. A merge
+# that conflicts or a push origin refuses stops em here, before the Epic
+# worktree, branch or label is made, in one sentence naming the conflicting
+# paths or the refusal, with the landing branch unmoved.
+merge_followed_branch_into_landing_branch() {
+	follows_branch=$1
+	epic_unmade_note="so $epic has no Epic branch and $landing_branch is unmoved"
+	if ! has_ref "refs/remotes/origin/$landing_branch"; then
+		echo "em: $project has no origin/$landing_branch branch, its landing branch, to merge $follows_branch into before $epic" >&2
+		exit 1
+	fi
+	if ! has_ref "refs/remotes/origin/$follows_branch"; then
+		echo "em: $project has no origin/$follows_branch branch, the branch $landing_branch follows, to merge into $landing_branch before $epic" >&2
+		exit 1
+	fi
+	if git -C "$main" merge-base --is-ancestor "origin/$follows_branch" "origin/$landing_branch"; then
+		base=origin/$landing_branch
+		return
+	fi
+	merge_worktree_failure_reason="the temporary worktree for merging $follows_branch into $landing_branch before $epic could not be made, $epic_unmade_note"
+	merge_tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/factory-em-merge.XXXXXX") || {
+		echo "em: $merge_worktree_failure_reason" >&2
+		exit 1
+	}
+	merge_tree=$merge_tmpdir/tree
+	git -C "$main" worktree add -q --detach "$merge_tree" "origin/$landing_branch" || {
+		remove_merge_worktree
+		echo "em: $merge_worktree_failure_reason" >&2
+		exit 1
+	}
+	if ! git -C "$merge_tree" merge --no-ff -m "Merge $follows_branch into $landing_branch" "origin/$follows_branch" >/dev/null 2>&1; then
+		conflicts=$({ git -C "$merge_tree" diff --name-only --diff-filter=U 2>/dev/null; git -C "$merge_tree" ls-files -u 2>/dev/null | awk '{print $4}'; } | sort -u | tr '\n' ',' | sed 's/,$//')
+		remove_merge_worktree
+		if [ -n "$conflicts" ]; then
+			echo "em: merging $follows_branch into $landing_branch conflicts in $conflicts, $epic_unmade_note" >&2
+		else
+			echo "em: merging $follows_branch into $landing_branch failed, $epic_unmade_note" >&2
+		fi
+		exit 1
+	fi
+	merged_commit=$(git -C "$merge_tree" rev-parse HEAD)
+	if ! push_out=$(git -C "$merge_tree" push origin "$merged_commit:refs/heads/$landing_branch" 2>&1); then
+		refusal=$(printf '%s\n' "$push_out" | grep -i -m 1 -E 'rejected|refused|denied|error|fatal' | sed -e 's/^ *//' -e 's/ *$//' -e 's/  */ /g')
+		remove_merge_worktree
+		if [ -n "$refusal" ]; then
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch ($refusal), $epic_unmade_note" >&2
+		else
+			echo "em: origin refused the push of $landing_branch merged with $follows_branch, $epic_unmade_note" >&2
+		fi
+		exit 1
+	fi
+	git -C "$main" update-ref "refs/remotes/origin/$landing_branch" "$merged_commit"
+	remove_merge_worktree
+	base=$merged_commit
+}
+
+# Fresh remote refs choose the base through bin/landing-branch, the one reader of a
+# project's landing branch: the branch its .archon/.env names, else develop where the
+# project has one, else main. The origin check above has already refused a project
+# with none, so the fetch and the push below can name origin plainly.
 git -C "$main" fetch -q origin 2>/dev/null || true
 
 worktree=$HOME/.local/share/factory/epics/$project/$epic
@@ -260,18 +355,33 @@ elif [ -n "$branch" ]; then
 		exit 1
 	}
 else
-	# A new Epic branch, cut from develop where the project has one, otherwise main,
-	# and named for the Epic: <epic id>-<short slug of its title>.
-	if has_ref "refs/remotes/origin/develop"; then
-		base=origin/develop
-	elif has_ref "refs/heads/develop"; then
-		base=develop
-	elif has_ref "refs/remotes/origin/main"; then
-		base=origin/main
-	elif has_ref "refs/heads/main"; then
-		base=main
+	# A new Epic branch, cut from the project's landing branch (bin/landing-branch
+	# answers it, and refuses a landing branch the Profile protects by name here,
+	# before any worktree or branch is made), and named for the Epic:
+	# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
+	# as a fresh fetch just made it current; a named landing branch that exists
+	# nowhere is refused by name rather than falling back to develop or main.
+	landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
+		echo "em: $landing_branch" >&2
+		exit 1
+	}
+	# The branch the landing branch follows, where the project names one: only a
+	# project naming its landing branch can name one (bin/landing-branch
+	# --follows reads it so, the one reader), and em reads it only here, where
+	# it makes a new Epic branch. Adopting a branch above and restarting on a
+	# standing worktree never reach this merge, so they merge nothing.
+	follows_branch=$("$factory/bin/landing-branch" --follows "$main" 2>&1) || {
+		echo "em: $follows_branch" >&2
+		exit 1
+	}
+	if [ -n "$follows_branch" ]; then
+		merge_followed_branch_into_landing_branch "$follows_branch"
+	elif has_ref "refs/remotes/origin/$landing_branch"; then
+		base=origin/$landing_branch
+	elif has_ref "refs/heads/$landing_branch"; then
+		base=$landing_branch
 	else
-		echo "em: $project has neither develop nor main to cut $epic from" >&2
+		echo "em: $project has no $landing_branch branch, its landing branch, to cut $epic from" >&2
 		exit 1
 	fi
 	slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')
@@ -305,11 +415,22 @@ fi
 	exit 1
 }
 
-# The new tab in the project's space, labelled for the Epic after the PM's tab: herdr
-# creates tabs at the end, so each EM stands after the PM and the EMs before it. It
-# takes no focus, as factory new's open_manager opens a Manager, so the person's
-# screen stays where they were typing (fac-as77.1.9).
-created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "em-$epic" --no-focus) || {
+# The new tab in the project's space, labelled with the Epic's title and id so the
+# person can read which Epic each EM leads in the sidebar: herdr creates tabs at the
+# end, so each EM stands after the PM and the EMs before it. The title is capped at 40
+# characters, counted as characters rather than bytes so a title with accented or
+# wide letters is cut whole, because a full long title makes the label too wide to
+# read; the pane inside the tab is named separately by start through bin/pm-pane, so
+# routing keeps its machine name whatever this label reads. It takes no focus, as
+# factory new's open_manager opens a Manager, so the person's screen stays where they
+# were typing (fac-as77.1.9).
+tab_title=$(printf '%s' "$title" | python3 -c 'import sys; print(sys.stdin.read()[:40].strip(), end="")')
+if [ -n "$tab_title" ]; then
+	tab_label="$tab_title · $epic"
+else
+	tab_label=$epic
+fi
+created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
 	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
 	exit 1
 }
@@ -349,8 +470,10 @@ worktree_real=$(cd "$worktree" && pwd -P) || worktree_real=$worktree
 encoded_worktree=$(printf '%s' "$worktree_real" | sed 's|^/||' | tr '/\\:' '---')
 session_dir="$factory/pm-agent/sessions/--$encoded_worktree--"
 existing_sessions=$(ls "$session_dir"/*.jsonl 2>/dev/null || true)
-# Whether a session this start created has recorded a user message, pi's first
-# message being the entry whose message role is user in the session's JSONL.
+# Whether a session this start created has begun: it recorded a user message, pi's
+# first message being the entry whose message role is user in the session's JSONL.
+# A blocked start records no such entry and no session file at all (below), so this
+# test alone never sees the blocked Epic Manager begin.
 session_started() {
 	[ -d "$session_dir" ] || return 1
 	EXISTING_SESSIONS=$existing_sessions SESSION_DIR=$session_dir python3 -c '
@@ -388,37 +511,82 @@ herdr pane run "$new_pane" "FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $fac
 	echo "em: the tab for $epic opened, but the Epic Manager could not start in it" >&2
 	exit 1
 }
-# Typing the start command is not the EM starting: pi may stop at a question before
-# its first message, with herdr showing the pane idle and nothing saying so. Wait a
-# bounded time for the session to record that message, and fail plainly, naming the
-# pane and what it last shows, when it has not (fac-mre8.34).
+# How long either wait below may take, in seconds: FACTORY_EM_START_TIMEOUT names it,
+# for a caller that must not wait a minute, and anything that is not a count of
+# seconds is the minute.
 start_timeout=${FACTORY_EM_START_TIMEOUT:-60}
 case "$start_timeout" in
 *[!0-9]* | '')
 	start_timeout=60
 	;;
 esac
-elapsed=0
-while ! session_started; do
-	if [ "$elapsed" -ge "$start_timeout" ]; then
-		# What the pane shows, in one line: pi's own last line is its footer
-		# even when it has stopped at a question above it, so a line ending
-		# in ? among the last few shown names the stall; without one, the
-		# last shown lines are what there is to quote.
-		pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
-		shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-		last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
-		if [ -z "$last_shown" ]; then
-			last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
-		fi
-		if [ -n "$last_shown" ]; then
-			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows: $last_shown" >&2
-		else
-			echo "em: $pane did not record its first message within $start_timeout seconds, and its pane last shows nothing" >&2
-		fi
-		exit 1
+# A start that never began, said in one sentence naming the pane and what it last
+# shows: pi's own last line is its footer even when it has stopped at a question
+# above it, so a line ending in ? among the last few shown names the stall; without
+# one, the last shown lines are what there is to quote (fac-mre8.34). The caller
+# names what did not happen in the words before that tail.
+fail_start() {
+	pane_text=$(herdr pane read "$new_pane" 2>/dev/null)
+	shown_lines=$(printf '%s\n' "$pane_text" | sed '/^[[:space:]]*$/d' | tail -n 5 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+	last_shown=$(printf '%s\n' "$shown_lines" | grep '?$' | tail -n 1)
+	if [ -z "$last_shown" ]; then
+		last_shown=$(printf '%s\n' "$shown_lines" | tail -n 3 | awk 'NR > 1 { printf " / " } { printf "%s", $0 }')
 	fi
-	sleep 1
-	elapsed=$((elapsed + 1))
-done
+	if [ -n "$last_shown" ]; then
+		echo "em: $pane $1, and its pane last shows: $last_shown" >&2
+	else
+		echo "em: $pane $1, and its pane last shows nothing" >&2
+	fi
+	exit 1
+}
+# Waits until the command named by the remaining arguments succeeds, at most
+# start_timeout seconds, one check a second: the caller names what has not
+# happened in $1, in the words fail_start says before its tail, and the command
+# is the test that would show it has happened -- a running pi in the pane for a
+# blocked start, a recorded first message for any other.
+wait_for_start() {
+	did_not_happen=$1
+	shift
+	elapsed=0
+	while ! "$@" >/dev/null 2>&1; do
+		if [ "$elapsed" -ge "$start_timeout" ]; then
+			fail_start "$did_not_happen"
+		fi
+		sleep 1
+		elapsed=$((elapsed + 1))
+	done
+}
+# A blocked start is decided here, from the Chains file, before the wait for a first
+# message: while a Factory role has no model the model-roles block refuses that
+# message, and pi writes a session file only once it holds a user or assistant
+# message, so a blocked Epic Manager leaves no file and no entry for session_started
+# to find -- waiting for one would time out on a Manager that has begun
+# (fac-as77.29.3). The file read is the one the EM routes on, by the rule pi-chains
+# and project-manager/model-roles.ts share: this pane's own Chains file when it
+# exists, else the Managers' folder's chains.json (install links it to the Mac-wide
+# file). bin/missing-model-roles exits 1 exactly while a role is missing; any other
+# exit is a check that did not run, which blocks nothing, as the extension treats it.
+blocked_chains_file="$factory/pm-agent/chains.json"
+if [ -f "$factory/pm-agent/chains/$pane.json" ]; then
+	blocked_chains_file="$factory/pm-agent/chains/$pane.json"
+fi
+"$factory/bin/missing-model-roles" "$blocked_chains_file" >/dev/null 2>&1
+blocked_status=$?
+if [ "$blocked_status" -eq 1 ]; then
+	# Blocked is not started: pi may have exited in the pane without ever running
+	# (on a blank Chains file it once did, before the warning could show), and the
+	# Chains file alone cannot tell a blocked Manager standing open from that exit.
+	# So em waits until herdr shows pi running in the pane, through
+	# bin/pm-find-manager, the one test the launchers make for a running Manager,
+	# and only then prints the pane; while no pi runs there it fails as a stalled
+	# start does, naming the pane and what it last shows (fac-as77.29.5).
+	wait_for_start "is not running blocked after pi was started in it within $start_timeout seconds" "$factory/bin/pm-find-manager" "$pane" "$own_pane"
+	printf '%s\n' "$pane"
+	exit 0
+fi
+# Typing the start command is not the EM starting: pi may stop at a question before
+# its first message, with herdr showing the pane idle and nothing saying so. Wait a
+# bounded time for the session to record that message, and fail plainly, naming the
+# pane and what it last shows, when it has not (fac-mre8.34).
+wait_for_start "did not record its first message within $start_timeout seconds" session_started
 printf '%s\n' "$pane"

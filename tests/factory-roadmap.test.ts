@@ -38,6 +38,33 @@ const runOrFail = (repo: string, args: Array<string>): string => {
 	return result.stdout.trim();
 };
 
+/** One project's root Bead in a scratch repo, at the priority and state the options name. */
+const rootBead = (repo: string, options: { priority?: number; due?: string; status?: string } = {}): string => {
+	const args = [
+		"create",
+		"--silent",
+		"--type=epic",
+		`--title=${basename(repo)}`,
+		"--labels=project-root",
+		`-p=${options.priority ?? 2}`,
+	];
+
+	if (options.due) {
+		args.push(`--due=${options.due}`);
+	}
+
+	const id = runOrFail(repo, args);
+	assert.match(id, /^[a-z]+-[a-z0-9]+$/, "bd hands back the new root Bead's id");
+
+	if (options.status === "deferred") {
+		runOrFail(repo, ["update", id, "-s", "deferred"]);
+	} else if (options.status === "closed") {
+		runOrFail(repo, ["close", id]);
+	}
+
+	return id;
+};
+
 /** One temporary Mac: a HOME holding the projects file, and scratch git repos with real Beads. */
 const makeHarness = (): Harness => {
 	const dir = scratchDir("factory-roadmap-");
@@ -69,29 +96,6 @@ const makeHarness = (): Harness => {
 		return worktree;
 	};
 
-	const rootBead = (repo: string, options: { priority?: number; due?: string; status?: string } = {}): string => {
-		const args = [
-			"create",
-			"--silent",
-			"--type=epic",
-			`--title=${basename(repo)}`,
-			"--labels=project-root",
-			`-p=${options.priority ?? 2}`,
-		];
-		if (options.due) {
-			args.push(`--due=${options.due}`);
-		}
-		const id = runOrFail(repo, args);
-		assert.match(id, /^[a-z]+-[a-z0-9]+$/, "bd hands back the new root Bead's id");
-		if (options.status === "deferred") {
-			runOrFail(repo, ["update", id, "-s", "deferred"]);
-		} else if (options.status === "closed") {
-			runOrFail(repo, ["close", id]);
-		}
-
-		return id;
-	};
-
 	return {
 		dir,
 		home,
@@ -115,6 +119,7 @@ const makeHarness = (): Harness => {
 				cwd: repo,
 				encoding: "utf8",
 			});
+
 			assert.equal(result.status, 0, `bd list: ${result.stderr || result.stdout}`);
 
 			return result.stdout;
@@ -125,6 +130,7 @@ const makeHarness = (): Harness => {
 /** Run a test's body on its own temporary Mac, then remove the Mac. */
 const onMac = (body: (harness: Harness) => void): void => {
 	const harness = makeHarness();
+
 	try {
 		body(harness);
 	} finally {
@@ -132,14 +138,22 @@ const onMac = (body: (harness: Harness) => void): void => {
 	}
 };
 
+/** The JSON values a parsed body can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before the test reads its fields. */
+function isRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A guard that checks parsed JSON before the test reads it as a list of records. */
-function isRecordList(value: unknown): value is Array<Record<string, unknown>> {
-	return Array.isArray(value) && value.every((row) => typeof row === "object" && row !== null && !Array.isArray(row));
+function isRecordList(value: unknown): value is Array<Record<string, JsonValue>> {
+	return Array.isArray(value) && value.every(isRecord);
 }
 
 /** The output rows naming projects, in the order the command printed them. */
 const projectRows = (stdout: string): Array<string> =>
-	stdout.split("\n").filter((line) => /^[a-z0-9][a-z0-9._-]*  P[0-4]/.test(line));
+	stdout.split("\n").filter((line) => /^[a-z0-9][a-z0-9._-]* {2}P[0-4]/.test(line));
 
 void test("roadmap changes nothing in any project's Beads", () => {
 	onMac((harness) => {
@@ -211,7 +225,7 @@ void test("roadmap names a project with no root, a missing folder and an unreada
 		const result = harness.run(["roadmap"]);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.match(result.stdout, /^good  P1/m, "the project with a root still lists");
+		assert.match(result.stdout, /^good {2}P1/m, "the project with a root still lists");
 		assert.match(result.stdout, /^noroot: has no root Bead/m, "the project with no root is named");
 		assert.match(result.stdout, /^missing: listed folder is missing/m, "the missing folder is named");
 		assert.match(
@@ -240,8 +254,8 @@ void test("roadmap sets the paused and retired projects apart from the active on
 			rows.map((row) => row.split("  ")[0]),
 			["active", "paused", "retired"],
 		);
-		assert.match(result.stdout, /Paused:\npaused  P0  paused/, "the paused project sits apart, marked paused");
-		assert.match(result.stdout, /Retired:\nretired  P0  retired/, "the retired project sits apart, marked retired");
+		assert.match(result.stdout, /Paused:\npaused {2}P0 {2}paused/, "the paused project sits apart, marked paused");
+		assert.match(result.stdout, /Retired:\nretired {2}P0 {2}retired/, "the retired project sits apart, marked retired");
 		const activeRow = rows.find((row) => row.startsWith("active")) ?? "";
 		assert.doesNotMatch(activeRow, /paused|retired/, "the active project carries neither mark");
 	});
@@ -250,6 +264,7 @@ void test("roadmap sets the paused and retired projects apart from the active on
 void test("roadmap lists a project once from its root Bead when a child Epic inherited the root Bead's label", () => {
 	onMac((harness) => {
 		const alpha = harness.scratch("alpha");
+
 		// The stray is made first and nested under the root afterwards, so it is the
 		// earliest labelled Epic in the project. A child made under the root by hand
 		// would always be newer and could never be mistaken for the root by a reader
@@ -263,6 +278,7 @@ void test("roadmap lists a project once from its root Bead when a child Epic inh
 			"--labels=project-root",
 			"-p=0",
 		]);
+
 		const root = harness.rootBead(alpha, { priority: 2 });
 		runOrFail(alpha, ["update", stray, "--parent", root]);
 		harness.setProjects([alpha]);
@@ -274,7 +290,7 @@ void test("roadmap lists a project once from its root Bead when a child Epic inh
 			["alpha"],
 			"the project is listed once",
 		);
-		assert.match(result.stdout, /^alpha  P2/m, "the row carries the root Bead's priority, not the child's");
+		assert.match(result.stdout, /^alpha {2}P2/m, "the row carries the root Bead's priority, not the child's");
 
 		const data = harness.run(["roadmap", "--json"]);
 		assert.equal(data.status, 0, data.stderr || data.stdout);
@@ -336,6 +352,7 @@ void test("roadmap lists active projects by priority then due date and marks the
 		);
 		const charlieRow = rows.find((row) => row.startsWith("charlie")) ?? "";
 		assert.match(charlieRow, /OVERDUE/, "the past-due project is marked overdue");
+
 		for (const row of rows.filter((row) => !row.startsWith("charlie"))) {
 			assert.doesNotMatch(row, /OVERDUE/, `${row.split("  ")[0]} is not overdue`);
 		}

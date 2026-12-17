@@ -53,9 +53,16 @@ unset PM_MODEL GM_MODEL CHAINS WORKSPACE PROJECTS_DIR
 # it changes nothing here either.
 unset WORKSPACE
 PROJECTS_DIR=${PROJECTS_DIR:-$HOME/Projects}
-# The GM's model, chain/gm unless the Profile names another beside PM_MODEL (fac-as77.1.7).
-PM_MODEL=${PM_MODEL:-chain/pm}
-GM_MODEL=${GM_MODEL:-chain/gm}
+# The GM's model, the gm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
+# the Profile names another (fac-as77.1.7). While any role has no model the GM still
+# starts on it and the model-roles block in its session warns and refuses prompts
+# (fac-as77.29.3): there is no fallback to another role's model. When the gm role itself
+# has no model, pi-chains registers no chain/gm model for it -- and no chain provider
+# at all while no role has one, a blank file or all empty lists -- so the model-roles
+# extension registers a placeholder chain/gm model that routes nowhere for pi to open
+# on; once the roles are set pi-chains' re-read registers the real model in its place
+# and the next prompt runs on it, with no restart (fac-as77.29.5).
+GM_MODEL=${GM_MODEL:-$("$factory/bin/archon-roles" --chain gm)}
 
 # The project's settings and the parent shell's Run state never reach a GM: the projects
 # folder carries no .archon/.env to read, and an inherited Notices file, branch, check
@@ -96,28 +103,6 @@ fi
 
 export LIBRARY ARCHON_HOME
 export PI_SKIP_VERSION_CHECK=1
-# A Mac whose Chains file names no gm role starts its GM on PM_MODEL, with one line
-# saying which role was missing (fac-as77.1.7). The check runs only when GM_MODEL names
-# a Chain (chain/<role>): a direct model needs no role in the Chains file. It sits here,
-# after the jump to a running GM above, so only a fresh start prints the line.
-case "$GM_MODEL" in
-chain/*)
-	gm_role=${GM_MODEL#chain/}
-	chains_file=${CHAINS:-$HOME/.config/factory/chains.json}
-	if ! python3 -c '
-import json, sys
-try:
-    data = json.load(open(sys.argv[1]))
-    entries = data.get(sys.argv[2]) if isinstance(data, dict) else None
-except Exception:
-    sys.exit(1)
-sys.exit(0 if isinstance(entries, list) and entries else 1)
-' "$chains_file" "$gm_role" 2>/dev/null; then
-		echo "gm: the Chains file names no $gm_role role, so the GM starts on PM_MODEL ($PM_MODEL)." >&2
-		GM_MODEL=$PM_MODEL
-	fi
-	;;
-esac
 # The Factory's own pi folder, which scripts/install.sh sets up: the GM loads only
 # its own folder's packages, skills, extensions and the login linked into it, as a
 # Manager does.
@@ -155,7 +140,9 @@ export FACTORY_NOTICES_FILE FACTORY_ACCUMULATED_FILE BEADS_BOARD_PORT
 
 # Like every Manager start, the GM names pi-herdr-ding's hold command from its own
 # folder, unless the environment already names one, so a person's own choice wins
-# (fac-as77.6.1); it costs nothing where pi-herdr-ding is not loaded.
+# (fac-as77.6.1); it costs nothing where pi-herdr-ding is not loaded. The GM's folder
+# has no Beads project, so `factory quiet` holds there and the GM's turns stay silent
+# (fac-as77.37.2).
 PI_HERDR_DING_HOLD_COMMAND=${PI_HERDR_DING_HOLD_COMMAND:-factory quiet --project .}
 export PI_HERDR_DING_HOLD_COMMAND
 

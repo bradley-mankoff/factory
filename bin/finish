@@ -18,6 +18,12 @@
 #   withheld         a build's spec-withheld or standards-withheld node: the review that
 #                    withheld approval, such as "the spec review". The node writes it only
 #                    after its findings are commented on the Bead.
+#   review-only      factory-epic-review's land-epic node: why an approved review landed
+#                    nothing because the base it judged is one PROTECTED_TARGETS in
+#                    the Profile protects, so the Run completed as a recorded verdict.
+#                    The identifiers it judged are the epic-target artifacts
+#                    beside it: epic-target (the base branch), epic-base-commit,
+#                    epic-head and epic-joined-tree.
 #   demo-failed      the gated Workflow's ask-human node: the demo left no video, so the
 #                    Human gate never opened.
 #   bead-state       bin/close-bead: what became of the Bead, either "closed the Bead"
@@ -52,9 +58,10 @@
 # commits, for commits found only on the branch, and for uncommitted changes in every
 # Archon version, and under Archon 0.19.0 also when the pull request check itself fails.
 # A withheld Run's line is the same bare shape with one more instruction: adopt or drop
-# the work on its branch first, because bin/land does not land a withheld Run and the
-# adopting Run starts from that branch. An epic review is the exception in both
-# directions (fac-as77.26.1): its branch is cut from the Epic branch at its head and its
+# the work on its branch first, as the Project Manager's answer names, because
+# bin/land does not land a withheld Run and the adopting Run starts from that
+# branch. An epic review is the exception in both directions (fac-as77.26.1):
+# its branch is cut from the Epic branch at its head and its
 # nodes commit nothing, so the branch duplicates the Epic branch and holds nothing to
 # adopt or drop. After bin/finish, the last node, has run, Archon assesses a completed
 # Run's worktree and removes it when the tree is clean and no commit sits on no remote
@@ -63,7 +70,8 @@
 # that rule by construction, because the Epic branch itself is on the remote, so
 # bin/finish predicts the removal it cannot yet see and the Notice says the worktree
 # goes with the Run and names no removal command. The prediction holds only for an
-# ending that completes the Run — a withheld note or a real landing (`landed`):
+# ending that completes the Run — a withheld note, a review-only note or a real landing
+# (`landed`):
 # Archon releases only on its completed path, and a Run with a failed node takes its
 # failure path, which never assesses or releases the worktree. factory-epic-review's
 # tell-project-manager runs with trigger_rule: all_done, so bin/finish also runs
@@ -115,6 +123,7 @@ landing=$(note landing)
 held=$(note held)
 rejected=$(note rejected)
 withheld=$(note withheld)
+review_only=$(note review-only)
 demo_failed=$(note demo-failed)
 bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
@@ -140,6 +149,21 @@ if [ "$workflow" = factory-research ]; then
 	notice="Research Run $run $how"
 else
 	bead=$("$here/bead" --id "$message")
+	# What an epic review judged, from the artifacts its epic-target node saved beside
+	# the notes: the base branch and its commit, the Epic head and the joined tree. A
+	# review-only or withheld epic review's Notice names them, so the Project Manager
+	# knows exactly what the verdict covered; an ending with none of them saved (a join
+	# that never produced a tree) keeps the plainer sentences below.
+	what_epic_review_judged=
+	if [ "$workflow" = factory-epic-review ]; then
+		epic_base_branch=$(note epic-target)
+		epic_base_commit=$(note epic-base-commit)
+		epic_head=$(note epic-head)
+		epic_joined_tree=$(note epic-joined-tree)
+		if [ -n "$epic_base_branch" ] && [ -n "$epic_base_commit" ] && [ -n "$epic_head" ] && [ -n "$epic_joined_tree" ]; then
+			what_epic_review_judged="base branch $epic_base_branch at commit $epic_base_commit, Epic head $epic_head, joined tree $epic_joined_tree"
+		fi
+	fi
 	if [ -e "$artifacts/no-commits" ]; then
 		# The task node's checks leave this marker instead of running the check when
 		# the Run made no commits, so its branch carries nothing unlanded either.
@@ -155,8 +179,25 @@ else
 		# A withheld review ends the Run before the landing, and its node comments the
 		# findings on the Bead before it writes this note. A review stop is not a broken
 		# Run, so the Notice names the review and where its findings are rather than
-		# sending the Project Manager to look for a node that failed (fac-8yb).
-		how="ended at $withheld, which withheld approval; the findings are on Bead $bead"
+		# sending the Project Manager to look for a node that failed (fac-8yb). An epic
+		# review's withholding also says nothing was landed and names what it judged, as
+		# a review-only approved ending does below (fac-as77.51.3).
+		if [ -n "$what_epic_review_judged" ]; then
+			how="ended at $withheld, which withheld approval, so nothing was landed ($what_epic_review_judged); the findings are on Bead $bead"
+		else
+			how="ended at $withheld, which withheld approval; the findings are on Bead $bead"
+		fi
+	elif [ -n "$review_only" ]; then
+		# Both reviews approved and the check passed, and the landing node stopped
+		# there because the Profile protects the base the review judged: the Run
+		# completed as a recorded verdict with nothing landed, which the Notice says
+		# alongside the reason the note carries and the identifiers the verdict
+		# covered (fac-as77.51.3).
+		if [ -n "$what_epic_review_judged" ]; then
+			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only: $what_epic_review_judged)"
+		else
+			how="ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed ($review_only)"
+		fi
 	elif [ -n "$demo_failed" ]; then
 		# A demo with no video ends the Run before the gate, so `landing` and `held` are the
 		# notes bin/land wrote before it and would report a landing no gate decided. The
@@ -231,13 +272,13 @@ if [ -n "$branch" ]; then
 	# a clean tree and no commit on no remote, and Archon removes the worktree once
 	# this last node has run. Only an epic review's Notice predicts it, because its
 	# branch duplicates the Epic head by construction, and only for an ending that
-	# completes the Run — a withheld note or a real landing: a failed Run's worktree
-	# is never released, clean or not, so it keeps the bare command below. A count
-	# that cannot be read never earns the prediction, so an unreadable tree keeps a
-	# removal command.
+	# completes the Run — a withheld note, a review-only note or a real landing: a
+	# failed Run's worktree is never released, clean or not, so it keeps the bare
+	# command below. A count that cannot be read never earns the prediction, so an
+	# unreadable tree keeps a removal command.
 	released_with_run=
 	unpushed_count=
-	if [ "$workflow" = factory-epic-review ] && { [ -n "$withheld" ] || [ -n "$landed" ]; }; then
+	if [ "$workflow" = factory-epic-review ] && { [ -n "$withheld" ] || [ -n "$review_only" ] || [ -n "$landed" ]; }; then
 		if [ -z "$tree_status" ]; then
 			unpushed_count=$(git rev-list --count HEAD --not --remotes 2>/dev/null) || unpushed_count=
 			if [ "$unpushed_count" = 0 ]; then released_with_run=1; fi
@@ -254,7 +295,7 @@ if [ -n "$branch" ]; then
 		# the landed line below instead.
 		notice="$bare_removal"
 	elif [ -n "$withheld" ]; then
-		notice="$notice When you no longer need it, adopt or drop the work on its branch first, then remove its worktree: archon complete $branch. $refusal"
+		notice="$notice When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, then remove its worktree: archon complete $branch. $refusal"
 	elif [ -n "$landed" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
 	elif [ -n "$nothing_unlanded" ]; then

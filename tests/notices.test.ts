@@ -132,6 +132,7 @@ const readStatuses = (statusFile: string): Map<string, string> => {
 
 	for (const line of fs.readFileSync(statusFile, "utf8").split("\n")) {
 		if (!line.trim()) {continue;}
+
 		const parsed: unknown = JSON.parse(line);
 
 		if (!isRecord(parsed)) {continue;}
@@ -163,11 +164,13 @@ void test("a report kept for a project below the priority floor arrives at its n
 	execFileSync("git", ["-C", project, "config", "user.name", "Factory Test"]);
 	execFileSync("git", ["-C", project, "config", "user.email", "factory-test@example.com"]);
 	execFileSync("bd", ["init", "--role", "maintainer", "--quiet"], { cwd: project });
+
 	const created = spawnSync(
 		"bd",
 		["create", "--silent", "--type=epic", "--title=calc", "--labels=project-root", "-p=3"],
 		{ cwd: project, encoding: "utf8" },
 	);
+
 	assert.equal(created.status, 0, `bd create: ${created.stderr || created.stdout}`);
 	const profileDir = path.join(machine.home, ".config", "factory");
 	fs.mkdirSync(profileDir, { recursive: true });
@@ -197,6 +200,7 @@ exit 0
 	writeNotice(machine, old);
 	const report = "The board export is broken in calc.";
 	const reportPm = path.join(import.meta.dirname, "..", "bin", "report-pm");
+
 	const kept = spawnSync(reportPm, [project, report], {
 		cwd: machine.dir,
 		encoding: "utf8",
@@ -207,6 +211,7 @@ exit 0
 			HERDR_LOG: herdrLog,
 		},
 	});
+
 	assert.equal(kept.status, 0, kept.stderr);
 	assert.match(kept.stdout, /next woken/, "report-pm says the report waits until the project is next woken");
 	const herdrCalls = fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean);
@@ -223,6 +228,7 @@ exit 0
 
 	const firstLog = logFile(machine, "first");
 	const first = startPi(machine, { log: firstLog }, t);
+
 	try {
 		await first.ready();
 		const [request] = await waitForRequests(firstLog, 1);
@@ -237,6 +243,7 @@ exit 0
 	writeNotice(machine, fresh);
 	const nextLog = logFile(machine, "next");
 	const next = startPi(machine, { log: nextLog }, t);
+
 	try {
 		await next.ready();
 		const [request] = await waitForRequests(nextLog, 1);
@@ -308,7 +315,7 @@ function makeGmFactory(machine: Machine): { factory: string; stubBin: string } {
 	const repoRoot = path.join(import.meta.dirname, "..");
 	const factory = path.join(machine.dir, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/notices.ts", "project-manager/shared.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/missing-roles-query.ts", "project-manager/notices.ts", "project-manager/shared.md"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -507,15 +514,19 @@ void test("a session that starts when the status file already exists refreshes i
 	fs.utimesSync(statusFile, old, old);
 	const stale = fs.statSync(statusFile).mtimeMs;
 	const next = startPi(machine, { log: logFile(machine, "next") }, t);
+
 	try {
 		await next.ready();
 		const start = Date.now();
 		let fresh = fs.statSync(statusFile).mtimeMs;
+
 		while (fresh <= stale) {
 			if (Date.now() - start > 5000) {break;}
+
 			await sleep(50);
 			fresh = fs.statSync(statusFile).mtimeMs;
 		}
+
 		assert.ok(fresh > stale, "the new session refreshed the status file left by the earlier session");
 		assert.ok(Date.now() - fresh < 60_000, "the refresh is the new session's start, not the old file");
 	} finally {
@@ -720,6 +731,7 @@ void test("a session restart delivers only a small bounded batch, oldest first",
 	];
 
 	for (const line of lines) {writeNotice(machine, line);}
+
 	// The reply is held, so the first batch's run never settles while later reads happen.
 	fs.writeFileSync(machine.replyHold, "");
 	const nextLog = logFile(machine, "next");
@@ -864,6 +876,7 @@ void test("a Notice delivered in an aborted run is acted on when a later run of 
 	const line = "2026-11-19 10:25 Run 72c07607 (factory-build) for Bead fac-10 ended failed.";
 	fs.writeFileSync(machine.replyHold, "");
 	const first = startPi(machine, { log: firstLog }, t);
+
 	try {
 		await first.ready();
 		writeNotice(machine, line);
@@ -907,6 +920,7 @@ void test("a Notice delivered in a provider-error run is acted on when a later r
 	const replyFail = path.join(machine.dir, "fail-replies");
 	fs.writeFileSync(replyFail, "");
 	const first = startPi(machine, { log: firstLog, replyFail }, t);
+
 	try {
 		await first.ready();
 		writeNotice(machine, line);
@@ -947,6 +961,7 @@ void test("a new session in the same process does not settle the earlier session
 	const line = "2026-11-19 10:25 Run 72c07607 (factory-build) for Bead fac-10 ended failed.";
 	fs.writeFileSync(machine.replyHold, "");
 	const pi = startPi(machine, {}, t);
+
 	try {
 		await pi.ready();
 		writeNotice(machine, line);

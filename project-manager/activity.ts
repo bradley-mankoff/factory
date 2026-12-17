@@ -68,6 +68,7 @@ export default function activity(pi: ExtensionAPI): void {
 		const pane = process.env.FACTORY_PM_AGENT;
 
 		if (process.env.WORKFLOW_ID || !pane) {return;}
+
 		// SAFETY: Reply's every field is optional, so branding the turn's message never claims a field is present; modelOf, the timestamp and the usage all fall back when a field is missing.
 		const reply = event.message as Reply;
 		stdoutOf(

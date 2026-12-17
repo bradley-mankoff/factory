@@ -147,6 +147,17 @@ function withheldNote(workflow: string, id: string): string {
 	return written[1];
 }
 
+/**
+ * The identifiers epic-target saved for one epic review, as bin/finish reads them back
+ * beside the notes: the base branch and commit, the Epic head and the joined tree.
+ */
+function epicIdentifiers(h: Harness): void {
+	h.note("epic-target", "review-base\n");
+	h.note("epic-base-commit", "base-commit-1\n");
+	h.note("epic-head", "epic-head-1\n");
+	h.note("epic-joined-tree", "joined-tree-1\n");
+}
+
 void test("a landed build Run's Notice names the Run, the Workflow, the Bead and the landing", () => {
 	const h = makeHarness();
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
@@ -530,7 +541,7 @@ void test("an epic review's landed Notice names the direct removal and cites the
 	);
 });
 
-void test("a withheld Run's Notice says to adopt or drop its work before removing the worktree", () => {
+void test("a withheld Run's Notice says to adopt or drop its work, as its Project Manager's answer names, before removing the worktree", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
@@ -541,7 +552,7 @@ void test("a withheld Run's Notice says to adopt or drop its work before removin
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
-			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, " +
+			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,
 	);
@@ -810,6 +821,61 @@ void test("a clean build Run with nothing unpushed still names the bare removal,
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-build-1795000000053");
+});
+
+void test("an approved review-only epic review's Notice says both reviews approved, that nothing was landed, and names the base commit, Epic head and joined tree", () => {
+	// land-epic leaves `review-only` instead of calling factory land when the base is
+	// one the Profile protects: the Run completes with its verdict recorded and
+	// nothing landed, and the Notice has to tell that ending apart from a landing
+	// and from a failed Run (fac-as77.51.3).
+	const h = makeHarness();
+	h.note("review-only", "the Profile protects repo's review-base in PROTECTED_TARGETS\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
+	);
+});
+
+void test("a withheld epic review's Notice says the review withheld, that nothing was landed, and names the base commit, Epic head and joined tree", () => {
+	// The other review-only ending: a withholding review stops the Run before any
+	// landing, and its Notice names the same three identifiers beside the withholding,
+	// so the Project Manager knows exactly what was judged even though nothing landed.
+	const h = makeHarness();
+	h.note("withheld", "the spec review\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended at the spec review, which withheld approval, so nothing was landed (base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1); the findings are on Bead fac-1.",
+	);
+});
+
+void test("a clean approved review-only epic review says its worktree goes with the Run, as a withheld one does", () => {
+	// A review-only ending completes the Run (no failed node), so Archon's completed-Run
+	// assessment releases a clean worktree at the pushed Epic head exactly as it does for
+	// a withheld review or a landing: the Notice predicts that removal and names none.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000060");
+	h.note("review-only", "the Profile protects repo's review-base in PROTECTED_TARGETS\n");
+	epicIdentifiers(h);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1). Its worktree goes with the Run, so no removal is needed.",
+	);
+	assert.doesNotMatch(line, /archon complete/);
 });
 
 void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {
