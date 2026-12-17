@@ -21,6 +21,7 @@ const root = join(import.meta.dirname, "..");
 type Mac = {
 	dir: string;
 	home: string;
+	main: string;
 	run: string;
 	remote: string;
 	artifacts: string;
@@ -72,6 +73,11 @@ const makeMac = (options: {
 	// serves the pushed head: GitHub serving the previous head for a short while after a
 	// force-push, as an adopted Run that rebased found it (fac-mre8.21).
 	staleHeadReads?: number;
+	// The command the project's `.archon/.env` names as AFTER_LAND, written there as
+	// install writes a project's keys, with the file kept out of git through
+	// info/exclude the way install keeps it, so the main checkout stays clean
+	// (fac-mre8.39).
+	afterLand?: string;
 }): Mac => {
 	const dir = scratchDir("factory-land-");
 	const home = join(dir, "home");
@@ -255,6 +261,12 @@ exit 0
 		execFileSync("git", ["-C", main, "push", "-q", "origin", branch]);
 	}
 
+	if (options.afterLand !== undefined) {
+		mkdirSync(join(main, ".archon"), { recursive: true });
+		writeFileSync(join(main, ".archon", ".env"), `AFTER_LAND=${JSON.stringify(options.afterLand)}\n`);
+		writeFileSync(join(main, ".git", "info", "exclude"), ".archon/\n", { flag: "a" });
+	}
+
 	// The Run works in its own worktree, on its own branch, and commits there.
 	execFileSync("git", ["-C", main, "worktree", "add", "-q", "-b", "run-1", run, options.base]);
 	writeFileSync(join(run, "squash.txt"), "landed by the Run\n");
@@ -316,7 +328,7 @@ exit 0
 		return spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env: childEnv });
 	};
 
-	return { dir, home, run, remote, artifacts, ghLog, ghStaleHead, land };
+	return { dir, home, main, run, remote, artifacts, ghLog, ghStaleHead, land };
 };
 
 /**
@@ -381,6 +393,39 @@ const assertEveryGhCallNamesRepo = (mac: Mac, repo: string): void => {
 const assertPullRequestHead = (mac: Mac, head: string): void => {
 	const created = ghArguments(mac).find((call) => call[1] === "create") ?? [];
 	assert.equal(flagValue(created, "--head"), head, "the pull request names the Run's branch on origin's owner");
+};
+
+/** The main checkout's branch head, as git sees it there. */
+const mainHead = (mac: Mac): string =>
+	execFileSync("git", ["-C", mac.main, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+/**
+ * Waits until the file at the path holds every line given, then reads it: the background
+ * AFTER_LAND command may still be writing after bin/land has printed, so a single read
+ * could see the file before the words a test is checking for have landed in it — or,
+ * for a file the command creates by writing to it, in the instant between its creation
+ * and its first write.
+ */
+const waitForFileToHold = (path: string, lines: Array<string>): string => {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		if (existsSync(path)) {
+			const held = readFileSync(path, "utf8");
+
+			if (lines.every((line) => held.includes(line))) {return held;}
+		}
+
+		execFileSync("sleep", ["0.05"]);
+	}
+
+	return readFileSync(path, "utf8");
+};
+
+/** The AFTER_LAND log file a landing's output names, the sentence's full stop taken off. */
+const afterLandLog = (stdout: string): string => {
+	const match = stdout.match(/logging to (\S+)\./);
+	assert.ok(match, "the landing names the file AFTER_LAND logs to");
+
+	return match[1];
 };
 
 /** A note bin/land leaves in the Run's artifacts, or an empty string. */
@@ -1376,6 +1421,162 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			["comments", "add", "fac-1", "Run run-123 http://127.0.0.1:3090/console/r/run-123, Workflow factory-build: squashed onto pm/branch and pushed it"],
 			["close", "fac-1", "--reason", "squashed onto pm/branch and pushed it"],
 		]);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing fast-forwards the main checkout when it stands clean on the target branch", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		execFileSync("git", ["-C", mac.main, "checkout", "-q", "pm/branch"]);
+		const before = mainHead(mac);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the target branch moved on the remote");
+		assert.equal(mainHead(mac), ref(mac, "pm/branch"), "the main checkout fast-forwarded to the landed target");
+		assert.equal(readFileSync(join(mac.main, "squash.txt"), "utf8"), "landed by the Run, refined\n", "the landed work is in the main checkout");
+		assert.match(result.stdout, /Updated the main checkout/, "the landing says the main checkout was updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull-request landing fast-forwards the main checkout to the landed branch, fetching from origin's push address", () => {
+	// Every Run landing updates the main checkout, the pull-request one included:
+	// origin names a GitHub address the fetch cannot reach, so the update fetches
+	// from origin's push address, beside the repo, as the landing itself pushed there
+	// (fac-mre8.39).
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", origin: "https://github.com/example/calc.git" });
+
+	try {
+		const before = mainHead(mac);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.match(ghCalls(mac), /^pr merge --squash /m, "the pull request merged");
+		assert.notEqual(ref(mac, "main"), before, "the target branch moved on the remote");
+		assert.equal(mainHead(mac), ref(mac, "main"), "the main checkout fast-forwarded to the landed target");
+		assert.equal(readFileSync(join(mac.main, "squash.txt"), "utf8"), "landed by the Run, refined\n", "the landed work is in the main checkout");
+		assert.match(result.stdout, /Updated the main checkout/, "the landing says the main checkout was updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing leaves a dirty main checkout alone and prints one plain sentence saying why", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		execFileSync("git", ["-C", mac.main, "checkout", "-q", "pm/branch"]);
+		writeFileSync(join(mac.main, "README.md"), "uncommitted work in the main checkout\n");
+		const before = mainHead(mac);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the landing still reached the target branch");
+		assert.equal(mainHead(mac), before, "the dirty main checkout did not move");
+		assert.equal(readFileSync(join(mac.main, "README.md"), "utf8"), "uncommitted work in the main checkout\n", "the uncommitted work stands");
+		assert.match(result.stdout, /was not updated because it has uncommitted changes\./, "one plain sentence says why the main checkout was not updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing leaves a main checkout on another branch alone and prints one plain sentence saying why", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const before = mainHead(mac);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the landing still reached the target branch");
+		assert.equal(mainHead(mac), before, "the main checkout on another branch did not move");
+		assert.match(result.stdout, /was not updated because it is on main, not pm\/branch\./, "one plain sentence says why the main checkout was not updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing runs the project's AFTER_LAND command in the updated main checkout, in the background, logging to the file its output names", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		afterLand: "echo out; echo err >&2; echo ran > after-land-ran.txt",
+	});
+
+	try {
+		execFileSync("git", ["-C", mac.main, "checkout", "-q", "pm/branch"]);
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(waitForFileToHold(join(mac.main, "after-land-ran.txt"), ["ran\n"]), "ran\n", "AFTER_LAND ran in the main checkout");
+		// The log is where a person looks for what AFTER_LAND did, so it holds what the
+		// command wrote to standard output as well as what it wrote to standard error:
+		// an install's normal output is its standard output, and a log that drops it
+		// reads as an empty, successful run (fac-mre8.39).
+		const log = waitForFileToHold(afterLandLog(result.stdout), ["out\n", "err\n"]);
+		assert.ok(log.includes("out\n"), "the log holds what AFTER_LAND wrote to standard output");
+		assert.ok(log.includes("err\n"), "the log holds what AFTER_LAND wrote to standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a failing AFTER_LAND command never turns a landing into a failure", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		repo: "myrepo",
+		base: "pm/branch",
+		afterLand: "echo out-before-failure; echo 'after-land failed' >&2; echo ran > after-land-ran.txt; exit 3",
+	});
+
+	try {
+		execFileSync("git", ["-C", mac.main, "checkout", "-q", "pm/branch"]);
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the landing reached the target branch");
+		assert.equal(waitForFileToHold(join(mac.main, "after-land-ran.txt"), ["ran\n"]), "ran\n", "AFTER_LAND ran");
+
+		// A failing command's own words, on either stream, are in the log its output
+		// named, so the failure can be read back after the landing has succeeded.
+		const log = waitForFileToHold(afterLandLog(result.stdout), ["out-before-failure\n", "after-land failed\n"]);
+		assert.ok(log.includes("out-before-failure\n"), "the log holds what the failing command wrote to standard output");
+		assert.ok(log.includes("after-land failed\n"), "the log holds the failing command's message from standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing runs no AFTER_LAND command when the project's .archon/.env names none, even when the shell carries one", () => {
+	// AFTER_LAND belongs to the project and its main checkout, read out of that
+	// checkout's `.archon/.env`: a value the Run's shell happens to carry names no
+	// command for this project, and a project that names none runs nothing
+	// (fac-mre8.39).
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		execFileSync("git", ["-C", mac.main, "checkout", "-q", "pm/branch"]);
+
+		const result = mac.land([], { AFTER_LAND: "echo shell-ran > shell-after-land.txt" });
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.match(result.stdout, /Updated the main checkout/, "the main checkout was still updated");
+		assert.doesNotMatch(result.stdout, /Running AFTER_LAND/, "no AFTER_LAND command runs");
+		execFileSync("sleep", ["0.5"]);
+		assert.equal(existsSync(join(mac.main, "shell-after-land.txt")), false, "the shell's AFTER_LAND wrote nothing in the main checkout");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

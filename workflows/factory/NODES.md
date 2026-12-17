@@ -479,7 +479,7 @@ pull request opened. Otherwise `land-epic` lands the Epic through
 `factory land <epic id> --onto <base branch>`, on the base `epic-target` saved and the
 reviews judged — so a review started with `--base main` lands on main, never on factory
 land's by-hand landing-branch choice — which closes the Epic Bead, the Epic Manager's tab
-and its worktree; its last line, without its `factory:` prefix, is left in the `landing`
+and its worktree. When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the `landing`
 note `bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a
 folder of their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
 
