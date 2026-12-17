@@ -940,16 +940,17 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The eight extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The nine extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
 	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
 	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
-	# by telling the GM when its project runs out of work (fac-as77.31.6), and the
+	# by telling the GM when its project runs out of work (fac-as77.31.6), the
 	# model-roles block that warns at a Manager's start and refuses its prompts while
-	# a Factory role has no model (fac-as77.29.3),
+	# a Factory role has no model (fac-as77.29.3), and the Ask reminder that sends a
+	# Manager back to put a question-only ending in as an Ask (fac-mre8.36),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
