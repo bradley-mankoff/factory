@@ -7,7 +7,11 @@
  * models-store.json the way pi's refresh does, naming the model the provider now
  * offers. The seam for the schedule is installation: scripts/install.sh on a
  * temporary Mac writes the hourly launchd job that runs the refresh. A test reads
- * back the catalog files and the job plist, never the helper's insides.
+ * back the catalog files and the job plist, never the helper's insides. One test
+ * reads the /chains instructions as text, because that prompt template is itself
+ * the seam there: the save step it names is what runs in a Manager's pane. The
+ * setup models step's refresh is proven at its own seam in tests/setup-finish.test.ts,
+ * which runs the walk and reads what it set and printed.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -15,6 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { isModelCatalog, isString } from "./fixtures/model-catalog.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The model the provider renamed on 2026-12-16, which the Managers saw first (fac-as77.52). */
@@ -23,56 +28,6 @@ const renamedModel = "muse-ember-1.1";
 /** A model catalog naming the given model ids for one provider, as pi's store holds them. */
 const catalogWith = (ids: Array<string>): string =>
 	JSON.stringify({ providers: { "opencode-go": { checkedAt: "2026-12-09T00:00:00Z", models: ids.map((id) => ({ id })) } } }) + "\n";
-
-/** A guard that checks a value is a string before the test reads it as one. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
-/** A guard that checks one model entry in a catalog names its id as a string. */
-function isModelEntry(value: unknown): value is { id: string } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("id" in value)) {
-		return false;
-	}
-
-	return isString(value.id);
-}
-
-/** A guard that checks one provider entry in a catalog holds only model entries with string ids. */
-function isProviderCatalog(value: unknown): value is { models?: Array<{ id: string }> } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("models" in value) || value.models === undefined) {
-		return true;
-	}
-
-	return Array.isArray(value.models) && value.models.every(isModelEntry);
-}
-
-/** A guard that checks a parsed catalog holds a checked shape for every provider it names. */
-function isModelCatalog(value: unknown): value is { providers: Record<string, { models?: Array<{ id: string }> }> } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("providers" in value)) {
-		return false;
-	}
-
-	const providers: unknown = value.providers;
-
-	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) {
-		return false;
-	}
-
-	return Object.values(providers).every(isProviderCatalog);
-}
 
 /** A guard that checks a parsed plist holds the fields the job test reads, each in its checked type. */
 function isModelsJob(value: unknown): value is {
@@ -214,12 +169,6 @@ void test("the /chains instructions run the model catalog refresh before the /re
 
 /** The hourly job's plist path on a temporary Mac. */
 const jobPath = (home: string): string => join(home, "Library", "LaunchAgents", "factory.models.plist");
-
-void test("the setup models step runs the model catalog refresh after writing the Chains file", () => {
-	const setup = readFileSync(join(repoRoot, "scripts", "setup"), "utf8");
-
-	assert.ok(setup.includes('"$factory_root/bin/refresh-models"'), "after writing the Chains file, the setup models step runs the one refresh");
-});
 
 void test("install writes an hourly job that refreshes the model catalogs, where login-jobs is named", () => {
 	const mac = makeMac({ profile: squashProfile });

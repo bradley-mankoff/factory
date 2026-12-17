@@ -362,7 +362,7 @@ void test("the models step asks for each role's models, offers only the models t
 	});
 });
 
-void test("the models step still saves the roles when the model catalog refresh fails, and says the hourly job will retry", () => {
+void test("the models step still saves the roles when the model catalog refresh fails, and says where the catalogs refresh next", () => {
 	onMac(makeMac({ bare: true }), (mac) => {
 		writeChains(mac, {});
 		signIn(mac);
@@ -373,7 +373,7 @@ void test("the models step still saves the roles when the model catalog refresh 
 
 		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "the refresh was attempted after the Chains file was written");
 		assert.ok(printed.includes("Your model roles are saved"), "the step says plainly that the roles were saved even though the refresh failed");
-		assert.ok(printed.includes("hourly job will refresh them within the hour"), "the step says the hourly job retries the refresh");
+		assert.ok(printed.includes("they refresh at the next hourly job where one is installed"), "the step says the next hourly job retries the refresh, where one is installed");
 	});
 });
 

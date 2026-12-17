@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { isModelCatalog, isString } from "./fixtures/model-catalog.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm launcher given `update --extensions`, with stand-ins for pi and
@@ -15,11 +16,6 @@ import { scratchDir } from "./fixtures/scratch.ts";
 // projects from the fixture file the test owns.
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-/** A guard that checks a string before the test reads it as text. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
 /** A guard that checks the pi settings before the test reads the pins they hold. */
 function isSettings(value: unknown): value is { packages: Array<string> } {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -31,51 +27,6 @@ function isSettings(value: unknown): value is { packages: Array<string> } {
 	}
 
 	return Array.isArray(value.packages) && value.packages.every(isString);
-}
-
-/** A guard that checks one model entry in a catalog names its id as a string. */
-function isModelEntry(value: unknown): value is { id: string } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("id" in value)) {
-		return false;
-	}
-
-	return isString(value.id);
-}
-
-/** A guard that checks one provider entry in a catalog holds only model entries with string ids. */
-function isProviderCatalog(value: unknown): value is { models?: Array<{ id: string }> } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("models" in value) || value.models === undefined) {
-		return true;
-	}
-
-	return Array.isArray(value.models) && value.models.every(isModelEntry);
-}
-
-/** A guard that checks a parsed model catalog before the test reads the models it names. */
-function isModelCatalog(value: unknown): value is { providers: Record<string, { models?: Array<{ id: string }> }> } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("providers" in value)) {
-		return false;
-	}
-
-	const providers: unknown = value.providers;
-
-	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) {
-		return false;
-	}
-
-	return Object.values(providers).every(isProviderCatalog);
 }
 
 /** The packages the settings file names, failing with what install left instead. */

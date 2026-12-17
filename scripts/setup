@@ -599,11 +599,14 @@ PY
 	# list it loaded. The refresh is bin/refresh-models, the one the hourly job and a
 	# /chains save also run. A refresh that cannot run, such as pi.dev being out of
 	# reach, leaves the saved roles standing, so it is reported in one line and the
-	# step still ends as what it was: the roles are saved.
+	# step still ends as what it was: the roles are saved. The line promises the next
+	# hourly refresh only where install wrote that job, which is where the Profile
+	# names the login-jobs add-on; a Mac without it refreshes when the person next
+	# runs bin/refresh-models or factory update --extensions.
 	if [ -x "$factory_root/bin/refresh-models" ] && "$factory_root/bin/refresh-models"; then
 		:
 	else
-		echo "Your model roles are saved in $chains. The model catalogs could not be refreshed now, so the hourly job will refresh them within the hour."
+		echo "Your model roles are saved in $chains. The model catalogs could not be refreshed now; they refresh at the next hourly job where one is installed, or when you next run bin/refresh-models."
 	fi
 }
 
