@@ -128,6 +128,7 @@ const profileKeys = [
 	"WORKSPACE",
 	"DEMOS_URL",
 	"DEMOS_SERVE",
+	"GM_PEER",
 	"LIBRARY_REPO",
 	"CLAUDE",
 ];
@@ -425,6 +426,13 @@ SKILL
 Answer a gate with 'archon workflow approve <run-id> [text]' or
 'archon workflow respond <run-id> <decision> [text]'.
 SKILL
+		;;
+	"workflow runs")
+		# The Runs in flight install asks about before removing a bundled copy from the
+		# Runs' folder (fac-as77.68.1): a test setting ARCHON_STUB_RUNS_JSON names the
+		# JSON the stand-in answers, and an unset one answers no runs, as a Mac with
+		# none in flight does.
+		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;

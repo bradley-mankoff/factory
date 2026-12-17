@@ -12,6 +12,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 type Launch = {
 	cwd: string;
+	pid: string;
 	args: Array<string>;
 	env: Record<string, string>;
 };
@@ -24,10 +25,11 @@ type Result = {
 };
 
 function readLaunch(capture: string): Launch {
-	const launch: Launch = { cwd: "", args: [], env: {} };
+	const launch: Launch = { cwd: "", pid: "", args: [], env: {} };
 
 	for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
 		if (line.startsWith("cwd=")) {launch.cwd = line.slice("cwd=".length);}
+		else if (line.startsWith("pid=")) {launch.pid = line.slice("pid=".length);}
 		else if (line.startsWith("arg=")) {launch.args.push(line.slice("arg=".length));}
 		else if (line.startsWith("env.")) {
 			const [key, ...rest] = line.slice("env.".length).split("=");
@@ -87,6 +89,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 		pi,
 		`#!/bin/sh
 {
+	printf 'pid=%s\\n' "$$"
 	printf 'cwd=%s\\n' "$PWD"
 	printf 'env.PI_CODING_AGENT_DIR=%s\\n' "\${PI_CODING_AGENT_DIR-<unset>}"
 	printf 'env.PI_CODING_AGENT_SESSION_DIR=%s\\n' "\${PI_CODING_AGENT_SESSION_DIR-<unset>}"
@@ -259,6 +262,28 @@ void test("pm starts the Manager in the Factory's own pi folder, with the role a
 	assert.equal(
 		launch.env.LIBRARY,
 		path.join(h.home, ".local", "share", "factory", "archon", "workflows"),
+	);
+});
+
+void test("a Manager start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
+	const h = makeHarness();
+	// Start names the Managers' folder beside itself, so this test runs a copy of the
+	// Factory tree in the harness's scratch folder, the one place its pm-agent folder
+	// can stand without other tests' starts writing into the real checkout's.
+	const factory = path.join(h.root, "factory");
+	const excludedNames = new Set([".git", ".beads", ".code-review-graph", "node_modules", "pm-agent"]);
+	fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !excludedNames.has(path.basename(source)) });
+	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const record = path.join(factory, "pm-agent", "pids", launch.pid);
+	assert.equal(
+		fs.readFileSync(record, "utf8").trim(),
+		launch.pid,
+		"the record names the pid pi runs under, the pid the launcher exec'd with",
 	);
 });
 
@@ -751,7 +776,14 @@ void test("project-manager/start starts the same Project Manager as pm", () => {
 
 	assert.equal(viaPm.status, 0, viaPm.stderr);
 	assert.equal(viaStart.status, 0, viaStart.stderr);
-	assert.deepEqual(h.readLaunch(viaStart.capture), h.readLaunch(viaPm.capture));
+	// Each start runs under its own pid, the one its pid record names
+	// (fac-as77.68.1), so the launches compared here carry no pid: what pm and
+	// start launch alike is everything else.
+	const viaStartLaunch = h.readLaunch(viaStart.capture);
+	const viaPmLaunch = h.readLaunch(viaPm.capture);
+	viaStartLaunch.pid = "";
+	viaPmLaunch.pid = "";
+	assert.deepEqual(viaStartLaunch, viaPmLaunch);
 });
 
 void test("pm leaves the person's pi settings alone, so plain pi stays plain", () => {
