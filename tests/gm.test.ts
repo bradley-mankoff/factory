@@ -220,8 +220,8 @@ void test("a GM start leaves a pid record naming its pid in the Managers' folder
   // Factory tree in the harness's scratch folder, the one place its pm-agent folder
   // can stand without other tests' starts writing into the real checkout's.
   const factory = path.join(h.root, "factory");
-  const skip = new Set([".git", ".beads", "node_modules", "pm-agent"]);
-  fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !skip.has(path.basename(source)) });
+  const excludedNames = new Set([".git", ".beads", ".code-review-graph", "node_modules", "pm-agent"]);
+  fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !excludedNames.has(path.basename(source)) });
   fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
 
   const result = h.run(path.join(factory, "project-manager", "gm"));
