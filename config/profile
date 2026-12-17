@@ -76,7 +76,7 @@ PROJECTS_DIR=$HOME/Projects
 
 # The add-ons for this Mac: the Factory's own add-ons, and the vetted extensions and
 # plugins beside them. Default: none ticked, so installing the Factory changes nothing
-# outside the Factory's folders until the person opts in (fac-amz.5, fac-0r6.2). Set them
+# outside the Factory's folders but the GM's login job and grants file until the person opts in (fac-amz.5, fac-0r6.2). Set them
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
 # checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
 # names none, and setup writes the person's ticks here, so the two agree once setup runs.

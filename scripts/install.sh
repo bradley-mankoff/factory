@@ -25,7 +25,9 @@
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
 # writes nothing outside the Factory's folders but one job since fac-as77.31.4: factory.gm,
 # which starts the GM's pane at login on every Mac with no setting naming it, because
-# the GM runs whenever the Mac is on (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4). Project Managers
+# the GM runs whenever the Mac is on, and the GM grants file
+# (`~/.local/state/factory/gm/grants`), which every install touches with no setting
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
@@ -160,8 +162,9 @@ ensure_homebrew_env() {
 }
 
 # Whether the Profile names one add-on. Every step install takes outside the Factory's
-# folders runs only when the Profile names its add-on, so a neutral Profile's install
-# writes nothing outside them (fac-amz.5, fac-0r6.2). FACTORY_ADDONS holds the Factory's
+# folders runs only when the Profile names its add-on, except the GM's login job and
+# grants file, which every install writes with no setting naming them, so a neutral
+# Profile's install writes nothing else outside them (fac-amz.5, fac-0r6.2, fac-as77.31.4, fac-as77.31.7). FACTORY_ADDONS holds the Factory's
 # own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
 # the person's ticks there. An unset list, from a Profile written before the key existed,
 # names nothing, so such a Mac keeps the core alone until its person opts in.
@@ -415,7 +418,7 @@ install_bridge() {
 # helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
 # alone, so both Macs keep the build fac-1vm6.1 put in ~/.local/bin and no network is spent;
 # otherwise uv installs it into the Factory's own tools folder, which the helper searches even
-# when a Run's shell has launchd's bare PATH, so a neutral Profile's install still writes
+# when a Run's shell has launchd's bare PATH, so that step still writes
 # nothing outside the Factory's folders (fac-amz.5). Re-running converges: a tool already in
 # place is left alone. A Mac without uv, or a failed install, is reported without stopping the
 # rest, and a Run there reviews from the diff alone.
