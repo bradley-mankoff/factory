@@ -346,6 +346,26 @@ QUIET_READ_BUDGET_SECONDS = 1.2
 QUIET_HARD_DEADLINE_SECONDS = 1.65
 
 
+def _deadline_seconds_from_env(environment_name, default_seconds):
+    """The seconds the environment names for one quiet deadline, or the default.
+
+    `FACTORY_QUIET_READ_BUDGET_SECONDS` and `FACTORY_QUIET_HARD_DEADLINE_SECONDS`
+    name other seconds for the two moments above, the way
+    `FACTORY_QUIET_STATE_DIR` names the state folder: a value that is not a
+    positive finite number of seconds leaves the default, so a turn
+    pi-herdr-ding runs keeps 1.2 and 1.65. The quiet tests name far longer
+    seconds for their ordinary real-process turns, whose reads a machine under
+    parallel load can delay past these defaults without the turn being a
+    timing test at all; their deliberate timing cases name short seconds, or
+    drive a controlled clock at the production defaults (fac-as77.50).
+    """
+    try:
+        value = float(os.environ.get(environment_name, ""))
+    except ValueError:
+        return default_seconds
+    return value if 0 < value < float("inf") else default_seconds
+
+
 class ReadBudget:
     """One ask reader's share of a quiet turn's read budget: the one owner of its rule.
 
@@ -358,12 +378,18 @@ class ReadBudget:
     run side by side, and each one's first new read is its unbounded one. The opening
     lists and the presence read take `hard_deadline` whole, without claiming. Both
     readers and the JSON, workflow and presence helpers read their timeouts from here
-    and from `run_bounded`, so the rule changes in this one place.
+    and from `run_bounded`, so the rule changes in this one place. The two moments
+    are the seconds the environment names through
+    `_deadline_seconds_from_env`, or the production defaults when it names none.
     """
 
     def __init__(self, started_at):
-        self.hard_deadline = started_at + QUIET_HARD_DEADLINE_SECONDS
-        self._starts_until = started_at + QUIET_READ_BUDGET_SECONDS
+        self.hard_deadline = started_at + _deadline_seconds_from_env(
+            "FACTORY_QUIET_HARD_DEADLINE_SECONDS", QUIET_HARD_DEADLINE_SECONDS
+        )
+        self._starts_until = started_at + _deadline_seconds_from_env(
+            "FACTORY_QUIET_READ_BUDGET_SECONDS", QUIET_READ_BUDGET_SECONDS
+        )
         self._first_new_read = True
 
     def claim_new_read(self):
@@ -1294,10 +1320,12 @@ def quiet(argv):
     then the label list and the attention queue, plus the comments or Run of an Ask that
     is new or changed since the record was written — never one read per Ask already
     remembered — and each new or changed Ask is remembered the moment its read answers.
-    No later new Ask read starts after QUIET_READ_BUDGET_SECONDS from the check's start,
-    and a later read still running at QUIET_HARD_DEADLINE_SECONDS is cut off and counts
-    as unread. The turn's first new read always starts and is not cut off at that
-    deadline, so a slow label or queue read cannot throw the same Ask away on every
+    No later new Ask read starts after the read budget from the check's start, and a
+    later read still running at the hard deadline is cut off and counts as unread;
+    both moments are QUIET_READ_BUDGET_SECONDS and QUIET_HARD_DEADLINE_SECONDS,
+    unless the environment names other seconds (see `_deadline_seconds_from_env`).
+    The turn's first new read always starts and is not cut off at that deadline, so
+    a slow label or queue read cannot throw the same Ask away on every
     turn without it ever sounding; a first read that itself ran past pi-herdr-ding's
     kill is tried first again next turn, the Asks other reads saved staying remembered.
     The exit status
