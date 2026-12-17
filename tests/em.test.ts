@@ -48,7 +48,8 @@ function tabLabel(createLine: string): string {
 	assert.ok(start >= 0, `the tab create names a label: ${createLine}`);
 	const rest = createLine.slice(start + "--label ".length);
 	const end = rest.indexOf(" --no-focus");
-	return end >= 0 ? rest.slice(0, end) : rest;
+	assert.ok(end >= 0, `the tab create ends its label with --no-focus: ${createLine}`);
+	return rest.slice(0, end);
 }
 
 function git(repo: string, ...args: Array<string>): string {
@@ -415,8 +416,9 @@ void test("em opens a tab labelled with exactly the Epic's short_name, with no E
 	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.equal(tabLabel(creates[0]), "GM link", "the tab label is exactly the Epic's metadata short_name");
-	assert.doesNotMatch(tabLabel(creates[0]), /fac-123/, "no Epic id is in the tab label");
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "GM link", "the tab label is exactly the Epic's metadata short_name");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
@@ -431,8 +433,9 @@ void test("em labels a tab for an Epic with no short_name with the first whole w
 	assert.equal(result.status, 0, result.stderr);
 	const creates = h.calls(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
-	assert.equal(tabLabel(creates[0]), "One owner for Run", "the label is the title's first four whole words, never cut mid-word");
-	assert.doesNotMatch(tabLabel(creates[0]), /fac-123/, "no Epic id is in the tab label");
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "One owner for Run", "the label is the title's first four whole words, never cut mid-word");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
 	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
 	assert.ok(h.calls(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
 });
