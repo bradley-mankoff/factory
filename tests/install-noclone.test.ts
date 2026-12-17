@@ -75,6 +75,7 @@ const installFromUnpacked = (
 			encoding: "utf8",
 			env: { ...mac.env, FACTORY_VERSION: releaseVersion, FACTORY_SOURCE: releaseSource, ...extraEnv },
 		});
+
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		return result;
@@ -94,7 +95,7 @@ const onMac = (mac: Mac, body: (mac: Mac) => void): void => {
 
 /** herdr, as far as `factory new` can tell: it logs each call, answers a workspace create with a pane, and on `pane run` touches
  * HERDR_STATUS_FILE, as a started Manager's session taking its Notices would. */
-const herdrStub = (mac: Mac): { dir: string; log: string } => {
+const herdrStub = (mac: Mac) => {
 	const dir = join(mac.home, "herdr-stub");
 	const log = join(mac.home, "herdr.log");
 	stub(
@@ -267,11 +268,13 @@ void test("factory version after an install from a clone says it came from a clo
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
 		const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
+
 		const printed = spawnSync(factoryCommand(mac), ["version"], {
 			cwd: mac.home,
 			encoding: "utf8",
 			env: mac.env,
 		});
+
 		assert.equal(printed.status, 0, printed.stderr || printed.stdout);
 		assert.match(printed.stdout, /clone/, "the version command says the Mac installs from a clone");
 		assert.ok(printed.stdout.includes(commit), "the version command names the clone's commit");

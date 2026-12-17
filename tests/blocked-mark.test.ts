@@ -23,6 +23,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const blockedMark = path.join(repoRoot, "project-manager", "blocked-mark.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const herdrIntegration = path.join(repoRoot, "tests", "fixtures", "herdr-blocked-log.ts");
+
 /** Holds each model turn open so a test reads the turn-level check before the run settles. */
 const turnDelay = path.join(repoRoot, "tests", "fixtures", "turn-delay.ts");
 const pane = "w1:p1";
@@ -371,6 +372,7 @@ function startPi(machine: Machine, options: { continueSession?: boolean; turnDel
 			if (child.exitCode !== null) {throw new Error(`pi exited before the turn ended\n${stderr}`);}
 
 			if (Date.now() - start > 20_000) {throw new Error(`pi's turn never settled\n${stderr}`);}
+
 			await new Promise((resolve) => {
 				setTimeout(resolve, 20);
 			});
@@ -557,6 +559,7 @@ void test("an open Ask another pane asked does not mark this pane", async () => 
 		paneName: "pm-calc",
 		asks: [{ ...OPEN_ASK[0], asking_pane: "em-calc-fac-9" }],
 	});
+
 	const pi = startPi(machine);
 
 	try {
@@ -577,6 +580,7 @@ void test("with another pane's Ask open beside its own, the mark names this pane
 			{ ...OPEN_ASK[0], asking_pane: "pm-calc" },
 		],
 	});
+
 	const pi = startPi(machine);
 
 	try {

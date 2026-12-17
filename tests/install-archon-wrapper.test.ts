@@ -31,6 +31,7 @@ const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv 
 	delete env.FACTORY_PM_BRANCH;
 	delete env.FACTORY_EM_EPIC;
 	Object.assign(env, overrides);
+
 	return spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
 };
 
@@ -70,6 +71,7 @@ fac-other) printf '[{"id":"fac-other","parent":"fac-root"}]\\n' ;;
 fac-other.1) printf '[{"id":"fac-other.1","parent":"fac-other"}]\\n' ;;
 *) printf '{"error":"no issues found matching the provided IDs"}\n'; exit 1 ;;
 esac`);
+
 	return `${dir}:${mac.env.PATH ?? ""}`;
 };
 
@@ -280,11 +282,13 @@ void test("in an EM's shell the wrapper refuses an adopting Run for a Bead outsi
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		const refused = refusedRun(
 			mac,
 			["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "em-repo-fac-epic · fac-other.1"],
 			emEnv(mac),
 		);
+
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -344,11 +348,13 @@ void test("in an EM's shell the wrapper refuses rather than guess when bd cannot
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
+
 		const refused = refusedRun(
 			mac,
 			["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic.1"],
 			emEnv(mac, { BD_FAILS: "1" }),
 		);
+
 		assert.match(refused.stderr, /bd could not answer/, "the refusal says bd could not answer");
 		assert.match(refused.stderr, /fac-epic\.1/, "the refusal names the Bead");
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");

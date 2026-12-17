@@ -1,0 +1,64 @@
+#!/bin/sh
+# full-check-record <verb> ...: the one holder of a passed full check's record and of
+# the match a landing asks for (fac-as77.44.5), so the record's name, its format and
+# its reading live in this one place rather than in every caller.
+#
+# The record stands in a Run's artifacts folder under one name, `full-check-passed`:
+# the git tree the check passed on its first line, and the command it ran after it,
+# which may itself span lines. bin/full-check writes a pass through `write`, and
+# bin/land and factory-epic-review's recheck ask `matches` whether the tree and
+# command they are about to check are exactly that pass; either skips its own full
+# check only on that match, and checks in full otherwise.
+#
+#   write <artifacts> <tree> <command>    record tree and command in <artifacts>
+#   matches <artifacts> <tree> <command>  exit 0 exactly when the record in
+#                                         <artifacts> names this tree and command,
+#                                         and exit 1 otherwise, no record included
+#   path <artifacts>                      print the record's path in <artifacts>
+#   place <record-file> <artifacts>       copy a named record into <artifacts>
+#                                         under the record's name, as `factory land`
+#                                         hands an epic review's pass to the bin/land
+#                                         call it makes; exit nonzero, copying
+#                                         nothing, when the named record cannot be
+#                                         read, so the caller checks in full
+set -u
+
+record_name=full-check-passed
+
+usage() {
+	echo "usage: full-check-record write|matches <artifacts> <tree> <command> | path <artifacts> | place <record-file> <artifacts>" >&2
+	exit 2
+}
+
+# record_path <artifacts>: the record's path in that folder, the one place its name is built.
+record_path() {
+	printf '%s/%s\n' "$1" "$record_name"
+}
+
+[ $# -ge 1 ] || usage
+verb=$1
+shift
+
+case $verb in
+write)
+	[ $# -eq 3 ] || usage
+	printf '%s\n%s\n' "$2" "$3" >"$(record_path "$1")"
+	;;
+matches)
+	[ $# -eq 3 ] || usage
+	record_file=$(record_path "$1")
+	[ -f "$record_file" ] || exit 1
+	passed_tree=$(sed -n '1p' "$record_file")
+	passed_command=$(tail -n +2 "$record_file")
+	[ "$passed_tree" = "$2" ] && [ "$passed_command" = "$3" ]
+	;;
+path)
+	[ $# -eq 1 ] || usage
+	record_path "$1"
+	;;
+place)
+	[ $# -eq 2 ] || usage
+	cp "$1" "$(record_path "$2")"
+	;;
+*) usage ;;
+esac

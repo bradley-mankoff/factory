@@ -14,12 +14,15 @@
 #                 (GitHub serving the previous head for a short while after a force-push)
 #                 and refuses when the two are still apart once the wait passes.
 #   squash        squash the Run's commits onto the base branch, run the check again on
-#                 that tree and push the branch, as the work Mac lands: it opens no pull
-#                 request, so only the Human opens one into an engineering branch. The
-#                 squash is built on origin's tip for the base branch, fetched fresh, so a
-#                 main checkout nobody pulled since the last landing cannot strand it on a
-#                 stale local branch and have the push refused; a repo with no origin has
-#                 no such tip, so its local base branch is the one.
+#                 that tree and push the branch — unless this Run already passed that
+#                 tree with that check command, in which case it skips the check and
+#                 says so in its landing note (fac-as77.44.3) — as the work Mac lands:
+#                 it opens no pull request, so only the Human opens one into an
+#                 engineering branch. The squash is built on origin's tip for the base
+#                 branch, fetched fresh, so a main checkout nobody pulled since the last
+#                 landing cannot strand it on a stale local branch and have the push
+#                 refused; a repo with no origin has no such tip, so its local base
+#                 branch is the one.
 #   epic branch   when the base branch is the branch some open Epic names in its
 #                 epic-branch label, the Run lands by squash onto that branch and pushes
 #                 it, whatever the project's own landing is, and never through a pull
@@ -37,6 +40,15 @@
 #                 to land with no $WORKFLOW_ID, naming the Epic or the root Bead in
 #                 $ARGUMENTS, its pull request body and commit saying so. A Run that
 #                 lacks $WORKFLOW_ID keeps the refusal it always had.
+#
+# After a landing that happened (never a held one), the project's main checkout is
+# fast-forwarded to the target branch when it stands on that branch with no
+# uncommitted changes, and left alone with one plain sentence saying why when it does
+# not; when the checkout was updated and its `.archon/.env` names AFTER_LAND, that
+# command then runs there in the background, logging to a file the output names, and a
+# failing command never fails the landing (fac-mre8.39). `factory land` lands through
+# this script, so an Epic landing updates the main checkout and runs AFTER_LAND the
+# same way. See update_main_checkout below.
 #
 # The gh the pull-request landing runs is looked up on PATH and then in the folders a Mac
 # installs tools in, so a landing from a Run whose shell has launchd's bare PATH still finds
@@ -58,8 +70,6 @@ profile=$HOME/.config/factory/profile
 	exit 1
 }
 . "$profile"
-protected=${PROTECTED_TARGETS:-}
-
 hold=
 base=
 keep_branch=
@@ -90,7 +100,7 @@ refuse() {
 # An empty check command passes every check without running anything: `sh -c ""` exits 0,
 # and the squash re-check below once defaulted an empty FACTORY_CHECK to true. Refuse here,
 # before any branch moves and whichever landing this is, naming the cause (fac-as77.27.1).
-[ -n "${FACTORY_CHECK:-}" ] || refuse "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command, so nothing was landed"
+[ -n "${FACTORY_CHECK:-}" ] || refuse "the project has no FACTORY_CHECK in .archon/.env, so nothing was landed"
 
 # The branch to land on. bin/base carries an adopting Run's base forward from the Run its
 # chain started from, because Archon refuses --base on --adopt and so records the project's
@@ -230,22 +240,26 @@ pull-request | squash) ;;
 *) refuse "FACTORY_LANDING=${FACTORY_LANDING:-nothing} and LANDING=${LANDING:-nothing} in $profile are neither pull-request nor squash" ;;
 esac
 
-# The repo's entry in PROTECTED_TARGETS, <repo>:<branches> or the bare <repo> for a repo
-# with no protected branch, says which of its branches no landing may move.
-entry=
-for candidate in $protected; do
-	case $candidate in
-	"$repo" | "$repo:"*) entry=$candidate ;;
-	esac
-done
-protected_branches=
-if [ -n "$entry" ]; then
-	protected_branches=${entry#"$repo"}
-	protected_branches=${protected_branches#:}
+# Whether the repo's entry in PROTECTED_TARGETS protects the base, and whether the repo
+# is named there at all, is answered by bin/protected-target, the one owner of that
+# Profile rule; a landing asks it before any branch moves. It answers 0 for yes and 1
+# for no, so any other exit is an answer that never arrived and refuses the landing
+# too, rather than reading as no.
+protected_status=0
+"$here/protected-target" "$repo" "$base" || protected_status=$?
+if [ "$protected_status" -eq 0 ]; then
+	refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it"
+elif [ "$protected_status" -ne 1 ]; then
+	refuse "bin/protected-target could not check whether $profile protects $repo's $base, so nothing was landed"
 fi
-case ",$protected_branches," in
-*",$base,"*) refuse "the Profile protects $repo's $base ($profile: PROTECTED_TARGETS), and a landing never moves it" ;;
-esac
+named_in_profile=
+named_status=0
+"$here/protected-target" --named "$repo" || named_status=$?
+if [ "$named_status" -eq 0 ]; then
+	named_in_profile=1
+elif [ "$named_status" -ne 1 ]; then
+	refuse "bin/protected-target could not check whether $profile names $repo, so nothing was landed"
+fi
 # An Epic branch lands by squash whatever the project's own landing is (fac-as77.1.2), so
 # a pull request is never opened into it. The protected check above has already refused a
 # protected target, Epic branch or not; the unnamed-repo refusal below guards the ordinary
@@ -256,7 +270,7 @@ if is_epic_branch "$base"; then
 	epic=1
 	landing=squash
 fi
-if [ "$landing" = squash ] && [ -z "$entry" ] && [ -z "$epic" ]; then
+if [ "$landing" = squash ] && [ -z "$named_in_profile" ] && [ -z "$epic" ]; then
 	refuse "$repo is not named in $profile (PROTECTED_TARGETS) and the squash landing refuses a repo it does not name: add \"$repo\" there, or \"$repo:<the branches no landing may move>\""
 fi
 # The branch the landing moves. Both landings need it, so it is refused once here rather
@@ -280,6 +294,87 @@ elif [ -n "$factory_land_alone" ] && [ -n "$bead" ]; then
 else
 	message="landed by an unnamed Run"
 fi
+
+# env_value <key> <file>: the value the file names for the key, with surrounding quotes
+# taken off the way install quotes one that carries a space or a quote, or nothing when
+# the file or the key is absent. It reads the main checkout's `.archon/.env` for
+# AFTER_LAND below, the one key a landing reads out of the file itself rather than the
+# shell that carries the Run's settings, because the command belongs to the checkout
+# being updated and a Run's shell need not carry it.
+env_value() {
+	value=$(grep "^$1=" "$2" 2>/dev/null | head -n 1 | cut -d= -f2-)
+	case $value in
+	\"*\") value=${value#\"}; value=${value%\"} ;;
+	\'*\') value=${value#\'}; value=${value%\'} ;;
+	esac
+	printf '%s' "$value"
+}
+
+# main_checkout_left_alone <why>: the one plain sentence saying why the main checkout
+# was not updated, for each of update_main_checkout's skips below to print with its own
+# reason, so every skip says it the same way.
+main_checkout_left_alone() {
+	printf 'The main checkout at %s was not updated because %s.\n' "$main_checkout" "$1"
+}
+
+# update_main_checkout: after a landing that happened, fast-forward the project's main
+# checkout to the branch just landed on, when that checkout stands on that branch and
+# has no uncommitted changes, so what is on the Mac sees the landing without a Manager
+# pulling by hand (fac-mre8.39). Otherwise it is left alone and one plain sentence
+# says why it was not updated. A checkout that cannot be fast-forwarded, fetched or
+# read is left alone the same way: none of it fails a landing that already happened.
+# When the checkout was updated and the project's `.archon/.env` names AFTER_LAND, that
+# command then runs in the main checkout in the background, logging to
+# `$common/after-land.log` (inside the repo's git folder, so the log itself never
+# dirties the checkout it installs from), and the output names that file; a failing
+# command never turns the landing into a failure, because it runs in the background
+# after the landing already succeeded. A project that names none runs nothing.
+update_main_checkout() {
+	main_checkout=$(dirname "$common")
+	main_checkout_branch=$(git -C "$main_checkout" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+	if [ "$main_checkout_branch" != "$base" ]; then
+		if [ -z "$main_checkout_branch" ] || [ "$main_checkout_branch" = HEAD ]; then
+			main_checkout_left_alone "it is not on $base"
+		else
+			main_checkout_left_alone "it is on $main_checkout_branch, not $base"
+		fi
+		return 0
+	fi
+	if [ -n "$(git -C "$main_checkout" status --porcelain 2>/dev/null)" ]; then
+		main_checkout_left_alone "it has uncommitted changes"
+		return 0
+	fi
+	origin_push_address=$(git -C "$main_checkout" remote get-url --push origin 2>/dev/null || true)
+	if [ -z "$origin_push_address" ]; then
+		main_checkout_left_alone "it has no origin to fast-forward from"
+		return 0
+	fi
+	# Fetch from origin's push address, as the push that landed went there: a test's
+	# origin names a GitHub address it cannot reach while its push address is the bare
+	# remote beside the repo, and a real fork's push address is its origin either way.
+	if ! git -C "$main_checkout" fetch -q "$origin_push_address" "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+		main_checkout_left_alone "origin could not be fetched"
+		return 0
+	fi
+	if ! git -C "$main_checkout" merge --ff-only -q "refs/remotes/origin/$base" >/dev/null 2>&1; then
+		main_checkout_left_alone "it could not be fast-forwarded to origin's $base"
+		return 0
+	fi
+	printf "Updated the main checkout at %s to origin's %s.\n" "$main_checkout" "$base"
+	# Only the checkout's own `.archon/.env` names a command: the shell's AFTER_LAND,
+	# if it carries one, belongs to another project or a Run's settings and is never
+	# run here, so a project that names none runs nothing (fac-mre8.39).
+	after_land=$(env_value AFTER_LAND "$main_checkout/.archon/.env")
+	if [ -n "$after_land" ]; then
+		after_land_log=$common/after-land.log
+		# Stdin is /dev/null, standard output appends to the log and standard error goes
+		# to the log with it: the order matters, because a >/dev/null after the append
+		# would send standard output there instead and leave an empty log (fac-mre8.39).
+		(cd "$main_checkout" && nohup sh -c "$after_land" </dev/null >>"$after_land_log" 2>&1 &)
+		printf 'Running AFTER_LAND in the background from the main checkout, logging to %s.\n' "$after_land_log"
+	fi
+	return 0
+}
 
 case $landing in
 pull-request)
@@ -354,6 +449,7 @@ pull-request)
 	if [ -z "$keep_branch" ]; then git push -q origin --delete "$branch"; fi
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
+	update_main_checkout
 	;;
 squash)
 	# The squash is built on origin's tip, fetched here, never on the main checkout's local
@@ -383,32 +479,63 @@ squash)
 		refuse "the Run's commits add nothing to $base that is not already there, so nothing is pushed"
 	fi
 	git -C "$tmp/tree" commit -q -m "$message"
-	# A check that exits 127 never ran: its command is not on this shell's PATH, so the
-	# landing note says the check could not run and names the command, rather than reading
-	# as the change failing a check it never faced (fac-mre8.40). The command is read out of
-	# the shell's own `command not found` line; when no line names one, the note says a
-	# command the check needs, which is still that the check could not run.
-	out=$(cd "$tmp/tree" && sh -c "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
-	if [ "$check_status" -ne 0 ]; then
-		if [ "$check_status" -eq 127 ]; then
-			# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
-			# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
-			# prefix ending in a colon and reads the name just before `command not found`.
-			missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
-			[ -n "$missing" ] || missing="a command the check needs"
-			fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
+	# The squash is not checked again when this Run already passed this very tree with this
+	# very check command: bin/full-check records a passed check's tree and command in the
+	# Run's artifacts through bin/full-check-record, the one holder of that record's name,
+	# format and match, which this landing asks here, and the squash tree is that tree
+	# exactly when the base has not moved since the recheck that passed it
+	# (fac-as77.44.3). `factory land` places the record its caller names into the folder it
+	# gives this landing for its note through the same helper, so an epic review landing
+	# through it skips on the same match. Any other squash — the base moved, so
+	# its tree differs, or no check passed this tree and command here — is checked in full
+	# below, so nothing lands unchecked; a gate inside the project's check therefore still
+	# runs on every tree that can land.
+	squash_tree=$(git -C "$tmp/tree" rev-parse 'HEAD^{tree}')
+	skipped_check=
+	if [ -n "${ARTIFACTS_DIR:-}" ] && "$here/full-check-record" matches "$ARTIFACTS_DIR" "$squash_tree" "$FACTORY_CHECK"; then
+		skipped_check=1
+	fi
+	# The words a skipped check adds to a landing note, in one place: the hold note
+	# and the pushed note below both carry them, and a wording change edits one line.
+	skipped_words=
+	if [ -n "$skipped_check" ]; then
+		skipped_words=", skipping the full check because this tree and check command already passed in this Run"
+	fi
+	if [ -z "$skipped_check" ]; then
+		# A check that exits 127 never ran: its command is not on this shell's PATH, so the
+		# landing note says the check could not run and names the command, rather than reading
+		# as the change failing a check it never faced (fac-mre8.40). The command is read out of
+		# the shell's own `command not found` line; when no line names one, the note says a
+		# command the check needs, which is still that the check could not run. The check runs
+		# through bin/full-check, so the squash check holds one of the Mac's full-check slots
+		# while it runs, as every other run of a project's full check does (fac-as77.44.2).
+		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+		if [ "$check_status" -ne 0 ]; then
+			if [ "$check_status" -eq 127 ]; then
+				# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
+				# one-line check, `sh: line 2: npm:` for a multi-line one, so the pattern allows any
+				# prefix ending in a colon and reads the name just before `command not found`.
+				missing=$(printf '%s\n' "$out" | sed -n -e 's/^.*: \([A-Za-z0-9._][A-Za-z0-9._+-]*\): \(command \)\{0,1\}not found.*/\1/p' | tail -n 1)
+				[ -n "$missing" ] || missing="a command the check needs"
+				fail "$out" "the check could not run because $missing is not on PATH, so $base is not pushed"
+			fi
+			fail "$out" "the check failed on the squashed tree, so $base is not pushed"
 		fi
-		fail "$out" "the check failed on the squashed tree, so $base is not pushed"
 	fi
 	if [ -n "$hold" ]; then
 		held="the squash onto $base, held for the gate"
 		note held "$held"
-		note landing "squashed onto $base and checked it, and holds it for the gate"
+		if [ -n "$skipped_check" ]; then
+			note landing "squashed onto $base$skipped_words, and holds it for the gate"
+		else
+			note landing "squashed onto $base and checked it, and holds it for the gate"
+		fi
 		printf '%s\n' "$held"
 		exit 0
 	fi
 	git -C "$tmp/tree" push -q origin "HEAD:refs/heads/$base"
-	note landing "squashed onto $base and pushed it"
-	printf 'squashed onto %s and pushed it\n' "$base"
+	note landing "squashed onto $base and pushed it$skipped_words"
+	printf 'squashed onto %s and pushed it%s\n' "$base" "$skipped_words"
+	update_main_checkout
 	;;
 esac

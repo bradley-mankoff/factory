@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+
 // The seam is the gm command, run with stand-ins for pi and herdr on PATH. The stand-ins
 // write down what the launcher asked them to do; the tests read that instead of looking
 // inside the launcher. Prior art: tests/pm.test.ts.
@@ -34,7 +35,7 @@ function readLaunch(capture: string): Launch {
   return launch;
 }
 
-function makeHarness(options: { gmModel?: string | null; chains?: Record<string, unknown> } = {}) {
+function makeHarness(options: { gmModel?: string | null; chains?: Record<string, Array<{ model: string; thinking: string }>> } = {}) {
   const root = scratchDir("factory-gm-");
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
@@ -62,6 +63,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
       "ARCHON_HOME=$HOME/.local/share/factory/archon",
     ].join("\n") + "\n",
   );
+
   if (options.chains) {
     fs.writeFileSync(
       path.join(home, ".config", "factory", "chains.json"),
@@ -194,6 +196,7 @@ function linkGm(h: { bin: string }): void {
 
 void test("gm typed inside a scratch project starts pi in the Profile's projects folder, not the project", () => {
   const h = makeHarness();
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
   });
@@ -234,9 +237,11 @@ void test("gm started through a link on PATH starts the Factory's pi in the proj
 void test("a second gm through a link jumps to the running pane and starts no second pi", () => {
   const h = makeHarness();
   linkGm(h);
+
   const panes = JSON.stringify([
     { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
   ]);
+
   const result = h.run("gm", {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
   });
@@ -253,6 +258,7 @@ void test("a second gm through a link jumps to the running pane and starts no se
 
 void test("the pane is named gm, with the GM's instructions and the glossary, in the Managers' pi folder, and no Notice file", () => {
   const h = makeHarness();
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
   });
@@ -296,6 +302,7 @@ void test("a GM started with a hold command of its own keeps that command", () =
   // A person's own choice wins over the Factory's default, for the GM as for every
   // other Manager (fac-as77.6.1).
   const h = makeHarness();
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
     env: { PI_HERDR_DING_HOLD_COMMAND: "hold-for-my-own-reason" },
@@ -316,6 +323,7 @@ void test("gm starts on GM_MODEL when the Chains file names the gm role", () => 
       gm: [{ model: "test-provider/gm-chain-model", thinking: "low" }],
     },
   });
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
@@ -328,6 +336,7 @@ void test("gm starts on chain/gm when the Profile names no GM_MODEL and the Chai
     gmModel: null,
     chains: { gm: [{ model: "test-provider/gm-chain-model", thinking: "low" }] },
   });
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
@@ -339,6 +348,7 @@ void test("gm starts on chain/gm with no fallback when the Chains file names no 
     gmModel: "chain/gm",
     chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] },
   });
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
@@ -348,9 +358,11 @@ void test("gm starts on chain/gm with no fallback when the Chains file names no 
 
 void test("a second gm jumps to the running pane and starts no second pi", () => {
   const h = makeHarness();
+
   const panes = JSON.stringify([
     { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
   ]);
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
   });
@@ -367,9 +379,11 @@ void test("a second gm jumps to the running pane and starts no second pi", () =>
 
 void test("gm outside herdr prints one line and exits nonzero while the GM runs in herdr", () => {
   const h = makeHarness();
+
   const panes = JSON.stringify([
     { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
   ]);
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_PANES: panes },
   });
@@ -385,6 +399,7 @@ void test("the GM's start does not rename its tab PM", () => {
   // Only a Project Manager's tab reads PM (fac-as77.56.2): the GM starts through its own
   // launcher, which renames the pane gm and leaves the tab herdr numbered as it was.
   const h = makeHarness();
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1" },
@@ -400,9 +415,11 @@ void test("the GM's start does not rename its tab PM", () => {
 
 void test("gm restarts in its own pane as today when the name is on its own pane", () => {
   const h = makeHarness();
+
   const panes = JSON.stringify([
     { label: "gm", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
   ]);
+
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes },
   });
@@ -428,20 +445,25 @@ function pathWithNoGm(mac: ReturnType<typeof makeMac>): void {
   const shim = path.join(path.dirname(mac.home), "node-shim");
   fs.mkdirSync(shim, { recursive: true });
   const nodeShim = path.join(shim, "node");
+
   if (!fs.existsSync(nodeShim)) {
     fs.symlinkSync(process.execPath, nodeShim);
   }
+
   const entries = (mac.env.PATH ?? "").split(":").filter((entry) => {
     if (!entry) {
       return false;
     }
+
     try {
       fs.accessSync(path.join(entry, "gm"), fs.constants.X_OK);
+
       return false;
     } catch {
       return true;
     }
   });
+
   mac.env.PATH = [...entries, shim].join(":");
 }
 
@@ -455,6 +477,7 @@ function assertGmDisclosure(
   const disclosure = `${result.stdout}\n${result.stderr}`
     .split("\n")
     .filter((line) => line.includes(otherGm));
+
   assert.equal(disclosure.length, 1, "exactly one printed line names the other gm");
   assert.match(disclosure[0], /another gm is installed/, "the line says another gm is installed");
   assert.ok(
@@ -473,6 +496,7 @@ void test("install links gm beside pm when the commands add-on is on and no othe
       const result = mac.install();
       assert.equal(result.status, 0, result.stderr || result.stdout);
       const factory = path.join(mac.home, ".local", "share", "factory");
+
       for (const name of ["pm", "gm"]) {
         const link = path.join(mac.home, ".local", "bin", name);
         assert.ok(fs.lstatSync(link).isSymbolicLink(), `~/.local/bin/${name} is a link`);
@@ -482,6 +506,7 @@ void test("install links gm beside pm when the commands add-on is on and no othe
           `~/.local/bin/${name} resolves to the Factory's own file`,
         );
       }
+
       assert.ok(fs.existsSync(path.join(factory, "project-manager", "gm.md")), "the GM's instructions are installed");
     } finally {
       fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
