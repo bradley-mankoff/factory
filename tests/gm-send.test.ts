@@ -52,6 +52,7 @@ type Options = {
 function oneErrorLine(stderr: string): string {
 	const lines = stderr.split("\n").filter(Boolean);
 	assert.equal(lines.length, 1, `one clear error, in: ${stderr}`);
+
 	return lines[0];
 }
 
@@ -77,10 +78,22 @@ function tarWithMembers(members: Array<[string, string]>): Buffer {
 		"        archive.addfile(info, io.BytesIO(data))",
 		"sys.stdout.buffer.write(buffer.getvalue())",
 	].join("\n");
+
 	const memberNamesAndContents = members.flatMap(([name, content]) => [name, content]);
 	const result = spawnSync("python3", ["-c", script, ...memberNamesAndContents]);
 	assert.equal(result.status, 0, `building a tar with python tarfile failed: ${result.stderr}`);
+
 	return result.stdout;
+}
+
+/** The contents of a stand-in log file, or empty where no call has written it yet. */
+function logOf(file: string): string {
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+}
+
+/** Whether a stand-in log shows the sender typing into a pane, which gm-send never does. */
+function logShowsTyping(log: string): boolean {
+	return /(prompt|send-keys)/.test(log);
 }
 
 function makeHarness(options: Options = {}) {
@@ -93,6 +106,7 @@ function makeHarness(options: Options = {}) {
 	const peerLauncherDir = path.join(peerHome, ".local", "share", "factory", "project-manager");
 	const sshLog = path.join(root, "ssh.log");
 	const herdrLog = path.join(root, "herdr.log");
+
 	for (const dir of [senderHome, peerHome, senderBin, peerStubBin, peerInstalledBin, peerLauncherDir]) {
 		fs.mkdirSync(dir, { recursive: true });
 	}
@@ -149,9 +163,11 @@ if [ "$1 $2" = "pane list" ]; then
 fi
 exit 0
 `;
+
 	const herdr = path.join(peerStubBin, "herdr");
 	fs.writeFileSync(herdr, herdrStub);
 	fs.chmodSync(herdr, 0o755);
+
 	if (options.bareSshPath) {
 		const peerLocalBin = path.join(peerHome, ".local", "bin");
 		fs.mkdirSync(peerLocalBin, { recursive: true });
@@ -203,11 +219,13 @@ exit 0
 	if (options.peerDownloadsFile) {
 		fs.writeFileSync(path.join(peerHome, "Downloads"), "not a folder\n");
 	}
+
 	if (options.peerNoticesFile) {
 		const noticesPath = path.join(peerHome, ".local", "share", "factory", "notices");
 		fs.mkdirSync(path.dirname(noticesPath), { recursive: true });
 		fs.writeFileSync(noticesPath, "not a folder\n");
 	}
+
 	if (options.peerGit) {
 		const init = spawnSync("git", ["init", "--quiet", peerHome], { encoding: "utf8" });
 		assert.equal(init.status, 0, `git init of the scratch peer home failed: ${init.stderr}`);
@@ -215,6 +233,7 @@ exit 0
 
 	const gmRunning = options.gmRunning !== false;
 	const panes = gmRunning ? [{ label: "gm", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" }] : [];
+
 	// The peer shell's PATH: the stub bin ahead of the test Mac's PATH ordinarily, so no
 	// call reaches a real herdr; under a bare ssh PATH, only the standard folders a
 	// non-interactive ssh shell holds, which name neither the stub bin nor Homebrew's.
@@ -236,13 +255,16 @@ exit 0
 			HERDR_GM_STOPS_AFTER_CHECK: options.gmStopsAfterCheck ? "1" : "0",
 			...extraEnv,
 		};
+
 		delete environment.FACTORY_PM_AGENT;
 		delete environment.GM_PEER;
+
 		return environment;
 	}
 
-	function gmSend(line: string, paths: Array<string> = []): { status: number | null; stdout: string; stderr: string } {
+	function gmSend(line: string, paths: Array<string> = []) {
 		const result = spawnSync(factory, ["gm-send", line, ...paths], { encoding: "utf8", env: senderEnv() });
+
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
 
@@ -261,6 +283,7 @@ exit 0
 	): { status: number | null; stdout: string; stderr: string } {
 		const tar = spawnSync("tar", ["-cf", "-", "-C", sourceRoot, ...names]);
 		assert.equal(tar.status, 0, `the test's tar of ${names.join(", ")} failed: ${tar.stderr}`);
+
 		return receiveWithInput(sender, line, names, tar.stdout);
 	}
 
@@ -268,16 +291,22 @@ exit 0
 	// paths, so a failed send can prove it wrote nothing anywhere else on the peer.
 	const peerFilesOutsideDownloads = (): Array<string> => {
 		const found: Array<string> = [];
+
 		const walk = (dir: string, prefix: string): void => {
 			const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+
 			for (const entry of entries) {
-				if (prefix === "" && entry.name === "Downloads" && entry.isDirectory()) continue;
+				if (prefix === "" && entry.name === "Downloads" && entry.isDirectory()) {continue;}
+
 				const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-				if (entry.isDirectory()) walk(path.join(dir, entry.name), relative);
-				else found.push(relative);
+
+				if (entry.isDirectory()) {walk(path.join(dir, entry.name), relative);}
+				else {found.push(relative);}
 			}
 		};
-		if (fs.existsSync(peerHome)) walk(peerHome, "");
+
+		if (fs.existsSync(peerHome)) {walk(peerHome, "");}
+
 		return found;
 	};
 
@@ -288,17 +317,19 @@ exit 0
 		line: string,
 		names: Array<string>,
 		input: Buffer | string,
-	): { status: number | null; stdout: string; stderr: string } {
+	) {
 		const result = spawnSync(path.join(peerInstalledBin, "gm-receive"), [sender, line, ...names], {
 			input,
 			env: { ...senderEnv({ HOME: peerHome }), PATH: peerPath },
 		});
+
 		return { status: result.status, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 	}
 
 	const downloadsDir = path.join(peerHome, "Downloads");
 	const listDownloads = (): Array<string> => (fs.existsSync(downloadsDir) ? fs.readdirSync(downloadsDir).sort() : []);
 	const readDownload = (relative: string): string => fs.readFileSync(path.join(downloadsDir, relative), "utf8");
+
 	const seedDownload = (relative: string, content: string): void => {
 		const target = path.join(downloadsDir, relative);
 		fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -306,10 +337,9 @@ exit 0
 	};
 
 	const noticeFile = path.join(peerHome, ".local", "share", "factory", "notices", "gm.md");
+
 	const noticeLines = (): Array<string> =>
 		fs.existsSync(noticeFile) ? fs.readFileSync(noticeFile, "utf8").split("\n").filter(Boolean) : [];
-	const logOf = (file: string): string => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-	const logShowsTyping = (log: string): boolean => /(prompt|send-keys)/.test(log);
 
 	return {
 		gmSend,
@@ -518,6 +548,7 @@ void test("the core spec stays single-user, naming the two-computer link only as
 	// beside that core, one a Mac with no peer named does not have.
 	const linkParagraphs = coreSpec.split(/\n\n+/).filter((paragraph) => /gm-send|GM_PEER/.test(paragraph));
 	assert.ok(linkParagraphs.length >= 1, "the spec names the link somewhere beside the core");
+
 	for (const paragraph of linkParagraphs) {
 		assert.match(paragraph, /optional/i, "every paragraph naming the link calls it optional");
 		assert.match(paragraph, /works unchanged/, "every paragraph naming the link says a Mac with no peer named works unchanged");
@@ -835,6 +866,7 @@ void test("the receiving helper removes the files it already placed when its tel
 
 void test("the receiving helper skips a nested AppleDouble entry inside a sent folder rather than placing it as content", () => {
 	const h = makeHarness();
+
 	// The tar carries a real `._inner.txt` member beside inner.txt, the AppleDouble
 	// entry a macOS tar makes for inner.txt's metadata. The helper must skip it at
 	// that nested depth, not place it in Downloads as content the sender sent.
@@ -891,24 +923,31 @@ void test("the receiving helper refuses a tar cut off inside the last folder, be
 	fs.mkdirSync(path.join(source, "handoff"));
 	fs.writeFileSync(path.join(source, "handoff", "a.txt"), "readable\n");
 	fs.writeFileSync(path.join(source, "handoff", "b.txt"), "never arrives\n");
+
 	const completeTar = spawnSync("tar", ["-cf", "-", "-C", source, "handoff"], {
 		env: { ...process.env, COPYFILE_DISABLE: "1" },
 	});
+
 	assert.equal(completeTar.status, 0, `the test's tar failed: ${completeTar.stderr}`);
 	// Cut the archive at a.txt's end: the blocks that follow in a whole tar are
 	// b.txt and the end-of-archive blocks, so what reaches the helper looks like
 	// a folder whose second file and ending never arrived. Walking the 512-byte
 	// tar blocks by each header's size field finds that boundary.
 	let cut = -1;
+
 	for (let offset = 0; offset + 512 <= completeTar.stdout.length && cut < 0;) {
 		const header = completeTar.stdout.subarray(offset, offset + 512);
-		if (header.every((byte) => byte === 0)) break;
+
+		if (header.every((byte) => byte === 0)) {break;}
+
 		const sizeText = header.subarray(124, 136).toString("utf8").split("\0")[0].trim();
-		const size = sizeText ? parseInt(sizeText, 8) : 0;
+		const size = sizeText ? Number.parseInt(sizeText, 8) : 0;
 		const name = header.subarray(0, 100).toString("utf8").split("\0")[0];
 		offset += 512 + Math.ceil(size / 512) * 512;
-		if (name === "handoff/a.txt") cut = offset;
+
+		if (name === "handoff/a.txt") {cut = offset;}
 	}
+
 	assert.ok(cut > 0 && cut < completeTar.stdout.length, "the test found the boundary after a.txt in its own tar");
 	const peerBefore = h.peerFilesOutsideDownloads();
 
