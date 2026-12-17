@@ -43,6 +43,7 @@ const released = async (signal?: AbortSignal): Promise<boolean> => {
 
 	while (existsSync(hold)) {
 		if (signal?.aborted) {return false;}
+
 		await new Promise((resolve) => {
 			setTimeout(resolve, 20);
 		});
@@ -222,6 +223,7 @@ const textOf = (message: Message): string => {
 	return content
 		.flatMap((part) => {
 			if (!isRecord(part)) {return [];}
+
 			const typeValue: unknown = part.type;
 			const textValue: unknown = part.text;
 

@@ -108,7 +108,7 @@ void test("the release script refuses when the full check fails, changing nothin
 	try {
 		writeFileSync(scratch.outcome, "fail\n");
 		const result = scratch.release(["1.0"]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, `a failing check refuses, got: ${result.stdout}${result.stderr}`);
 		assert.equal(scratch.tags().local, "", "no tag is cut when the check fails");
 		assert.equal(scratch.tags().remote, "", "no tag reaches the remote when the check fails");
@@ -124,7 +124,7 @@ void test("the release script refuses a tree with uncommitted changes before run
 	try {
 		writeFileSync(join(scratch.repo, "one.txt"), "changed\n");
 		const result = scratch.release(["1.0"]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, `a dirty tree refuses, got: ${result.stdout}${result.stderr}`);
 		assert.equal(scratch.checkRan(), false, "the check never ran on a dirty tree");
 		assert.equal(scratch.tags().local, "", "no tag is cut on a dirty tree");
@@ -142,7 +142,7 @@ void test("the release script refuses a tree with unpushed changes, changing not
 		git(scratch.repo, ["add", "two.txt"]);
 		git(scratch.repo, ["commit", "-q", "-m", "two"]);
 		const result = scratch.release(["1.0"]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, `unpushed changes refuse, got: ${result.stdout}${result.stderr}`);
 		assert.equal(scratch.tags().local, "", "no tag is cut with unpushed changes");
 		assert.equal(scratch.tags().remote, "", "no tag reaches the remote with unpushed changes");
@@ -158,7 +158,7 @@ void test("the release script refuses a version whose tag already exists, changi
 	try {
 		git(scratch.repo, ["tag", "1.0"]);
 		const result = scratch.release(["1.0"]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, `an existing tag refuses, got: ${result.stdout}${result.stderr}`);
 		assert.equal(scratch.tags().remote, "", "no tag reaches the remote when the tag exists");
 		assert.equal(scratch.ghCalls(), "", "no GitHub release is published when the tag exists");
@@ -175,7 +175,7 @@ void test("the release script refuses a version whose tag exists only on the rem
 		git(scratch.repo, ["push", "-q", "origin", "1.0"]);
 		git(scratch.repo, ["tag", "-d", "1.0"]);
 		const result = scratch.release(["1.0"]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, `a remote-only tag refuses, got: ${result.stdout}${result.stderr}`);
 		assert.equal(scratch.tags().local, "", "no tag is cut when the remote holds the tag");
 		assert.equal(scratch.ghCalls(), "", "no GitHub release is published when the remote holds the tag");
@@ -204,7 +204,7 @@ void test("the release script names its usage when the version is missing", () =
 
 	try {
 		const result = scratch.release([]);
-		assert.equal(typeof result.status, "number", `the release script ran, got: ${result.stdout}${result.stderr}`);
+		assert.notEqual(result.status, null, `the release script ran, got: ${result.stdout}${result.stderr}`);
 		assert.notEqual(result.status, 0, "a missing version refuses");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: scripts\/release <version>/, "the usage names the version");
 		assert.equal(scratch.tags().local, "", "no tag is cut without a version");

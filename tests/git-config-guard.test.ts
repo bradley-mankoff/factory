@@ -200,6 +200,7 @@ const workflowNode = (name: string, id: string): string => {
 	const node = readFileSync(join(root, "workflows", "factory", name, `${name}.yaml`), "utf8")
 		.split(/\n(?= {2}- id: )/)
 		.find((candidate) => candidate.startsWith(`  - id: ${id}\n`));
+
 	assert.ok(node, `${name} has a ${id} node`);
 
 	return node;

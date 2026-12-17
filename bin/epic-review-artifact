@@ -1,0 +1,33 @@
+#!/bin/sh
+# epic-review-artifact <name>: prints one artifact factory-epic-review saved for the
+# verdict nodes (fac-as77.51.6).
+#
+# The one reader of the Run artifacts the review's shell nodes share, so each artifact's
+# missing-value fallback lives here and no node repeats the cat-or-default expression:
+#   - epic-target falls back to ${BASE_BRANCH:-main} when absent or empty;
+#   - check-result and recheck-result fall back to "unknown";
+#   - every other artifact falls back to empty.
+# It prints the value alone on stdout, ending in a newline, and exits 2 when called wrong
+# or outside a Run whose ARTIFACTS_DIR is set.
+set -eu
+
+if [ $# -ne 1 ]; then
+	echo "usage: epic-review-artifact <name>" >&2
+	exit 2
+fi
+name=$1
+[ -n "${ARTIFACTS_DIR:-}" ] || {
+	echo "epic-review-artifact: ARTIFACTS_DIR is not set" >&2
+	exit 2
+}
+
+value=
+file=$ARTIFACTS_DIR/$name
+if [ -f "$file" ]; then
+	value=$(cat "$file")
+fi
+case $name in
+epic-target) [ -n "$value" ] || value=${BASE_BRANCH:-main} ;;
+check-result | recheck-result) [ -n "$value" ] || value=unknown ;;
+esac
+printf '%s\n' "$value"

@@ -9,8 +9,9 @@
  * Heeler quiet path's presence rule. An Ask seen while away is remembered, so
  * returning to the Mac does not sound for it. A Human gate in Archon's attention
  * queue counts as this pane's Ask when the Run's message names this pane. The seam
- * is the subcommand, run against a temporary project with stand-ins for `bd`,
- * `archon` and the presence read `ioreg` first on PATH, a temporary HOME holding a
+ * is bin/factory's own `main` dispatch to its `quiet` subcommand, run against a
+ * temporary project with stand-ins for `bd`, `archon` and the presence read `ioreg` first on
+ * PATH, a temporary HOME holding a
  * fixture Heeler notify.json when a test writes one, and a scratch state folder:
  * each stand-in answers its reads from a fixture a test can rewrite between runs,
  * and the bd and archon stand-ins write down every call, so a test puts and answers
@@ -29,13 +30,18 @@
  * pass, and the cut-off case runs one sleeping child only until its deadline
  * cuts it off.
  * Those cases read back through ReadBudget.claim_new_read and run_bounded,
- * the one owner every bounded read shares. Other budget cases run the whole
- * quiet turn through that same loaded module, at the subcommand seam above:
- * `factory.quiet(["--project", repo])` with a clock that stands still except
- * when a stand-in read answers, each answer advancing it by a named step, so
- * a batch of new Asks stops partway through a turn and the next turn carries
- * on, with no test waiting for real time to pass. The stand-ins are the only
- * `bd`, `archon` and `ioreg` on the child's PATH, so the Mac's own state is
+ * the one owner every bounded read shares. Every whole quiet turn also runs
+ * through that same loaded module, `factory.main(["quiet", "--project", repo])`, with
+ * a controlled clock: an ordinary turn's clock never advances, so the 1.2
+ * second read budget and 1.65 second hard deadline pi-herdr-ding's 2-second
+ * kill allows never expire mid-turn however slow the Mac runs under the
+ * check's parallel test files — running those turns against the real clock
+ * made a loaded Mac expire the budget between stand-in reads, so a turn that
+ * should have sounded stayed quiet for no reason the test meant to check.
+ * The budget cases advance that clock by a named step on each stand-in read
+ * answer, so a batch of new Asks stops partway through a turn and the next
+ * turn carries on, with no test waiting for real time to pass. The stand-ins
+ * are the only `bd`, `archon` and `ioreg` on the child's PATH, so the Mac's own state is
  * never read.
  */
 import assert from "node:assert/strict";
@@ -104,7 +110,11 @@ type AskSpec = {
 
 type Machine = {
 	repo: string;
-	/** Runs `factory quiet --project <folder>`, as pi-herdr-ding does at a turn's end. */
+	/**
+	 * Runs `factory quiet --project <folder>` as one turn through bin/factory loaded
+	 * as a module, its controlled clock never advancing, so the read budget cannot
+	 * expire mid-turn however slow the Mac is under the check's parallel files.
+	 */
 	run: (folder?: string) => { status: number | null; stdout: string; stderr: string };
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
@@ -176,6 +186,11 @@ const askComment = (bead: string, spec: AskSpec): string =>
 		`Question: ${spec.question ?? "Which screen?"}`,
 	].join("\n");
 
+/** Writes a stand-in's failure status file, or removes it so the stand-in answers again. */
+const setStatus = (file: string, fail: boolean): void => {
+	if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
+};
+
 /** One temporary Mac for one test: a project repo, a HOME, a state folder and the stand-ins. */
 function makeMachine(): Machine {
 	const root = scratchDir("factory-quiet-");
@@ -210,14 +225,23 @@ function makeMachine(): Machine {
 	fs.writeFileSync(hidFile, '"HIDIdleTime" = 0\n');
 	fs.writeFileSync(rootFile, '"IOConsoleLocked" = No\n');
 	let openAsks: Array<{ id: string }> = [];
+
 	const commentCount = (bead: string): number => {
 		const file = path.join(commentsDir, `${bead}.json`);
+
 		if (!fs.existsSync(file)) {return 0;}
-		// SAFETY: appendComment below only ever writes a JSON array of comments to
-		// this file, so its parsed form holds one entry per comment.
-		return (JSON.parse(fs.readFileSync(file, "utf8")) as Array<unknown>).length;
+
+		const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+
+		if (!Array.isArray(parsed)) {
+			throw new Error(`the comments file for ${bead} holds no comment list`);
+		}
+
+		return parsed.length;
 	};
+
 	let gates: Array<{ run: { id: string; workflow?: string }; kind: string; form: string; message: string; pausedAt: string }> = [];
+
 	// The label read carries each Bead's comment count, as the real `bd list` does:
 	// the count is how a later turn tells the same waiting Ask from a changed one
 	// without reading its comments again.
@@ -226,25 +250,26 @@ function makeMachine(): Machine {
 			asksFile,
 			`${JSON.stringify(openAsks.map((ask) => ({ id: ask.id, comment_count: commentCount(ask.id) })))}\n`,
 		);
+
 	const writeAttention = () =>
 		fs.writeFileSync(
 			attentionFile,
 			`${JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: gates })}\n`,
 		);
+
 	// A Bead's comments only ever grow: `factory ask` and `factory answer` each add one, so
 	// putting and answering an Ask appends to the Bead's history rather than replacing it.
 	const appendComment = (bead: string, text: string) => {
 		const file = path.join(commentsDir, `${bead}.json`);
+
 		const existing: Array<{ text: string }> = fs.existsSync(file)
 			? JSON.parse(fs.readFileSync(file, "utf8"))
 			: [];
+
 		existing.push({ text });
 		fs.writeFileSync(file, `${JSON.stringify(existing)}\n`);
 	};
-	/** Writes a stand-in's failure status file, or removes it so the stand-in answers again. */
-	const setStatus = (file: string, fail: boolean) => {
-		if (fail) {fs.writeFileSync(file, "1\n");} else {fs.rmSync(file, { force: true });}
-	};
+
 	writeAsks();
 	writeAttention();
 	fs.writeFileSync(runningFile, `${JSON.stringify({ runs: [] })}\n`);
@@ -346,9 +371,6 @@ esac
 		if (key.startsWith("HERDR_")) {delete env[key];}
 	}
 
-	const run = (folder: string = repo) =>
-		spawnSync(factoryCommand, ["quiet", "--project", folder], { encoding: "utf8", env });
-
 	// One quiet turn through bin/factory loaded as a module, the way bin/report-pm
 	// loads it. Its clock never moves on its own: the driver below puts a step-clock
 	// in factory.time and wraps run_bounded, the one helper every stand-in read goes
@@ -404,7 +426,7 @@ def advancing_run_bounded(command, hard_deadline=None, cwd=None, default_timeout
 
 factory.run_bounded = advancing_run_bounded
 try:
-    factory.quiet(["--project", sys.argv[2]])
+    factory.main(["quiet", "--project", sys.argv[2]])
 except SystemExit as exit:
     code = exit.code
     answer = {"status": 0, "stderr": ""} if code in (None, 0) else {"status": 1, "stderr": str(code)}
@@ -413,25 +435,41 @@ else:
 print(json.dumps(answer))
 `;
 
-	const runWithClockAdvancingPerRead = (stepSeconds: number) => {
-		// The controlled clock stands at the production defaults, so the generous
-		// seconds an ordinary turn names leave this child's environment: the step
-		// clock, not the wall clock, is what spends the budget here. The spawn guard
-		// stands far past the delays parallel load puts between spawns, for the
-		// same reason an ordinary turn names generous seconds (fac-as77.50).
+	const runTurn = (folder: string, stepSeconds: number, stripNamedDeadlines = false) => {
 		const childEnv: NodeJS.ProcessEnv = { ...env, PYTHONDONTWRITEBYTECODE: "1" };
-		withoutNamedQuietDeadlines(childEnv);
+		if (stripNamedDeadlines) {
+			// The controlled clock stands at the production defaults, so the generous
+			// seconds an ordinary turn names leave this child's environment: the step
+			// clock, not the wall clock, is what spends the budget here. The spawn guard
+			// stands far past the delays parallel load puts between spawns, for the
+			// same reason an ordinary turn names generous seconds (fac-as77.50).
+			withoutNamedQuietDeadlines(childEnv);
+		}
 		const result = spawnSync(
 			"python3",
-			["-I", "-c", quietTurnScript, factoryCommand, repo, String(stepSeconds)],
+			["-I", "-c", quietTurnScript, factoryCommand, folder, String(stepSeconds)],
 			{ encoding: "utf8", timeout: MODULE_DRIVER_TIMEOUT_MS, env: childEnv },
 		);
+
 		assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
-		// SAFETY: the driver above prints exactly one JSON line holding the turn's
-		// status and stderr, the shape asserted here.
-		const answer = JSON.parse(result.stdout ?? "") as { status: number; stderr: string };
+		const parsed: unknown = JSON.parse(result.stdout ?? "");
+
+		if (!isTurnAnswer(parsed)) {
+			throw new Error("the clock driver printed no turn answer");
+		}
+
+		const answer = parsed;
+
 		return { status: answer.status, stdout: "", stderr: answer.stderr };
 	};
+
+	// An ordinary turn's controlled clock never advances (step 0), so neither the
+	// read budget nor the hard deadline can expire between its stand-in reads,
+	// however long those reads really take while the check's other files run
+	// beside this one; the budget cases below advance it deliberately instead.
+	const run = (folder: string = repo) => runTurn(folder, 0);
+
+	const runWithClockAdvancingPerRead = (stepSeconds: number) => runTurn(repo, stepSeconds, true);
 
 	return {
 		repo,
@@ -446,6 +484,7 @@ print(json.dumps(answer))
 		},
 		ask: (bead, spec = {}) => {
 			appendComment(bead, askComment(bead, spec));
+
 			if (!openAsks.some((ask) => ask.id === bead)) {openAsks.push({ id: bead });}
 
 			writeAsks();
@@ -851,6 +890,7 @@ const turnReads = (machine: Machine, runTurn: () => ReturnType<Machine["run"]>) 
 	const bdBefore = machine.bdCalls().length;
 	const archonBefore = machine.archonCalls().length;
 	const result = runTurn();
+
 	return {
 		result,
 		bd: machine.bdCalls().slice(bdBefore),
@@ -875,16 +915,13 @@ const clockedReadsOfNextTurn = (machine: Machine) =>
 
 /** The Bead ids whose comments the given bd calls read, in the order the calls came. */
 const commentReadsOf = (bdCalls: Array<string>): Array<string> =>
-	bdCalls
-		.filter((call) => call.includes("comments"))
-		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")) ?? "");
+	bdCalls.flatMap((call) => (call.includes("comments") ? [call.trim().split(/\s+/).find((word) => word.startsWith("fac-")) ?? ""] : []));
 
 /** The Run ids whose `workflow get` the given archon calls made, sorted, as parallel wave reads answer in no order. */
 const gateRunReadsOf = (archonCalls: Array<string>): Array<string> =>
 	archonCalls
-		.filter((call) => call.includes("workflow get"))
-		.map((call) => call.trim().split(/\s+/)[2] ?? "")
-		.sort();
+		.flatMap((call) => (call.includes("workflow get") ? [call.trim().split(/\s+/)[2] ?? ""] : []))
+		.sort((a, b) => a.localeCompare(b));
 
 void test("a batch of new Bead Asks stops reading comments once the read budget is spent", () => {
 	// The clock steps half a second per stand-in read, so after the presence reads,
@@ -1083,8 +1120,9 @@ void test("each new Ask arriving together is read exactly once on that turn", ()
 	const commentReads = first.bd
 		.filter((call) => call.includes("comments"))
 		.map((call) => call.trim().split(/\s+/).find((word) => word.startsWith("fac-")));
+
 	assert.deepEqual(
-		[...commentReads].sort(),
+		[...commentReads].sort((a, b) => String(a).localeCompare(String(b))),
 		["fac-1", "fac-2", "fac-3", "fac-4", "fac-5"],
 		"each new Bead Ask's comments are read exactly once",
 	);
@@ -1230,8 +1268,33 @@ type BudgetScenario =
 	| "hard-deadline-words-not-seconds"
 	| "read-budget-zero-seconds";
 
+/** A guard that checks the clock driver's one JSON line before the test reads the turn's answer from it. */
+function isTurnAnswer(value: unknown): value is { status: number; stderr: string } {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"status" in value &&
+		"stderr" in value &&
+		typeof value.status === "number" &&
+		typeof value.stderr === "string"
+	);
+}
+
+/** What one named budget case answers: nothing, or whether its read started and the deadline it ran to. */
+type BudgetAnswer = null | Array<boolean | number | null>;
+
+/** A guard that checks one word of a budget case's answer before the test compares it whole. */
+function isBudgetWord(value: unknown): value is boolean | number | null {
+	return value === null || typeof value === "boolean" || typeof value === "number";
+}
+
+/** A guard that checks a budget case's answer before the test compares it whole. */
+function isBudgetAnswer(value: unknown): value is BudgetAnswer {
+	return value === null || (Array.isArray(value) && value.every(isBudgetWord));
+}
+
 /** The one JSON line the named budget case printed, parsed. */
-const factoryModuleAnswer = (scenario: BudgetScenario): unknown => {
+const factoryModuleAnswer = (scenario: BudgetScenario): BudgetAnswer => {
 	const childEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
 	// No inherited HERDR_ variable reaches the loaded bin/factory, as in makeMachine,
 	// and no inherited quiet deadline either: these deliberate cases stand on the
@@ -1245,8 +1308,16 @@ const factoryModuleAnswer = (scenario: BudgetScenario): unknown => {
 		timeout: MODULE_DRIVER_TIMEOUT_MS,
 		env: childEnv,
 	});
+
 	assert.equal(result.status, 0, result.stderr || String(result.error ?? ""));
-	return JSON.parse(result.stdout ?? "");
+
+	const parsed: unknown = JSON.parse(result.stdout ?? "");
+
+	if (!isBudgetAnswer(parsed)) {
+		throw new Error("the budget case printed no answer");
+	}
+
+	return parsed;
 };
 
 void test("the turn's first new Ask read starts however late it is claimed, and no hard deadline bounds it", () => {

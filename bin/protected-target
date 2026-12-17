@@ -1,0 +1,63 @@
+#!/bin/sh
+# protected-target <repo> <branch>: is <branch> protected for <repo> by the Profile?
+# protected-target --named <repo>: does the Profile name <repo> in PROTECTED_TARGETS at all?
+#
+# The one owner of the Profile's PROTECTED_TARGETS rule (fac-as77.51.6). It reads the
+# Profile the way bin/land sources it, so the last PROTECTED_TARGETS assignment wins, and
+# then reads the last whitespace-separated entry naming <repo>: a bare <repo> protects no
+# branch, and <repo>:<branch>,<branch> names the branches it protects. A repo with no
+# entry protects nothing.
+#
+# It prints nothing. Exit 0 means yes, 1 means no, and 2 means the arguments were wrong.
+# bin/land, bin/landing-branch, factory land and the factory-epic-review land-epic node
+# all ask here, so none carries a copy of the matching rule that could drift.
+set -eu
+
+usage() {
+	echo "usage: protected-target <repo> <branch> | protected-target --named <repo>" >&2
+	exit 2
+}
+
+named=
+if [ "${1:-}" = "--named" ]; then
+	named=1
+	shift
+fi
+if [ -n "$named" ]; then
+	[ $# -eq 1 ] || usage
+	repo=$1
+	branch=
+else
+	[ $# -eq 2 ] || usage
+	repo=$1
+	branch=$2
+fi
+
+PROTECTED_TARGETS=
+profile=$HOME/.config/factory/profile
+if [ -f "$profile" ]; then
+	unset PROTECTED_TARGETS
+	. "$profile"
+fi
+
+entry=
+for candidate in ${PROTECTED_TARGETS:-}; do
+	case $candidate in
+	"$repo" | "$repo:"*) entry=$candidate ;;
+	esac
+done
+
+if [ -n "$named" ]; then
+	[ -n "$entry" ] && exit 0
+	exit 1
+fi
+
+protected_branches=
+if [ -n "$entry" ]; then
+	protected_branches=${entry#"$repo"}
+	protected_branches=${protected_branches#:}
+fi
+case ",$protected_branches," in
+*",$branch,"*) exit 0 ;;
+esac
+exit 1

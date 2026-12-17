@@ -133,9 +133,26 @@ void test("a library that already exists is left exactly as it was, whatever the
 	}
 });
 
+/** A guard that checks a boolean value before the test reads it. */
+function isBoolean(value: unknown): value is boolean {
+	return typeof value === "boolean";
+}
+
+/** A guard that checks an installed trust list before the test reads which folders it trusts. */
+function isTrustMap(value: unknown): value is Record<string, boolean> {
+	return typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every(isBoolean);
+}
+
 /** One Factory pi folder's installed trust list, read through the file install leaves. */
-const trustOf = (mac: { home: string }, folder: string): Record<string, boolean> =>
-	JSON.parse(readFileSync(join(mac.home, ".local", "share", "factory", folder, "trust.json"), "utf8"));
+const trustOf = (mac: { home: string }, folder: string): Record<string, boolean> => {
+	const parsed: unknown = JSON.parse(readFileSync(join(mac.home, ".local", "share", "factory", folder, "trust.json"), "utf8"));
+
+	if (!isTrustMap(parsed)) {
+		throw new Error("the folder's trust list is not a map of booleans");
+	}
+
+	return parsed;
+};
 
 void test("both Factory pi folders trust the Archon workspaces folder of the Mac install runs on", () => {
 	const mac = makeMac({});
