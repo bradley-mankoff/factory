@@ -385,8 +385,9 @@ EOF
 }
 
 # Whether the Managers' folder is in use by a running Manager (fac-as77.68.1): 0 when
-# a pid record in $pm_dir/pids names a live pid, 1 when none does, and 2 when the
-# records cannot be read, so the caller keeps the bundled copy rather than guess.
+# a pid record in $1, the Managers' folder's pids/ folder, names a live pid; 1 when
+# none does; and 2 when the records cannot be read, so the caller keeps the bundled
+# copy rather than guess.
 # Every Manager launcher (project-manager/start for a Project Manager and an Epic
 # Manager, project-manager/gm for the GM) writes its record just before exec'ing pi,
 # and exec keeps the pid, so a live record is a running Manager. Real pi sets its
@@ -396,22 +397,22 @@ EOF
 # wrote records looks exactly like none running, so the copy stays until a Manager
 # start with records has happened and stopped. A quick script, no model call.
 manager_running() {
-	python3 - "$pm_dir/pids" <<'EOF'
+	python3 - "$1" <<'EOF'
 import os, sys
 folder = sys.argv[1]
 try:
     names = os.listdir(folder)
 except OSError:
     sys.exit(2)
-live = cannot = False
+live = cannot_tell = False
 for name in sorted(names):
     try:
         pid = int(name)
     except ValueError:
-        cannot = True
+        cannot_tell = True
         continue
     if pid <= 0:
-        cannot = True
+        cannot_tell = True
         continue
     try:
         os.kill(pid, 0)
@@ -419,18 +420,21 @@ for name in sorted(names):
         try:
             os.unlink(os.path.join(folder, name))
         except OSError:
-            cannot = True
+            cannot_tell = True
         continue
     except PermissionError:
         live = True
         continue
+    except OverflowError:
+        cannot_tell = True
+        continue
     except OSError:
-        cannot = True
+        cannot_tell = True
         continue
     live = True
 if live:
     sys.exit(0)
-if cannot:
+if cannot_tell:
     sys.exit(2)
 sys.exit(1)
 EOF
@@ -439,7 +443,10 @@ EOF
 # The Runs still in flight, one `id (status)` a line, or nothing when none is, and a
 # nonzero exit when Archon cannot be read: the same check project-manager/start makes
 # before refreshing the Runs' folder, mirrored here because install.sh stands alone
-# and cannot source the launcher that runs a Manager. `workflow runs --all` lists
+# and cannot source the launcher that runs a Manager. A preset archon_bin naming an
+# executable program wins, because install_manager_archon_skill has already found the
+# pinned Archon by the time the Runs' folder is asked about, and that program is the
+# one whose runs list this Mac reads. `workflow runs --all` lists
 # across all projects, whatever folder it runs in; Archon still needs a git repo to
 # run from, so outside any repo it runs from the first project that is one, and a Mac
 # with no registered project gets a throwaway empty repository instead.
@@ -491,7 +498,7 @@ for r in runs:
 # future caller keeps the copy too. A quick script, no model call.
 folder_in_use() {
 	if [ "$1" = "$pm_dir" ]; then
-		manager_running
+		manager_running "$1/pids"
 	elif [ "$1" = "$pi_dir" ]; then
 		in_flight=$(runs_in_flight) || return 2
 		if [ -z "$in_flight" ]; then return 1; else return 0; fi

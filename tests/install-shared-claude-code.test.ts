@@ -39,9 +39,10 @@
  * folder at all, a record naming no pid, Archon unreadable -- the copy stays too, and
  * install says so in one line naming the folder, for a later install to remove. A
  * stand-in Manager session is a real node pi program left running that sets its
- * process title like real pi and stands in the exec'd pid's record, and an install
- * with Claude chosen closes by saying running Managers keep the Claude Code they
- * started with and pick up this Mac's own at their next start.
+ * process title like real pi, and the test stands in that session's pid record as
+ * its launcher writes it, and an install with Claude chosen closes by saying
+ * running Managers keep the Claude Code they started with and pick up this Mac's
+ * own at their next start.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -171,6 +172,10 @@ const bridgeGitFolder = (home: string, agent: "pi-agent" | "pm-agent"): string =
 const missingLines = (result: { stdout: string; stderr: string }): Array<string> =>
 	`${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.includes("Claude Code was not found"));
 
+/** The lines of install's output that say a bundled Claude Code copy stays in one folder for a later install to remove. */
+const keptBundledLines = (result: { stdout: string; stderr: string }): Array<string> =>
+	`${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+
 /** Seeds one Factory pi folder as an install with a found Claude Code left it (fac-as77.19.2):
  * the bridge's git folder with no bundled copy, settings naming the bridge, and bridge
  * settings naming a claude that is no longer there. */
@@ -210,14 +215,28 @@ const seedBundledBridge = (home: string, agent: "pi-agent" | "pm-agent"): void =
 	}
 };
 
+/** Seeds the pid record of a Manager that started and stopped before this test's
+ * install: a record naming a pid no process holds any more, so an install deletes
+ * it as stale. Returns the record's path. */
+const seedStoppedManagerRecord = (home: string): string => {
+	const stopped = spawnSync(process.execPath, ["-e", ""]);
+	const record = join(piFolder(home, "pm-agent"), "pids", String(stopped.pid));
+
+	writeFileSync(record, `${stopped.pid}\n`);
+
+	return record;
+};
+
 /** A stand-in Manager session running in the Managers' folder: a pi program that stays
  * running with that folder as its PI_CODING_AGENT_DIR, as a Manager's pi does. Like real
  * pi it sets its process title to "pi" at its start, which hides its environment from
- * the process list, so nothing may read its folder there. Its launcher's pid record
- * stands in the folder's pids/ folder naming its pid -- the record project-manager/start
- * and project-manager/gm write just before exec'ing pi, and exec keeps the pid, so the
- * running pi and its record are one process. Returns a stop for the test's finally. */
-const runningSessionIn = (mac: Mac, agent: "pi-agent" | "pm-agent"): { stop: () => void } => {
+ * the process list, so nothing may read its folder there. This helper also stands in
+ * the Manager launcher: as project-manager/start and project-manager/gm do just before
+ * exec'ing pi, it writes the session's pid record into the folder's pids/ folder, and
+ * exec keeps the pid, so the running pi and its record are one process. The record is
+ * written here, synchronously at spawn, never by the session itself, so it stands
+ * before any install the test runs reads it. Returns a stop for the test's finally. */
+const runningManagerSession = (mac: Mac): { stop: () => void } => {
 	const sessionFolder = join(dirname(mac.home), "session-bin");
 	mkdirSync(sessionFolder, { recursive: true });
 	const sessionPi = join(sessionFolder, "pi");
@@ -225,20 +244,20 @@ const runningSessionIn = (mac: Mac, agent: "pi-agent" | "pm-agent"): { stop: () 
 		sessionPi,
 		`#!${process.execPath}\n` +
 			"process.title = \"pi\";\n" +
-			"const fs = require(\"node:fs\");\n" +
-			"const path = require(\"node:path\");\n" +
-			"const dir = process.env.PI_CODING_AGENT_DIR;\n" +
-			"fs.mkdirSync(path.join(dir, \"pids\"), { recursive: true });\n" +
-			"fs.writeFileSync(path.join(dir, \"pids\", String(process.pid)), String(process.pid) + \"\\n\");\n" +
 			"setTimeout(() => {}, 60000);\n",
 	);
 	chmodSync(sessionPi, 0o755);
 	const child = spawn(sessionPi, [], {
 		detached: true,
 		stdio: "ignore",
-		env: { ...mac.env, PI_CODING_AGENT_DIR: piFolder(mac.home, agent) },
+		env: { ...mac.env, PI_CODING_AGENT_DIR: piFolder(mac.home, "pm-agent") },
 	});
 	child.unref();
+	if (!child.pid) {throw new Error("the stand-in Manager session did not start");}
+	const recordFolder = join(piFolder(mac.home, "pm-agent"), "pids");
+
+	mkdirSync(recordFolder, { recursive: true });
+	writeFileSync(join(recordFolder, String(child.pid)), `${child.pid}\n`);
 
 	return {
 		stop: () => {
@@ -306,9 +325,7 @@ void test("a folder that already holds the bundled Claude Code loses it on the n
 		seedBundledBridge(mac.home, "pm-agent");
 		// A Manager that started and stopped before this install: its pid record names a
 		// pid no process holds any more, so the record is stale (fac-as77.68.1).
-		const stopped = spawnSync(process.execPath, ["-e", ""]);
-		const staleRecord = join(piFolder(mac.home, "pm-agent"), "pids", String(stopped.pid));
-		writeFileSync(staleRecord, `${stopped.pid}\n`);
+		const staleRecord = seedStoppedManagerRecord(mac.home);
 
 		installOk(mac, ["--claude"]);
 
@@ -523,12 +540,10 @@ void test("install over a folder a session is running in keeps its bundled Claud
 	try {
 		seedBundledBridge(mac.home, "pi-agent");
 		seedBundledBridge(mac.home, "pm-agent");
-		session = runningSessionIn(mac, "pm-agent");
+		session = runningManagerSession(mac);
 		// Beside the running Manager's record, a stopped one's: install deletes it
 		// even though the folder stays in use (fac-as77.68.1).
-		const stopped = spawnSync(process.execPath, ["-e", ""]);
-		const staleRecord = join(piFolder(mac.home, "pm-agent"), "pids", String(stopped.pid));
-		writeFileSync(staleRecord, `${stopped.pid}\n`);
+		const staleRecord = seedStoppedManagerRecord(mac.home);
 
 		const result = installOk(mac, ["--claude"]);
 
@@ -547,9 +562,7 @@ void test("install over a folder a session is running in keeps its bundled Claud
 			[],
 			"the pi-agent folder no session is running in loses its bundled Claude Code copy",
 		);
-		const keepLines = `${result.stdout}\n${result.stderr}`
-			.split("\n")
-			.filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+		const keepLines = keptBundledLines(result);
 
 		assert.equal(keepLines.length, 1, "install says in one line that the bundled copy stays for a later install");
 		assert.ok(
@@ -601,9 +614,7 @@ void test("install over the Runs' folder while a Run is in flight keeps its bund
 			[],
 			"the pm-agent folder no Manager is running in loses its bundled Claude Code copy",
 		);
-		const keepLines = `${result.stdout}\n${result.stderr}`
-			.split("\n")
-			.filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+		const keepLines = keptBundledLines(result);
 
 		assert.equal(keepLines.length, 1, "install says in one line that the bundled copy stays for a later install");
 		assert.ok(
@@ -637,11 +648,44 @@ void test("when install cannot tell whether a session is running in a folder, it
 				`the ${agent} folder keeps its bundled Claude Code copy when install cannot tell whether a session runs there`,
 			);
 		}
-		const keepLines = `${result.stdout}\n${result.stderr}`
-			.split("\n")
-			.filter((line) => line.includes("bundled Claude Code") && line.includes("later install"));
+		const keepLines = keptBundledLines(result);
 
 		assert.equal(keepLines.length, 2, "install says in one line per folder that the bundled copy stays for a later install");
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("a pid record naming a pid too large for any process to hold keeps that folder's bundled Claude Code copy, while a folder with no session running in it loses its copy", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		seedBundledBridge(mac.home, "pi-agent");
+		seedBundledBridge(mac.home, "pm-agent");
+		// A record naming a pid no operating system can hold is a record install
+		// cannot tell by: it keeps the copy rather than read it as no session
+		// running there (fac-as77.68.1).
+		writeFileSync(join(piFolder(mac.home, "pm-agent"), "pids", "99999999999"), "99999999999\n");
+
+		const result = installOk(mac, ["--claude"]);
+
+		assert.equal(
+			bundledPlatformPackages(piFolder(mac.home, "pm-agent")).length,
+			1,
+			"the pm-agent folder whose pid record cannot be told by keeps its bundled Claude Code copy",
+		);
+		assert.deepEqual(
+			bundledPlatformPackages(piFolder(mac.home, "pi-agent")),
+			[],
+			"the pi-agent folder no session is running in loses its bundled Claude Code copy",
+		);
+		const keepLines = keptBundledLines(result);
+
+		assert.equal(keepLines.length, 1, "install says in one line that the bundled copy stays for a later install");
+		assert.ok(
+			keepLines[0].includes(piFolder(mac.home, "pm-agent")),
+			"the keep line names the folder whose bundled copy stays",
+		);
 	} finally {
 		removeMac(mac);
 	}
