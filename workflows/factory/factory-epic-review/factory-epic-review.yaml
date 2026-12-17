@@ -431,7 +431,11 @@ nodes:
       $feedback" || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
+  # always_run: true makes Archon rerun this node on every resume of the Run instead of
+  # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
+  # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).
   - id: tell-project-manager
     depends_on: [land-epic, record-verdict, spec-withheld, standards-withheld]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-epic-review'
