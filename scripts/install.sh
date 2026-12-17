@@ -384,6 +384,129 @@ open(path, "a").write("\n")
 EOF
 }
 
+# Whether the Managers' folder is in use by a running Manager (fac-as77.68.1): 0 when
+# a pid record in $1, the Managers' folder's pids/ folder, names a live pid; 1 when
+# none does; and 2 when install cannot tell from the records, so the caller keeps
+# the bundled copy rather than guess.
+# Every Manager launcher (project-manager/start for a Project Manager and an Epic
+# Manager, project-manager/gm for the GM) writes its record just before exec'ing pi,
+# and exec keeps the pid, so a live record is a running Manager. Real pi sets its
+# process title to "pi", hiding its environment from ps, so the process list cannot
+# say this; the records can. Records whose pid is gone are deleted here, for the next
+# reader. No records folder at all cannot tell: a Manager started before launchers
+# wrote records looks exactly like none running, so the copy stays until a Manager
+# start with records has happened and stopped. A quick script, no model call.
+manager_running() {
+	python3 - "$1" <<'EOF'
+import os, sys
+pids_folder = sys.argv[1]
+try:
+    names = os.listdir(pids_folder)
+except OSError:
+    sys.exit(2)
+live = cannot_tell = False
+for name in sorted(names):
+    try:
+        pid = int(name)
+    except ValueError:
+        cannot_tell = True
+        continue
+    if pid <= 0:
+        cannot_tell = True
+        continue
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        try:
+            os.unlink(os.path.join(pids_folder, name))
+        except OSError:
+            cannot_tell = True
+        continue
+    except PermissionError:
+        live = True
+        continue
+    except OverflowError:
+        cannot_tell = True
+        continue
+    except OSError:
+        cannot_tell = True
+        continue
+    live = True
+if live:
+    sys.exit(0)
+if cannot_tell:
+    sys.exit(2)
+sys.exit(1)
+EOF
+}
+
+# The Runs still in flight, one `id (status)` a line, or nothing when none is, and a
+# nonzero exit when Archon cannot be read: the same check project-manager/start makes
+# before refreshing the Runs' folder, mirrored here because install.sh stands alone
+# and cannot source the launcher that runs a Manager. A preset archon_bin naming an
+# executable program wins, because install_manager_archon_skill has already found the
+# pinned Archon by the time the Runs' folder is asked about, and that program is the
+# one whose runs list this Mac reads. `workflow runs --all` lists
+# across all projects, whatever folder it runs in; Archon still needs a git repo to
+# run from, so outside any repo it runs from the first project that is one, and a Mac
+# with no registered project gets a throwaway empty repository instead.
+runs_in_flight() {
+	if [ -n "${archon_bin:-}" ] && [ -x "$archon_bin" ]; then
+		:
+	elif command -v archon >/dev/null 2>&1; then archon_bin=archon;
+	elif [ -x "$HOME/.local/bin/archon" ]; then archon_bin="$HOME/.local/bin/archon";
+	else return 1; fi
+	archon_cwd=$PWD
+	archon_tmp=
+	if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+		archon_cwd=
+		if [ -f "$HOME/.config/factory/projects" ]; then
+			while IFS= read -r project; do
+				if [ -n "$project" ] && git -C "$project" rev-parse --show-toplevel >/dev/null 2>&1; then archon_cwd=$project; break; fi
+			done < "$HOME/.config/factory/projects"
+		fi
+		if [ -z "$archon_cwd" ]; then
+			archon_tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-runs.XXXXXX") || return 1
+			git init -q "$archon_tmp" >/dev/null 2>&1 || { rm -rf "$archon_tmp"; return 1; }
+			archon_cwd=$archon_tmp
+		fi
+	fi
+	(cd "$archon_cwd" && "$archon_bin" workflow runs --all --json 2>/dev/null) | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("runs", [])
+except Exception:
+    sys.exit(1)
+if not isinstance(runs, list):
+    sys.exit(1)
+for r in runs:
+    if isinstance(r, dict) and r.get("status") in ("running", "paused", "pending"):
+        print(str(r.get("id", "?")) + " (" + str(r.get("status", "?")) + ")")
+'
+	runs_status=$?
+	[ -z "$archon_tmp" ] || rm -rf "$archon_tmp"
+	return $runs_status
+}
+
+# Whether a Factory pi folder ($1) is in use by a running session, each folder told
+# its own way (fac-as77.68.1): 0 when one is, 1 when none is, and 2 when install
+# cannot tell, so the caller keeps the bundled copy rather than guess. The Managers'
+# folder is told by its pid records (manager_running above); the Runs' folder is in
+# use while any Run is in flight (runs_in_flight above), because a Run's pi sessions
+# run from that folder and Archon's runs list is the one record of them. A folder
+# that is neither is never asked about by install_bridge, and answers 2 here so a
+# future caller keeps the copy too. A quick script, no model call.
+folder_in_use() {
+	if [ "$1" = "$pm_dir" ]; then
+		manager_running "$1/pids"
+	elif [ "$1" = "$pi_dir" ]; then
+		in_flight=$(runs_in_flight) || return 2
+		if [ -z "$in_flight" ]; then return 1; else return 0; fi
+	else
+		return 2
+	fi
+}
+
 # The bridge is installed without its optional bundled copy (fac-as77.19.2): pi installs a
 # git package's dependencies by running its npmCommand setting (plain npm by default) as
 # `npm install --omit=dev ...` in the package's folder, and an --omit on that command
@@ -392,20 +515,40 @@ EOF
 # setting above therefore adds --omit=optional to the command line for this one install
 # (repeated --omit flags add up, leaving pi's own --omit=dev in place) and is restored
 # afterwards, so no later install in the folder inherits it. Any bundled copy an earlier
-# install already put in the folder is removed as well, so the folder's bridge runs the
-# Mac's one Claude Code through the path its settings name. The caller installs the
+# install already put in the folder is removed as well when no session is running there
+# (fac-as77.68.1, below), so the folder's bridge runs the Mac's one Claude Code through
+# the path its settings name. The caller installs the
 # bridge only with a Claude Code found (after Anthropic's installer when the Mac had
 # none, fac-as77.19.3), so a folder never loads a bridge with no program behind it.
 install_bridge() {
-	bridge_git_dir="$1/git/github.com/bradley-mankoff/pi-claude-bridge"
-	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$1/settings.json"; then
-		previous_npm_command=$(set_bridge_npm_command "$1/settings.json")
-		if pi_install "$1" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
-		restore_bridge_npm_command "$1/settings.json" "$previous_npm_command"
+	folder=$1
+	bridge_git_dir="$folder/git/github.com/bradley-mankoff/pi-claude-bridge"
+	if [ ! -d "$bridge_git_dir" ] || ! grep -qsF "\"$bridge\"" "$folder/settings.json"; then
+		previous_npm_command=$(set_bridge_npm_command "$folder/settings.json")
+		if pi_install "$folder" "$bridge"; then bridge_installed=1; else bridge_installed=; fi
+		restore_bridge_npm_command "$folder/settings.json" "$previous_npm_command"
 		[ -n "$bridge_installed" ] || return 1
 	fi
-	rm -rf "$1/npm/node_modules/pi-claude-bridge"
-	rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
+	rm -rf "$folder/npm/node_modules/pi-claude-bridge"
+	# An earlier install's bundled copy comes out only when no session is running in this
+	# folder (fac-as77.68.1): a session read the copy's path when it started and would
+	# keep calling a program that was gone, which is how the 0.11.0 update broke every
+	# running Manager at once. Kept, it is named in one line here and a later install
+	# removes it once no session uses the folder; sessions started after this install
+	# read the new bridge settings and use this Mac's own Claude Code instead. When
+	# folder_in_use cannot tell (2), the copy stays too.
+	bundled_copy_present=
+	for platform_package in "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*; do
+		if [ -e "$platform_package" ]; then bundled_copy_present=1; fi
+	done
+	[ -n "$bundled_copy_present" ] || return 0
+	in_use_status=0
+	folder_in_use "$folder" || in_use_status=$?
+	if [ "$in_use_status" -eq 1 ]; then
+		rm -rf "$bridge_git_dir"/node_modules/@anthropic-ai/claude-agent-sdk-*
+	else
+		echo "Kept the Claude bridge's bundled Claude Code copy in $folder because a session may be running there; a later install removes it once no session uses the folder."
+	fi
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
@@ -1136,6 +1279,13 @@ WRAPPER
 	# a clone builds it: from an unpacked release every listed path is missing and the
 	# size view has no git repo to count, so the map is skipped entirely (fac-y6zb.9).
 	if [ -n "$clone_src" ]; then "$clone_src/map/render"; fi
+	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
+	# it already read its bridge settings at its start, so it keeps the Claude Code copy
+	# it started with -- kept above when one was there for it to keep -- and reads the
+	# Mac's own Claude Code, which this install's settings name, at its next start.
+	if [ -n "$claude_code_path" ]; then
+		echo "Running Managers keep the Claude Code they started with and pick up this Mac's own Claude Code at their next start."
+	fi
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,
 	# whose login shell reads the ~/.zprofile line above, to use pm, factory and
