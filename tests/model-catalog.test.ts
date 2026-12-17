@@ -117,7 +117,7 @@ const modelIdsOf = (folder: string): Array<string> => {
 };
 
 /** A scratch Factory root laid out as install lays it out, with a stand-in pi at its commands edge. */
-const makeFactory = () => {
+const makeFactory = (options: { failManagers?: boolean } = {}) => {
 	const root = scratchDir("factory-model-catalog-");
 	const factory = join(root, "factory");
 	const managersFolder = join(factory, "pm-agent");
@@ -138,6 +138,7 @@ const makeFactory = () => {
 		join(factory, "commands", "pi"),
 		[
 			`printf '%s\\t%s\\n' "$PI_CODING_AGENT_DIR" "$*" >> "${piLog}"`,
+			...(options.failManagers ? [`if [ "$PI_CODING_AGENT_DIR" = "${managersFolder}" ]; then exit 7; fi`] : []),
 			'if [ "$*" = "update --models" ]; then',
 			`printf '%s\\n' '${catalogWith([renamedModel]).trim()}' > "$PI_CODING_AGENT_DIR/models-store.json"`,
 			"fi",
@@ -177,6 +178,28 @@ void test("refreshing the model catalogs puts a model the Managers' catalog name
 		"the Factory's pi refreshes each folder's catalog with exactly update --models",
 	);
 	assert.equal(existsSync(h.decoyLog), false, "the pi on PATH was never run");
+});
+
+void test("a Managers' catalog refresh that fails does not skip the Runs' refresh, and the refresh exits with that failure", () => {
+	const h = makeFactory({ failManagers: true });
+	writeFileSync(join(h.managersFolder, "models-store.json"), catalogWith([`${renamedModel}-free`]));
+	writeFileSync(join(h.runsFolder, "models-store.json"), catalogWith([`${renamedModel}-free`]));
+
+	const result = spawnSync(join(h.factory, "bin", "refresh-models"), [], {
+		encoding: "utf8",
+		env: { ...process.env, PATH: `${h.decoyBin}:${process.env.PATH ?? ""}` },
+	});
+
+	assert.equal(result.status, 7, "the refresh exits with the Managers' failure's exit code, so an explicit caller hears it failed");
+	assert.deepEqual(modelIdsOf(h.runsFolder), [renamedModel], "the Runs' catalog refreshed even though the Managers' failed, because it is the one this refresh exists for");
+	assert.deepEqual(modelIdsOf(h.managersFolder), [`${renamedModel}-free`], "the Managers' catalog kept its old name when its refresh failed");
+
+	const calls = readFileSync(h.piLog, "utf8").trim().split("\n");
+	assert.deepEqual(
+		calls,
+		[`${h.managersFolder}\tupdate --models`, `${h.runsFolder}\tupdate --models`],
+		"both folders were attempted, in order",
+	);
 });
 
 void test("the /chains instructions run the model catalog refresh before the /reload step", () => {
