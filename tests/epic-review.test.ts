@@ -771,6 +771,7 @@ void test("spec-withheld leaves a verdict comment naming what was judged and the
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(run.comments().length, 1, "the withheld ending leaves one comment on the Epic");
 		const comment = run.comments()[0];
+		assert.ok(comment.includes(`The whole output of the checks step is saved at ${join(run.artifacts, "checks-output")}`), "the withheld comment points to the file holding the whole checks output");
 		assertVerdictComment(comment, {
 			baseBranch: "review-base",
 			baseCommit,
@@ -807,6 +808,7 @@ void test("standards-withheld leaves a verdict comment naming what was judged an
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(run.comments().length, 1, "the withheld ending leaves one comment on the Epic");
 		const comment = run.comments()[0];
+		assert.ok(comment.includes(`The whole output of the checks step is saved at ${join(run.artifacts, "checks-output")}`), "the withheld comment points to the file holding the whole checks output");
 		assertVerdictComment(comment, {
 			baseBranch: "review-base",
 			baseCommit,
