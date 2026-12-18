@@ -747,6 +747,14 @@ void test("the EM preamble sends its Project Manager a Notice in three cases, by
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
+void test("the EM preamble says to run epic-ready before the ready-to-land Notice, send it only on a pass, and ask the Project Manager about a deferred or unwanted child", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /run `~\/\.local\/share\/factory\/bin\/epic-ready <epic id>` and send it only when the check passes/, "the ready-to-land Notice follows a passing epic-ready check");
+	assert.match(flat, /every child Bead of your Epic is closed or carries `after-landing`/, "the pass the preamble names is every child closed or after-landing");
+	assert.match(flat, /When the check fails on a deferred or unwanted child, do not send the ready-to-land Notice/, "a failing check stops the ready Notice");
+	assert.match(flat, /ask your Project Manager by Notice what to do with it/, "the deferred or unwanted child goes to the Project Manager to decide");
+});
+
 void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
@@ -816,6 +824,15 @@ void test("the Project Manager's instructions say the epic review Run lands the 
 	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; with --onto it likewise refuses, in one plain sentence each and leaving the approval unused, a branch the recorded approval did not compare against, a head the approval did not review, and a branch the Profile protects; a refused landing leaves the Epic open/);
 	assert.match(flat, /One approval lands once: `factory land` marks it used when the landing happens, so landing again needs a fresh epic review approving the new head\./);
 	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
+});
+
+void test("the Project Manager's instructions say the Epic Manager runs epic-ready before its ready Notice, factory land runs the same check refusing by name, and an Epic lands under its own title", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /sends that ready-to-land Notice only after `bin\/epic-ready <epic id>` passes/, "the ready Notice means the check passed");
+	assert.match(flat, /asks you by Notice what to do with it rather than deciding alone/, "a deferred or unwanted child is the Project Manager's to decide");
+	assert.match(flat, /`factory land` runs the same check before any branch moves and refuses by name, by id, title and status, any child still in the way, leaving the epic review's approval unused/, "factory land refuses by name before a branch moves");
+	assert.match(flat, /titled `Epic <epic id>: <title>, landed by Archon Run <run id>` in its pull request and its squash commit/, "an Epic lands under its own title");
+	assert.match(flat, /A Bead's own landing keeps its current title\./, "a Bead's landing keeps its title");
 });
 
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
