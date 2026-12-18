@@ -109,6 +109,17 @@ const ref = (mac: Mac, branch: string): string =>
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
 
+/**
+ * The last line of `factory land`'s output, without its `factory:` prefix: the line the
+ * epic review's land-epic node keeps as the landing note bin/finish reads (`tail -1`),
+ * so the Notice a Project Manager gets carries only what this line carries.
+ */
+const lastLandingLine = (stdout: string): string => {
+	const lines = stdout.split("\n").filter((line) => line.length > 0);
+
+	return (lines.at(-1) ?? "").replace(/^factory: /, "");
+};
+
 /** The subject of a branch's tip commit on the remote. */
 const subjectAt = (mac: Mac, branch: string): string =>
 	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
@@ -214,8 +225,10 @@ if (verb === "show") {
 } else if (verb === "label" && args[1] === "list") {
 	process.stdout.write(JSON.stringify(bead ? bead.labels : []) + "\\n");
 } else if (verb === "label" && args[1] === "add") {
+	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not add the label " + args[3] + "\\n"); process.exit(1); }
 	if (bead && !bead.labels.includes(args[3])) bead.labels.push(args[3]); save();
 } else if (verb === "label" && args[1] === "remove") {
+	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not remove the label " + args[3] + "\\n"); process.exit(1); }
 	if (bead) bead.labels = bead.labels.filter((l) => l !== args[3]); save();
 } else if (verb === "list") {
 	const flag = args.indexOf("--label");
@@ -232,6 +245,7 @@ if (verb === "show") {
 	if (label === "waiting-on-human" && Array.isArray(state.waitingExtras)) rows = rows.concat(state.waitingExtras);
 	process.stdout.write(JSON.stringify(rows) + "\\n");
 } else if (verb === "close") {
+	if (process.env.BD_FAIL_CLOSE === beadId) { process.stderr.write("bd: could not close " + beadId + "\\n"); process.exit(1); }
 	if (!bead) { process.stderr.write("bd: no bead\\n"); process.exit(1); }
 	const reasonAt = args.indexOf("--reason");
 	bead.status = "closed";
@@ -1327,6 +1341,135 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 	}
 });
 
+void test("factory land still closes the Epic and marks its approval used when origin refuses to delete the merged Epic branch", () => {
+	// The merge already happened when the branch delete is refused: the Epic is closed with
+	// the landing as its reason and the approval is marked used, as a landing that deleted
+	// its branch cleanly would leave them (fac-as77.77).
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		// The remote at the edge refuses a branch deletion, while ordinary pushes and the
+		// stand-in gh's merge on the bare remote go through.
+		writeFileSync(
+			join(mac.remote, "hooks", "pre-receive"),
+			`#!/bin/sh
+while read -r old new ref; do
+	case $new in
+	0000000000000000000000000000000000000000) echo "branch deletion refused by the test remote" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+			{ mode: 0o755 },
+		);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+		const branchHead = ref(mac, epicBranch);
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed by pull request");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.match(mac.bead(epic).close_reason ?? "", /merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/, "the Epic is closed with the landing as its reason");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.match(result.stdout, /The merged branch fac-9-epic-work was left on origin because deleting it failed: remote: branch deletion refused by the test remote\./, "the landing names the branch left on origin and git's own reason");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/, "the last line names the landing's reason, the pull request");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /the merged branch fac-9-epic-work was left on origin because deleting it failed: remote: branch deletion refused by the test remote/, "the last line carries the branch left on origin and git's reason, as the Notice will");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the branch delete as left for the Project Manager");
+		assert.equal(ref(mac, epicBranch), branchHead, "the merged branch still stands on origin");
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land still closes the EM tab, removes its clean worktree and marks the approval used when closing the Epic Bead fails, naming the close as left", () => {
+	// The landing happened, so a failed Epic close is a step left for the Project Manager,
+	// never a reason to skip the tab, the worktree or the approval's used mark (fac-as77.77).
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { BD_FAIL_CLOSE: epic } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stands open because bd refused its close");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close")), "herdr is asked to close the EM's tab");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.match(result.stdout, /closing the Epic Bead fac-9 failed/, "the output names the close as the step that failed");
+		assert.match(result.stdout, /left for the Project Manager/, "the output names the failed close as left for the Project Manager");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
+		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the failed close as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land's last line names every step bd refused together, the approval's used mark and the Epic close, with the landing's reason", () => {
+	// bd down after the landing refuses both the approval's used mark and the Epic close:
+	// the one last line the land-epic node keeps must name both left steps, not only the
+	// last one it happened to print, or the Notice hides that the approval stands unused.
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { BD_FAIL_LABEL: "landing-used", BD_FAIL_CLOSE: epic } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval was never marked used");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stands open because bd refused its close");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close")), "herdr is asked to close the EM's tab");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
+		assert.match(lastLine, /marking fac-9's epic review approval used failed/, "the last line names the approval's used mark as left");
+		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names both steps as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto main still tells the GM when it keeps the EM worktree for unsaved work, and its last line names the kept worktree and what it holds", () => {
+	// The work reached main even though the EM's worktree is kept for its untracked file:
+	// the GM is told either way, and the last line names the kept worktree with what it holds.
+	const mac = makeMac({ develop: false });
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "notes.txt"), "the EM's notes\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(existsSync(join(mac.epicWorktree, "notes.txt")), "the untracked file still stands in the kept worktree");
+		assert.match(mac.accumulated(), /Work reached main in repo: fac-9 landed on main/, "the GM is told the work reached main even though the worktree stands");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /kept its worktree at .+, which holds untracked file notes\.txt/, "the last line names the kept worktree and what it holds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a landing that happened closes the Epic Bead with the squash in its reason", () => {
 	const mac = makeMac();
 
@@ -1800,6 +1943,32 @@ void test("factory land --promote writes one dated work-reached-main line to the
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*\n$/, "one accumulated line names the project, the promotion and the Epic it carried");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote ends with one last line naming the promotion's reason and a step bd refused as left", () => {
+	// The promotion happened, so the approval's used mark failing is a step left, never a
+	// failed promotion: the last line names the reason main moved, the outcome and that step.
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: { BD_FAIL_LABEL: "landing-used" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: develop promoted onto it");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /promoted develop onto main for repo/, "the last line names the outcome");
+		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /carrying fac-9/, "the last line names the Epic the promotion carried");
+		assert.match(lastLine, /marking fac-0's promotion approval used failed/, "the last line names the approval's used mark as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the step as left for the Project Manager");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

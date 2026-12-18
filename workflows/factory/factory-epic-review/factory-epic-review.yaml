@@ -429,7 +429,10 @@ nodes:
   # `factory land` leaves the Epic open with a comment naming those children instead
   # of closing it, and still closes the tab and removes the worktree only when it is
   # clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its
-  # `factory:` prefix, is left in the `landing` note bin/finish reads. `factory land`
+  # `factory:` prefix, is left in the `landing` note bin/finish reads; that last line
+  # names the landing's reason, the outcome and every step left for the Project
+  # Manager — the merged branch left on origin included — so the Notice carries them
+  # all (fac-as77.77). `factory land`
   # gives its bin/land call this Run's artifacts folder, so a failing squash check there
   # saves its whole output as `squash-check-output` in this Run's artifacts, at the path
   # its refusal names (fac-as77.67.2). When bin/land refuses the landing, this node
