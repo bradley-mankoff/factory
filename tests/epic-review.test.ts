@@ -35,6 +35,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -269,6 +270,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	delete env.FACTORY_CHECK;
 	delete env.FACTORY_LANDING;
 	delete env.INPUTS_CHECK_COMMAND;
+	delete env.FULL_CHECK_NODE;
 	delete env.FULL_CHECK_PASSED_FILE;
 
 	return {
@@ -562,6 +564,33 @@ void test("land-epic passes the check --input check_command gives it to the real
 		assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", "the Epic's work reached main on the bare remote");
 		assert.equal(run.status(), "closed", "the real landing closed the Epic");
 		assert.match(run.closeReason(), /squashed onto main and pushed it/, "the close reason names the squash");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("land-epic names land-epic as its node in the ended line its squash check writes through the real factory land", () => {
+	const run = makeRun();
+
+	try {
+		const log = join(run.dir, "check.log");
+		prepareRealLanding(run);
+
+		const result = run.node("land-epic", {
+			FACTORY_CHECK: 'printf ambient >> "$CHECK_LOG"',
+			CHECK_LOG: log,
+		});
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "ambient", "the real landing's squash check ran");
+
+		const lines = fullCheckEvents(run.artifacts);
+
+		const ended = lines.find((line) => line.event === "ended");
+		assert.ok(ended, "the squash check wrote an ended line in this Run's artifacts");
+		assert.equal(ended.node, "land-epic", "the ended line names land-epic, the node that landed through factory land");
+		assert.equal(ended.label, "squash check", "the ended line names the squash check as its label");
+		assert.equal(ended.result, "passed", "the ended line says the squash check passed");
 	} finally {
 		run.remove();
 	}

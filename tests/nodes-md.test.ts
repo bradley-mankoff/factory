@@ -15,6 +15,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symli
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parseFullCheckEvent } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -142,10 +143,22 @@ void test("every snippet passes archon workflow test when pasted into a Workflow
 			cases.push(name);
 		});
 
+		const archonEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			ARCHON_HOME: home,
+			ARCHON_TELEMETRY_DISABLED: "1",
+			DO_NOT_TRACK: "1",
+			PI_SKIP_VERSION_CHECK: "1",
+		};
+
+		// Nor does the Archon under test inherit a node a Run that started these tests
+		// happened to name (fac-as77.73.2).
+		delete archonEnv.FULL_CHECK_NODE;
+
 		const result = spawnSync(join(home, "bin", "archon"), ["workflow", "test"], {
 			cwd: home,
 			encoding: "utf8",
-			env: { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" },
+			env: archonEnv,
 		});
 
 		assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -211,6 +224,26 @@ void test("NODES.md's prompts snippet passes the Run's scoped check to bin/node-
 		?.trim();
 
 	assert.equal(snippetBash, workflowBash, "the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs");
+});
+
+void test("NODES.md's full-check-events example shows one waited check's waiting and ended lines", () => {
+	const examples = [...readFileSync(nodesMd, "utf8").matchAll(/^```json\n([\s\S]*?)^```$/gm)]
+		.flatMap((block) => block[1].split("\n").filter((line) => line.trim()).map((line) => parseFullCheckEvent(line)))
+		.filter((example) => example.event === "waiting" || example.event === "ended");
+
+	const waiting = examples.filter((example) => example.event === "waiting");
+	const ended = examples.filter((example) => example.event === "ended");
+
+	assert.equal(waiting.length >= 1, true, "the example shows a waiting line");
+	assert.equal(ended.length, waiting.length, "every waited check in the example shows its ended line");
+
+	for (const [index, waitingLine] of waiting.entries()) {
+		const endedLine = ended[index];
+
+		for (const field of ["node", "label", "run", "project", "wait_began"] as const) {
+			assert.equal(endedLine[field], waitingLine[field], `one check's waiting and ended lines name the same ${field}`);
+		}
+	}
 });
 
 void test("the router and the Project Manager's instructions point to the node library", () => {
