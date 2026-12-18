@@ -1,0 +1,34 @@
+#!/bin/sh
+# epic-branch-fetch <epic branch>: fetches the Epic branch from origin into its
+# remote-tracking ref (fac-as77.75.2).
+#
+# The one fetch bin/epic-ready and factory-epic-review's epic-target node share,
+# so the two cannot disagree about whether origin was fetched fresh: a stale
+# remote-tracking tip left by an earlier fetch must never be compared or reviewed
+# as if it were fresh. It exits 0 when the branch was fetched fresh, when origin
+# holds no such branch (its stale remote-tracking ref is dropped, so the branch
+# stands absent on origin), and when the repo has no origin remote at all (the
+# caller then reads the local branch). It exits 1 when origin could not be
+# fetched: origin cannot be asked at all, or origin holds the branch yet the
+# fetch failed. It exits 2 when called with other than its one argument.
+set -eu
+
+if [ $# -ne 1 ]; then
+	echo "usage: epic-branch-fetch <epic branch>" >&2
+	exit 2
+fi
+epic_branch=$1
+git remote get-url origin >/dev/null 2>&1 || exit 0
+if git fetch -q origin "+refs/heads/$epic_branch:refs/remotes/origin/$epic_branch" 2>/dev/null; then
+	exit 0
+fi
+# A fetch that fails only because origin holds no such branch does not mean
+# origin could not be fetched: ls-remote answers empty for a missing branch.
+if ! origin_branch_line=$(git ls-remote origin "refs/heads/$epic_branch" 2>/dev/null); then
+	exit 1
+fi
+if [ -n "$origin_branch_line" ]; then
+	exit 1
+fi
+git update-ref -d "refs/remotes/origin/$epic_branch" 2>/dev/null || true
+exit 0
