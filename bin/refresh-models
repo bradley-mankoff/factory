@@ -10,7 +10,7 @@
 # what every caller shares, so they cannot drift: the launchd job factory.models runs
 # it hourly (install.sh's models_refresh_interval), a /chains save runs it before the
 # edit is reported applied, a setup models --yes run runs it after writing the Chains
-# file, and pm/factory update --extensions runs it beside the
+# file, and factory update --extensions runs it beside the
 # extensions refresh. It is safe while a Run is in flight, unlike that extensions
 # refresh: it only rewrites the store files, a running session keeps the catalog it
 # loaded at its start, and each Run node reads the file when it starts (the Human,

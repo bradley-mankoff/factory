@@ -183,10 +183,12 @@ file, the person's Workflow groups in the library or their projects. When it is 
 says that running Project Managers pick the change up at their next start. On a Mac
 installed from a clone it says so and changes nothing.
 
-`factory update --extensions` refreshes the Managers' extensions instead (fac-as77.1.8):
-it runs the one refresh the Project Manager's launcher holds, the same one
-`pm update --extensions` runs under its old name, so the two spellings do the same work
-and neither can drift from the other. It refreshes the one folder every Manager starts
+`factory update --extensions` owns the extensions refresh and refreshes the Managers'
+extensions instead of bringing the Mac to a new release (fac-as77.1.8, fac-as77.66.1):
+the one copy of the refresh lives here in the factory family, because the folder it
+refreshes is the one folder every Manager starts from and belongs to none of them; the
+old spelling typed at `pm` refreshes nothing and only prints a line naming this command.
+It refreshes the one folder every Manager starts
 from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
 left the Runs' extensions alone because one is, while both folders' model catalogs
 refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
@@ -3262,8 +3264,7 @@ def find_archon():
     """The Archon to ask about Runs in flight, or None when this Mac names none.
 
     The wrapper install keeps in ~/.local/bin answers with the Profile's Archon home,
-    so a copy on PATH is asked first and that wrapper second, the way
-    project-manager/start looks one up.
+    so a copy on PATH is asked first and that wrapper second.
     """
     found = shutil.which("archon")
     if found:
@@ -3279,7 +3280,7 @@ def find_run_scope():
 
     `workflow runs --all` lists across all projects whatever folder it runs in, but
     Archon still needs a git repo to run from, so outside any repo the first project
-    that is one names the folder, the way project-manager/start does.
+    that is one names the folder.
     """
     try:
         here = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -3525,21 +3526,121 @@ def install_tree(tree, release_version, release_source):
         sys.exit(f"factory: installing {release_version} failed, so this Mac still runs its earlier release")
 
 
-def update_extensions():
-    """Refreshes the extensions through the one refresh the Manager launcher holds.
+def factory_pi():
+    """The Factory's own pi, or one plain line naming the install that puts it there.
 
-    `pm update --extensions` has always run from project-manager/start, ahead of that
-    launcher's repo precondition, so it works from any folder and does none of a
-    Project Manager's other work. `factory update --extensions` runs that same refresh
-    under the factory family's update, beside the release update it sits next to, so
-    the two spellings are one refresh and cannot drift apart (fac-as77.1.8). The
-    alternative, a second copy of the refresh here, would drift the first time one
-    spelling changed and the other did not.
+    Install pins the Factory's pi under the Factory root and links it as commands/pi,
+    so a refresh runs the version the Factory set and never the person's own pi on
+    PATH. When that link is missing there is no pi to run, so the command ends
+    naming scripts/install.sh rather than falling back to another pi or ending in a
+    traceback.
     """
-    refresh = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    if not os.path.isfile(refresh):
-        sys.exit(f"factory: no extensions refresh at {refresh}; run scripts/install.sh")
-    sys.exit(subprocess.run([refresh, "update", "--extensions"]).returncode)
+    candidate = os.path.join(FACTORY_ROOT, "commands", "pi")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    sys.exit(f"update: no Factory pi at {candidate}; run scripts/install.sh")
+
+
+def note_local_checkouts(folder):
+    """Prints one note for each package in a folder's settings that is a local checkout.
+
+    A Profile entry that names a local checkout, which `pi update --extensions` cannot
+    pull: Managers and Runs install from pushed git or npm sources, so an unfinished
+    edit in a person's own pi never reaches them, and the Profile's own exception is
+    reported and left as it is. A settings file that cannot be read names nothing.
+    """
+    try:
+        with open(os.path.join(folder, "settings.json")) as handle:
+            packages = json.load(handle).get("packages", [])
+    except (OSError, ValueError, AttributeError):
+        return
+    if not isinstance(packages, list):
+        return
+    for source in packages:
+        if isinstance(source, str) and source.startswith(("file:", "/", "~", ".")):
+            print(
+                f"note: {source} is a local checkout the Profile chose, so update --extensions leaves it as it is.",
+                flush=True,
+            )
+
+
+def refresh_extensions_folder(pi, folder):
+    """Refreshes one pi folder with the Factory's pi, then reports its local checkouts.
+
+    The folder is named for the call, whatever PI_CODING_AGENT_DIR the calling shell
+    holds, because in a Manager's pane that variable names the Managers' folder and a
+    bare refresh there would change the Managers' pi by surprise (fac-rlf). Only
+    `update --extensions` runs, so a pinned package keeps its version: pinned
+    versions move only through a Factory change to scripts/install.sh. A failed
+    refresh ends the command with pi's exit status, before anything else happens.
+    """
+    done = subprocess.run(
+        [pi, "update", "--extensions"], env=dict(os.environ, PI_CODING_AGENT_DIR=folder)
+    )
+    if done.returncode != 0:
+        sys.exit(done.returncode if done.returncode > 0 else 1)
+    note_local_checkouts(folder)
+
+
+def update_extensions():
+    """Refreshes the extensions every Manager and every Run uses, once, from here.
+
+    The refresh lives in the factory family and nowhere else, beside the release
+    update it sits next to (fac-as77.66.1): it refreshes the one folder every
+    Manager starts from with the Factory's own pi, from any folder and whatever the
+    calling shell's PI_CODING_AGENT_DIR holds, then the Runs' folder only when no Run
+    is in flight anywhere, saying plainly that it left the Runs' extensions alone
+    because one is — naming the Run — or because Archon could not be read and no Run
+    in flight could be ruled out, since a helper changing under a live Run breaks it.
+    Both folders' model catalogs then refresh through bin/refresh-models either way,
+    even while a Run is in flight, because that rewrite only rewrites each folder's
+    models-store.json and interrupts no running session (fac-as77.52). Running
+    Managers loaded their extensions at start, so each pane needs a restart to pick
+    up the new code. The alternative, keeping the refresh in the Project Manager's
+    launcher ahead of its repo check, named a shared refresh after one kind of
+    Manager; the person typed the factory spelling about as often as the old one, so
+    the factory command owns it outright now (fac-as77.1.8, fac-as77.66.1).
+    """
+    managers_dir = os.path.join(FACTORY_ROOT, "pm-agent")
+    runs_dir = os.path.join(FACTORY_ROOT, "pi-agent")
+    if not os.path.isdir(managers_dir):
+        sys.exit(f"update: no Managers' folder at {managers_dir}; run scripts/install.sh")
+    pi = factory_pi()
+    print(f"Managers' extensions ({managers_dir}):", flush=True)
+    refresh_extensions_folder(pi, managers_dir)
+    if os.path.isdir(runs_dir):
+        in_flight = runs_in_flight()
+        if in_flight is None:
+            print(
+                "Runs' extensions: skipped, because Archon could not be read and no Run in flight could be ruled out; the Runs' extensions were left alone.",
+                flush=True,
+            )
+        elif not in_flight:
+            print(f"Runs' extensions ({runs_dir}):", flush=True)
+            refresh_extensions_folder(pi, runs_dir)
+        else:
+            print(
+                "Runs' extensions: skipped, because a Run is still in flight and the Runs' extensions were left alone:",
+                flush=True,
+            )
+            for run_id, status in in_flight:
+                print(f"  {run_id} ({status})", flush=True)
+    else:
+        print(
+            f"Runs' extensions: skipped, because there is no Runs' folder at {runs_dir}; run scripts/install.sh.",
+            flush=True,
+        )
+    refresh_models = os.path.join(FACTORY_ROOT, "bin", "refresh-models")
+    if not (os.path.isfile(refresh_models) and os.access(refresh_models, os.X_OK)):
+        sys.exit(f"update: no model catalog refresh at {refresh_models}; run scripts/install.sh")
+    print(f"Model catalogs ({managers_dir}, {runs_dir}):", flush=True)
+    done = subprocess.run([refresh_models])
+    if done.returncode != 0:
+        sys.exit(done.returncode if done.returncode > 0 else 1)
+    print(
+        "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code.",
+        flush=True,
+    )
 
 
 def update(argv):
@@ -3556,6 +3657,7 @@ def update(argv):
     """
     if argv == ["--extensions"]:
         update_extensions()
+        return
     if argv:
         sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
     current, source = read_version_record()
