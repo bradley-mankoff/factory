@@ -124,6 +124,15 @@ void test("the Epic Manager file holds only building work", () => {
 	assert.doesNotMatch(text, /From Idea to Beads/, "the EM file carries no planning steps");
 });
 
+void test("the Epic Manager file leaves a stale main checkout alone but settles and pulls its own worktree before epic-ready, because epic-ready passes only when the two tips match", () => {
+	const text = flat(em());
+	assert.match(text, /leave the main checkout as it stands rather than pulling over it/, "a landing that could not update the main checkout leaves it alone");
+	assert.match(text, /settle its changes, then pull in your own worktree before you run `epic-ready`/, "its own stale worktree is settled and pulled before epic-ready, never left behind origin");
+	assert.match(text, /passes only when your Epic branch's local tip and origin's tip name the same commit/, "the reason is named: epic-ready passes only when the local and origin tips match");
+	assert.doesNotMatch(text, /when the landing's output says that worktree was not updated/, "no sentence tells the Epic Manager to leave whichever worktree alone, its own included");
+	assert.doesNotMatch(text, /so you never `git pull` after a landing yourself/, "no sentence forbids the pull its own worktree needs");
+});
+
 void test("the GM file holds only Mac-wide work and reads no Runs or pieces", () => {
 	const text = flat(gm());
 	assert.match(text, /What the person must see is what waits on them/, "the GM's own list of what the person must see, which the shared file does not give");

@@ -1,0 +1,42 @@
+#!/bin/sh
+# epic-review-moved-head <epic branch> <reviewed head>: prints whether the Epic
+# branch head moved since the reviews judged it, and the head it now stands at
+# (fac-as77.75.2).
+#
+# The one reckoning of a moved Epic head, so approve-epic and record-verdict
+# cannot disagree about it: approve-epic labels only an unmoved head, and
+# record-verdict names the current head when it records a move. It prints two
+# lines, moved=moved or moved=unmoved, then current=<head>, where current is the
+# head the branch moved to when it moved, the reviewed head while it stands
+# unmoved, and nothing when neither the local branch nor origin names a commit
+# for it. Moved is origin's tip differing from the reviewed head, or a local
+# branch holding a commit the reviewed head does not have: a local branch only
+# behind the reviewed head has not moved. Run in the repo the branch stands in,
+# it reads the local branch and origin's remote-tracking tip as they stand,
+# fetching nothing itself. It exits 2 when called with other than its two
+# arguments, and 0 otherwise, moved or not, so a caller that records a move
+# instead of refusing one runs it without the move failing its node.
+set -eu
+
+if [ $# -ne 2 ]; then
+	echo "usage: epic-review-moved-head <epic branch> <reviewed head>" >&2
+	exit 2
+fi
+epic_branch=$1
+reviewed_head=$2
+local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+moved=unmoved
+if [ -n "$origin_head" ] && [ "$origin_head" != "$reviewed_head" ]; then moved=moved; fi
+if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$reviewed_head" 2>/dev/null; then moved=moved; fi
+if [ -z "$local_head" ] && [ -z "$origin_head" ]; then moved=moved; fi
+current_head=$reviewed_head
+if [ "$moved" = moved ]; then
+	# The head the branch moved to: origin's tip when origin is the one that
+	# moved from the reviewed head, else the local tip. Preferring origin
+	# outright would name the reviewed head itself when only the local branch
+	# moved.
+	current_head=${origin_head:-$local_head}
+	if [ -n "$origin_head" ] && [ "$origin_head" = "$reviewed_head" ] && [ -n "$local_head" ]; then current_head=$local_head; fi
+fi
+printf 'moved=%s\ncurrent=%s\n' "$moved" "$current_head"

@@ -1466,7 +1466,7 @@ void test("a landing fast-forwards the main checkout when it stands clean on the
 });
 
 void test("a pull-request landing fast-forwards the main checkout to the landed branch, fetching from origin's push address", () => {
-	// Every Run landing updates the main checkout, the pull-request one included:
+	// Every Run landing updates the worktree standing on the target branch, the pull-request one included:
 	// origin names a GitHub address the fetch cannot reach, so the update fetches
 	// from origin's push address, beside the repo, as the landing itself pushed there
 	// (fac-mre8.39).
@@ -1520,6 +1520,63 @@ void test("a landing leaves a main checkout on another branch alone and prints o
 		assert.notEqual(ref(mac, "pm/branch"), before, "the landing still reached the target branch");
 		assert.equal(mainHead(mac), before, "the main checkout on another branch did not move");
 		assert.match(result.stdout, /was not updated because it is on main, not pm\/branch\./, "one plain sentence says why the main checkout was not updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing fast-forwards a second worktree standing on the target branch when it is clean, not only the main checkout", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		// A second worktree of the same repo stands on the branch the Run lands on, as an
+		// Epic Manager's worktree stands on its Epic branch while the main checkout stands
+		// on main (fac-as77.75): the landing must move that worktree, not only the main one.
+		const second = join(mac.dir, "myrepo-second");
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", second, "pm/branch"]);
+		const before = execFileSync("git", ["-C", second, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the target branch moved on the remote");
+		assert.equal(
+			execFileSync("git", ["-C", second, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+			ref(mac, "pm/branch"),
+			"the second worktree fast-forwarded to the landed target",
+		);
+		assert.equal(readFileSync(join(second, "squash.txt"), "utf8"), "landed by the Run, refined\n", "the landed work is in the second worktree");
+		assert.match(result.stdout, /Updated the worktree at \S*myrepo-second /, "the landing says the second worktree was updated");
+		assert.doesNotMatch(result.stdout, /Updated the main checkout/, "the main checkout, standing on main, was not the one updated");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing leaves a dirty second worktree standing on the target branch alone and prints one plain sentence saying why", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const second = join(mac.dir, "myrepo-second");
+		execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", second, "pm/branch"]);
+		writeFileSync(join(second, "README.md"), "uncommitted work in the second worktree\n");
+		const before = execFileSync("git", ["-C", second, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+		const result = mac.land();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.notEqual(ref(mac, "pm/branch"), before, "the landing still reached the target branch");
+		assert.equal(
+			execFileSync("git", ["-C", second, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+			before,
+			"the dirty second worktree did not move",
+		);
+		assert.equal(readFileSync(join(second, "README.md"), "utf8"), "uncommitted work in the second worktree\n", "the uncommitted work stands");
+		assert.match(
+			result.stdout,
+			/The worktree at \S*myrepo-second was not updated because it has uncommitted changes\./,
+			"one plain sentence says why the second worktree was not updated",
+		);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
