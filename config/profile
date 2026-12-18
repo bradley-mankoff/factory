@@ -83,7 +83,9 @@ PROJECTS_DIR=$HOME/Projects
 # install.sh acts on four of the Factory's own at the next install: `commands` links the
 # Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
 # install left in the shared skills folder, `login-jobs` writes the launchd jobs that
-# start the herdr server and the Beads board at login, `archon-web` writes the launchd
+# start the herdr server and the Beads board at login and refresh both Factory pi
+# folders' model catalogs hourly, so the Runs' catalog stays as fresh as the Managers'
+# (fac-as77.52), `archon-web` writes the launchd
 # job factory.archon-web that runs Archon's web server through the Factory's archon
 # wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
 # (fac-mre8.16), and `hub` writes the launchd job factory.hub that runs the hub page's

@@ -24,7 +24,7 @@ reads it from there instead of from a label.
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
     factory update                                                 bring this Mac to the newest release
-    factory update --extensions                                    refresh the Managers' extensions, and the Runs' when no Run is in flight
+    factory update --extensions                                    refresh the Managers' extensions and both model catalogs; the Runs' extensions only when no Run is in flight
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -154,8 +154,9 @@ installed from a clone it says so and changes nothing.
 it runs the one refresh the Project Manager's launcher holds, the same one
 `pm update --extensions` runs under its old name, so the two spellings do the same work
 and neither can drift from the other. It refreshes the one folder every Manager starts
-from, then the Runs' folder when no Run is in flight anywhere, and says plainly when it
-left the Runs alone because one is. Pinned versions move only through a Factory change.
+from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
+left the Runs' extensions alone because one is, while both folders' model catalogs
+refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
 With no arguments `factory update` still brings the Mac to the newest release and
 nothing else.
 
