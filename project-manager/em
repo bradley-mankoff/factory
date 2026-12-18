@@ -28,6 +28,13 @@
 # a push origin refuses ends em with one plain sentence naming the conflicting
 # paths or the refusal, before any Epic worktree, branch or label is made and
 # with the landing branch unmoved, for the person or the Project Manager to resolve.
+# A new Epic branch starts only from landing-branch tips em has just fetched from
+# origin: when that fetch fails, em ends in one sentence naming the project and that
+# origin could not be fetched, exiting nonzero before any worktree, branch, label or
+# tab is made and with no branch moved, so an Epic is never cut, and a followed branch
+# never merged into the landing branch, from old remote refs (fac-as77.71.1).
+# Restarting on a standing worktree and adopting a named branch cut and merge nothing,
+# so both still start when origin cannot be fetched.
 # An explicit --branch is honoured before any branch a standing worktree or an
 # earlier em's label names: a worktree standing on another branch refuses it by name
 # rather than starting the EM on the wrong branch. The Epic is labelled
@@ -330,8 +337,13 @@ merge_followed_branch_into_landing_branch() {
 # Fresh remote refs choose the base through bin/landing-branch, the one reader of a
 # project's landing branch: the branch its .archon/.env names, else develop where the
 # project has one, else main. The origin check above has already refused a project
-# with none, so the fetch and the push below can name origin plainly.
-git -C "$main" fetch -q origin 2>/dev/null || true
+# with none, so the fetch and the push below can name origin plainly. Whether the
+# fetch worked is kept in $fetch_failed: a new Epic branch is cut from origin tips
+# and the followed branch is merged from them, so a failed fetch refuses that lane
+# below before anything is made (fac-as77.71.1); restarting on a standing worktree
+# and adopting a named branch cut and merge nothing, so they keep tolerating it.
+fetch_failed=0
+git -C "$main" fetch -q origin 2>/dev/null || fetch_failed=1
 
 worktree=$HOME/.local/share/factory/epics/$project/$epic
 mkdir -p "$(dirname "$worktree")" || exit 1
@@ -360,7 +372,14 @@ else
 	# before any worktree or branch is made), and named for the Epic:
 	# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
 	# as a fresh fetch just made it current; a named landing branch that exists
-	# nowhere is refused by name rather than falling back to develop or main.
+	# nowhere is refused by name rather than falling back to develop or main. A
+	# fetch that failed made none of those tips current, so this lane stops here,
+	# in one sentence naming the project, before any worktree, branch, label or tab
+	# is made and with no branch moved (fac-as77.71.1).
+	if [ "$fetch_failed" = 1 ]; then
+		echo "em: origin could not be fetched for $project, so $epic cannot cut a new Epic branch from any landing branch" >&2
+		exit 1
+	fi
 	landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
 		echo "em: $landing_branch" >&2
 		exit 1
@@ -395,11 +414,21 @@ fi
 
 # Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
 # Origin is required above, so its absence can never defer this failure to a Run that
-# cannot start.
-git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
-	echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
-	exit 1
-}
+# cannot start. A restarted or adopted branch that origin already has at this worktree's
+# head pushes nothing either, so on a lane where the fetch failed it is not pushed at
+# all: contacting the origin that could not be fetched must not lock an Epic Manager out
+# of a branch Archon can already see (fac-as77.71.1). A branch origin does not have at
+# that head is still pushed here exactly as above, and a failed push still ends em.
+must_push=1
+if [ "$fetch_failed" = 1 ] && has_ref "refs/remotes/origin/$branch" && [ "$(git -C "$worktree" rev-parse HEAD)" = "$(git -C "$main" rev-parse "refs/remotes/origin/$branch")" ]; then
+	must_push=0
+fi
+if [ "$must_push" = 1 ]; then
+	git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
+		echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+		exit 1
+	}
+fi
 
 # The Epic records its branch, so every command finds it: an earlier label naming a
 # different branch (an explicit --branch adopted over it, or a standing worktree's
