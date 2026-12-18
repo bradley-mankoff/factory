@@ -171,7 +171,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 
-	for (const name of ["bead", "git-config-guard", "epic-review-artifact", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
+	for (const name of ["bead", "epic-branch-fetch", "git-config-guard", "epic-review-artifact", "epic-review-moved-head", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
 
@@ -370,6 +370,272 @@ void test("epic-target saves the branch, target and head together for the review
 		assert.equal(readFileSync(join(run.artifacts, "epic-target"), "utf8"), "main\n", "with no develop in the repo, the landing target is main");
 		assert.equal(readFileSync(join(run.artifacts, "epic-head"), "utf8"), `${run.head()}\n`, "the saved head is the branch's head");
 		assert.match(result.stdout, new RegExp(run.head()), "the reviews are shown the same head");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target takes origin's tip as the Epic head when the local Epic branch stands behind origin", () => {
+	const run = makeRun();
+
+	try {
+		commitOnBranch(run.repo, epicBranch, "origin-ahead.txt", "origin's newer Epic work\n");
+		const originTip = git(run.repo, ["rev-parse", `refs/heads/${epicBranch}`]).trim();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, `${epicBranch}~1`]);
+		assert.notEqual(run.head(), originTip, "the setup leaves the local Epic branch behind origin");
+
+		const result = run.node("epic-target");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(join(run.artifacts, "epic-head"), "utf8"), `${originTip}\n`, "the saved head is origin's tip, not the stale local branch");
+		assert.match(result.stdout, new RegExp(originTip), "the reviews are shown origin's tip");
+		assert.equal(readFileSync(join(run.repo, "origin-ahead.txt"), "utf8"), "origin's newer Epic work\n", "the joined tree carries origin's newer Epic work");
+		assert.equal(run.comments().length, 0, "a local branch only behind origin is no failure and comments nothing");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("approve-epic labels origin's tip when epic-target took it over a local Epic branch that stood behind origin", () => {
+	const run = makeRun();
+
+	try {
+		commitOnBranch(run.repo, epicBranch, "origin-ahead.txt", "origin's newer Epic work\n");
+		const originTip = git(run.repo, ["rev-parse", `refs/heads/${epicBranch}`]).trim();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, `${epicBranch}~1`]);
+
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0, "origin's tip is the head the reviews judge");
+		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("git-config").status, 0);
+		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+
+		const result = run.node("approve-epic");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(run.labels().includes(`epic-review-approved:${originTip}`), "the approval labels origin's tip, though the local branch stands behind it");
+	} finally {
+		run.remove();
+	}
+});
+
+/** Runs bin/epic-review-moved-head in the Run's repo for the reviewed head, as approve-epic and record-verdict do. */
+const runMovedHead = (run: Run, reviewedHead: string) => {
+	const result = spawnSync(join(root, "bin", "epic-review-moved-head"), [epicBranch, reviewedHead], { cwd: run.repo, encoding: "utf8" });
+
+	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+/**
+ * Asserts one moved-head reckoning: the helper passes and prints the moved flag and
+ * the current head named, the two lines approve-epic and record-verdict read.
+ */
+const assertMovedHead = (result: { status: number | null; stdout: string; stderr: string }, moved: "moved" | "unmoved", current: string): void => {
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, `moved=${moved}\ncurrent=${current}\n`);
+};
+
+/** Runs bin/epic-branch-fetch in the Run's repo for the Epic branch, as epic-target does. */
+const runEpicBranchFetch = (run: Run) => {
+	const result = spawnSync(join(root, "bin", "epic-branch-fetch"), [epicBranch], { cwd: run.repo, encoding: "utf8" });
+
+	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+void test("epic-review-moved-head reckons an unmoved Epic head unmoved, naming the reviewed head as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "unmoved", reviewed);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons an Epic head origin moved past as moved, naming origin's tip as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+		commitOnBranch(run.repo, epicBranch, "origin-late.txt", "origin's late commit\n");
+		const originTip = run.head();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, reviewed]);
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "moved", originTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons a local Epic branch only behind the reviewed head as unmoved", () => {
+	const run = makeRun();
+
+	try {
+		commitOnBranch(run.repo, epicBranch, "origin-ahead.txt", "origin's newer Epic work\n");
+		const originTip = run.head();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, `${epicBranch}~1`]);
+		assert.notEqual(run.head(), originTip, "the setup leaves the local Epic branch behind the reviewed head");
+
+		const result = runMovedHead(run, originTip);
+
+		assertMovedHead(result, "unmoved", originTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons a local Epic branch holding commits the reviewed head lacks as moved, naming the local tip as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+		commitOnBranch(run.repo, epicBranch, "local-late.txt", "a late local commit\n");
+		const localTip = run.head();
+		assert.notEqual(localTip, reviewed, "the setup leaves the local Epic branch ahead of the reviewed head");
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "moved", localTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-branch-fetch fails when origin could not be fetched", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["remote", "set-url", "origin", join(run.dir, "missing-remote.git")]);
+
+		const result = runEpicBranchFetch(run);
+
+		assert.notEqual(result.status, 0, "origin that could not be fetched fails the fetch, so no stale remote-tracking tip stands as fetched");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-branch-fetch drops the stale remote-tracking ref and passes when origin holds no such branch", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["push", "-q", "origin", `:refs/heads/${epicBranch}`]);
+		git(run.repo, ["update-ref", `refs/remotes/origin/${epicBranch}`, run.head()]);
+		const stale = spawnSync("git", ["-C", run.repo, "rev-parse", "--verify", "-q", `refs/remotes/origin/${epicBranch}`], { encoding: "utf8" });
+		assert.equal(stale.status, 0, "the setup leaves a remote-tracking ref naming the branch origin no longer holds");
+
+		const result = runEpicBranchFetch(run);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const gone = spawnSync("git", ["-C", run.repo, "rev-parse", "--verify", "-q", `refs/remotes/origin/${epicBranch}`], { encoding: "utf8" });
+		assert.notEqual(gone.status, 0, "the stale remote-tracking ref is dropped, so the branch stands absent on origin");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target fails before any review when the local Epic branch holds commits origin lacks, saying so on the Epic in the same sentence", () => {
+	const run = makeRun();
+
+	try {
+		commitOnBranch(run.repo, epicBranch, "unpushed.txt", "work origin does not have\n");
+		const unpushed = run.head();
+
+		const result = run.node("epic-target");
+
+		assert.notEqual(result.status, 0, "unpushed Epic work stops the node before any review runs");
+		assert.equal(run.comments().length, 1, "the failure is commented on the Epic");
+		const sentence = run.comments()[0];
+		assert.match(sentence, new RegExp(epicBranch), "the sentence names the Epic branch");
+		assert.ok(sentence.includes(unpushed), "the sentence names the unpushed commit");
+		assert.match(sentence, /push/, "the sentence says to push");
+		assert.ok(result.stderr.includes(sentence), "the node's own refusal is the same sentence");
+		assert.equal(existsSync(join(run.artifacts, "epic-head")), false, "no Epic head is saved for reviews to judge");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target fails before any review when the repo has an origin but the Epic branch was never pushed, saying so on the Epic in the same sentence", () => {
+	const run = makeRun();
+
+	try {
+		// The branch origin has never held: the remote branch is deleted and no
+		// remote-tracking ref names it, the way a fetch of a branch origin lacks
+		// leaves this repo.
+		git(run.repo, ["push", "-q", "origin", `:refs/heads/${epicBranch}`]);
+		git(run.repo, ["update-ref", "-d", `refs/remotes/origin/${epicBranch}`]);
+		const head = run.head();
+
+		const result = run.node("epic-target");
+
+		assert.notEqual(result.status, 0, "an Epic branch origin does not hold stops the node before any review runs, rather than being reviewed locally");
+		assert.equal(run.comments().length, 1, "the failure is commented on the Epic");
+		const sentence = run.comments()[0];
+		assert.match(sentence, new RegExp(epicBranch), "the sentence names the Epic branch");
+		assert.ok(sentence.includes(head), "the sentence names the commit origin does not have");
+		assert.match(sentence, /push/, "the sentence says to push");
+		assert.ok(result.stderr.includes(sentence), "the node's own refusal is the same sentence");
+		assert.equal(existsSync(join(run.artifacts, "epic-head")), false, "no Epic head is saved for reviews to judge");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target fails before any review when origin could not be fetched, saying so on the Epic in the same sentence", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["remote", "set-url", "origin", join(run.dir, "missing-remote.git")]);
+
+		const result = run.node("epic-target");
+
+		assert.notEqual(result.status, 0, "origin that could not be fetched stops the node before any review runs, rather than reviewing a stale remote-tracking tip");
+		assert.equal(run.comments().length, 1, "the failure is commented on the Epic");
+		const sentence = run.comments()[0];
+		assert.match(sentence, /origin could not be fetched/i, "the sentence says origin could not be fetched");
+		assert.ok(result.stderr.includes(sentence), "the node's own refusal is the same sentence");
+		assert.equal(existsSync(join(run.artifacts, "epic-head")), false, "no Epic head is saved for reviews to judge");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target falls back to the local Epic branch only when the repo has no origin at all", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["remote", "remove", "origin"]);
+
+		const result = run.node("epic-target");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(join(run.artifacts, "epic-head"), "utf8"), `${run.head()}\n`, "with no origin remote, the local Epic branch is the head the reviews judge");
+		assert.equal(run.comments().length, 0, "the no-origin fallback comments nothing");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target takes the shared tip as the Epic head when the local Epic branch and origin match", () => {
+	const run = makeRun();
+
+	try {
+		const result = run.node("epic-target");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(join(run.artifacts, "epic-head"), "utf8"), `${run.head()}\n`, "the saved head is the tip both sides name");
+		assert.equal(run.comments().length, 0, "matching tips comment nothing");
 	} finally {
 		run.remove();
 	}
@@ -700,6 +966,9 @@ void test("epic-target records a conflicting join on the Epic and approves nothi
 
 	try {
 		commitOnBranch(run.repo, epicBranch, "one.txt", "the Epic changes one.txt\n");
+		// Pushed first: an unpushed Epic commit now stops epic-target before the join
+		// (fac-as77.75), and this test is about the join itself conflicting.
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
 		addBranchWithFile(run.repo, "review-base", "one.txt", "the base changes one.txt\n");
 		const baseCommit = git(run.repo, ["rev-parse", "refs/heads/review-base"]).trim();
 		const before = refsSnapshot(run.repo);
@@ -960,6 +1229,42 @@ void test("record-verdict records both approvals when the Epic head moved during
 		assert.match(comment, new RegExp(run.head()), "the comment names the head the Epic branch moved to");
 		assert.match(comment, /moved/, "the comment says the Epic branch moved");
 		assert.equal(run.labels().some((label) => label.startsWith("epic-review-approved")), false, "the verdict comment labels nothing");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("record-verdict names origin's tip as the head the Epic branch moved to when origin moved and the local branch did not", () => {
+	const run = makeRun();
+
+	try {
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		const reviewed = run.head();
+		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("git-config").status, 0);
+		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+		// Origin moves while the reviews run and the local branch stands still:
+		// one more commit pushed, then the local branch put back at the reviewed head.
+		commitOnBranch(run.repo, epicBranch, "origin-late.txt", "origin's late commit\n");
+		const originTip = run.head();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, reviewed]);
+		assert.equal(run.head(), reviewed, "the setup leaves the local Epic branch at the reviewed head");
+		assert.notEqual(originTip, reviewed, "the setup leaves origin ahead of the reviewed head");
+
+		const refused = run.node("approve-epic");
+
+		assert.notEqual(refused.status, 0, "approve-epic still refuses a head origin has moved past");
+		assert.equal(run.labels().some((label) => label.startsWith("epic-review-approved")), false, "no approval label is written for the moved head");
+
+		const result = run.node("record-verdict");
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(run.comments().length, 1, "the head-moved ending leaves one verdict comment on the Epic");
+		const comment = run.comments()[0];
+		assert.ok(comment.includes(`it now stands at ${originTip}`), "the comment names origin's tip as the head the branch moved to, not the stale local tip");
+		assert.ok(!comment.includes(`it now stands at ${reviewed}`), "the comment never names the reviewed head itself as the head it now stands at");
 	} finally {
 		run.remove();
 	}
