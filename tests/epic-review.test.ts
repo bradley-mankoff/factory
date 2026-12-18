@@ -171,7 +171,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 
-	for (const name of ["bead", "git-config-guard", "epic-review-artifact", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
+	for (const name of ["bead", "epic-branch-fetch", "git-config-guard", "epic-review-artifact", "epic-review-moved-head", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
 
@@ -421,6 +421,129 @@ void test("approve-epic labels origin's tip when epic-target took it over a loca
 	}
 });
 
+/** Runs bin/epic-review-moved-head in the Run's repo for the reviewed head, as approve-epic and record-verdict do. */
+const runMovedHead = (run: Run, reviewedHead: string) => {
+	const result = spawnSync(join(root, "bin", "epic-review-moved-head"), [epicBranch, reviewedHead], { cwd: run.repo, encoding: "utf8" });
+
+	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+/**
+ * Asserts one moved-head reckoning: the helper passes and prints the moved flag and
+ * the current head named, the two lines approve-epic and record-verdict read.
+ */
+const assertMovedHead = (result: { status: number | null; stdout: string; stderr: string }, moved: "moved" | "unmoved", current: string): void => {
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(result.stdout, `moved=${moved}\ncurrent=${current}\n`);
+};
+
+/** Runs bin/epic-branch-fetch in the Run's repo for the Epic branch, as epic-target does. */
+const runEpicBranchFetch = (run: Run) => {
+	const result = spawnSync(join(root, "bin", "epic-branch-fetch"), [epicBranch], { cwd: run.repo, encoding: "utf8" });
+
+	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+void test("epic-review-moved-head reckons an unmoved Epic head unmoved, naming the reviewed head as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "unmoved", reviewed);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons an Epic head origin moved past as moved, naming origin's tip as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+		commitOnBranch(run.repo, epicBranch, "origin-late.txt", "origin's late commit\n");
+		const originTip = run.head();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, reviewed]);
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "moved", originTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons a local Epic branch only behind the reviewed head as unmoved", () => {
+	const run = makeRun();
+
+	try {
+		commitOnBranch(run.repo, epicBranch, "origin-ahead.txt", "origin's newer Epic work\n");
+		const originTip = run.head();
+		git(run.repo, ["push", "-q", "origin", epicBranch]);
+		git(run.repo, ["update-ref", `refs/heads/${epicBranch}`, `${epicBranch}~1`]);
+		assert.notEqual(run.head(), originTip, "the setup leaves the local Epic branch behind the reviewed head");
+
+		const result = runMovedHead(run, originTip);
+
+		assertMovedHead(result, "unmoved", originTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-review-moved-head reckons a local Epic branch holding commits the reviewed head lacks as moved, naming the local tip as current", () => {
+	const run = makeRun();
+
+	try {
+		const reviewed = run.head();
+		commitOnBranch(run.repo, epicBranch, "local-late.txt", "a late local commit\n");
+		const localTip = run.head();
+		assert.notEqual(localTip, reviewed, "the setup leaves the local Epic branch ahead of the reviewed head");
+
+		const result = runMovedHead(run, reviewed);
+
+		assertMovedHead(result, "moved", localTip);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-branch-fetch fails when origin could not be fetched", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["remote", "set-url", "origin", join(run.dir, "missing-remote.git")]);
+
+		const result = runEpicBranchFetch(run);
+
+		assert.notEqual(result.status, 0, "origin that could not be fetched fails the fetch, so no stale remote-tracking tip stands as fetched");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-branch-fetch drops the stale remote-tracking ref and passes when origin holds no such branch", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["push", "-q", "origin", `:refs/heads/${epicBranch}`]);
+		git(run.repo, ["update-ref", `refs/remotes/origin/${epicBranch}`, run.head()]);
+		const stale = spawnSync("git", ["-C", run.repo, "rev-parse", "--verify", "-q", `refs/remotes/origin/${epicBranch}`], { encoding: "utf8" });
+		assert.equal(stale.status, 0, "the setup leaves a remote-tracking ref naming the branch origin no longer holds");
+
+		const result = runEpicBranchFetch(run);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const gone = spawnSync("git", ["-C", run.repo, "rev-parse", "--verify", "-q", `refs/remotes/origin/${epicBranch}`], { encoding: "utf8" });
+		assert.notEqual(gone.status, 0, "the stale remote-tracking ref is dropped, so the branch stands absent on origin");
+	} finally {
+		run.remove();
+	}
+});
+
 void test("epic-target fails before any review when the local Epic branch holds commits origin lacks, saying so on the Epic in the same sentence", () => {
 	const run = makeRun();
 
@@ -462,6 +585,25 @@ void test("epic-target fails before any review when the repo has an origin but t
 		assert.match(sentence, new RegExp(epicBranch), "the sentence names the Epic branch");
 		assert.ok(sentence.includes(head), "the sentence names the commit origin does not have");
 		assert.match(sentence, /push/, "the sentence says to push");
+		assert.ok(result.stderr.includes(sentence), "the node's own refusal is the same sentence");
+		assert.equal(existsSync(join(run.artifacts, "epic-head")), false, "no Epic head is saved for reviews to judge");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("epic-target fails before any review when origin could not be fetched, saying so on the Epic in the same sentence", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["remote", "set-url", "origin", join(run.dir, "missing-remote.git")]);
+
+		const result = run.node("epic-target");
+
+		assert.notEqual(result.status, 0, "origin that could not be fetched stops the node before any review runs, rather than reviewing a stale remote-tracking tip");
+		assert.equal(run.comments().length, 1, "the failure is commented on the Epic");
+		const sentence = run.comments()[0];
+		assert.match(sentence, /origin could not be fetched/i, "the sentence says origin could not be fetched");
 		assert.ok(result.stderr.includes(sentence), "the node's own refusal is the same sentence");
 		assert.equal(existsSync(join(run.artifacts, "epic-head")), false, "no Epic head is saved for reviews to judge");
 	} finally {

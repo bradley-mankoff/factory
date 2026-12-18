@@ -134,8 +134,9 @@ unused, so the Manager settles the question first. Before any git command moves 
 runs bin/epic-ready, the check an Epic Manager runs before its ready-to-land Notice, and
 refuses by name each child still in the way — by id, title and status — leaving the approval
 unused, so a landing never half happens at the Epic's close; it likewise fails in one
-plain sentence when the Epic branch's local tip and origin's tip differ (fac-as77.70.1,
-fac-as77.75). No landing Ask is put to the Human for an Epic:
+plain sentence when the Epic branch's local tip and origin's tip differ, and in one plain
+sentence saying origin could not be fetched when its fetch from origin fails (fac-as77.70.1,
+fac-as77.75, fac-as77.75.2). No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
@@ -4306,9 +4307,10 @@ def require_epic_ready(repo, epic):
     it. It runs before any git command moves a branch and before the epic
     review's approval is spent: a failure forwards the check's own lines naming
     each blocking child by id, title and status — or its one sentence when the
-    Epic branch's local and origin tips differ — and leaves the approval unused,
-    so the same approval lands the Epic once those children are settled and
-    the two tips match again (fac-as77.70.1, fac-as77.75).
+    Epic branch's local and origin tips differ, or its one sentence saying origin
+    could not be fetched when its fetch from origin fails — and leaves the approval
+    unused, so the same approval lands the Epic once those children are settled and
+    the two tips match again (fac-as77.70.1, fac-as77.75, fac-as77.75.2).
     """
     try:
         done = subprocess.run(

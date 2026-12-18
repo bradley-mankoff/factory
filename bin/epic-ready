@@ -12,9 +12,11 @@ fresh from origin: an Epic Manager never reports an Epic ready that origin does
 not hold, nor one whose local copy stands behind what origin holds (fac-as77.75).
 Otherwise it fails (exit nonzero) and prints each blocking child on its own line
 on stderr, by id, title and status, so the caller can name what to settle, or,
-when the two tips differ, one plain sentence naming the branch and both tips and
-saying to push or pull it until they match. A Beads read that cannot answer fails
-too, naming the Epic: a check that cannot see does not pass by guessing.
+when origin could not be fetched, one plain sentence saying origin could not be
+fetched, or, when the two tips differ, one plain sentence naming the branch and
+both tips and saying to push or pull it until they match. A Beads read that
+cannot answer fails too, naming the Epic: a check that cannot see does not pass
+by guessing.
 
 The Epic Manager runs this before its ready-to-land Notice and sends that Notice
 only on a pass, and `factory land` runs the same check before it moves any branch,
@@ -22,10 +24,14 @@ so a landing never half happens when a child still blocks closing the Epic
 (fac-as77.70.1). Deleting it would put the ready rule back into both callers.
 """
 import json
+import os
 import subprocess
 import sys
 
 AFTER_LANDING = "after-landing"
+
+# The folder this script sits in, where bin/epic-branch-fetch stands beside it.
+BIN = os.path.dirname(os.path.realpath(__file__))
 
 
 def status_words(status):
@@ -46,9 +52,42 @@ def git_tip(ref):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def report_epic_branch_tips_differ(epic, epic_bead):
-    """Prints the one sentence and returns whether the Epic branch's local and
-    origin tips differ, after a fetch from origin.
+def epic_branch_name(epic_bead):
+    """The Epic branch the Epic's `epic-branch:` label names, or nothing when it names none."""
+    labels = epic_bead.get("labels") if isinstance(epic_bead, dict) else None
+    if isinstance(labels, list):
+        for label in labels:
+            if isinstance(label, str) and label.startswith("epic-branch:"):
+                return label[len("epic-branch:"):]
+    return ""
+
+
+def fetch_epic_branch_from_origin(branch):
+    """Fetches the Epic branch from origin through bin/epic-branch-fetch, beside this script.
+
+    Returns whether the fetch stands: origin fetched fresh, origin holding no
+    such branch, or no origin remote at all each stand, so the caller compares
+    the two tips as they stand. Origin that could not be fetched does not stand,
+    and no remote-tracking tip left behind by an earlier fetch may then be
+    compared as if it were fresh. This is the one fetch this check and
+    factory-epic-review's epic-target node share, so the two cannot disagree
+    about it (fac-as77.75.2).
+    """
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "epic-branch-fetch"), branch],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return done.returncode == 0
+
+
+def report_epic_branch_not_ready(epic, branch):
+    """Prints the one sentence and returns whether the Epic branch is not ready,
+    because origin could not be fetched or because its local and origin tips
+    differ, after a fetch from origin.
 
     An Epic naming no Epic branch has no two tips to compare and never differs
     here, exactly as it held no branch for this check before the comparison
@@ -56,23 +95,13 @@ def report_epic_branch_tips_differ(epic, epic_bead):
     differs: printing the sentence is the failure, and the caller settles the
     push or pull by hand (fac-as77.75).
     """
-    labels = epic_bead.get("labels") if isinstance(epic_bead, dict) else None
-    branch = ""
-    if isinstance(labels, list):
-        for label in labels:
-            if isinstance(label, str) and label.startswith("epic-branch:"):
-                branch = label[len("epic-branch:"):]
-                break
     if not branch:
         return False
-    try:
-        subprocess.run(
-            ["git", "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
-            capture_output=True,
-            text=True,
+    if not fetch_epic_branch_from_origin(branch):
+        sys.stderr.write(
+            f"epic-ready: origin could not be fetched, so whether {epic} is ready to land could not be checked\n"
         )
-    except OSError:
-        pass
+        return True
     local = git_tip(f"refs/heads/{branch}")
     origin = git_tip(f"refs/remotes/origin/{branch}")
     if local and local == origin:
@@ -132,7 +161,7 @@ def main(argv):
     # A stale or unpushed Epic branch is caught first, in its one sentence, so an
     # Epic Manager never has to read a blocking-child list to learn the copy it
     # reports ready is not the copy origin holds (fac-as77.75).
-    if report_epic_branch_tips_differ(epic, epic_bead):
+    if report_epic_branch_not_ready(epic, epic_branch_name(epic_bead)):
         return 1
     blocking = []
     for bead in listed:

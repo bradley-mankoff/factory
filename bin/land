@@ -382,8 +382,10 @@ update_landed_worktree() {
 		fi
 		return 0
 	fi
+	landed_is_main_checkout=
 	if [ "$landed_worktree" = "$main_checkout" ]; then
 		landed_checkout_kind="main checkout"
+		landed_is_main_checkout=1
 	else
 		landed_checkout_kind="worktree"
 	fi
@@ -408,7 +410,7 @@ update_landed_worktree() {
 		return 0
 	fi
 	printf "Updated the %s at %s to origin's %s.\n" "$landed_checkout_kind" "$landed_worktree" "$base"
-	if [ "$landed_checkout_kind" != "main checkout" ]; then return 0; fi
+	if [ -z "$landed_is_main_checkout" ]; then return 0; fi
 	# Only the checkout's own `.archon/.env` names a command: the shell's AFTER_LAND,
 	# if it carries one, belongs to another project or a Run's settings and is never
 	# run here, so a project that names none runs nothing (fac-mre8.39).
