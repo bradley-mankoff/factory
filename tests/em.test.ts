@@ -654,7 +654,7 @@ function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: s
 	assert.equal(worktrees.length, 1, "no temporary merge worktree is left behind");
 }
 
-void test("em opens a tab labelled with the Epic title's first whole words, with no Epic id, in the project's herdr space and starts the EM there", () => {
+void test("em opens a tab labelled with only the Epic id when it has no short name, prints one line naming the Epic and giving the bd update command, in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -662,11 +662,17 @@ void test("em opens a tab labelled with the Epic title's first whole words, with
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.match(creates[0], /--label Build the Epic Manager --no-focus/, "an Epic with no short_name yet is labelled with its title's first whole words and no Epic id (fac-as77.56.1)");
+	assert.equal(tabLabel(creates[0]), "fac-123", "an Epic with no short_name yet is labelled with only its Epic id, not words from its title (fac-as77.79.1)");
+	const warnings = result.stderr.split("\n").filter((line) => line.includes("has no short name"));
+	assert.equal(warnings.length, 1, "one line on stderr names the missing short name");
+	assert.match(warnings[0], /fac-123 has no short name/, "the line names the Epic");
+	assert.match(warnings[0], /its tab and its Runs in archon-bar show only its id/, "the line says its tab and its Runs in archon-bar show only its id");
+	assert.match(warnings[0], /bd update fac-123 --set-metadata short_name="\.\.\."/, "the line gives the bd update command that sets a short name");
+	assert.deepEqual(result.stdout.trim().split("\n").filter(Boolean), ["em-repo-fac-123"], "stdout stays the pane name alone, so the warning line is never mixed into what a caller reads as the pane name");
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
-	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its readable tab label");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under a tab labelled with only the Epic id");
 });
 
 void test("em opens a tab labelled with exactly the Epic's short_name, with no Epic id, and the pane keeps its machine name", () => {
@@ -680,6 +686,7 @@ void test("em opens a tab labelled with exactly the Epic's short_name, with no E
 	const label = tabLabel(creates[0]);
 	assert.equal(label, "GM link", "the tab label is exactly the Epic's metadata short_name");
 	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
+	assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /has no short name/, "an Epic with a short name prints no line about having none");
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
@@ -687,7 +694,7 @@ void test("em opens a tab labelled with exactly the Epic's short_name, with no E
 	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
 });
 
-void test("em labels a tab for an Epic with no short_name with the first whole words of its title, at most four and never cut mid-word, with no Epic id, and the pane keeps its machine name", () => {
+void test("em labels a tab for an Epic with no short_name with only its Epic id, whatever its title, and the pane keeps its machine name", () => {
 	const h = makeHarness({ ...standardFixture(), title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
 	const result = h.run();
 
@@ -695,8 +702,7 @@ void test("em labels a tab for an Epic with no short_name with the first whole w
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	const label = tabLabel(creates[0]);
-	assert.equal(label, "One owner for Run", "the label is the title's first four whole words, never cut mid-word");
-	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
+	assert.equal(label, "fac-123", "the label is only the Epic id, never words from its title");
 	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
 	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
 });
@@ -1199,7 +1205,7 @@ void test("the EM starts on chain/em with no fallback when the Chains file names
 	assert.equal(lines.length, 0, "no fallback line: the model-roles block warns in the session instead");
 });
 
-void test("a second em for the same Epic jumps to the running tab and starts no second pi", () => {
+void test("a second em for the same Epic jumps to the running tab and starts no second pi, still printing the no-short-name line where it has none", () => {
 	const h = makeHarness();
 
 	const running = [
@@ -1214,6 +1220,7 @@ void test("a second em for the same Epic jumps to the running tab and starts no 
 	const calls = h.logLines(h.herdrLog);
 	assert.deepEqual(calls, ["pane list", "workspace focus w9", "tab focus w9:t9"]);
 	assert.ok(!fs.existsSync(path.join(h.home, ".local", "share", "factory", "epics")), "no second worktree is made");
+	assert.match(result.stderr, /fac-123 has no short name/, "the jump still prints the one line naming the missing short name, as every successful em for a nameless Epic does");
 });
 
 void test("em refuses --branch naming a branch other than the one its standing worktree leads", () => {
