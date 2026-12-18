@@ -1304,6 +1304,85 @@ const startTailscaleStandin = async (hubPort: number): Promise<{ port: number; s
 	return { port: address.port, stop: () => { proxy.closeAllConnections(); proxy.close(); } };
 };
 
+/** The address the one stylesheet link on a served page names, resolved the way a browser resolves it at the page's address. */
+const stylesheetAddressOf = (hub: Awaited<ReturnType<typeof start>>, pagePath: string, body: string): URL => {
+	const links: Array<string> = [];
+
+	for (const match of body.matchAll(/<link\b[^>]*>/g)) {
+		const link = match[0] ?? "";
+
+		if (link.includes('rel="stylesheet"')) {links.push(link);}
+	}
+
+	assert.equal(links.length, 1, `${pagePath} links exactly one stylesheet`);
+	const href = /href="([^"]+)"/.exec(links[0] ?? "")?.[1];
+	assert.ok(href, `${pagePath}'s stylesheet link names its address`);
+	const resolved = new URL(href, `http://127.0.0.1:${hub.port}${pagePath}`);
+	assert.equal(resolved.origin, `http://127.0.0.1:${hub.port}`, `${pagePath}'s stylesheet stands on the hub server itself, on no other host`);
+
+	return resolved;
+};
+
+/** The shared stylesheet a served page links, fetched from the address the page names. */
+const stylesheetOf = async (hub: Awaited<ReturnType<typeof start>>, pagePath: string, body: string): Promise<Reply> => {
+	const resolved = stylesheetAddressOf(hub, pagePath, body);
+	const reply = await hub.ask(resolved.pathname);
+	assert.equal(reply.status, 200, `the stylesheet at ${resolved.pathname} is served`);
+
+	return reply;
+};
+
+void test("every page the hub server serves links the one shared stylesheet and carries no inline style block of its own", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const addresses = new Set<string>();
+
+	for (const path of ["/", "/memory/", "/usage/"]) {
+		const answer = await hub.ask(path);
+		assert.equal(answer.status, 200, `${path} answers`);
+		assert.doesNotMatch(answer.body, /<style[\s>]/i, `${path} carries no inline style block of its own`);
+		addresses.add(stylesheetAddressOf(hub, path, answer.body).pathname);
+	}
+
+	assert.deepEqual([...addresses], ["/style.css"], "Main, Memory and Usage all link the one shared stylesheet, each address resolved at its own page");
+});
+
+void test("the hub server serves the shared stylesheet itself, built on Open Props tokens and naming no address on another host", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const sheet = await stylesheetOf(hub, "/", (await hub.ask("/")).body);
+	assert.match(String(sheet.headers["content-type"]), /text\/css/, "the stylesheet is served as CSS by the hub server itself");
+	assert.match(sheet.body, /--gray-1:\s*#f1f3f5/, "the stylesheet carries Open Props' gray tokens (1.7.23: --gray-1 is #f1f3f5)");
+	assert.match(sheet.body, /--size-3:\s*1rem/, "and its size tokens (--size-3 is 1rem)");
+	assert.match(sheet.body, /--font-size-1:\s*1rem/, "and its font-size tokens (--font-size-1 is 1rem)");
+	assert.match(sheet.body, /--radius-2:\s*5px/, "and its radius tokens (--radius-2 is 5px)");
+	assert.doesNotMatch(sheet.body, /https?:\/\//, "the stylesheet names no address on another host: nothing is fetched from a CDN");
+	assert.doesNotMatch(sheet.body, /@import/, "and it imports nothing from anywhere else");
+});
+
+void test("the hub server serves the Open Props licence beside the shared stylesheet", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const licence = await hub.ask("/open-props-license.txt");
+	assert.equal(licence.status, 200, "the Open Props licence is served by the hub server itself, beside the stylesheet");
+	assert.match(licence.body, /MIT License/, "the licence served is Open Props' MIT licence");
+	assert.match(licence.body, /Copyright \(c\) 2021 Adam Argyle/, "naming its copyright holder");
+	assert.match(licence.body, /Permission is hereby granted/, "with the permission the licence grants");
+});
+
+void test("the shared stylesheet follows the device's light or dark setting", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const sheet = await stylesheetOf(hub, "/", (await hub.ask("/")).body);
+	assert.match(sheet.body, /@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)/, "the stylesheet carries a dark-scheme block keyed on the device's own setting");
+	assert.match(sheet.body, /:root\s*\{[^}]*--bg:\s*var\(--gray-0\)/, "the light scheme draws the page background on Open Props' lightest gray");
+	assert.match(sheet.body, /prefers-color-scheme:\s*dark\s*\)\s*\{\s*:root\s*\{[^}]*--bg:\s*var\(--gray-12\)/, "and a device set to dark draws it on Open Props' darkest gray instead");
+});
+
 void test("the page's data counts what is in motion and lists each active project by priority, then name A to Z", async (t) => {
 	const hub = await start();
 	t.after(hub.stop);
@@ -2201,8 +2280,9 @@ void test("on the page an Ask shows in full and never collapsed, at its project 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
-	assert.match(answer.body, /white-space:\s*pre-wrap/, "a long question keeps its lines on the page");
-	assert.match(answer.body, /overflow-wrap:\s*anywhere/, "and wraps inside the page's width rather than running off it");
+	const sheet = (await stylesheetOf(hub, "/", answer.body)).body;
+	assert.match(sheet, /white-space:\s*pre-wrap/, "a long question keeps its lines on the page");
+	assert.match(sheet, /overflow-wrap:\s*anywhere/, "and wraps inside the page's width rather than running off it");
 	const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
 	const emAsk: HubAsk = { bead: "fac-99", run: null, kind: "decision", question: alphaAskQuestion, video: null, asking_pane: "em-alpha-fac-99" };
 
@@ -2287,12 +2367,13 @@ void test("on a wide screen the page grows beyond the phone cap, and its answer 
 	t.after(hub.stop);
 
 	const answer = await hub.ask("/");
-	assert.match(answer.body, /body\s*\{[^}]*max-width:\s*720px/, "a narrow screen keeps the 720px phone cap");
-	const wideRule = /@media \(min-width:\s*(\d+)px\)[\s\S]*?body\s*\{[^}]*max-width:\s*(\d+)px/.exec(answer.body);
+	const sheet = (await stylesheetOf(hub, "/", answer.body)).body;
+	assert.match(sheet, /body\s*\{[^}]*max-width:\s*720px/, "a narrow screen keeps the 720px phone cap");
+	const wideRule = /@media \(min-width:\s*(\d+)px\)[\s\S]*?body\s*\{[^}]*max-width:\s*(\d+)px/.exec(sheet);
 	assert.ok(wideRule, "a wide-screen rule widens the page");
 	assert.ok(Number(wideRule[1]) > 720, "and it asks for a screen wider than the phone cap before it widens");
 	assert.ok(Number(wideRule[2]) > 720, "and the widened page uses room beyond the 720px cap");
-	assert.match(answer.body, /\.ask textarea\s*\{[^}]*width:\s*100%/, "and an answer box fills the page's width, so it grows wider with the page on a wide screen");
+	assert.match(sheet, /\.ask textarea\s*\{[^}]*width:\s*100%/, "and an answer box fills the page's width, so it grows wider with the page on a wide screen");
 });
 
 void test("a gate and a landing Ask each play their demo video on the page, with the link kept under the player", async (t) => {
@@ -3669,8 +3750,9 @@ void test("a project header's go and priority messages stand on their own line b
 	control.value = "4";
 	await control.onchange?.();
 	assert.equal(priorityMessage.textContent, reply.message, "the priority change's answer stands in the header's priority message");
-	assert.match(answer.body, /\.go-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the go message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
-	assert.match(answer.body, /\.priority-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the priority message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+	const sheet = (await stylesheetOf(hub, "/", answer.body)).body;
+	assert.match(sheet, /\.go-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*var\(--size-1\)/, "the go message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+	assert.match(sheet, /\.priority-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*var\(--size-1\)/, "the priority message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
 });
 
 void test("\"go\" in a project section's header leaves its Project Manager the get-to-work Notice through report-pm", async (t) => {
@@ -4532,9 +4614,10 @@ void test("the sidebar is always shown on a wide screen and sits behind the menu
 	for (const path of ["/", "/memory/"]) {
 		const answer = await hub.ask(path);
 		assert.equal(answer.status, 200, `${path} answers`);
-		assert.match(answer.body, /@media \(min-width:\s*721px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*block/, "on a wide screen the sidebar is shown");
-		assert.match(answer.body, /@media \(max-width:\s*720px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*none/, "on a narrow screen it is hidden until called for");
-		assert.match(answer.body, /#sidebar\.open\s*\{[^}]*display:\s*block/, "and the menu button's open sidebar is shown");
+		const sheet = (await stylesheetOf(hub, path, answer.body)).body;
+		assert.match(sheet, /@media \(min-width:\s*721px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*block/, "on a wide screen the sidebar is shown");
+		assert.match(sheet, /@media \(max-width:\s*720px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*none/, "on a narrow screen it is hidden until called for");
+		assert.match(sheet, /#sidebar\.open\s*\{[^}]*display:\s*block/, "and the menu button's open sidebar is shown");
 		assert.match(answer.body, /id="menu-button"/, "and the menu button stands at the top");
 		assert.match(answer.body, /id="sidebar"/, "beside the sidebar it opens");
 	}
