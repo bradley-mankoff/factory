@@ -112,11 +112,11 @@ export PI_CODING_AGENT_DIR
 # No session folder override: pi resolves new sessions to this folder's
 # sessions/--<cwd>--, where the GM's sessions live.
 export FACTORY_PM_AGENT="$pane"
-# The pane's own chains file, so a scoped edit reaches only this pane. pi-chains reads
-# PI_CHAINS_FILE with a fall-through to the Mac-wide file when it is missing, so the
-# pane starts on the shared routing and diverges alone after its first scoped save.
-PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
-export PI_CHAINS_FILE
+# No chains file of this pane's own (fac-as77.28.1): the GM sets no PI_CHAINS_FILE and
+# clears one the calling shell carried, so pi-chains reads the Managers' folder's
+# chains.json link to this Mac's Chains file. The GM leads no project, so its /chains
+# edits this Mac's Chains.
+unset PI_CHAINS_FILE
 # The GM's own Notice file, the one factory ask and the other real-time senders write
 # with bin/tell-pm --known gm: the Notices extension the Managers' folder loads delivers
 # each line as a follow-up message, so it waits until the person's current turn with the

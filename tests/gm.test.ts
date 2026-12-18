@@ -302,7 +302,7 @@ void test("gm started through a link on PATH starts the Factory's pi in the proj
     path.join(repoRoot, "pm-agent"),
     "the link resolves to the Factory's pi folder, not the link's folder",
   );
-  assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
+  assert.equal(launch.env.PI_CHAINS_FILE, "<unset>", "gm sets no PI_CHAINS_FILE, so the GM reads this Mac's Chains and no pane copy");
 });
 
 void test("a second gm through a link jumps to the running pane and starts no second pi", () => {
@@ -332,6 +332,7 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
     cwd: h.repo,
+    env: { PI_CHAINS_FILE: path.join(repoRoot, "pm-agent", "chains", "gm.json") },
   });
 
   assert.equal(result.status, 0, result.stderr);
@@ -360,7 +361,7 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
   );
   assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
-  assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
+  assert.equal(launch.env.PI_CHAINS_FILE, "<unset>", "gm sets no PI_CHAINS_FILE and clears an inherited one, so no pane copy can reach the GM");
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
 });
 

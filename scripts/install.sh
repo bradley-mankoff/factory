@@ -69,6 +69,10 @@ release_dir=$factory/release
 # never writes through a link a Mac's earlier Factory left into the file it points at
 # (fac-lw9).
 archon_wrapper=$factory/commands/archon
+# The pi-chains-config wrapper install keeps beside it and links into ~/.local/bin, for
+# the same reason: the wrapper lives in the Factory's own folder, never at the link's
+# path, so replacing the link never writes through an earlier Factory's link.
+chains_config_wrapper=$factory/commands/pi-chains-config
 pi_dir=$factory/pi-agent
 pm_dir=$factory/pm-agent
 # The Factory's own pi, pinned in the Factory root rather than installed over the person's:
@@ -994,6 +998,35 @@ exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
 	if addon_on commands; then ln -sfn "$archon_wrapper" "$HOME/.local/bin/archon"; fi
+	# pi-chains-config: the terminal command that reads and sets the Chains, knowing the
+	# Factory's pi folders already (fac-as77.28.1). The wrapper, written here as the archon
+	# wrapper is, runs the installed pi-chains program — the Managers' folder's copy
+	# first, then the Runs' — with both folders as --agent-dir, asking nothing, and
+	# passes the caller's arguments and standard input through unchanged, so a `get`
+	# needs neither folder named and a `set --project` keeps its project. It is linked
+	# into ~/.local/bin only where the Profile names the commands add-on, as archon is;
+	# the wrapper itself always stands in the commands folder install keeps.
+	cat > "$chains_config_wrapper" <<CHAINS_WRAPPER
+#!/bin/sh
+# Written by the Factory's scripts/install.sh: runs the installed pi-chains settings
+# program with the Managers' and the Runs' pi folders as --agent-dir, asking nothing.
+# The two folders are named here, at install time, so the wrapper carries this Mac's
+# own Factory paths rather than guessing them from wherever it is run.
+program="$pm_dir/git/github.com/bradley-mankoff/pi-chains/bin/pi-chains-config.mjs"
+if [ ! -f "\$program" ]; then
+	program="$pi_dir/git/github.com/bradley-mankoff/pi-chains/bin/pi-chains-config.mjs"
+fi
+if [ ! -f "\$program" ]; then
+	echo "pi-chains-config: the installed pi-chains program was not found in either Factory pi folder, so run scripts/install.sh again" >&2
+	exit 1
+fi
+if [ -x "\$program" ]; then
+	exec "\$program" "\$@" --agent-dir "$pm_dir" --agent-dir "$pi_dir"
+fi
+exec node "\$program" "\$@" --agent-dir "$pm_dir" --agent-dir "$pi_dir"
+CHAINS_WRAPPER
+	chmod +x "$chains_config_wrapper"
+	if addon_on commands; then ln -sfn "$chains_config_wrapper" "$HOME/.local/bin/pi-chains-config"; fi
 	# Archon's small, medium and large tiers and its @aliases name the Mac's Chain roles, so
 	# a Workflow names a role and never a model or a seat (fac-qpv.1.4).
 	"$src/bin/archon-roles"
@@ -1028,13 +1061,17 @@ WRAPPER
 	# loads only what its role needs and install writes nothing into the person's own pi
 	# folder or shared skills folder (fac-0r6.1). project-manager/start names this folder as
 	# PI_CODING_AGENT_DIR.
-	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
+	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills"
+	# The folder of per-pane Chains copies is gone (fac-as77.28.1): no Manager start
+	# names a pane file any more, and /chains changes a project's Chains or this Mac's,
+	# so install removes the folder an earlier install left rather than keeping copies
+	# nothing reads.
+	rm -rf "$pm_dir/chains"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
-	# <agent dir>/chains.json, with PI_CHAINS_FILE naming the pane's own file when one
-	# exists. A real file is a scoped edit (fac-tue.2) and is kept as it is, so the next
-	# install never silently wipes it; a missing file or a link is pointed at the
-	# Profile's Chains (fac-tue.1). Real files under chains/ are each pane's own routing
-	# and are never linked or removed.
+	# <agent dir>/chains.json, with a project's Chains file over this Mac's where the
+	# project sets one. A real file in the Managers' folder is that folder's own Chains
+	# file and is kept as it is, so the next install never silently wipes it; a missing
+	# file or a link is pointed at the Profile's Chains (fac-tue.1).
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi
@@ -1110,7 +1147,8 @@ WRAPPER
 	# is linked into the prompts folder pi loads slash commands from, so a Manager runs it
 	# as /worktree-check with --all passed through when the person gives it.
 	# The /chains prompt template (fac-tue.1): it ships beside status-check.md and is linked
-	# the same way, so a Manager runs it as /chains with --holistic for the Mac-wide file.
+	# the same way, so a Manager runs it as /chains (fac-as77.28.1): a project's Chains by
+	# default, this Mac's Chains with --holistic, and this Mac's Chains in the GM.
 	mkdir -p "$pm_dir/prompts"
 	ln -sfn "$factory/project-manager/worktree-check.md" "$pm_dir/prompts/worktree-check.md"
 	ln -sfn "$factory/project-manager/chains.md" "$pm_dir/prompts/chains.md"

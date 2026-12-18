@@ -162,12 +162,12 @@ void test("a Managers' catalog refresh that fails does not skip the Runs' refres
 	);
 });
 
-void test("the /chains instructions run the model catalog refresh before the /reload step", () => {
+void test("the /chains instructions run the model catalog refresh before reporting the edit applied", () => {
 	const template = readFileSync(join(repoRoot, "project-manager", "chains.md"), "utf8");
 
 	assert.ok(template.includes("bin/refresh-models"), "after saving, the template runs the one refresh");
 	assert.ok(
-		template.indexOf("bin/refresh-models") < template.indexOf("/reload"),
+		template.indexOf("bin/refresh-models") < template.indexOf("Report the edit as saved"),
 		"the refresh runs before the edit is reported as applied",
 	);
 });

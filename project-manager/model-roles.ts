@@ -62,8 +62,9 @@
  * the released Notice's first request routes, so the model is reached on its Chain.
  *
  * The file read is the one pi-chains routes a Manager on: `PI_CHAINS_FILE` when it names an
- * existing file (a pane's own copy after a scoped edit), else `chains.json` in the agent
- * folder the launcher names, which install links to the Mac-wide file the Profile names.
+ * existing file (an explicit override, which no Factory launcher sets any more,
+ * fac-as77.28.1), else `chains.json` in the agent folder the launcher names, which
+ * install links to the Mac-wide file the Profile names.
  * All three Managers load this extension from that folder (`project-manager/start` for a
  * Project Manager and an Epic Manager, `project-manager/gm` for the GM), so the check runs
  * for each alike. A Run node's session never reads it: `WORKFLOW_ID` rules those out, as

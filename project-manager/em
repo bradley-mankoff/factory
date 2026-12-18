@@ -603,15 +603,12 @@ wait_for_start() {
 # message, and pi writes a session file only once it holds a user or assistant
 # message, so a blocked Epic Manager leaves no file and no entry for session_started
 # to find -- waiting for one would time out on a Manager that has begun
-# (fac-as77.29.3). The file read is the one the EM routes on, by the rule pi-chains
-# and project-manager/model-roles.ts share: this pane's own Chains file when it
-# exists, else the Managers' folder's chains.json (install links it to the Mac-wide
-# file). bin/missing-model-roles exits 1 exactly while a role is missing; any other
-# exit is a check that did not run, which blocks nothing, as the extension treats it.
+# (fac-as77.29.3). The file read is the one the EM routes on: the Managers' folder's
+# chains.json, which install links to the Mac-wide file and start no longer overrides
+# with a pane file (fac-as77.28.1). bin/missing-model-roles exits 1 exactly while a
+# role is missing; any other exit is a check that did not run, which blocks nothing,
+# as the extension treats it.
 blocked_chains_file="$factory/pm-agent/chains.json"
-if [ -f "$factory/pm-agent/chains/$pane.json" ]; then
-	blocked_chains_file="$factory/pm-agent/chains/$pane.json"
-fi
 "$factory/bin/missing-model-roles" "$blocked_chains_file" >/dev/null 2>&1
 blocked_status=$?
 if [ "$blocked_status" -eq 1 ]; then

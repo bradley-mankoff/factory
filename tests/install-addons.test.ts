@@ -28,6 +28,7 @@ const commandLinks = (mac: Mac): Array<[string, string]> => {
 
 	return [
 		["archon", join(factory, "commands", "archon")],
+		["pi-chains-config", join(factory, "commands", "pi-chains-config")],
 		["pm", join(factory, "project-manager", "pm")],
 		["factory", join(factory, "bin", "factory")],
 		["activity", join(factory, "bin", "activity")],
