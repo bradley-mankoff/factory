@@ -137,6 +137,16 @@ writes a Bar's settings file (fac-as77.24.3). Page paths sit under the
 page's own path, as data.json does, so the Tailscale forward under /hub/
 keeps working on the phone.
 
+Every page it serves — Main and each Bar page — links the one shared
+stylesheet, bin/hub.css beside this server (fac-as77.24.8): Open Props 1.7.23
+tokens with this page's own rules on top of them, quiet type and a hue only
+where it means waiting, failed or working, sized for a thumb. The server
+serves that stylesheet itself at /style.css and the Open Props licence beside
+it at /open-props-license.txt, so a page fetches nothing from another host;
+the stylesheet follows the device's light or dark setting, and no page
+carries a style block of its own. A later Bar page links the same stylesheet
+rather than bringing CSS of its own.
+
 "In motion" is the Spec's rule: a project is in motion when one of its Epic
 Managers is up or one of its Runs is running or paused, an EM is in motion
 when its pane is up with an agent in it, and the top counts name the projects,
@@ -168,6 +178,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 BIN = os.path.dirname(os.path.realpath(__file__))
+# The one stylesheet every page links, and the licence of the Open Props
+# tokens it is built on, read once at start beside this server (fac-as77.24.8):
+# install copies bin/ whole, so both files stand beside the installed copy the
+# login job runs, and a copy without them fails at start rather than serving
+# unstyled pages.
+with open(os.path.join(BIN, "hub.css"), encoding="utf-8") as handle:
+    STYLESHEET = handle.read()
+with open(os.path.join(BIN, "open-props-license.txt"), encoding="utf-8") as handle:
+    OPEN_PROPS_LICENSE = handle.read()
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
 # at once: enough to overlap the waits, few enough not to crowd the Mac.
 PARALLEL_LIMIT = 8
@@ -1999,28 +2018,10 @@ def save_bar_settings(page, payload):
     return 409, refusal or "The settings program refused the change.", None
 
 
-# The sidebar both pages carry, written once (fac-as77.24.1): its rules stand
-# at the head of each page's style, its wide and narrow screens at the foot
-# of the style, where they override the head, and its script where each
-# page's own script stands. A change to the sidebar is made here once and
-# both pages take it.
-_SIDEBAR_CSS = """#menu-button { display: none; font-size: 1rem; margin: 0 0 0.5rem; align-self: flex-start; }
-#sidebar { display: none; }
-#sidebar.open { display: block; }
-#sidebar a { display: block; padding: 0.4rem 0; }
-#sidebar a[aria-current="page"] { font-weight: 700; }
-"""
-_SIDEBAR_MEDIA_CSS = """@media (max-width: 720px) {
-#sidebar { display: none; }
-#sidebar.open { display: block; }
-#menu-button { display: block; }
-}
-@media (min-width: 721px) {
-body { margin: 1rem auto; padding: 0 1rem; box-sizing: border-box; max-width: 1200px; flex-direction: row; align-items: flex-start; }
-#sidebar { display: block; width: 180px; flex: none; padding-right: 1rem; }
-#menu-button { display: none; }
-}
-"""
+# The sidebar script both pages carry, written once (fac-as77.24.1) where
+# each page's own script stands; the sidebar's rules stand in the shared
+# stylesheet (fac-as77.24.8) with every other rule. A change to the sidebar
+# is made in those two places once and both pages take it.
 _SIDEBAR_JS = """// The address answers and data are asked for at: this page's own address,
 // slash-ended. The same rule load() builds its data address by, so an answer
 // posts through the /hub/ mount on the phone and to the Mac's root alike.
@@ -2063,35 +2064,7 @@ PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Factory — in motion</title>
-<style>
-body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; display: flex; flex-direction: column; }
-#content { flex: 1; min-width: 0; width: 100%; }
-""" + _SIDEBAR_CSS + r"""h1 { font-size: 1.25rem; }
-#counts { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
-details { border-top: 1px solid #ccc; padding: 0.6rem 0; }
-summary { cursor: pointer; font-weight: 600; }
-details details { margin-left: 1rem; }
-details details details { margin-left: 1.5rem; }
-.ask { border-top: 1px solid #ddd; padding: 0.5rem 0; margin-top: 0.5rem; }
-.ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; }
-.ask a { overflow-wrap: anywhere; }
-.ask video { max-width: 100%; }
-.demo-video-gone { font-style: italic; }
-.ask button { font-size: 1rem; margin: 0.25rem 0.25rem 0.25rem 0; max-width: 100%; }
-.ask textarea { font-size: 1rem; margin: 0.25rem 0; width: 100%; box-sizing: border-box; display: block; }
-.ask-message:empty { display: none; }
-.grilling-heading { font-weight: 600; }
-.grilling-question { border-top: 1px solid #ddd; padding: 0.4rem 0; margin-top: 0.4rem; }
-.grilling-yes.selected { font-weight: 700; background: #dde8dd; }
-.spec-review details { margin: 0.25rem 0; }
-.closed-beads { margin: 0.25rem 0; }
-.change-address { overflow-wrap: anywhere; margin: 0.25rem 0; }
-.priority-message, .go-message { display: block; font-weight: 400; margin-top: 0.25rem; }
-.priority-message:empty, .global-message:empty, .go-message:empty { display: none; }
-#global { margin: 0.5rem 0 1rem; }
-#global button, #global select { font-size: 1rem; margin-left: 0.5rem; }
-summary select, summary button { font-size: 1rem; margin-left: 0.5rem; }
-""" + _SIDEBAR_MEDIA_CSS + r"""</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <button id="menu-button" type="button">Menu</button>
@@ -2305,7 +2278,7 @@ async function sendFloor(entry, floor) {
 // are kept across refreshes in the header that holds them, the way an Ask
 // block is kept, so a poll neither drops the controls nor closes a choice
 // open in one. The messages stand on their own line below the header row
-// (the .priority-message and .go-message rules above), in normal weight
+// (the .priority-message and .go-message rules in the shared stylesheet), in normal weight
 // rather than the header's bold, so the counts read whole and each message
 // reads as its own sentence instead of running straight into the counts.
 // A project with no root Bead ranks at the roadmap's P2 default but has no
@@ -3037,57 +3010,7 @@ BAR_PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__BAR_TITLE__ — Factory</title>
-<style>
-body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; display: flex; flex-direction: column; }
-#content { flex: 1; min-width: 0; width: 100%; }
-""" + _SIDEBAR_CSS + r""".snapshot-section { border-top: 1px solid #ccc; padding: 0.6rem 0; }
-.snapshot-section-title { font-weight: 700; font-size: 1.05rem; }
-.snapshot-section-subtitle { color: #555; margin-top: 0.15rem; }
-.snapshot-label { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
-.snapshot-figure { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; }
-.snapshot-meter { padding: 0.3rem 0; }
-.snapshot-meter-row { display: flex; justify-content: space-between; gap: 1rem; }
-.snapshot-meter-track { background: #e5e5e5; border-radius: 3px; height: 6px; margin: 0.25rem 0; }
-.snapshot-meter-fill { height: 6px; border-radius: 3px; }
-.snapshot-meter-reset, .snapshot-meter-note { color: #555; font-size: 0.85rem; }
-.snapshot-columns, .snapshot-row { display: flex; gap: 0.75rem; padding: 0.15rem 0; }
-.snapshot-columns { font-weight: 700; color: #555; font-size: 0.85rem; }
-.snapshot-column, .snapshot-cell { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.snapshot-align-right { text-align: right; }
-.snapshot-align-center { text-align: center; }
-.snapshot-search { font-size: 1rem; width: 100%; box-sizing: border-box; margin: 0.25rem 0; }
-.snapshot-group-item { padding: 0.2rem 0; }
-.snapshot-group-head { display: flex; justify-content: space-between; gap: 1rem; }
-.snapshot-group-title { font-weight: 600; }
-.snapshot-group-subtitle { color: #555; font-size: 0.85rem; }
-.snapshot-group-value { font-variant-numeric: tabular-nums; }
-.snapshot-waiting { display: block; text-align: right; color: #555; font-size: 0.85rem; }
-.snapshot-group-children { margin-left: 1rem; border-left: 1px solid #ddd; padding-left: 0.5rem; }
-.snapshot-link { display: block; padding: 0.25rem 0; }
-.snapshot-link-subtitle { display: block; color: #555; font-size: 0.85rem; }
-.snapshot-note, .snapshot-updated { color: #555; font-size: 0.85rem; margin-top: 0.25rem; }
-.snapshot-color-green { color: #1a7f37; }
-.snapshot-color-yellow { color: #8a6100; }
-.snapshot-color-orange { color: #c75b12; }
-.snapshot-color-red { color: #c81e1e; }
-.snapshot-color-gray { color: #666; }
-.snapshot-meter-fill.snapshot-color-green { background-color: #1a7f37; }
-.snapshot-meter-fill.snapshot-color-yellow { background-color: #d9a400; }
-.snapshot-meter-fill.snapshot-color-orange { background-color: #c75b12; }
-.snapshot-meter-fill.snapshot-color-red { background-color: #c81e1e; }
-.snapshot-meter-fill.snapshot-color-gray { background-color: #666; }
-.snapshot-unavailable { color: #666; }
-#settings-button { align-self: flex-start; font-size: 1.1rem; margin: 0 0 0.5rem; }
-.settings-window { border: 1px solid #999; padding: 0.6rem; margin: 0 0 1rem; }
-.settings-title { font-size: 1.1rem; font-weight: 700; }
-.settings-group { font-weight: 700; margin-top: 0.6rem; }
-.settings-field { padding: 0.3rem 0; }
-.settings-field-name { font-weight: 600; }
-.settings-help, .settings-message { color: #555; font-size: 0.85rem; }
-.settings-message:empty { display: none; }
-.settings-entry { border-top: 1px solid #ddd; padding: 0.3rem 0; }
-.settings-window input, .settings-window select, .settings-window button { font-size: 1rem; margin: 0.15rem 0.25rem 0.15rem 0; max-width: 100%; box-sizing: border-box; }
-""" + _SIDEBAR_MEDIA_CSS + r"""</style>
+<link rel="stylesheet" href="../style.css">
 </head>
 <body>
 <button id="menu-button" type="button">Menu</button>
@@ -3595,7 +3518,9 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 class Hub(BaseHTTPRequestHandler):
-    """Answers GET / with the page, GET /data.json with its data, GET /<page>/,
+    """Answers GET / with the page, GET /data.json with its data, GET /style.css with
+    the one shared stylesheet every page links and GET /open-props-license.txt with
+    that stylesheet's Open Props licence (fac-as77.24.8), GET /<page>/,
     GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
     GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
     and GET /demos/<file> with a demo video this server itself serves, records an answer at
@@ -3618,6 +3543,14 @@ class Hub(BaseHTTPRequestHandler):
             payload = dict(page_data())
             payload["pages"] = sidebar_pages("", "main")
             self.answer(200, "application/json", json.dumps(payload).encode())
+        elif path == "/style.css":
+            # The one shared stylesheet (fac-as77.24.8), named by each page
+            # relative to its own address — style.css from Main, ../style.css
+            # from a Bar page — so it resolves inside this server's root on
+            # the Mac and inside the /hub/ mount on the phone alike.
+            self.answer(200, "text/css; charset=utf-8", STYLESHEET.encode())
+        elif path == "/open-props-license.txt":
+            self.answer(200, "text/plain; charset=utf-8", OPEN_PROPS_LICENSE.encode())
         elif path.startswith("/demos/"):
             self.serve_demo(path)
         else:
