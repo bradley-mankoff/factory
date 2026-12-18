@@ -246,11 +246,11 @@ void test("NODES.md's full-check-events example shows one waited check's waiting
 	}
 });
 
-void test("the router and the Project Manager's instructions point to the node library", () => {
+void test("the router and the Epic Manager's instructions point to the node library", () => {
 	assert.match(readFileSync(join(coreGroup, "README.md"), "utf8"), /NODES\.md/, "the router names NODES.md");
 	assert.match(
-		readFileSync(join(root, "project-manager", "instructions.md"), "utf8"),
+		readFileSync(join(root, "project-manager", "em.md"), "utf8"),
 		/NODES\.md/,
-		"the Project Manager's instructions name NODES.md",
+		"the Epic Manager's instructions name NODES.md",
 	);
 });

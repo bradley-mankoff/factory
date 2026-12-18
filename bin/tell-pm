@@ -12,6 +12,10 @@
 #   tell-pm --known "<pane>" "<line>"   (the Factory's own helpers; see below)
 #   tell-pm --known --held "<pane>" "<line>"  (bin/report-pm below the priority floor;
 #                                   the line goes to <pane>.held, not the Notice file)
+#   tell-pm --known --accumulated "<pane>" "<line>"  (Factory helpers telling the GM
+#                                   work that waits for the person's next message;
+#                                   the line goes to <pane>.accumulated, not the
+#                                   Notice file, so no Notice reader delivers it)
 #
 # A Manager sending a Notice names an Epic Manager by its Epic id, never by a
 # pane name typed by hand: tell-pm works out the pane name through bin/pm-pane's
@@ -58,6 +62,16 @@
 # --held goes with --known alone: without --known it is refused and nothing is
 # kept, so no caller but a Factory helper that derived the pane can use it.
 #
+# --accumulated is the same kind of helper flag, for the GM's second file
+# (fac-as77.31.5): bin/factory passes it with --known when work reaches main, and
+# bin/report-pm when a Project Manager's request to another one was left or kept,
+# so the dated line goes to gm.accumulated beside the GM's Notice file instead of
+# into it. No Notice reader reads that file: the GM's session is handed its lines
+# when the person next sends the GM a message, and the file is emptied as they are
+# handed over (project-manager/notices.ts). --accumulated goes with --known alone
+# and never with --held, so one line is kept one way only and a hand-typed
+# --accumulated keeps nothing.
+#
 # The line is dated so a Notice says when it was sent, and it stays one line because
 # the package delivers one line as one Notice: a line break in the message becomes a
 # space.
@@ -66,19 +80,29 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 known=
 held=
-while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ]; do
+accumulated=
+while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ] || [ "${1:-}" = "--accumulated" ]; do
 	case $1 in
 	--known) known=1 ;;
 	--held) held=1 ;;
+	--accumulated) accumulated=1 ;;
 	esac
 	shift
 done
 [ "$#" -eq 2 ] || {
-	echo "usage: tell-pm [--known] [--held] \"<pane or epic id>\" \"<line>\"" >&2
+	echo "usage: tell-pm [--known] [--held] [--accumulated] \"<pane or epic id>\" \"<line>\"" >&2
 	exit 2
 }
 [ -z "$held" ] || [ -n "$known" ] || {
 	echo "tell-pm: --held goes with --known (only bin/report-pm passes --held, and it passes --known too), so no report was kept." >&2
+	exit 2
+}
+[ -z "$accumulated" ] || [ -n "$known" ] || {
+	echo "tell-pm: --accumulated goes with --known (only bin/factory and bin/report-pm pass --accumulated, and they pass --known too), so no event was kept." >&2
+	exit 2
+}
+{ [ -z "$held" ] || [ -z "$accumulated" ]; } || {
+	echo "tell-pm: --held and --accumulated cannot both keep one line (a held report waits for its Manager's next session, an accumulated event waits for the person's next message to the GM), so nothing was kept." >&2
 	exit 2
 }
 address=$1
@@ -272,4 +296,5 @@ mkdir -p "$notices"
 line=$(printf '%s' "$msg" | tr '\n' ' ' | sed 's/ *$//')
 target=$notices/$pane.md
 [ -z "$held" ] || target=$notices/$pane.held
+[ -z "$accumulated" ] || target=$notices/$pane.accumulated
 printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$target"

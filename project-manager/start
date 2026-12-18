@@ -1,12 +1,14 @@
 #!/bin/sh
 # Starts a Project Manager: the Factory's own pi in the current repo's top folder, with the
-# Project Manager's instructions and the glossary appended to its system prompt. The folder
+# shared rules file, the Project Manager's file and the glossary appended to its system prompt. The folder
 # it runs in holds the extensions a Project Manager keeps loaded: the status check
 # (fac-k10), the blocked mark a project's open Ask puts on its herdr pane (fac-3mz.5), the
 # Notices that carry a Run's ending into the conversation (fac-qpv.2.1), the keeper that
 # keeps the pane named pm-<folder> (fac-mfes.2), the recorder that appends each turn
-# to the session activity store (fac-0r6.5), and the model-roles block that warns at
-# start and refuses prompts while any Factory role has no model (fac-as77.29.3).
+# to the session activity store (fac-0r6.5), the check that ends each turn by
+# telling the GM when this project runs out of work (fac-as77.31.6), and the
+# model-roles block that warns at start and refuses prompts while any Factory role
+# has no model (fac-as77.29.3).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -18,9 +20,13 @@
 # Beads context and Bead links), pi-claude-bridge only on a Mac that chose Claude, the Factory skills,
 # the subagent extension and the Scout, herdr's pi integration, and links to the Profile's Chains and the person's
 # pi login. It is named here as PI_CODING_AGENT_DIR, so pi loads that folder's settings,
-# extensions and sessions and never the person's ~/.pi/agent; the shared skills folder stays
-# pi's own to read. A package the owner's Mac wants in its Managers comes from the Profile's
-# PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
+# extensions and sessions and never the person's ~/.pi/agent. Pi is started with --no-skills
+# and a --skill for each skill this role loads, so a Manager loads only its own role's skills
+# from this folder; names in the person's shared skills folder that no Factory skill owns,
+# the project's own skills and the skills a pi package ships (only from a local path, an
+# npm: source or a git:github.com/<owner>/<repo> source) still load beside them, named
+# below the way pi's discovery would have found them (fac-as77.31.2). A package the owner's Mac wants in its Managers comes
+# from the Profile's PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
 # into the folder alone. The login is borrowed, never copied: the folder's
 # auth.json is a link to ~/.pi/agent/auth.json, so one login serves the person's sessions and
 # the Managers, and a Mac with no personal pi logs in once as install says. The sessions stay
@@ -440,24 +446,38 @@ while [ "$unread" -gt 0 ]; do
 done
 [ -n "$status_check" ] && [ "$#" -eq 0 ] && set -- "$(cat "$factory/project-manager/status-check.md")"
 
-# An EM reads the Project Manager's instructions with the EM preamble
-# (project-manager/em-preamble.md, fac-as77.1.4) appended after them, its `<epic id>`
-# and `<branch>` placeholders filled with the Epic and branch this EM leads. A Project
-# Manager's start is unchanged. The arguments are built from the back, each step putting
-# what comes earlier in front of what is already there, so both exec pi through the one
-# call below and only the preamble differs.
+# Skills (fac-as77.31.2): project-manager/skill-args.sh names each skill this
+# role loads with --skill. It is sourced here, before the prompt files below
+# are put in front of the arguments, so the skills stand after the glossary
+# and before any message.
+if [ -n "$em_epic" ]; then
+	skill_role=em
+else
+	skill_role=pm
+fi
+. "$factory/project-manager/skill-args.sh"
+
+# Each Manager reads the shared rules file, its own role's file and the glossary, and
+# nothing else of the Managers' instructions (fac-as77.31.1): a Project Manager reads
+# project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
+# `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads. The
+# arguments are built from the back, each step putting what comes earlier in front of
+# what is already there, so both exec pi through the one call below and only the role
+# file differs.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
 if [ -n "$em_epic" ]; then
-	em_preamble=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
+	em_instructions=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
 import os, sys
 text = open(sys.argv[1], encoding="utf8").read()
 text = text.replace("<epic id>", os.environ["FACTORY_EM_EPIC"])
 text = text.replace("<branch>", os.environ["FACTORY_EM_BRANCH"])
 print(text, end="")
-' "$factory/project-manager/em-preamble.md") || exit 1
-	set -- --append-system-prompt "$em_preamble" "$@"
+' "$factory/project-manager/em.md") || exit 1
+	set -- --append-system-prompt "$em_instructions" "$@"
+else
+	set -- --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 fi
-set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/instructions.md" "$@"
+set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shared.md" "$@"
 
 # The pid record an install reads before removing a bundled Claude Code copy from this
 # folder (fac-as77.68.1): named by this launcher's pid and written just before the exec

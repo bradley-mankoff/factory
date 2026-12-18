@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm command, run with stand-ins for pi and herdr on PATH. The stand-ins
@@ -239,10 +240,51 @@ const launcherArgs = [
 	"--model",
 	"test-provider/chosen-model",
 	"--append-system-prompt",
+	path.join(repoRoot, "project-manager", "shared.md"),
+	"--append-system-prompt",
 	path.join(repoRoot, "project-manager", "instructions.md"),
 	"--append-system-prompt",
 	path.join(repoRoot, "GLOSSARY.md"),
+	"--no-skills",
 ];
+
+/** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
+const everyManagerSkill = [
+	"archon-cli",
+	"codebase-design",
+	"gm-council",
+	"grilling",
+	"record-demo",
+	"report-factory-fault",
+	"setup",
+	"tdd",
+	"to-beads",
+	"to-spec",
+	"wayfinder",
+];
+
+/** A scratch Factory folder holding the files pm reads and a Managers' pi folder whose skills/
+ * holds every skill a Manager can load, so a start runs from the scratch folder and nothing is
+ * written into the real checkout (fac-as77.31.2). */
+function scratchFactory(h: ReturnType<typeof makeHarness>): string {
+	const factory = path.join(h.root, "factory-copy");
+
+	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+		const source = path.join(repoRoot, file);
+		const copy = path.join(factory, file);
+		fs.mkdirSync(path.dirname(copy), { recursive: true });
+		fs.copyFileSync(source, copy);
+		fs.chmodSync(copy, fs.statSync(source).mode);
+	}
+
+	for (const name of everyManagerSkill) {
+		const dir = path.join(factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	return factory;
+}
 
 void test("pm starts the Manager in the Factory's own pi folder, with the role and glossary appended", () => {
 	const h = makeHarness();
@@ -333,6 +375,440 @@ void test("a first message given on the command line reaches pi unchanged", () =
 		h.readLaunch(result.capture).args,
 		[...launcherArgs, first],
 		"pi sends the Human's own message, and not a second one",
+	);
+});
+
+void test("a Project Manager loads only its own role's skills from the Managers' pi folder, and pi discovers no others", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+	const skillsFolder = path.join(factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
+			.sort(),
+		"the Project Manager's skills are grilling, to-spec, to-beads, wayfinder and codebase-design, with report-factory-fault, and no archon-cli, tdd or record-demo",
+	);
+});
+
+void test("a Project Manager still loads a Mac's own skill and the person's shared skills, and no other role's Factory skill from either folder", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const ownSkill = path.join(factory, "pm-agent", "skills", "my-skill");
+	fs.mkdirSync(ownSkill, { recursive: true });
+	fs.writeFileSync(path.join(ownSkill, "SKILL.md"), "---\nname: my-skill\n---\n");
+	fs.writeFileSync(path.join(factory, "pm-agent", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+	const sharedFolder = path.join(h.home, ".agents", "skills");
+
+	for (const name of ["domain-modeling", "prototype", "plain-voice", "tdd"]) {
+		fs.mkdirSync(path.join(sharedFolder, name), { recursive: true });
+	}
+
+	fs.writeFileSync(path.join(sharedFolder, "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "my-skill", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(factory, "pm-agent", "skills", name)),
+			...["domain-modeling", "plain-voice", "prototype"].map((name) => path.join(sharedFolder, name)),
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"a Mac's own skill and the shared skills the planning skills use still load, and the person's own tdd does not",
+	);
+});
+
+void test("a Project Manager still loads the project's own skills, and passes no plain file as a skill", () => {
+	// The review of the first pass (fac-as77.31.2): --no-skills also turned off the
+	// project's own skill discovery, so the beads skill bd init writes to
+	// .agents/skills in every project stopped loading, and every plain file in a
+	// skills folder was passed to pi, which warns that the path is not a markdown
+	// file. The launcher names the project's skill folders itself, folders only.
+	const h = makeHarness();
+	const projectSkill = path.join(h.repo, ".agents", "skills", "beads");
+	fs.mkdirSync(projectSkill, { recursive: true });
+	fs.writeFileSync(path.join(projectSkill, "SKILL.md"), "---\nname: beads\n---\n");
+	fs.writeFileSync(path.join(h.repo, ".agents", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+	const localSkill = path.join(h.repo, ".pi", "skills", "local-skill");
+	fs.mkdirSync(localSkill, { recursive: true });
+	fs.writeFileSync(path.join(localSkill, "SKILL.md"), "---\nname: local-skill\n---\n");
+	fs.writeFileSync(path.join(h.repo, ".pi", "skills", "notes.txt"), "a plain file, not a skill\n");
+	const sharedSkill = path.join(h.home, ".agents", "skills", "plain-voice");
+	fs.mkdirSync(sharedSkill, { recursive: true });
+	fs.writeFileSync(path.join(sharedSkill, "SKILL.md"), "---\nname: plain-voice\n---\n");
+	fs.writeFileSync(path.join(h.home, ".agents", "skills", "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[projectSkill, localSkill, sharedSkill].map((skill) => fs.realpathSync(skill)).sort(),
+		"the project's beads and local-skill and the shared plain-voice load, and no plain file is passed as a skill",
+	);
+});
+
+void test("a Project Manager still loads the skills a pi package ships, from a local, an npm and a git package", () => {
+	// The review of the first pass (fac-as77.31.2): --no-skills also turned off the
+	// skills pi packages ship (pi-plain-voice ships plain-voice that way), so the
+	// launcher names each package's skill files itself, the way pi's discovery
+	// finds them from the packages the Managers' settings name.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const localRoot = path.join(h.root, "local-pkg");
+	const localSkill = writePackage(localRoot, "local-skill");
+	const npmSkill = writePackage(path.join(pmAgent, "npm", "node_modules", "npm-pkg"), "npm-skill");
+	const gitSkill = writePackage(path.join(pmAgent, "git", "github.com", "acme", "git-pkg"), "git-skill");
+	fs.writeFileSync(
+		path.join(pmAgent, "settings.json"),
+		`${JSON.stringify({ packages: [localRoot, "npm:npm-pkg@1.0.0", "git:github.com/acme/git-pkg@v1"] })}\n`,
+	);
+	// The working folder's own settings name the same local package: pi reads a
+	// package both settings name once, so its skill is named once.
+	fs.mkdirSync(path.join(h.repo, ".pi"), { recursive: true });
+	fs.writeFileSync(path.join(h.repo, ".pi", "settings.json"), `${JSON.stringify({ packages: [localRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			localSkill,
+			npmSkill,
+			gitSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"each package's shipped skill loads beside the Project Manager's own role skills, and no other role's skill does",
+	);
+});
+
+void test("a package named in a form install never writes loads no skill", () => {
+	// bin/manager-skills keeps only the package forms install writes: a plain
+	// local path, npm:name@version and git:github.com/<owner>/<repo>@<tag>, each
+	// a plain string in settings. An https, github: or scp source, an object
+	// entry with a skills filter, a malformed npm or git source and a package
+	// that is not installed name no skill, even where the package stands in the
+	// folder the older parsing would have found it.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	writePackage(path.join(pmAgent, "git", "github.com", "acme", "web-pkg"), "web-skill");
+	writePackage(path.join(pmAgent, "git", "github.com", "acme", "shorthand-pkg"), "shorthand-skill");
+	writePackage(path.join(pmAgent, "git", "github.com", "acme", "scp-pkg"), "scp-skill");
+	const objectRoot = path.join(h.root, "object-pkg");
+	writePackage(objectRoot, "object-skill");
+	fs.writeFileSync(
+		path.join(pmAgent, "settings.json"),
+		`${JSON.stringify({
+			packages: [
+				"https://github.com/acme/web-pkg",
+				"github:acme/shorthand-pkg@v1",
+				"git@github.com:acme/scp-pkg",
+				{ source: objectRoot, autoload: false, skills: ["./skills/object-skill"] },
+				"npm:",
+				"git:github.com/acme",
+				"npm:not-installed@1.0.0",
+				path.join(h.root, "no-such-pkg"),
+			],
+		})}\n`,
+	);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
+			.sort(),
+		"no package skill loads: none of the settings entries is a form install writes, installed or not",
+	);
+});
+
+void test("a package skill named by a loose file loads, and a ! manifest entry turns nothing off", () => {
+	// A package's pi manifest names its skills as plain paths: a folder's skills
+	// (including a loose markdown file in the folder itself) and a loose skill
+	// file. An entry opening with ! is not a plain path, so it is skipped rather
+	// than excluding the skill it names, and a path the package does not hold
+	// names nothing.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+	const pkgRoot = path.join(h.root, "manifest-pkg");
+
+	const oneSkill = path.join(writeSkill(path.join(pkgRoot, "skills", "one"), "one"), "SKILL.md");
+	const twoSkill = path.join(writeSkill(path.join(pkgRoot, "skills", "two"), "two"), "SKILL.md");
+	const looseInFolder = path.join(pkgRoot, "skills", "loose-in-folder.md");
+	fs.writeFileSync(looseInFolder, "---\nname: loose-in-folder\ndescription: a loose package skill\n---\n");
+	const looseFile = path.join(pkgRoot, "loose.md");
+	fs.writeFileSync(looseFile, "---\nname: loose\ndescription: a loose package skill\n---\n");
+	fs.writeFileSync(
+		path.join(pkgRoot, "package.json"),
+		`${JSON.stringify({ name: "manifest-pkg", pi: { skills: ["./skills", "./loose.md", "!./skills/one", "./missing"] } })}\n`,
+	);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			oneSkill,
+			twoSkill,
+			looseInFolder,
+			looseFile,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the folder's skills, its loose file and the named loose file load, and the ! entry excludes none of them",
+	);
+});
+
+void test("a package naming extensions in its manifest loads no skill from its skills folder, and a package with no pi manifest loads its skills folder", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const extensionsRoot = path.join(h.root, "extensions-pkg");
+	writeSkill(path.join(extensionsRoot, "skills", "hidden-skill"), "hidden-skill");
+	fs.writeFileSync(
+		path.join(extensionsRoot, "package.json"),
+		`${JSON.stringify({ name: "extensions-pkg", pi: { extensions: ["./extensions"] } })}\n`,
+	);
+	const plainRoot = path.join(h.root, "plain-pkg");
+	const plainSkill = path.join(writeSkill(path.join(plainRoot, "skills", "plain-skill"), "plain-skill"), "SKILL.md");
+	fs.writeFileSync(path.join(plainRoot, "package.json"), `${JSON.stringify({ name: "plain-pkg" })}\n`);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [extensionsRoot, plainRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			plainSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the manifest-less package's skills folder loads, and the extensions-only package's does not",
+	);
+});
+
+void test("a settings file that cannot be read names no package skills, and the other settings still do", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const pkgRoot = path.join(h.root, "local-pkg");
+	const pkgSkill = writePackage(pkgRoot, "local-skill");
+	fs.mkdirSync(path.join(h.repo, ".pi"), { recursive: true });
+	fs.writeFileSync(path.join(h.repo, ".pi", "settings.json"), "{not json\n");
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			pkgSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the unreadable project settings name nothing, and the Managers' settings still name the package",
+	);
+});
+
+void test("a settings file whose packages is not a list names no package skills, and the other settings still do", () => {
+	// Install writes packages as a list, but the settings file is the person's
+	// to edit: a packages value of any other shape names no package there,
+	// and the other settings still name theirs.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const pkgRoot = path.join(h.root, "local-pkg");
+	const pkgSkill = writePackage(pkgRoot, "local-skill");
+	fs.mkdirSync(path.join(h.repo, ".pi"), { recursive: true });
+	fs.writeFileSync(path.join(h.repo, ".pi", "settings.json"), `${JSON.stringify({ packages: 42 })}\n`);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			pkgSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the project settings' packages number names nothing, and the Managers' settings still name the package",
+	);
+});
+
+void test("a settings file holding valid JSON that is not an object names no package skills, and the other settings still do", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const pkgRoot = path.join(h.root, "local-pkg");
+	const pkgSkill = writePackage(pkgRoot, "local-skill");
+	fs.mkdirSync(path.join(h.repo, ".pi"), { recursive: true });
+	fs.writeFileSync(path.join(h.repo, ".pi", "settings.json"), `${JSON.stringify([pkgRoot])}\n`);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			pkgSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the project settings holding a JSON array name nothing, and the Managers' settings still name the package",
+	);
+});
+
+void test("a manifest entry that is not a plain path names no skill, and the plain paths beside it still do", () => {
+	// A package's manifest is its author's to write: a glob, a + or - pattern
+	// and a non-string entry are not the plain paths install-written packages
+	// name, so each is skipped where it stands, and the plain path beside
+	// them still loads its skill.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+	const pkgRoot = path.join(h.root, "manifest-pkg");
+
+	writeSkill(path.join(pkgRoot, "skills", "one"), "one");
+	writeSkill(path.join(pkgRoot, "skills", "two"), "two");
+	const realSkill = path.join(writeSkill(path.join(pkgRoot, "skills", "real"), "real"), "SKILL.md");
+	fs.writeFileSync(
+		path.join(pkgRoot, "package.json"),
+		`${JSON.stringify({ name: "manifest-pkg", pi: { skills: ["./skills/*", "./skills/o?e", "+./skills/one", "-./skills/two", 42, "./skills/real"] } })}\n`,
+	);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			realSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"only the plain path's skill loads: the globs, the patterns and the number name nothing",
+	);
+});
+
+void test("a package whose manifest names its skills other than as a list loads no skill from its skills folder", () => {
+	// The manifest names a skills resource, so the package is not read as one
+	// naming no resources, and its skills/ folder is not fallen back to: a
+	// skills value no list holds names no skill.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+	const pkgRoot = path.join(h.root, "string-skills-pkg");
+
+	writeSkill(path.join(pkgRoot, "skills", "hidden-skill"), "hidden-skill");
+	fs.writeFileSync(
+		path.join(pkgRoot, "package.json"),
+		`${JSON.stringify({ name: "string-skills-pkg", pi: { skills: "./skills" } })}\n`,
+	);
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
+			.sort(),
+		"no package skill loads: the manifest's skills is a string, not the list of plain paths",
+	);
+});
+
+void test("a local package named with ~ loads the skill it ships", () => {
+	// A person's own local package stands in the settings as they wrote it,
+	// ~/… against their home, the way pi resolves it: the ~ is expanded
+	// before the package is looked for.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const tildeSkill = writePackage(path.join(h.home, "tilde-pkg"), "tilde-skill");
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: ["~/tilde-pkg"] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			tildeSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the package under ~ loads its skill beside the Project Manager's own role skills",
+	);
+});
+
+void test("two packages shipping the same skill file name it once", () => {
+	// The same folder named as a local package (by its path from the settings
+	// folder that names it) and as the npm package pi installed there ships
+	// one skill file: pi is handed it once, not twice.
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+	const pmAgent = path.join(factory, "pm-agent");
+
+	const pkgRoot = path.join(pmAgent, "npm", "node_modules", "shared-pkg");
+	const sharedSkill = writePackage(pkgRoot, "shared-skill");
+	fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: ["npm/node_modules/shared-pkg", "npm:shared-pkg@1.0.0"] })}\n`);
+
+	const result = h.run(path.join(factory, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	const skillsFolder = path.join(pmAgent, "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"].map((name) => path.join(skillsFolder, name)),
+			sharedSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the one shipped skill file loads once, though two packages ship it",
 	);
 });
 
@@ -626,7 +1102,7 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });

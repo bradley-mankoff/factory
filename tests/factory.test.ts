@@ -2,8 +2,9 @@
  * The factory command (fac-3mz.1 to fac-3mz.4). An Ask is one thing waiting on the Human,
  * held on the Bead or Epic it concerns as a comment plus the `waiting-on-human` label,
  * turned into `answered` by `factory answer`, and `factory asks` is the Mac's one list of
- * them. factory ask records the Ask and prints that the question must be shown in full in
- * its pane whatever the Profile holds, running no other program. The seam is the command:
+ * them. factory ask records the Ask, prints that the question must be shown in full in
+ * its pane whatever the Profile holds, and leaves the GM its one-line real-time event.
+ * The seam is the command:
  * it runs in a temporary HOME whose projects file names
  * temporary repos, with a stand-in for the Beads CLI on PATH that answers `list`,
  * `comments` and `label list` from fixtures and writes down every call, and that a test
@@ -121,6 +122,9 @@ type Project = {
 	labels?: Record<string, Array<string>>;
 	closed?: Array<string>;
 	warning?: string;
+	/** What `bd ready` answers: the Beads ready to start. `list --status=in_progress` answers `building` instead of `list`, as bd answers only the claimed Beads to that query (fac-as77.31.6). */
+	ready?: Array<{ id: string }>;
+	building?: Array<{ id: string }>;
 	/** What `bd show --json` answers for a Bead id, as the rows it prints. */
 	show?: Record<string, Array<JsonRecord>>;
 };
@@ -177,6 +181,10 @@ type Mac = {
 	notice: (pane: string) => string;
 	/** The Notice files the Mac holds, by Project Manager. */
 	notices: () => Array<string>;
+	/** Writes the GM's grants list in its state folder, one kind of decision per line; a missing file is a Mac with no grants. */
+	gmGrants: (lines: Array<string>) => void;
+	/** The GM's Decided list, beside its grants, or "" when no GM decision stands there yet. */
+	gmDecided: () => string;
 };
 
 /** The calls that write to Beads, as opposed to the calls that read them. */
@@ -294,7 +302,7 @@ if ((process.env.BD_FAIL || "").split(",").includes(verb)) {
 	process.stderr.write("bd: error: no Bead matches '" + (rest[2] || verb) + "'\\n");
 	process.exit(1);
 }
-const reads = verb === "list" || verb === "show" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
+const reads = verb === "list" || verb === "show" || verb === "ready" || (verb === "comments" && rest[1] !== "add") || (verb === "label" && rest[1] === "list");
 if (!reads) process.exit(0);
 const project = JSON.parse(fs.readFileSync(process.env.BD_FIXTURE, "utf8"))[repo];
 if (!project) {
@@ -310,12 +318,14 @@ if (project.warning) {
 		process.exit(1);
 	}
 	process.stdout.write(JSON.stringify(shown) + "\\n");
+} else if (verb === "ready") {
+	process.stdout.write(JSON.stringify(project.ready || []) + "\\n");
 } else if (verb === "list") {
 	const flag = rest.indexOf("--label");
 	const label = flag === -1 ? null : rest[flag + 1];
 	const labels = project.labels || {};
 	const closed = project.closed || [];
-	const listed = project.list.filter((bead) => {
+	const listed = (rest.includes("--status=in_progress") ? (project.building || []) : project.list).filter((bead) => {
 		if (!rest.includes("--all") && closed.includes(bead.id)) return false;
 		return !label || !project.labels || (labels[bead.id] || []).includes(label);
 	});
@@ -508,6 +518,19 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 
 	const notices = () => (existsSync(noticesDir) ? readdirSync(noticesDir) : []);
 
+	const gmStateDir = join(home, ".local", "state", "factory", "gm");
+
+	const gmGrants = (lines: Array<string>) => {
+		mkdirSync(gmStateDir, { recursive: true });
+		writeFileSync(join(gmStateDir, "grants"), lines.length ? `${lines.join("\n")}\n` : "");
+	};
+
+	const gmDecided = () => {
+		const file = join(gmStateDir, "decided");
+
+		return existsSync(file) ? readFileSync(file, "utf8") : "";
+	};
+
 	return {
 		dir,
 		project,
@@ -524,6 +547,8 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		herdrCalls,
 		notice,
 		notices,
+		gmGrants,
+		gmDecided,
 	};
 };
 
@@ -544,6 +569,224 @@ void test("factory ask puts a dated Ask on the Bead and labels it waiting on the
 		assert.match(lines[1], /^Asked: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the comment is dated");
 		assert.equal(lines[2], 'How to answer: factory answer fac-1 "<your answer>"');
 		assert.equal(lines[3], "Question: Should the total round up?");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask writes one line to the GM's Notice file naming the project and the new question", () => {
+	// A new Ask is a real-time project event: factory ask leaves one dated line in the
+	// GM's Notice file, through the real bin/tell-pm, naming its project and question,
+	// so the GM's Notice reader delivers it between the person's messages to the GM
+	// (fac-as77.31.4). The Ask itself is still the pane's to show in full.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.notice("gm").split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the GM event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the GM line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
+		assert.ok(lines[0].includes("Should the total round up?"), `the GM line names the new question: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask warns and ends well when the GM's Notice cannot be left, the Ask being recorded already", () => {
+	// The Ask is already on the Bead when the GM event is attempted, so a failure to
+	// leave that one line must not end the command in failure: a Manager seeing a
+	// failure may retry factory ask and record a duplicate Ask, or may skip showing
+	// the question. The command warns, still prints that the question must be shown
+	// in full in the pane, and ends well (fac-as77.31.4, third pass). The GM's Notice
+	// file standing as a folder is where the real bin/tell-pm cannot write its line.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.md"), { recursive: true });
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.match(result.stderr, /could not tell gm/, "the command warns that the GM was not told");
+		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the GM event is attempted");
+		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work writes one line to the GM's Notice file when nothing is ready and nothing is building", () => {
+	// The check at the end of each Project Manager turn: with no Bead ready to
+	// start and none in progress, the project has run out of work, and the GM
+	// hears of it at once as one real-time line naming the project
+	// (fac-as77.31.6).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [], building: [], comments: {} } });
+
+		const result = mac.run(["out-of-work", "--project", repo], repo);
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.notice("gm").split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the GM event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the GM line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
+		assert.match(lines[0], /out of work/, "the GM line says the project is out of work");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work writes no second line while the project stays out of work", () => {
+	// Once per run-out, not every turn: the check runs at the end of each
+	// Project Manager turn, and a project still out of work at the next turn
+	// ends sends the GM nothing new (fac-as77.31.6).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [], building: [], comments: {} } });
+
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+
+		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "three turns out of work are still one event");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work writes a second line only after work has appeared and run out again", () => {
+	// Work appearing clears the run-out: a check that finds a Bead in progress
+	// sends nothing and leaves the next run-out free to send again
+	// (fac-as77.31.6).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const at = (building: Array<{ id: string }>) =>
+			mac.beads({ [repo]: { list: [], ready: [], building, comments: {} } });
+
+		at([]);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+		at([{ id: "fac-9" }]);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "work appearing is not itself an event");
+		at([]);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+
+		const lines = mac.notice("gm").split("\n").filter(Boolean);
+		assert.equal(lines.length, 2, "the second run-out sends a second event");
+		assert.match(lines[1], /out of work/, "the second line says the project is out of work");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work writes nothing while a Bead is ready to start", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [{ id: "fac-9" }], building: [], comments: {} } });
+
+		const result = mac.run(["out-of-work", "--project", repo], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(mac.notice("gm"), "", "a project with ready work has not run out of work");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work writes nothing and ends nonzero when bd cannot say what is ready", () => {
+	// A check that cannot read the project's Beads must not claim the project
+	// ran out of work on a guess (fac-as77.31.6).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [], building: [], comments: {} } });
+		mac.failOn(["ready"]);
+
+		const result = mac.run(["out-of-work", "--project", repo], repo);
+		assert.notEqual(result.status, 0, "an unreadable ready list ends nonzero");
+		assert.match(result.stderr, /could not read calc/, "the refusal names the project it could not read");
+		assert.equal(mac.notice("gm"), "", "nothing was sent on a guess");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work ends nonzero and sends again next turn when the GM line cannot be left", () => {
+	// The run-out is marked only once its line is safely in the GM's Notice file:
+	// a line tell-pm cannot leave writes no mark, so the next turn's check tries
+	// again instead of staying silent for a run-out the GM never heard of
+	// (fac-as77.31.6). The GM's Notice file standing as a folder is where the real
+	// bin/tell-pm cannot write its line, as in the factory ask test above.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [], building: [], comments: {} } });
+		const gmFile = join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.md");
+		mkdirSync(gmFile, { recursive: true });
+
+		const refused = mac.run(["out-of-work", "--project", repo], repo);
+		assert.notEqual(refused.status, 0, "a line that cannot be left ends nonzero");
+		assert.match(refused.stderr, /could not tell gm/, "the refusal says the GM was not told");
+
+		rmSync(gmFile, { recursive: true, force: true });
+		const sent = mac.run(["out-of-work", "--project", repo], repo);
+		assert.equal(sent.status, 0, sent.stderr);
+		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "the next turn's check sends the line");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory stuck writes one line to the GM's Notice file naming the project and what it waits on", () => {
+	// The Project Manager sends this one, since it takes judgment: the project
+	// waits on something outside itself, and the GM hears of the block at once
+	// (fac-as77.31.6).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["stuck", "a sign-in on the other Mac"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /GM has been told/, "the command says the GM was told");
+
+		const lines = mac.notice("gm").split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the GM event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the GM line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
+		assert.match(lines[0], /stuck/, "the GM line says the project is stuck");
+		assert.ok(lines[0].includes("a sign-in on the other Mac"), `the GM line names what the project waits on: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory stuck without what the project waits on ends nonzero and writes nothing", () => {
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["stuck"], repo);
+		assert.notEqual(result.status, 0, "a stuck event naming no block is refused");
+		assert.equal(mac.notice("gm"), "", "nothing was sent");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2037,7 +2280,9 @@ void test("factory ask records a gate's question on the Bead without the waiting
 void test("factory ask records the Ask and shows it in the pane whatever the Profile holds", () => {
 	// The connector hook is gone: factory ask records the Ask with its waiting label and
 	// prints that the question must be shown in full in the pane, reading no connector
-	// list and starting no other program, even when the Profile still names one (fac-38p.1).
+	// list and starting no outside program, even when the Profile still names one
+	// (fac-38p.1); the GM's one-line event goes through the Factory's own bin/tell-pm,
+	// which writes no Bead and is not among the bd calls below (fac-as77.31.4).
 	const mac = makeMac();
 
 	try {
@@ -2052,9 +2297,170 @@ void test("factory ask records the Ask and shows it in the pane whatever the Pro
 		assert.deepEqual(
 			mac.calls().map((call) => call.slice(0, 2)),
 			[["comments", "add"], ["label", "add"]],
-			"the Ask is one comment and one label, and no other program is started",
+			"the Ask is one comment and one label, and no outside program is started",
 		);
 		assert.match(result.stdout, /show the question in full in the pane/, "the line says the pane must carry the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer records the person's answer as the person's and a GM-marked answer on a standing grant as the GM's", () => {
+	// Both forms at the one seam: the person's own words read "The Human's answer" and
+	// the Notice says the Human answered, while a GM-marked answer on the standing
+	// grant names the GM and the grant in the Bead comment and the Notice, so a
+	// Manager tells the two from each other (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants(["spec approval"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-12-14 09:00", "pm-calc") }],
+					"fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		assert.equal(mac.run(["answer", "fac-1", "Yes, round up."], repo).status, 0);
+		assert.equal(mac.run(["answer", "--gm", "fac-3", "Approved."], repo).status, 0);
+
+		const comments = bdWrites(mac)
+			.filter((call) => call[0] === "comments")
+			.map((call) => call[3]);
+
+		assert.match(comments[0], /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes, round up\.$/, "the person's answer reads as the person's");
+		assert.match(
+			comments[1],
+			/^The GM's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}, on the standing grant "spec approval": Approved\.$/,
+			"the GM's answer reads as the GM's, on its standing grant",
+		);
+		const lines = mac.notice("pm-calc").split("\n").filter(Boolean);
+		assert.match(lines[0], /The Human answered Ask fac-1 in calc: Yes, round up\.$/, "the person's Notice says the Human answered");
+		assert.match(
+			lines[1],
+			/The GM answered Ask fac-3 in calc on the standing grant "spec approval": Approved\.$/,
+			"the GM's Notice says the GM answered, on the grant",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer refuses a GM-marked answer with no standing grant for its kind, and writes nothing", () => {
+	// A GM-marked answer stands only on a grant the person gave: with no grant for
+	// spec approval on the list, the command refuses before any write, so neither
+	// the Bead, the Decided list nor the asking pane hears of it (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants([]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }] },
+				labels: { "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(["answer", "--gm", "fac-3", "Approved."], repo);
+
+		assert.notEqual(result.status, 0, "a GM answer on no grant is refused");
+		assert.match(result.stderr, /spec approval/, "the refusal names the grant that is missing");
+		assert.deepEqual(bdWrites(mac), [], "nothing is written to the Bead");
+		assert.equal(mac.gmDecided(), "", "no decision is listed");
+		assert.deepEqual(mac.notices(), [], "the asking pane is told nothing");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a GM-marked answer adds its line to the Decided list beside the grants, with what, when, why and the undo", () => {
+	// Every GM decision leaves its receipt beside the grants: one line naming what
+	// was decided, when, why — the reason given and the standing grant it stood
+	// on — and the undo where one exists, reopening the spec-review Ask here
+	// (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.gmGrants(["spec approval"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: { "fac-3": [{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05", "pm-calc") }] },
+				labels: { "fac-3": ["waiting-on-human"] },
+			},
+		});
+
+		const result = mac.run(
+			["answer", "--gm", "--reason", "the fresh helper passed", "fac-3", "Approved."],
+			repo,
+		);
+
+		assert.equal(result.status, 0, result.stderr);
+
+		const lines = mac.gmDecided().split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the decision is one line beside the grants");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}; /, "the line opens with when it was decided");
+		assert.ok(lines[0].includes("spec-review Ask fac-3 in calc"), `the line says what was decided: ${lines[0]}`);
+		assert.ok(lines[0].includes("Approved."), `the line carries the answer: ${lines[0]}`);
+		assert.match(lines[0], /why: the fresh helper passed/, "the line says why");
+		assert.ok(lines[0].includes('"spec approval"'), `the line names the standing grant: ${lines[0]}`);
+		assert.match(lines[0], /undo: reopen the spec-review Ask on fac-3/, "the line names the undo");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks shows a GM-marked answered Ask as the GM's and a person's answered Ask as the person's", () => {
+	// An answered Ask whose answer was the GM's carries who answered and on what
+	// grant, in text and in JSON, so a screen telling the two apart needs no second
+	// read of the Bead; the person's own answered Ask carries neither (fac-as77.31.7).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projects([repo]);
+		mac.beads({
+			[repo]: {
+				list: [{ id: "fac-1" }, { id: "fac-3" }],
+				comments: {
+					"fac-1": [
+						{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-12-14 09:00") },
+						{ text: "The Human's answer, 2026-12-14 10:00: Yes, round up." },
+					],
+					"fac-3": [
+						{ text: askComment("spec-review", "fac-3", "Is the Spec right?", "2026-12-14 09:05") },
+						{ text: 'The GM\'s answer, 2026-12-14 10:05, on the standing grant "spec approval": Approved.' },
+					],
+				},
+				labels: { "fac-1": ["answered"], "fac-3": ["answered"] },
+			},
+		});
+
+		const json = mac.run(["asks", "--json"]);
+		assert.equal(json.status, 0, json.stderr);
+		const listed: Array<{ bead: string; answered_by?: string; grant?: string }> = JSON.parse(json.stdout);
+		const gm = listed.find((ask) => ask.bead === "fac-3");
+		const person = listed.find((ask) => ask.bead === "fac-1");
+		assert.ok(gm, "the GM-answered Ask is listed");
+		assert.ok(person, "the person's answered Ask is listed");
+		assert.equal(gm.answered_by, "gm", "the JSON says the GM answered it");
+		assert.equal(gm.grant, "spec approval", "the JSON names the standing grant");
+		assert.equal(person.answered_by, undefined, "the person's answered Ask is not marked as anyone else's");
+
+		const text = mac.run(["asks"]);
+		assert.equal(text.status, 0, text.stderr);
+		assert.match(text.stdout, /answered by the GM on the standing grant spec approval/, "the text list shows the GM's answer as the GM's");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

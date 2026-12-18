@@ -88,7 +88,8 @@ void test("questions reach the Human directly from the EM and the PM that asked,
 	assert.match(diagram, /EM\s*-->\|"Epic ready to land, Epic wrong, or Run ended without landing"/, "the diagram shows an EM telling its PM when its Epic is ready to land, when its Epic is wrong, or when a Run ended without landing");
 	assert.doesNotMatch(diagram, /questions up/, "the diagram draws no questions travelling up a tier");
 	assert.match(readme, /live page shows every open question/, "the prose says the live page shows every open question");
-	assert.match(readme, /GM keeps only conversation/, "the prose keeps the GM for conversation");
+	assert.match(readme, /GM hears of each new question as a one-line event/, "the prose says the GM hears of a new question as an event");
+	assert.doesNotMatch(readme, /keeps only conversation/, "the prose no longer keeps the GM to conversation only");
 	assert.doesNotMatch(readme, /GM gathers every open question/i, "the prose no longer says the GM gathers every open question");
 	assert.doesNotMatch(readme, /Talk to the GM to see everything that waits on you/i, "the opening no longer sends the person to the GM for everything that waits");
 	assert.match(readme, /shows it in full in its own pane/, "whoever asks shows the question in full in its own pane");
