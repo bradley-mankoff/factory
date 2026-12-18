@@ -14,6 +14,7 @@
 :where(html) {
   --font-system-ui: system-ui, sans-serif;
   --font-sans: var(--font-system-ui);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --font-weight-6: 600;
   --font-weight-7: 700;
   --font-lineheight-2: 1.375;
@@ -152,6 +153,15 @@ details { border-top: var(--border-size-1) solid var(--line); padding: var(--siz
 summary { cursor: pointer; font-weight: var(--font-weight-6); padding: var(--size-1) 0; }
 details details { margin-left: var(--size-3); }
 details details details { margin-left: var(--size-4); }
+.manager-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-3); row-gap: var(--size-1); color: var(--muted); font-size: var(--font-size-fluid-0); margin: var(--size-1) 0; min-width: 0; }
+.manager-model { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; }
+.manager-answered { overflow-wrap: anywhere; min-width: 0; }
+.manager-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--size-1); min-width: 0; max-width: 100%; }
+.manager-window-label { font-weight: var(--font-weight-6); }
+.manager-window-track { display: inline-block; flex: none; width: 2.75rem; height: 5px; border-radius: var(--radius-round); background: var(--track); overflow: hidden; }
+.manager-window-fill { display: block; height: 5px; border-radius: var(--radius-round); }
+.manager-window-left { color: var(--ink); font-weight: var(--font-weight-6); white-space: nowrap; }
+.manager-window-reset { font-size: .85em; }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }
@@ -202,10 +212,10 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-color-orange { color: var(--waiting); }
 .snapshot-color-red { color: var(--failed); }
 .snapshot-color-gray { color: var(--muted); }
-.snapshot-meter-fill.snapshot-color-green { background-color: var(--ok); }
+.snapshot-meter-fill.snapshot-color-green, .manager-window-fill.snapshot-color-green { background-color: var(--ok); }
 .snapshot-meter-fill.snapshot-color-yellow { background-color: var(--caution); }
-.snapshot-meter-fill.snapshot-color-orange { background-color: var(--waiting); }
-.snapshot-meter-fill.snapshot-color-red { background-color: var(--failed); }
+.snapshot-meter-fill.snapshot-color-orange, .manager-window-fill.snapshot-color-orange { background-color: var(--waiting); }
+.snapshot-meter-fill.snapshot-color-red, .manager-window-fill.snapshot-color-red { background-color: var(--failed); }
 .snapshot-meter-fill.snapshot-color-gray { background-color: var(--muted); }
 .snapshot-unavailable { color: var(--muted); }
 #settings-button { align-self: flex-start; font-size: var(--font-size-2); margin: 0 0 var(--size-2); }
