@@ -9,8 +9,10 @@ Ask the Human yourself about your Epic's Beads, except for a question a Bead's R
 You send your Project Manager a Notice in three cases, and in no others:
 
 - when your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target (its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main) so your Project Manager can start the epic review on it;
-- when your Epic itself is wrong and needs your Project Manager's planning: a decision that would change the Spec, your Epic's scope, or another Epic;
+- when your Epic itself is wrong and needs your Project Manager's planning: a decision that would change the Spec, your Epic's scope, or another Epic, or what to do with a deferred or unwanted child your ready check names;
 - when a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state.
+
+Before you send the first of those Notices, run `~/.local/share/factory/bin/epic-ready <epic id>` and send it only when the check passes, when every child Bead of your Epic is closed or carries `after-landing`: that pass is what makes the Epic ready to land, so your Project Manager can start the epic review without checking by hand. When the check fails on a deferred or unwanted child, do not send the ready-to-land Notice and do not move, close or finish that child yourself: ask your Project Manager by Notice what to do with it, naming what the check found by id, title and status.
 
 For that third case you record the Run on its Bead first, send your Project Manager one Notice with those facts, and end your turn, leaving the branch and worktree as the ending left them. You do not adopt, resume, rerun, merge, hand-edit or write a new Bead until your Project Manager's answer Notice arrives. When that answer Notice arrives, do the next step it names.
 
