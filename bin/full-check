@@ -3,12 +3,19 @@
 
     full-check <label> <command>
 
-`command` is a shell command string, run with `sh -c` in the caller's folder with its
-output and exit status passed through unchanged, the way every place that runs a check
-ran it before (fac-as77.44.2). `label` names the check in plain words — `recheck`, a
-build's `checks`, a landing's `squash check` — and the helper adds the Run from the
-environment and the project from the repository it runs in, so a line in a log says
-whose check it was.
+`command` is a shell command string, run with `sh -c` in the caller's folder, the way
+every place that runs a check ran it before (fac-as77.44.2). Its standard output and
+error are merged, and its exit status passes through unchanged. The caller is shown
+only the output's last forty lines, with one last line naming the file that holds the
+whole output: when the Run names its artifacts folder, the whole output stands there
+under a name made from `label` — `checks-output` for a build's `checks`, `recheck-output`
+for its `recheck`, `squash-check-output` for a landing's `squash check` — so a failing
+test the check printed early, long before those last forty lines, is still on record
+for the reviews and the Managers to read without running the check again
+(fac-as77.67.1). `label` also names the check in plain words in the helper's own
+lines — `recheck`, a build's `checks`, a landing's `squash check` — and the helper adds
+the Run from the environment and the project from the repository it runs in, so a line
+in a log says whose check it was.
 
 At most the number of full checks named by the Profile's FULL_CHECKS line run at the
 same moment on the Mac, across every project: the slots live in one folder under the
@@ -41,13 +48,18 @@ termination signal it receives to the check, and exits with the check's own stat
 plus the signal when the check itself was killed by one).
 
 Scoped checks never come here: a build Run's checks node runs its `check_command`
-directly, so only a project's full check takes a slot.
+directly and saves its whole output beside this helper's file itself, so only a
+project's full check takes a slot.
 """
+import collections
 import fcntl
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -246,14 +258,107 @@ def main(argv):
     # before it runs so nothing the check itself does can change what its pass records.
     # A folder that already differs from HEAD records nothing, for the reason above.
     tree = head_tree_if_clean()
+    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    # The file holding this check's whole output, named for the step that ran it: the
+    # label with every run of non-letters and non-digits folded to one dash, so the
+    # steps' `checks`, `recheck` and `squash check` land on `checks-output`,
+    # `recheck-output` and `squash-check-output`. It is opened before the check runs,
+    # so the output of a check that is killed stands there too, as far as it got.
+    # Best effort, like the timings line below: a folder that cannot be written holds
+    # no file and the last line naming it is not printed, but the check still runs.
+    output_path = None
+    output_file = None
+    if artifacts:
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "check"
+        candidate = Path(artifacts) / f"{slug}-output"
+        try:
+            output_file = open(candidate, "wb")
+            output_path = candidate
+        except OSError:
+            output_file = None
+
+    # The check's two streams merge into one pipe, pumped on a thread into the saved
+    # file as it arrives and into the last forty lines kept for the caller, so the
+    # order the check printed in stands in the file and no line of it is the helper's
+    # to reorder. The caller is not shown the output as it runs: every caller is a
+    # Workflow node or bin/land capturing it whole to show its end, so the full output
+    # reaches it at the check's end either way. The pump stops shortly after the check
+    # ends even if something the check started still holds the pipe open, rather than
+    # holding the slot past the check it slots (fac-as77.67.1).
+    last_lines = collections.deque(maxlen=40)
+    leftover = bytearray()
+    child_done = threading.Event()
+
     began_running = time.monotonic()
-    child = subprocess.Popen(["/bin/sh", "-c", command])
+    child = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+
+    def pump():
+        fd = child.stdout.fileno()
+        drain_deadline = None
+        while True:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                if output_file is not None:
+                    try:
+                        output_file.write(chunk)
+                        output_file.flush()
+                    except OSError:
+                        pass
+                leftover.extend(chunk)
+                while True:
+                    newline = leftover.find(b"\n")
+                    if newline < 0:
+                        break
+                    last_lines.append(bytes(leftover[: newline + 1]))
+                    del leftover[: newline + 1]
+                if child_done.is_set():
+                    if drain_deadline is None:
+                        drain_deadline = time.monotonic() + 1.0
+                    elif time.monotonic() > drain_deadline:
+                        break
+                continue
+            if child_done.is_set():
+                break
+
+    pump_thread = threading.Thread(target=pump, daemon=True)
+    pump_thread.start()
     status = child.wait()
+    child_done.set()
+    pump_thread.join()
     ran = time.monotonic() - began_running
+
+    if output_file is not None:
+        try:
+            output_file.close()
+        except OSError:
+            pass
+    if leftover:
+        last_lines.append(bytes(leftover))
+        leftover.clear()
+
+    # The last forty lines, then the timings summary on stderr, then the line naming
+    # the saved file on stdout last of all, so a caller merging the two streams and
+    # cutting the result to its last forty lines — bin/land on failure — still ends
+    # with the name of the file holding the whole output (fac-as77.67.1).
+    try:
+        for line in last_lines:
+            sys.stdout.buffer.write(line if line.endswith(b"\n") else line + b"\n")
+        sys.stdout.buffer.flush()
+    except OSError:
+        pass
 
     summary = f"full-check: {description} waited {waited:.1f}s, ran {ran:.1f}s"
     print(summary, file=sys.stderr, flush=True)
-    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    if output_path is not None:
+        print(f"full-check: the whole output is saved at {output_path}", flush=True)
     if artifacts and status == 0 and tree and head_tree_if_clean() == tree:
         # Only a passed check is recorded, and only in this Run's folder: the record is what
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
