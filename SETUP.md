@@ -113,8 +113,10 @@ On a yes, run:
 ~/.local/share/factory/release/scripts/setup models --yes --edit
 ```
 
-which asks each role again and then opens the Chains file, or tell them to edit the Chains
-file by hand. Say before they answer that what they type for a role replaces its whole
+which asks each role again, then opens the Chains file when they asked for that, and then
+refreshes both Factory pi folders' model catalogs so a model named there reaches the Runs'
+catalog at once; or tell them to edit the Chains file by hand and run
+`~/.local/share/factory/bin/refresh-models` afterwards for the same refresh. Say before they answer that what they type for a role replaces its whole
 Chain, and that a blank keeps it as it is.
 
 ## 4. The projects folder

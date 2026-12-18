@@ -12,6 +12,10 @@ provider: pi
 # with --input check_command='<command>'; every check and the landing then use it. Each
 # check here goes through bin/full-check, which holds one of the Mac's full-check slots
 # (two unless the Profile's FULL_CHECKS names another) while it runs (fac-as77.44.2).
+# Every check saves its whole output in the Run's artifacts under a name for its step
+# (`checks-output`, the landing's `squash-check-output`), and the step shows only its
+# last forty lines with a line naming that file, so a failing test printed early is
+# still on record (fac-as77.67.1).
 inputs:
   check_command:
     default: ""
@@ -58,7 +62,9 @@ nodes:
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK"
+        out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        printf '%s\n' "$out"
+        exit $status
       fi
 
   # bin/land lands the Run's commits the way this Mac's Profile says (fac-qpv.6.4), and
@@ -72,7 +78,11 @@ nodes:
   # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from
   # $land.output: Archon refuses to splice a failed node's output, and a failed landing is
   # what the Project Manager most needs to hear about.
+  # always_run: true makes Archon rerun this node on every resume of the Run instead of
+  # counting it done from an earlier pass, so a resumed pass that fails again or lands
+  # sends its own one Notice through bin/finish (fac-as77.69.1).
   - id: tell-project-manager
     depends_on: [land]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-task'
