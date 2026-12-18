@@ -153,12 +153,18 @@ names (fac-mre8.39);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
-removes its worktree. When every open child Bead of the Epic carries the
+removes its worktree only when the worktree holds nothing the landing did not
+take: no uncommitted or untracked file and no commit origin does not have, read
+by a short script with no model call. Finding any, it keeps the worktree, still
+closes the Epic and its tab, and says in one sentence which worktree it kept and
+what it holds, so a person or a Manager can look before removing it
+(fac-as77.71.2). When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
-child stands open — and still closes the tab and removes the worktree
-(fac-mre8.49). An Epic landed on develop carries `carried-on-develop` until a
-promotion moves it onto main — the record `--promote` lists Epics from. A refused
+child stands open — and still closes the tab and removes the worktree only when
+it is clean the same way (fac-mre8.49, fac-as77.71.2). An Epic landed on develop
+carries `carried-on-develop` until a promotion moves it onto main — the record
+`--promote` lists Epics from. A refused
 landing closes nothing and leaves the Epic open, as it left everything else standing.
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
@@ -4447,6 +4453,57 @@ def close_em_tab(main, epic):
         print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
 
 
+def unsaved_files_in(worktree):
+    """What a worktree holds that no landing took: its uncommitted and untracked files, each named plainly.
+
+    The short script `git status --porcelain` in its strict `-z` form, the same reading
+    bin/worktrees makes: one record per entry, a rename's second record (its old path)
+    skipped. A worktree git cannot read holds what cannot be named, so it is reported
+    as holding unsaved work rather than being called clean (fac-as77.71.2).
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        done = None
+    if done is None or done.returncode != 0:
+        return ["unsaved work git could not read"]
+    unsaved_files = []
+    skip_rename_old_path = False
+    for record in done.stdout.split("\0"):
+        if not record:
+            continue
+        if skip_rename_old_path:
+            skip_rename_old_path = False
+            continue
+        code, path = record[:2], record[3:]
+        if code == "??":
+            unsaved_files.append(f"untracked file {path}")
+        else:
+            unsaved_files.append(f"uncommitted change to {path}")
+        if "R" in code or "C" in code:
+            skip_rename_old_path = True
+    return unsaved_files
+
+
+def commits_origin_does_not_have(worktree):
+    """The commits on a worktree's branch that origin does not have, each named by its subject.
+
+    Read before the landing runs: a pull-request landing pushes the branch to origin
+    and then deletes it there, so read afterwards every landed commit would look
+    unpushed and a clean worktree would be kept for work the landing just took
+    (fac-as77.71.2). A branch git cannot read is reported as holding a commit, so
+    the worktree is kept rather than called clean.
+    """
+    status, listed = git_at(worktree, "log", "--format=%s", "HEAD", "--not", "--remotes=origin")
+    if status != 0:
+        return ["a commit origin does not have that git could not read"]
+    return [f"commit origin does not have: {subject}" for subject in listed.splitlines() if subject]
+
+
 def remove_worktree(main, worktree):
     """Removes a worktree from the repo listing it, leaving the branch itself standing."""
     status, _ = git_at(main, "worktree", "remove", "--force", worktree)
@@ -4473,9 +4530,12 @@ def land_epic(epic, onto=None):
     (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
     through bin/land, and only a landing that happened closes the Epic Bead with the
     landing as its reason, closes the Epic Manager's tab and removes its worktree
-    (fac-as77.1.5, fac-as77.1.10). When every open child Bead carries `after-landing`,
-    the Epic instead stays open with a comment naming those children, and the tab and
-    worktree go the same way (fac-mre8.49).
+    only when it holds no uncommitted or untracked file and no commit origin does
+    not have; holding any, the worktree is kept and named with what it holds in the
+    landing's one sentence, the Epic and tab still closed (fac-as77.71.2). When
+    every open child Bead carries `after-landing`, the Epic instead stays open with
+    a comment naming those children, and the tab and worktree go the same way,
+    the worktree removal only when it is clean (fac-mre8.49, fac-as77.71.2).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4539,6 +4599,9 @@ def land_epic(epic, onto=None):
     if epic_title:
         landed_by = f"Archon Run {run_id}" if run_id else "factory land"
         landing_title = f"Epic {epic}: {epic_title}, landed by {landed_by}"
+    # Read now, before bin/land moves origin's refs, and used after the landing
+    # below: commits origin does not have then (fac-as77.71.2).
+    unpushed = commits_origin_does_not_have(worktree)
     landed, landing_note = run_bin_land(
         worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
     )
@@ -4583,6 +4646,17 @@ def land_epic(epic, onto=None):
     else:
         outcome = "closed the Epic Bead"
     close_em_tab(main, epic)
+    # The landing took the Epic branch as landed; anything still only in this worktree
+    # must not be deleted with it: the worktree stands and the landing's one sentence
+    # names it and what it holds, for a person or a Manager to look before removing it
+    # (fac-as77.71.2). A clean worktree is removed as before.
+    unsaved_work = unsaved_files_in(worktree) + unpushed
+    if unsaved_work:
+        print(
+            f"factory: landed {epic} on {target} ({reason}), {outcome}, "
+            f"and kept its worktree at {worktree}, which holds {', '.join(unsaved_work)}."
+        )
+        return
     if not remove_worktree(main, worktree):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
