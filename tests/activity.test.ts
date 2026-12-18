@@ -23,6 +23,7 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const extension = path.join(root, "project-manager", "activity.ts");
+const outOfWorkExtension = path.join(root, "project-manager", "out-of-work.ts");
 const testProvider = path.join(root, "tests", "fixtures", "reply-test-provider.ts");
 const factory = path.join(root, "bin", "factory");
 
@@ -254,9 +255,11 @@ function startPi(machine: Machine, extra: Record<string, string>, extensionFlags
 }
 
 /** A Project Manager's session: `project-manager/start` gives the recorder with `-e`, and
- * nothing from the agent folder's own extensions/ loads. */
-function startManagerSession(machine: Machine, extra: Record<string, string>): Session {
-	return startPi(machine, extra, ["-ne", "-e", extension]);
+ * nothing from the agent folder's own extensions/ loads. `extensionFile` names the one
+ * extension the session loads instead, for a session whose extension under test is not
+ * the recorder. */
+function startManagerSession(machine: Machine, extra: Record<string, string>, extensionFile: string = extension): Session {
+	return startPi(machine, extra, ["-ne", "-e", extensionFile]);
 }
 
 /** A Run node's session: install puts the recorder in the agent folder's extensions/ as a
@@ -544,6 +547,89 @@ void test("reading the timeline changes no byte of the store", async () => {
 		assert.equal(fs.statSync(machine.db).mtimeMs, mtimeBefore, "the read did not rewrite the store");
 		assert.deepEqual(fs.readdirSync(path.dirname(machine.db)).sort(), filesBefore, "the read left no journal beside it");
 	} finally {
+		removeMachine(machine);
+	}
+});
+
+/** A stand-in `factory` first on PATH, so a session's end-of-turn check is read from the
+ * calls it makes and never reaches the real command: the folder holding it also keeps
+ * every folder holding a real `factory` off the child's PATH except the stand-in, pi
+ * itself still found on what is left. Returns the child's PATH and log file. */
+function stubFactory(machine: Machine) {
+	const dir = path.join(machine.dir, "factory-path");
+	fs.mkdirSync(dir, { recursive: true });
+	const log = path.join(machine.dir, "factory-stub.log");
+	fs.writeFileSync(path.join(dir, "factory"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FACTORY_STUB_LOG"\n`, { mode: 0o755 });
+	const inherited = (process.env.PATH ?? "").split(":").filter((entry) => !fs.existsSync(path.join(entry, "factory")));
+
+	return { childPath: [dir, machine.standin, ...inherited].join(":"), log };
+}
+
+/** The calls the stand-in `factory` recorded, waiting until `count` stand there: the
+ * check runs as the turn settles, so its call can land a moment after the turn ends. */
+async function waitForFactoryCalls(log: string, count: number): Promise<Array<string>> {
+	const start = Date.now();
+
+	for (;;) {
+		const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+
+		if (calls.length >= count) {return calls;}
+
+		if (Date.now() - start > 15_000) {throw new Error(`the stand-in factory holds ${calls.length} calls, not ${count}`);}
+
+		await new Promise((resolve) => {setTimeout(resolve, 50);});
+	}
+}
+
+void test("a Project Manager session ends its turn with the out-of-work check for its project", async () => {
+	// The check at the end of each Project Manager turn: when the session settles, the
+	// out-of-work extension runs `factory out-of-work --project <its folder>` once, so
+	// a project that ran out of work tells the GM then, not when the person next asks
+	// (fac-as77.31.6).
+	const machine = makeMachine();
+	const stub = stubFactory(machine);
+
+	const pi = startManagerSession(
+		machine,
+		{ FACTORY_PM_AGENT: "pm-calc", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
+		outOfWorkExtension,
+	);
+
+	try {
+		await pi.ready();
+		await pi.prompt("plan the next Bead");
+		await pi.idle();
+
+		const calls = await waitForFactoryCalls(stub.log, 1);
+		assert.deepEqual(calls, [`out-of-work --project ${machine.dir}`], "one check, for the folder the session runs in, at the turn's end");
+	} finally {
+		await pi.stop();
+		removeMachine(machine);
+	}
+});
+
+void test("an Epic Manager session ends its turn with no out-of-work check", async () => {
+	// The event is the Project Manager's: an Epic Manager sees only its own Epic, so
+	// its turns never run the project's check (fac-as77.31.6).
+	const machine = makeMachine();
+	const stub = stubFactory(machine);
+
+	const pi = startManagerSession(
+		machine,
+		{ FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
+		outOfWorkExtension,
+	);
+
+	try {
+		await pi.ready();
+		await pi.prompt("build the next Bead");
+		await pi.idle();
+		// The check, were it sent, would land as the turn settles; give it its moment.
+		await new Promise((resolve) => {setTimeout(resolve, 500);});
+
+		assert.equal(fs.existsSync(stub.log), false, "no factory call was made");
+	} finally {
+		await pi.stop();
 		removeMachine(machine);
 	}
 });

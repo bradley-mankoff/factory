@@ -95,6 +95,28 @@
 # It leaves the line with bin/tell-pm, which appends it dated to the Project Manager's
 # Notice file, and prints it for the Run's log. The notes are the interface: a node's own
 # output cannot be read back after it fails, because Archon refuses to splice it.
+#
+# A resumed pass (fac-as77.69.1): every core Workflow's finish node carries Archon's
+# always_run: true, so Archon reruns it on every resume instead of counting it done from
+# an earlier pass, and each ending of the Run sends exactly one Notice. On a resumed pass
+# whose node failed again, Archon gives this node NODE_OUTCOMES_FILE naming
+# first_failed_node for this pass, and the Run's transcript shows this finish node already
+# ran in the pass before a workflow_resume event a Manager's resume wrote; every ending
+# that did not land then names that node and says it failed on the resumed pass, so the
+# Manager does not mistake it for the ending it already handled. A gate's answer writes
+# that same workflow_resume event with no earlier finish run (node_suspended, then the
+# resume), so a gated pass the Human approved keeps the plainer sentence, gate's answer
+# included, and the notes land-hold left before the gate stay this pass's own. No node
+# clears the notes an earlier pass left, so on a Manager-resumed pass an ending note
+# older than that resume is ignored as an earlier pass's ending: a resumed land that
+# fails without writing its landing note does not repeat the first pass's refusal. The
+# epic-target identifiers are not an ending note: that node writes them near the start
+# of the first pass and a resume from recheck or a timed-out review does not run it
+# again, so bin/finish reads them whatever their age, as below. A pass with no
+# failed node, or a transcript Archon cannot be asked for, keeps the plainer sentence
+# too, and every note then reads as it did. A cancelled Run is the limit of the whole
+# mechanism: Archon runs no further node once it is cancelled, so a cancelled Run, fresh
+# or resumed, sends no Notice.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -104,9 +126,92 @@ run=${WORKFLOW_ID:?finish: a Run gives this node \$WORKFLOW_ID}
 artifacts=${ARTIFACTS_DIR:?finish: a Run gives this node \$ARTIFACTS_DIR}
 pane=${message%% · *}
 
-# note <file>: what the Run left in the file, or nothing when it left none. The command
-# substitution strips the trailing newline, so a note reads as the one line bin/land writes.
+# Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
+# its gate's answer, so its sentence names that too.
+if [ "$workflow" = factory-build-gated ]; then
+	failed_node="archon workflow get $run names the node that failed or the gate's answer"
+else
+	failed_node="archon workflow get $run names the node that failed"
+fi
+# That sentence stands unless this pass is one a Manager resumed into a failure:
+# NODE_OUTCOMES_FILE, which Archon gives this node, names the first failed node of this
+# pass, and `archon workflow logs` shows the finish node started or produced output in
+# the pass a workflow_resume event ended, before this pass's own finish run. A
+# workflow_resume alone is not enough: a gate's answer writes one too, with the finish
+# node starting only after it, in this pass, so the order is read, not mere
+# presence. The same read stamps a Manager's resume with its ts, the moment this
+# pass began: no node clears the notes an earlier pass left, so a note older than that
+# moment is an earlier pass's ending and is ignored below, while a gate's answer sets
+# no cutoff and land-hold's pre-gate notes stay this pass's own. Both are read here,
+# before the notes and the branches, so every ending that did not land names the same
+# node the same way. A transcript Archon cannot be asked for, or one whose resume
+# carries no ts, sets no cutoff and keeps the plainer sentence.
+first_failed_node=
+if [ -n "${NODE_OUTCOMES_FILE:-}" ] && [ -s "$NODE_OUTCOMES_FILE" ]; then
+	first_failed_node=$(python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("first_failed_node") or "")
+except Exception:
+    print("")
+' <"$NODE_OUTCOMES_FILE" 2>/dev/null) || first_failed_node=
+fi
+resume_facts=$(archon workflow logs "$run" 2>/dev/null | awk '
+	$0 ~ /"step":"tell-project-manager"/ && ($0 ~ /"type":"node_start"/ || $0 ~ /"type":"exec_output"/) { finish_ran = 1 }
+	$0 ~ /"type":"workflow_resume"/ {
+		if (finish_ran) {
+			resumed = 1
+			if (match($0, /"ts":"[^"]*"/)) resume_ts = substr($0, RSTART + 6, RLENGTH - 7)
+		}
+		finish_ran = 0
+	}
+	END { print(resumed ? 1 : 0); print(resume_ts) }
+') || resume_facts=
+manager_resumed=$(printf '%s\n' "$resume_facts" | sed -n '1p')
+resume_iso=$(printf '%s\n' "$resume_facts" | sed -n '2p')
+resume_epoch=
+if [ -n "$resume_iso" ]; then
+	resume_epoch=$(python3 -c '
+import datetime, sys
+try:
+    when = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+    if when.tzinfo is None: when = when.replace(tzinfo=datetime.timezone.utc)
+    print(when.timestamp())
+except Exception:
+    print("")
+' "$resume_iso" 2>/dev/null) || resume_epoch=
+fi
+failed_node_sentence=$failed_node
+resumed_pass=
+if [ -n "$first_failed_node" ] && [ "$manager_resumed" = 1 ]; then
+	resumed_pass=1
+	failed_node_sentence="the $first_failed_node node failed on the resumed pass"
+fi
+
+# fresh <file>: the note is this pass's own, not one an earlier pass left before the
+# Manager resumed this one. With no cutoff stamped, every note is fresh, as before.
+fresh() {
+	[ -n "$resume_epoch" ] || return 0
+	python3 -c '
+import os, sys
+try:
+    sys.exit(0 if os.path.getmtime(sys.argv[1]) >= float(sys.argv[2]) else 1)
+except Exception:
+    sys.exit(1)
+' "$artifacts/$1" "$resume_epoch" 2>/dev/null
+}
+
+# note <file>: what the Run left in the file, or nothing when it left none, or when
+# what it left is an earlier resumed pass's ending note. The command substitution strips the
+# trailing newline, so a note reads as the one line bin/land writes.
 note() {
+	if [ -s "$artifacts/$1" ] && fresh "$1"; then cat "$artifacts/$1"; fi
+}
+
+# note_any_pass <file>: what the Run left in the file, whatever pass left it, or nothing
+# when it left none. Only the epic-target identifiers read this way: they describe the
+# Run, not a pass's ending, and the resume cutoff above must never drop them.
+note_any_pass() {
 	if [ -s "$artifacts/$1" ]; then cat "$artifacts/$1"; fi
 }
 
@@ -129,22 +234,15 @@ bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
 landed=
 nothing_unlanded=
-# Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
-# its gate's answer, so its sentence names that too.
-if [ "$workflow" = factory-build-gated ]; then
-	failed_node="archon workflow get $run names the node that failed or the gate's answer"
-else
-	failed_node="archon workflow get $run names the node that failed"
-fi
 
 if [ "$workflow" = factory-research ]; then
 	# A research Run commits nothing to its branch: its answer is the findings file in
 	# its artifacts, so its branch carries nothing unlanded.
 	nothing_unlanded=1
-	if [ -s "$artifacts/findings.md" ]; then
+	if [ -s "$artifacts/findings.md" ] && fresh findings.md; then
 		how="answered; the answer opens $artifacts/findings.md"
 	else
-		how="ended without findings; $failed_node"
+		how="ended without findings; $failed_node_sentence"
 	fi
 	notice="Research Run $run $how"
 else
@@ -153,23 +251,27 @@ else
 	# the notes: the base branch and its commit, the Epic head and the joined tree. A
 	# review-only or withheld epic review's Notice names them, so the Project Manager
 	# knows exactly what the verdict covered; an ending with none of them saved (a join
-	# that never produced a tree) keeps the plainer sentences below.
+	# that never produced a tree) keeps the plainer sentences below. They are read
+	# without the resume cutoff, because epic-target wrote them near the start of the
+	# first pass and a Manager's resume from recheck or a timed-out review does not run
+	# it again: they describe the Run, while the ending notes beside them still read
+	# through note() and its cutoff.
 	what_epic_review_judged=
 	if [ "$workflow" = factory-epic-review ]; then
-		epic_base_branch=$(note epic-target)
-		epic_base_commit=$(note epic-base-commit)
-		epic_head=$(note epic-head)
-		epic_joined_tree=$(note epic-joined-tree)
+		epic_base_branch=$(note_any_pass epic-target)
+		epic_base_commit=$(note_any_pass epic-base-commit)
+		epic_head=$(note_any_pass epic-head)
+		epic_joined_tree=$(note_any_pass epic-joined-tree)
 		if [ -n "$epic_base_branch" ] && [ -n "$epic_base_commit" ] && [ -n "$epic_head" ] && [ -n "$epic_joined_tree" ]; then
 			what_epic_review_judged="base branch $epic_base_branch at commit $epic_base_commit, Epic head $epic_head, joined tree $epic_joined_tree"
 		fi
 	fi
-	if [ -e "$artifacts/no-commits" ]; then
+	if [ -e "$artifacts/no-commits" ] && fresh no-commits; then
 		# The task node's checks leave this marker instead of running the check when
 		# the Run made no commits, so its branch carries nothing unlanded either.
 		nothing_unlanded=1
 		how="finished without changing files; its answer is the task node's output in archon workflow get $run"
-	elif [ -e "$artifacts/rejected" ]; then
+	elif [ -e "$artifacts/rejected" ] && fresh rejected; then
 		# The gate's answer is the Run's ending, not the hold it decided on: a reject skips
 		# the landing, so `landing` and `held` are the notes bin/land wrote before the gate
 		# and would report a landing that never happened. A Human may reject without words.
@@ -203,7 +305,11 @@ else
 		# notes bin/land wrote before it and would report a landing no gate decided. The
 		# Human gate's only question is taste and fit of a video, so there was nothing to ask
 		# (fac-fse).
-		how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
+		if [ -n "$resumed_pass" ]; then
+			how="ended because $demo_failed, so the Human gate did not open; $failed_node_sentence"
+		else
+			how="ended because $demo_failed, so the Human gate did not open; archon workflow get $run names the demo's failure"
+		fi
 	elif [ -n "$landing" ]; then
 		how=$landing
 		# Only a real landing proves the content is in its destination (fac-dpn).
@@ -225,16 +331,22 @@ else
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
 			;;
 		esac
+		# A refusal or a hold landed nothing, so on a resumed pass its Notice says
+		# the land node failed then, as the fallback sentence below does; a real
+		# landing is this pass's ending and carries no such clause.
+		if [ -z "$landed" ] && [ -n "$resumed_pass" ]; then
+			how="$how; $failed_node_sentence"
+		fi
 	elif [ -n "$held" ]; then
-		how="held $held and did not land it; $failed_node"
+		how="held $held and did not land it; $failed_node_sentence"
 	else
-		how="ended without a landing; $failed_node"
+		how="ended without a landing; $failed_node_sentence"
 	fi
 	notice=$(closed "Run $run ($workflow) for Bead $bead $how")
 	# A leak the guard restored is named here as well as on the Bead: a build's
 	# work-finished comments the keys, and a task Run has no such node, so without
 	# this sentence its Notice would never tell the Project Manager (fac-as77.3).
-	if [ -s "$artifacts/git-config-changed.txt" ]; then
+	if [ -s "$artifacts/git-config-changed.txt" ] && fresh git-config-changed.txt; then
 		config_keys=$(awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}' "$artifacts/git-config-changed.txt")
 		[ -z "$config_keys" ] || notice="$notice During this Run, these shared git config keys changed and were restored: $config_keys."
 	fi

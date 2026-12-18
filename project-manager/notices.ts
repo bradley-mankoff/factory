@@ -61,6 +61,18 @@
  * delivered once; a claim a crashed session left is moved by the next holder the same way,
  * and were a line ever appended twice it would still be one Notice, named by its hash.
  *
+ * The GM's accumulated events lie in a second file, `FACTORY_ACCUMULATED_FILE` names it
+ * (`~/.local/share/factory/notices/gm.accumulated`, exported only by `project-manager/gm`):
+ * work reaching main and requests between Project Managers, kept by bin/factory and
+ * bin/report-pm through bin/tell-pm --accumulated (fac-as77.31.5). No timer here delivers
+ * them as Notices and they start no turn: when a run starts from the person's own message,
+ * the handler below hands their lines to that run as one message of its own and empties the
+ * file as it does so, claiming it by renaming it to `<file>.<pid>` first so a line written
+ * while the claim is read lands in a fresh file for the next message from the person. A run
+ * a Notice starts is no message from the person, so it is handed nothing and the file keeps
+ * waiting. A session whose pane names no accumulated file is handed nothing either, so only
+ * the GM drains one.
+ *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
  * Notice (2026-11-11). A session that finds a live holder leaves the Notices to it and
@@ -113,17 +125,30 @@ function isNumber(value: unknown): value is number {
 	return typeof value === "number";
 }
 
-/** The file `FACTORY_NOTICES_FILE` names, or the one an earlier load in this process kept. */
-const takeNoticeFile = (): string | undefined => {
-	// SAFETY: noticeFileKey is a module-private symbol, so this slot can only have been written by takeNoticeFile in this process; branding the shared global never claims another field.
-	const processWide = globalThis as typeof globalThis & { [noticeFileKey]?: string };
-	const inherited = process.env.FACTORY_NOTICES_FILE || undefined;
-	delete process.env.FACTORY_NOTICES_FILE;
+/** The key the accumulated file is kept under, on the process rather than this load, the way the Notice file's key is. */
+const accumulatedFileKey = Symbol.for("factory.notices.accumulated");
 
-	if (inherited) {processWide[noticeFileKey] = inherited;}
+/**
+ * Takes the file one environment variable names, under its key on the process rather
+ * than this load, and removes the variable so a process the session starts is not
+ * handed the same file. An earlier load's file stands when the variable names none.
+ */
+const takeFileNamedByEnv = (key: symbol, envName: string): string | undefined => {
+	// SAFETY: each key passed here is a module-private symbol, so this slot can only have been written by this helper in this process; branding the shared global never claims another field.
+	const processWide = globalThis as typeof globalThis & Record<symbol, string | undefined>;
+	const inherited = process.env[envName] || undefined;
+	delete process.env[envName];
 
-	return processWide[noticeFileKey];
+	if (inherited) {processWide[key] = inherited;}
+
+	return processWide[key];
 };
+
+/** The file `FACTORY_ACCUMULATED_FILE` names, or the one an earlier load in this process kept. */
+const takeAccumulatedFile = (): string | undefined => takeFileNamedByEnv(accumulatedFileKey, "FACTORY_ACCUMULATED_FILE");
+
+/** The file `FACTORY_NOTICES_FILE` names, or the one an earlier load in this process kept. */
+const takeNoticeFile = (): string | undefined => takeFileNamedByEnv(noticeFileKey, "FACTORY_NOTICES_FILE");
 
 /** What a record beside the Notice file can say became of a Notice: `delivered` once the
  * Notice is in a turn, `acted on` once a run whose conversation held it has settled cleanly.
@@ -278,20 +303,18 @@ const markExistingActedOn = (statusFile: string, noticeFile: string): void => {
 };
 
 /**
- * Moves the reports kept beside the Notice file in `<pane>.held` into the Notice file.
- * Called only from `deliver`, which only the session holding the pane's lock runs, and
- * only on the timer `session_start` starts after it has taken the pane's Notices, so a
- * kept line is never in the file when the first-session recording reads it. The held file
- * is claimed by renaming it to `<pane>.held.<pid>` first: one rename wins, so two sessions
- * cannot both move it, and a report written while the claim is read lands in a fresh held
- * file for the next read. Claims left by a session that died between the rename and the
- * append are moved before the held file itself; a claim is removed only once its lines are
- * in the Notice file, so a failure leaves it for the next read to move rather than losing
- * a report.
+ * Hands the lines of every claim of one kept file to `handleLines`, oldest claims first.
+ *
+ * Claims a session that died between the rename and handing its lines over left
+ * (`<file>.<pid>`) are handed over before the file itself, which is renamed to this
+ * process's claim first, so a line written while a claim is read lands in a fresh
+ * file for the next drain rather than in the claim being drained, and one rename
+ * wins, so two sessions cannot both take the same lines. A claim is removed only
+ * once `handleLines` took its lines: a claim that cannot be read, or whose lines
+ * its handler refused, stands for the next drain rather than losing a line.
  */
-const drainHeldReports = (noticeFile: string): void => {
-	const { dir, name } = parse(noticeFile);
-	const heldName = `${name}.held`;
+const drainClaimedFiles = (file: string, base: string, handleLines: (lines: Array<string>) => boolean): void => {
+	const { dir } = parse(file);
 	let entries: Array<string>;
 
 	try {
@@ -300,44 +323,84 @@ const drainHeldReports = (noticeFile: string): void => {
 		return;
 	}
 
-	const claims = entries.filter((entry) => entry.startsWith(`${heldName}.`)).sort();
-	const pending = [...claims, ...(entries.includes(heldName) ? [heldName] : [])];
-
-	for (const entry of pending) {
-		let claimed = join(dir, entry);
-
-		if (entry === heldName) {
-			const claim = `${claimed}.${process.pid}`;
-
-			try {
-				renameSync(claimed, claim);
-			} catch {
-				continue; // Another holder claimed it first, or it is gone.
-			}
-
-			claimed = claim;
-		}
-
+	const handleClaim = (claimed: string): void => {
 		let lines: Array<string>;
 
 		try {
 			lines = wholeLines(readFileSync(claimed, "utf8"));
 		} catch {
-			continue;
+			return; // The claim stands for the next drain.
 		}
 
 		try {
-			if (lines.length > 0) {appendFileSync(noticeFile, lines.map((line) => `${line}\n`).join(""));}
+			if (!handleLines(lines)) {return;}
 		} catch {
-			continue;
+			return; // The lines were not handed over, so the claim stands too.
 		}
 
 		try {
 			unlinkSync(claimed);
 		} catch {
-			// The lines are in the file; a leftover claim only rewrites them as the same Notice.
+			// The lines are handed over; a leftover claim is drained again next time.
 		}
+	};
+
+	for (const entry of entries.filter((entry) => entry.startsWith(`${base}.`)).sort()) {
+		handleClaim(join(dir, entry));
 	}
+
+	const claim = `${file}.${process.pid}`;
+
+	try {
+		renameSync(file, claim);
+	} catch {
+		return; // Nothing waits, or another holder claimed it first.
+	}
+
+	handleClaim(claim);
+};
+
+/**
+ * Moves the reports kept beside the Notice file in `<pane>.held` into the Notice file.
+ * Called only from `deliver`, which only the session holding the pane's lock runs, and
+ * only on the timer `session_start` starts after it has taken the pane's Notices, so a
+ * kept line is never in the file when the first-session recording reads it. A report
+ * whose lines reached the file is in; one whose append failed keeps its claim for the
+ * next read rather than losing the report.
+ */
+const drainHeldReports = (noticeFile: string): void => {
+	const { dir, name } = parse(noticeFile);
+	const heldName = `${name}.held`;
+
+	drainClaimedFiles(join(dir, heldName), heldName, (lines) => {
+		try {
+			if (lines.length > 0) {appendFileSync(noticeFile, lines.map((line) => `${line}\n`).join(""));}
+		} catch {
+			return false;
+		}
+
+		return true;
+	});
+};
+
+/**
+ * Takes the accumulated file's lines and empties the file, claiming it the way
+ * `drainClaimedFiles` claims every kept file, so a line written while its claim is
+ * read waits in a fresh file for the person's next message rather than joining the
+ * lines already handed over. Only the GM's session drains its file, so no second
+ * session takes the same lines.
+ */
+const drainAccumulated = (accumulatedFile: string): Array<string> => {
+	const { name, ext } = parse(accumulatedFile);
+	const lines: Array<string> = [];
+
+	drainClaimedFiles(accumulatedFile, `${name}${ext}`, (claimedLines) => {
+		lines.push(...claimedLines);
+
+		return true;
+	});
+
+	return lines;
 };
 
 /** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
@@ -452,6 +515,27 @@ const releaseLock = (lockFile: string): void => {
 
 export default function notices(pi: ExtensionAPI): void {
 	const noticeFile = takeNoticeFile();
+	const accumulatedFile = takeAccumulatedFile();
+
+	// The turn the person's own message starts is handed the GM's accumulated events, and the
+	// file is emptied as they are handed over. A run a Notice starts (messageType "custom")
+	// is handed nothing, so the events keep waiting for the person rather than riding a
+	// Notice turn, and they never start a turn of their own.
+	pi.on("before_agent_start", async (event) => {
+		if (!accumulatedFile || event.messageType !== "user") {return;}
+
+		const lines = drainAccumulated(accumulatedFile);
+
+		if (lines.length === 0) {return;}
+
+		return {
+			message: {
+				customType: "accumulated",
+				content: `Accumulated project events kept for you since the person last messaged you, handed to you with their message rather than delivered as Notices, emptying the file they waited in. They are background, not current state: read the board fresh before you act on them, and use a request between Project Managers among them when you order a new question against related ones.\n${lines.join("\n")}`,
+				display: true,
+			},
+		};
+	});
 	let timer: NodeJS.Timeout | undefined;
 	let statusFile = "";
 	let lockFile = "";

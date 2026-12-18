@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Whether an Epic is ready to land, answered in seconds with no model call.
+
+    epic-ready <epic id>
+
+Run in the project's folder. It passes (exit 0, one line on stdout) only when every
+child Bead of the Epic is closed or carries the `after-landing` label, the label
+`factory land` already leaves open on purpose for steps that follow the landing
+(fac-mre8.49). Otherwise it fails (exit nonzero) and prints each blocking child on
+its own line on stderr, by id, title and status, so the caller can name what to
+settle. A Beads read that cannot answer fails too, naming the Epic: a check that
+cannot see does not pass by guessing.
+
+The Epic Manager runs this before its ready-to-land Notice and sends that Notice
+only on a pass, and `factory land` runs the same check before it moves any branch,
+so a landing never half happens when a child still blocks closing the Epic
+(fac-as77.70.1). Deleting it would put the ready rule back into both callers.
+"""
+import json
+import subprocess
+import sys
+
+AFTER_LANDING = "after-landing"
+
+
+def status_words(status):
+    """One Bead status as a person reads it: underscores read as spaces, so `in_progress` is "in progress"."""
+    return status.replace("_", " ")
+
+
+def could_not_read(epic, detail=""):
+    """The one refusal for a Beads read that cannot answer whether the Epic is ready to land."""
+    suffix = f" ({detail})" if detail else ""
+    sys.stderr.write(
+        f"epic-ready: {epic}'s Beads could not be read{suffix}, "
+        "so whether it is ready to land could not be checked\n"
+    )
+    return 1
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0].startswith("-"):
+        sys.stderr.write("usage: epic-ready <epic id>\n")
+        return 2
+    epic = argv[0]
+    try:
+        done = subprocess.run(
+            ["bd", "list", "--all", "--json", "--limit", "0"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError as failure:
+        return could_not_read(epic, failure)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+        return could_not_read(epic)
+    try:
+        listed = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        listed = None
+    if not isinstance(listed, list):
+        return could_not_read(epic)
+    if not any(isinstance(bead, dict) and bead.get("id") == epic for bead in listed):
+        sys.stderr.write(
+            f"epic-ready: {epic} is not a Bead bd can show here, "
+            "so whether it is ready to land could not be checked\n"
+        )
+        return 1
+    blocking = []
+    for bead in listed:
+        if not isinstance(bead, dict) or bead.get("parent") != epic:
+            continue
+        if bead.get("status") == "closed":
+            continue
+        labels = bead.get("labels")
+        if isinstance(labels, list) and AFTER_LANDING in labels:
+            continue
+        # A blocking child bd names no id for cannot be named by id, title and
+        # status as this check promises: the read is treated as one that could
+        # not answer, rather than guessed at with a placeholder.
+        bead_id = bead.get("id")
+        if not isinstance(bead_id, str) or not bead_id:
+            return could_not_read(epic)
+        blocking.append(bead)
+    if blocking:
+        sys.stderr.write(f"epic-ready: {epic} is not ready to land:\n")
+        for bead in blocking:
+            bead_id = bead["id"]
+            title = bead.get("title") or ""
+            status = status_words(str(bead.get("status") or "open"))
+            sys.stderr.write(f"{bead_id} {title} ({status})\n" if title else f"{bead_id} ({status})\n")
+        return 1
+    print(f"epic-ready: {epic} is ready to land")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

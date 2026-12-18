@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the gm command, run with stand-ins for pi and herdr on PATH. The stand-ins
@@ -14,16 +15,19 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 
 type Launch = {
   cwd: string;
+  pid: string;
   args: Array<string>;
   env: Record<string, string>;
 };
 
 function readLaunch(capture: string): Launch {
-  const launch: Launch = { cwd: "", args: [], env: {} };
+  const launch: Launch = { cwd: "", pid: "", args: [], env: {} };
 
   for (const line of fs.readFileSync(capture, "utf8").split("\n")) {
     if (line.startsWith("cwd=")) {
       launch.cwd = line.slice("cwd=".length);
+    } else if (line.startsWith("pid=")) {
+      launch.pid = line.slice("pid=".length);
     } else if (line.startsWith("arg=")) {
       launch.args.push(line.slice("arg=".length));
     } else if (line.startsWith("env.")) {
@@ -76,6 +80,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
     pi,
     `#!/bin/sh
 {
+  printf 'pid=%s\\n' "$$"
   printf 'cwd=%s\\n' "$PWD"
   printf 'env.PI_CODING_AGENT_DIR=%s\\n' "\${PI_CODING_AGENT_DIR-<unset>}"
   printf 'env.PI_CODING_AGENT_SESSION_DIR=%s\\n' "\${PI_CODING_AGENT_SESSION_DIR-<unset>}"
@@ -85,6 +90,7 @@ function makeHarness(options: { gmModel?: string | null; chains?: Record<string,
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
   printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
+  printf 'env.FACTORY_ACCUMULATED_FILE=%s\\n' "\${FACTORY_ACCUMULATED_FILE-<unset>}"
   printf 'env.BEADS_BOARD_PORT=%s\\n' "\${BEADS_BOARD_PORT-<unset>}"
   printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
   for arg in "$@"; do printf 'arg=%s\\n' "$arg"; done
@@ -121,6 +127,7 @@ exit 0
   delete baseEnv.WORKSPACE;
   delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
+  delete baseEnv.FACTORY_ACCUMULATED_FILE;
   // The calling shell's live Archon home and Epic Manager identity are a
   // Manager's launch settings, not this test's: the child carries the scratch
   // Archon home below and no inherited Epic (fac-as77.41.1).
@@ -145,6 +152,7 @@ exit 0
       PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
       FACTORY_DEMOS: "/inherited/demos",
       FACTORY_NOTICES_FILE: "/inherited/notices.md",
+      FACTORY_ACCUMULATED_FILE: "/inherited/accumulated",
       GM_MODEL: "/inherited/gm-model",
       ...extraEnv,
     };
@@ -177,16 +185,57 @@ exit 0
 }
 
 // The pi invocation every fresh start makes: the GM's model (GM_MODEL in this harness)
-// with the GM's instructions and the glossary appended, in the Bead's words.
+// with the shared file, the GM's file and the glossary appended, in the Bead's words.
 function expectedArgs(model = "test-provider/gm-model"): Array<string> {
   return [
     "--model",
     model,
     "--append-system-prompt",
+    path.join(repoRoot, "project-manager", "shared.md"),
+    "--append-system-prompt",
     path.join(repoRoot, "project-manager", "gm.md"),
     "--append-system-prompt",
     path.join(repoRoot, "GLOSSARY.md"),
+    "--no-skills",
   ];
+}
+
+/** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
+const everyManagerSkill = [
+  "archon-cli",
+  "codebase-design",
+  "gm-council",
+  "grilling",
+  "record-demo",
+  "report-factory-fault",
+  "setup",
+  "tdd",
+  "to-beads",
+  "to-spec",
+  "wayfinder",
+];
+
+/** A scratch Factory folder holding the files gm reads and a Managers' pi folder whose skills/
+ * holds every skill a Manager can load, so a start runs from the scratch folder and nothing is
+ * written into the real checkout (fac-as77.31.2). */
+function scratchFactory(h: ReturnType<typeof makeHarness>): string {
+  const factory = path.join(h.root, "factory-copy");
+
+  for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/shared.md", "project-manager/skill-args.sh"]) {
+    const source = path.join(repoRoot, file);
+    const copy = path.join(factory, file);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(source, copy);
+    fs.chmodSync(copy, fs.statSync(source).mode);
+  }
+
+  for (const name of everyManagerSkill) {
+    const dir = path.join(factory, "pm-agent", "skills", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+  }
+
+  return factory;
 }
 
 // The link install makes, so the person types gm on PATH instead of its file.
@@ -207,6 +256,28 @@ void test("gm typed inside a scratch project starts pi in the Profile's projects
     fs.realpathSync(h.readLaunch(result.capture).cwd),
     fs.realpathSync(h.projects),
     "pi starts in PROJECTS_DIR even when gm is typed inside a project",
+  );
+});
+
+void test("a GM start leaves a pid record naming its pid in the Managers' folder, for an install to read (fac-as77.68.1)", () => {
+  const h = makeHarness();
+  // Gm names the Managers' folder beside itself, so this test runs a copy of the
+  // Factory tree in the harness's scratch folder, the one place its pm-agent folder
+  // can stand without other tests' starts writing into the real checkout's.
+  const factory = path.join(h.root, "factory");
+  const excludedNames = new Set([".git", ".beads", ".code-review-graph", "node_modules", "pm-agent"]);
+  fs.cpSync(repoRoot, factory, { recursive: true, filter: (source) => !excludedNames.has(path.basename(source)) });
+  fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
+
+  const result = h.run(path.join(factory, "project-manager", "gm"));
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const record = path.join(factory, "pm-agent", "pids", launch.pid);
+  assert.equal(
+    fs.readFileSync(record, "utf8").trim(),
+    launch.pid,
+    "the record names the pid pi runs under, the pid the launcher exec'd with",
   );
 });
 
@@ -256,7 +327,7 @@ void test("a second gm through a link jumps to the running pane and starts no se
   ]);
 });
 
-void test("the pane is named gm, with the GM's instructions and the glossary, in the Managers' pi folder, and no Notice file", () => {
+void test("the pane is named gm, with the shared file, the GM's file and the glossary, in the Managers' pi folder, and the GM's Notice file", () => {
   const h = makeHarness();
 
   const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
@@ -273,15 +344,130 @@ void test("the pane is named gm, with the GM's instructions and the glossary, in
   );
   assert.equal(launch.env.FACTORY_PM_AGENT, "gm");
   assert.equal(
+    launch.env.FACTORY_NOTICES_FILE,
+    path.join(h.home, ".local", "share", "factory", "notices", "gm.md"),
+    "the Notice reader the Managers' folder loads reads the GM's Notice file",
+  );
+  assert.equal(
+    launch.env.FACTORY_ACCUMULATED_FILE,
+    path.join(h.home, ".local", "share", "factory", "notices", "gm.accumulated"),
+    "the GM's second, accumulated file reaches its session, and an inherited one does not",
+  );
+  assert.equal(
     launch.env.ARCHON_HOME,
     path.join(h.home, ".local", "share", "factory", "archon"),
     "the GM carries the scratch Archon home, never the calling shell's live one",
   );
   assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
-  assert.equal(launch.env.FACTORY_NOTICES_FILE, "<unset>", "no Notice reader is loaded");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");
   assert.equal(launch.env.PI_CHAINS_FILE, path.join(repoRoot, "pm-agent", "chains", "gm.json"));
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
+});
+
+void test("the GM loads only gm-council, setup and report-factory-fault, and pi discovers no others", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+  const skillsFolder = path.join(factory, "pm-agent", "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    ["gm-council", "report-factory-fault", "setup"].map((name) => fs.realpathSync(path.join(skillsFolder, name))).sort(),
+    "the GM's skills are gm-council and setup, with report-factory-fault, and no other role's skill",
+  );
+});
+
+void test("the GM still loads a Mac's own skill and the person's shared skills, and no other role's Factory skill from either folder", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const ownSkill = path.join(factory, "pm-agent", "skills", "my-skill");
+  fs.mkdirSync(ownSkill, { recursive: true });
+  fs.writeFileSync(path.join(ownSkill, "SKILL.md"), "---\nname: my-skill\n---\n");
+  fs.writeFileSync(path.join(factory, "pm-agent", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+  const sharedFolder = path.join(h.home, ".agents", "skills");
+
+  for (const name of ["plain-voice", "grilling", "tdd"]) {
+    fs.mkdirSync(path.join(sharedFolder, name), { recursive: true });
+  }
+
+  fs.writeFileSync(path.join(sharedFolder, "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "my-skill", "report-factory-fault", "setup"].map((name) => path.join(factory, "pm-agent", "skills", name)),
+      path.join(sharedFolder, "plain-voice"),
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "a Mac's own skill and the person's shared plain-voice still load, and the person's own grilling and tdd do not",
+  );
+});
+
+void test("the GM still loads the working folder's own skills, and passes no plain file as a skill", () => {
+  // The review of the first pass (fac-as77.31.2): --no-skills also turned off
+  // skill discovery outside the Managers' folder, and every plain file in a
+  // skills folder was passed to pi, which warns on it. The GM starts in the
+  // projects folder, so it names that folder's .agents/skills (each folder up
+  // to a repo root) and .pi/skills itself, folders only.
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+
+  const local = writeSkill(path.join(h.projects, ".agents", "skills", "gm-local"), "gm-local");
+  const ancestor = writeSkill(path.join(path.dirname(h.projects), ".agents", "skills", "gm-ancestor"), "gm-ancestor");
+  const piSkill = writeSkill(path.join(h.projects, ".pi", "skills", "gm-pi"), "gm-pi");
+  fs.writeFileSync(path.join(h.projects, ".agents", "skills", "LICENSE.txt"), "a plain file, not a skill\n");
+  fs.writeFileSync(path.join(h.projects, ".pi", "skills", "notes.txt"), "a plain file, not a skill\n");
+  const sharedSkill = path.join(h.home, ".agents", "skills", "plain-voice");
+  fs.mkdirSync(sharedSkill, { recursive: true });
+  fs.writeFileSync(path.join(sharedSkill, "SKILL.md"), "---\nname: plain-voice\n---\n");
+  fs.writeFileSync(path.join(h.home, ".agents", "skills", "LICENSE-mattpocock-skills.txt"), "a plain file, not a skill\n");
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const skillsFolder = path.join(factory, "pm-agent", "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "report-factory-fault", "setup"].map((name) => path.join(skillsFolder, name)),
+      local,
+      ancestor,
+      piSkill,
+      sharedSkill,
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "the projects folder's and its parent's skills and its .pi skill load beside the GM's own, and no plain file is passed as a skill",
+  );
+});
+
+void test("the GM still loads the skills a pi package ships, from a local, an npm and a git package", () => {
+  const h = makeHarness();
+  const factory = scratchFactory(h);
+  const pmAgent = path.join(factory, "pm-agent");
+  const pkgRoot = path.join(h.root, "local-pkg");
+  const localSkill = writePackage(pkgRoot, "local-skill");
+  const npmSkill = writePackage(path.join(pmAgent, "npm", "node_modules", "npm-pkg"), "npm-skill");
+  const gitSkill = writePackage(path.join(pmAgent, "git", "github.com", "acme", "git-pkg"), "git-skill");
+  fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot, "npm:npm-pkg@1.0.0", "git:github.com/acme/git-pkg@v1"] })}\n`);
+  const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
+
+  assert.equal(result.status, 0, result.stderr);
+  const launch = h.readLaunch(result.capture);
+  const skillsFolder = path.join(pmAgent, "skills");
+  assert.deepEqual(
+    loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+    [
+      ...["gm-council", "report-factory-fault", "setup"].map((name) => path.join(skillsFolder, name)),
+      localSkill,
+      npmSkill,
+      gitSkill,
+    ].map((skill) => fs.realpathSync(skill)).sort(),
+    "each package's shipped skill loads beside gm-council, setup and report-factory-fault, and no other role's skill does",
+  );
 });
 
 void test("the GM holds its end-of-turn sound with the same command a Manager carries", () => {
@@ -395,6 +581,24 @@ void test("gm outside herdr prints one line and exits nonzero while the GM runs 
   assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list"]);
 });
 
+void test("the GM's start does not rename its tab PM", () => {
+  // Only a Project Manager's tab reads PM (fac-as77.56.2): the GM starts through its own
+  // launcher, which renames the pane gm and leaves the tab herdr numbered as it was.
+  const h = makeHarness();
+
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
+    cwd: h.repo,
+    env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "gm");
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "pane rename w1:p1 gm",
+  ]);
+});
+
 void test("gm restarts in its own pane as today when the name is on its own pane", () => {
   const h = makeHarness();
 
@@ -412,6 +616,232 @@ void test("gm restarts in its own pane as today when the name is on its own pane
     "pane list",
     "pane rename w1:p1 gm",
   ]);
+});
+
+/** A herdr stand-in, logging every call the way the harness's own stand-in does, whose
+ * server state lives in the folder the test names: `pane list` fails while no `up` file
+ * stands there, which bin/pm-find-manager reads as exit 2, and a `herdr server` call
+ * writes that file, the way a started default server begins to answer. That is the down
+ * server on a Mac whose Profile names no login-jobs add-on: no factory.herdr job starts
+ * it there, so a helper that only waits for herdr to answer waits for ever and the GM
+ * never starts at login. A test that wants a server already running writes `up` itself
+ * before running gm-login. It also opens a workspace and runs a command in its pane.
+ * With GM_LOGIN_HERDR_DOWN_POLLS set to a number, the stand-in keeps failing that many
+ * pane lists after the server call, the way a server still starting answers nothing
+ * usable for a few polls. The test reads the calls at the herdr seam and nothing else. */
+function herdrWithServerState(bin: string, state: string): void {
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(
+    path.join(bin, "herdr"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$HERDR_LOG"
+case "$1 $2" in
+  "pane list")
+    [ -f "$GM_LOGIN_HERDR_STATE/up" ] || exit 1
+    polls=0
+    [ -f "$GM_LOGIN_HERDR_STATE/polls" ] && polls=$(cat "$GM_LOGIN_HERDR_STATE/polls")
+    if [ "$polls" -lt "\${GM_LOGIN_HERDR_DOWN_POLLS:-0}" ]; then
+      printf '%s' "$((polls + 1))" > "$GM_LOGIN_HERDR_STATE/polls"
+      exit 1
+    fi
+    printf '{"result":{"panes":%s}}\\n' "\${HERDR_PANES:-[]}"
+    ;;
+  "server"|"server ")
+    touch "$GM_LOGIN_HERDR_STATE/up"
+    printf '0' > "$GM_LOGIN_HERDR_STATE/polls"
+    ;;
+  "workspace create")
+    printf '{"result":{"root_pane":{"pane_id":"w9:p1"}}}\n'
+    ;;
+esac
+exit 0
+`,
+  );
+  fs.chmodSync(path.join(bin, "herdr"), 0o755);
+}
+
+void test("at login the GM helper opens the GM's pane in the projects folder when no GM runs", () => {
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  fs.writeFileSync(path.join(state, "up"), "");
+
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login, when no herdr server runs, the GM helper starts the server itself and then opens the GM's pane", () => {
+  // On a neutral Profile the login-jobs add-on is off, so install writes no factory.herdr
+  // job and nothing starts the herdr server at login. The helper must start the default
+  // server itself (herdr server, in the background, as factory.herdr runs it) and then
+  // open the pane, or the GM silently never starts there: launchd swallows its one line.
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "server",
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login, the GM helper waits for the herdr server it started to answer, starting it only once", () => {
+  // A server that has just been started answers nothing usable for a few polls. The
+  // helper waits for it to answer that no GM runs before opening the workspace, and it
+  // starts the server once, not once per poll: a second start beside a starting server
+  // would race the first for the same socket.
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state, GM_LOGIN_HERDR_DOWN_POLLS: "2" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "server",
+    "pane list",
+    "pane list",
+    "pane list",
+    `workspace create --cwd ${h.projects} --label gm --no-focus`,
+    `pane run w9:p1 ${path.join(repoRoot, "project-manager", "gm")}`,
+  ]);
+});
+
+void test("at login the GM helper opens nothing when a GM already runs", () => {
+  const h = makeHarness();
+  const state = path.join(h.root, "herdr-state");
+  herdrWithServerState(h.bin, state);
+  fs.writeFileSync(path.join(state, "up"), "");
+
+  const panes = JSON.stringify([
+    { label: "gm", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+  ]);
+
+  const result = h.run(path.join(repoRoot, "bin", "gm-login"), {
+    env: { GM_LOGIN_HERDR_STATE: state, HERDR_PANES: panes },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean),
+    ["pane list"],
+    "no second GM pane is opened beside the running one",
+  );
+});
+
+/** A guard that checks a string before the install test reads it as text. */
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+/** A guard that checks the launchd job before the install test reads its program. */
+function isJob(value: unknown): value is {
+  Label: string;
+  RunAtLoad: boolean;
+  AbandonProcessGroup: boolean;
+  ProgramArguments: Array<string>;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  if (!("Label" in value) || !("RunAtLoad" in value) || !("AbandonProcessGroup" in value) || !("ProgramArguments" in value)) {
+    return false;
+  }
+
+  if (!isString(value.Label) || typeof value.RunAtLoad !== "boolean" || typeof value.AbandonProcessGroup !== "boolean") {
+    return false;
+  }
+
+  return Array.isArray(value.ProgramArguments) && value.ProgramArguments.every(isString);
+}
+
+void test("install writes the GM login job on a neutral Profile, with no setting naming it", () => {
+  const mac = makeMac();
+
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const jobPath = path.join(mac.home, "Library", "LaunchAgents", "factory.gm.plist");
+    const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", jobPath], { encoding: "utf8" }));
+    assert.ok(isJob(parsed), "plutil read the GM login job");
+    assert.equal(parsed.Label, "factory.gm");
+    assert.equal(parsed.RunAtLoad, true, "the GM's pane starts at login");
+    // bin/gm-login starts the herdr server in the background when none runs, in its own
+    // process group. When the job dies launchd kills every process left in that group,
+    // so without AbandonProcessGroup the server gm-login just started — and the GM's
+    // pane hanging off it — dies the moment gm-login exits (fac-as77.31.4, third pass).
+    assert.equal(parsed.AbandonProcessGroup, true, "the herdr server gm-login starts survives the job exiting");
+    assert.deepEqual(parsed.ProgramArguments, [
+      path.join(mac.home, ".local", "share", "factory", "bin", "gm-login"),
+    ]);
+    assert.equal(
+      fs.existsSync(path.join(mac.home, "Library", "LaunchAgents", "factory.herdr.plist")),
+      false,
+      "no herdr login job is written on a neutral Profile, so nothing else starts the server at login",
+    );
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+  }
+});
+
+void test("on a neutral Profile the job's installed gm-login starts the GM when no herdr server runs", () => {
+  const mac = makeMac();
+
+  try {
+    const result = mac.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+
+    // A neutral Profile names no login-jobs add-on, so no factory.herdr job starts the
+    // herdr server at login there. The plist alone would pass while the GM never starts:
+    // run the installed gm-login the job runs, against a herdr stand-in whose server is
+    // down, and read the calls it makes. It must start the server itself and then open
+    // the GM's pane in the shipped Profile's projects folder.
+    assert.equal(
+      fs.existsSync(path.join(mac.home, "Library", "LaunchAgents", "factory.herdr.plist")),
+      false,
+      "no herdr login job is written on a neutral Profile, so nothing else starts the server at login",
+    );
+    const state = path.join(path.dirname(mac.home), "gm-login-herdr-state");
+    herdrWithServerState(path.join(path.dirname(mac.home), "bin"), state);
+    const herdrLog = path.join(path.dirname(mac.home), "gm-login-herdr.log");
+
+    const login = spawnSync(path.join(mac.home, ".local", "share", "factory", "bin", "gm-login"), [], {
+      cwd: mac.home,
+      encoding: "utf8",
+      env: { ...mac.env, HERDR_LOG: herdrLog, GM_LOGIN_HERDR_STATE: state },
+    });
+
+    assert.equal(login.status, 0, login.stderr || login.stdout);
+    assert.deepEqual(fs.readFileSync(herdrLog, "utf8").split("\n").filter(Boolean), [
+      "pane list",
+      "server",
+      "pane list",
+      `workspace create --cwd ${path.join(mac.home, "Projects")} --label gm --no-focus`,
+      `pane run w9:p1 ${path.join(mac.home, ".local", "share", "factory", "project-manager", "gm")}`,
+    ]);
+  } finally {
+    fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+  }
 });
 
 const addonsProfile = (addons: string): string =>
@@ -601,5 +1031,51 @@ void test("install leaves a person's own ~/.local/bin/foreman link alone", () =>
     assert.equal(fs.readlinkSync(oldLink), "/elsewhere/their-own-command");
   } finally {
     fs.rmSync(path.dirname(mac.home), { recursive: true, force: true });
+  }
+});
+
+void test("starting the GM makes its grants list stand empty when missing and leaves a granted list as it was", () => {
+  // The grants list is the person's word on what the GM may decide: a start that
+  // finds none makes it empty — no grants, as on a new install — and a start that
+  // finds the person's list leaves every line untouched (fac-as77.31.7).
+  const h = makeHarness();
+  const grants = path.join(h.home, ".local", "state", "factory", "gm", "grants");
+
+  const first = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(fs.readFileSync(grants, "utf8"), "", "a missing grants list is made empty");
+
+  fs.writeFileSync(grants, "spec approval\n");
+  const second = h.run(path.join(repoRoot, "project-manager", "gm"), { cwd: h.repo });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(fs.readFileSync(grants, "utf8"), "spec approval\n", "a list the person granted stands as it was");
+});
+
+const grantsIn = (home: string): string => path.join(home, ".local", "state", "factory", "gm", "grants");
+
+void test("install makes a new Mac's GM grants list empty and leaves a granted list as it was", () => {
+  // A new install grants the GM nothing: install makes the grants file empty, and
+  // a later install over a Mac whose person already granted a kind leaves that
+  // line standing (fac-as77.31.7).
+  const fresh = makeMac();
+
+  try {
+    const result = fresh.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.readFileSync(grantsIn(fresh.home), "utf8"), "", "a new install's grants list is empty");
+  } finally {
+    fs.rmSync(path.dirname(fresh.home), { recursive: true, force: true });
+  }
+
+  const granted = makeMac();
+
+  try {
+    fs.mkdirSync(path.dirname(grantsIn(granted.home)), { recursive: true });
+    fs.writeFileSync(grantsIn(granted.home), "spec approval\n");
+    const result = granted.install();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.readFileSync(grantsIn(granted.home), "utf8"), "spec approval\n", "install never overwrites a granted list");
+  } finally {
+    fs.rmSync(path.dirname(granted.home), { recursive: true, force: true });
   }
 });

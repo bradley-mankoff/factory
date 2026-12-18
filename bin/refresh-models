@@ -1,0 +1,42 @@
+#!/bin/sh
+# Refreshes the model catalogs of both Factory pi folders (fac-as77.52): the Managers'
+# pm-agent beside the Runs' pi-agent, each with the Factory's own pi running exactly
+# `update --models`, which rewrites that folder's models-store.json from pi.dev.
+#
+# The Managers' pi refreshes its own catalog on its schedule, but Archon's bundled pi,
+# which every Run node uses, never refreshes the Runs' copy: a provider adding,
+# removing or renaming a model (opencode-go renamed muse-ember-1.1-free on 2026-12-16)
+# left the Runs refusing a Chain entry a Manager already ran on. This one refresh is
+# what every caller shares, so they cannot drift: the launchd job factory.models runs
+# it hourly (install.sh's models_refresh_interval), a /chains save runs it before the
+# edit is reported applied, a setup models --yes run runs it after writing the Chains
+# file, and factory update --extensions runs it beside the
+# extensions refresh. It is safe while a Run is in flight, unlike that extensions
+# refresh: it only rewrites the store files, a running session keeps the catalog it
+# loaded at its start, and each Run node reads the file when it starts (the Human,
+# 2026-12-16). A folder this Mac has not installed yet is noted and skipped. Both
+# folders are attempted even when one's pi fails, and the refresh then exits with the
+# first failure's exit code, so the hourly job retries next hour and an explicit
+# caller hears it failed without the other folder's catalog going stale over it.
+set -eu
+
+factory=$(cd "$(dirname "$0")/.." && pwd)
+pi=$factory/commands/pi
+[ -x "$pi" ] || {
+	echo "refresh-models: no Factory pi at $pi; run scripts/install.sh" >&2
+	exit 1
+}
+
+failed=0
+for folder in "$factory/pm-agent" "$factory/pi-agent"; do
+	if [ ! -d "$folder" ]; then
+		echo "refresh-models: no pi folder at $folder, so its model catalog was not refreshed" >&2
+		continue
+	fi
+	folder_status=0
+	PI_SKIP_VERSION_CHECK=1 PI_CODING_AGENT_DIR="$folder" "$pi" update --models || folder_status=$?
+	if [ "$folder_status" -ne 0 ] && [ "$failed" -eq 0 ]; then
+		failed=$folder_status
+	fi
+done
+exit "$failed"

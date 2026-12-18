@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { loadedSkillPaths, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the em command, run with stand-ins for herdr, pi, bd and Archon on PATH and a
@@ -46,6 +47,17 @@ function git(repo: string, ...args: Array<string>): string {
 	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
 }
 
+/** The label on a stubbed herdr `tab create` line, between --label and --no-focus. */
+function tabLabel(createLine: string): string {
+	const start = createLine.indexOf("--label ");
+	assert.ok(start >= 0, `the tab create names a label: ${createLine}`);
+	const rest = createLine.slice(start + "--label ".length);
+	const end = rest.indexOf(" --no-focus");
+	assert.ok(end >= 0, `the tab create ends its label with --no-focus: ${createLine}`);
+
+	return rest.slice(0, end);
+}
+
 /** The non-blank lines of a harness log file, or no lines when the file is not there. */
 const logLines = (file: string): Array<string> =>
 	(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
@@ -74,6 +86,7 @@ type Fixture = {
 	issueType: string;
 	title: string;
 	labels: Array<string>;
+	shortName: string;
 	sessionMode: SessionMode;
 };
 
@@ -261,6 +274,7 @@ const standardFixture = (): Fixture => ({
 	issueType: "epic",
 	title: "Build the Epic Manager",
 	labels: [],
+	shortName: "",
 	sessionMode: "started",
 });
 
@@ -348,17 +362,19 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 	const { mainTip, developTip, landingTip } = fixture.seed(repo, remote);
 	fs.mkdirSync(path.join(repo, ".archon"));
 	fs.writeFileSync(path.join(repo, ".archon", ".env"), fixture.envLines.join("\n") + "\n");
-	fs.writeFileSync(
-		bdShow,
-		JSON.stringify([
-			{
-				id: "fac-123",
-				issue_type: fixture.issueType,
-				title: fixture.title,
-				labels: fixture.labels,
-			},
-		]) + "\n",
-	);
+
+	const epic = {
+		id: "fac-123",
+		issue_type: fixture.issueType,
+		title: fixture.title,
+		labels: fixture.labels,
+	};
+
+	if (fixture.shortName) {
+		Object.assign(epic, { metadata: { short_name: fixture.shortName } });
+	}
+
+	fs.writeFileSync(bdShow, JSON.stringify([epic]) + "\n");
 
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "profile"),
@@ -426,6 +442,7 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 		"bin/archon-register",
 		"bin/archon-roles",
 		"bin/merge-json",
+		"bin/manager-skills",
 		"bin/factory",
 		"bin/landing-branch",
 		"bin/missing-model-roles",
@@ -433,8 +450,9 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 		"bin/pm-pane",
 		"bin/protected-target",
 		"project-manager/em",
-		"project-manager/em-preamble.md",
-		"project-manager/instructions.md",
+		"project-manager/em.md",
+		"project-manager/shared.md",
+		"project-manager/skill-args.sh",
 		"project-manager/start",
 		"project-manager/status-check.md",
 	]);
@@ -612,6 +630,19 @@ exit 0
 	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, logLines };
 }
 
+/** Points origin at a folder that is not there, so fetching it fails, as a dropped connection or an expired sign-in makes it fail (fac-as77.71.1). */
+function breakOriginFetch(repo: string): void {
+	git(repo, "remote", "set-url", "origin", path.join(path.dirname(repo), "no-such-remote.git"));
+}
+
+/** The one em: sentence in a run's stderr, asserted to be the only em: line there. */
+function oneEmSentence(stderr: string): string {
+	const lines = stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${stderr}`);
+
+	return lines[0];
+}
+
 function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: string, followsBefore: string): void {
 	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
 	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
@@ -623,7 +654,7 @@ function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: s
 	assert.equal(worktrees.length, 1, "no temporary merge worktree is left behind");
 }
 
-void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
+void test("em opens a tab labelled with the Epic title's first whole words, with no Epic id, in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -631,23 +662,43 @@ void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project'
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.match(creates[0], /--label Build the Epic Manager · fac-123/);
+	assert.match(creates[0], /--label Build the Epic Manager --no-focus/, "an Epic with no short_name yet is labelled with its title's first whole words and no Epic id (fac-as77.56.1)");
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its readable tab label");
 });
 
-void test("em caps a long Epic title in its tab label so the label stays usable, while the pane keeps its machine name", () => {
+void test("em opens a tab labelled with exactly the Epic's short_name, with no Epic id, and the pane keeps its machine name", () => {
+	const h = makeHarness({ ...standardFixture(), shortName: "GM link" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.match(creates[0], /^tab create --workspace w1 /);
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "GM link", "the tab label is exactly the Epic's metadata short_name");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
+	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its short-name tab label");
+	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
+});
+
+void test("em labels a tab for an Epic with no short_name with the first whole words of its title, at most four and never cut mid-word, with no Epic id, and the pane keeps its machine name", () => {
 	const h = makeHarness({ ...standardFixture(), title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
-	assert.ok(creates[0].includes("--label One owner for Run cleanup, and an Epic M · fac-123"), `the title is capped at 40 characters before the Epic id: ${creates[0]}`);
-	assert.doesNotMatch(creates[0], /Notice reaches its Project Manager/, "the full long title is not put in the tab label");
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "One owner for Run", "the label is the title's first four whole words, never cut mid-word");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
 	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
+	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
 });
 
 void test("em opens its tab without taking focus, so the person keeps typing where they were", () => {
@@ -890,11 +941,10 @@ void test("em ends in one sentence naming the conflicting paths when merging the
 	const result = h.run();
 
 	assert.notEqual(result.status, 0, "a conflicting merge ends em");
-	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
-	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
-	assert.match(lines[0], /shared\.txt/, "the sentence names the conflicting path");
-	assert.match(lines[0], /develop/, "the sentence names the followed branch");
-	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /shared\.txt/, "the sentence names the conflicting path");
+	assert.match(sentence, /develop/, "the sentence names the followed branch");
+	assert.match(sentence, /owner\/poc/, "the sentence names the landing branch");
 	assertEmMadeNothing(h, landingBefore, followsBefore);
 });
 
@@ -905,12 +955,76 @@ void test("em ends in one sentence naming origin's refusal when the landing bran
 	const result = h.run();
 
 	assert.notEqual(result.status, 0, "a refused landing push ends em");
-	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
-	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
-	assert.match(lines[0], /refused/, "the sentence says origin refused the push");
-	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
-	assert.match(lines[0], /develop/, "the sentence names the followed branch");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /refused/, "the sentence says origin refused the push");
+	assert.match(sentence, /owner\/poc/, "the sentence names the landing branch");
+	assert.match(sentence, /develop/, "the sentence names the followed branch");
 	assertEmMadeNothing(h, landingBefore, followsBefore);
+});
+
+void test("em refuses to start a new Epic when origin cannot be fetched, making nothing and moving no branch", () => {
+	const h = makeHarness();
+	const developBefore = remoteRef(h.remote, "refs/heads/develop");
+	const mainBefore = remoteRef(h.remote, "refs/heads/main");
+	breakOriginFetch(h.repo);
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a new Epic is refused when origin cannot be fetched");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /repo/, "the sentence names the project");
+	assert.match(sentence, /origin could not be fetched/, "the sentence says origin could not be fetched");
+	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.logLines(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	assert.ok(!git(h.repo, "branch", "--format=%(refname:short)").split("\n").includes("fac-123-build-the-epic-manager"), "no Epic branch is made");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), developBefore, "the landing branch is unmoved");
+	assert.equal(remoteRef(h.remote, "refs/heads/main"), mainBefore, "no other branch moves");
+});
+
+void test("em refuses a new Epic when origin cannot be fetched and a landing branch follows another, merging nothing into the landing branch", () => {
+	const h = makeHarness(followedLandingFixture());
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	breakOriginFetch(h.repo);
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a new Epic is refused when origin cannot be fetched");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /repo/, "the sentence names the project");
+	assert.match(sentence, /origin could not be fetched/, "the sentence says origin could not be fetched");
+	assertEmMadeNothing(h, landingBefore, followsBefore);
+});
+
+void test("em restarting on a standing worktree still starts when origin cannot be fetched", () => {
+	const h = makeHarness();
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+	const head = git(h.worktree, "rev-parse", "HEAD");
+	breakOriginFetch(h.repo);
+
+	const second = h.run();
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the standing worktree leads the same Epic branch");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), head, "no new branch was cut and no commit moved");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 2, "a new tab opens for the restarted EM");
+	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch, "the EM starts on the branch its worktree stands on");
+});
+
+void test("em adopting a named branch still starts when origin cannot be fetched", () => {
+	const h = makeHarness(existingBranchFixture());
+	breakOriginFetch(h.repo);
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the named branch is adopted");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "a tab opens for the EM");
+	assert.ok(
+		h.logLines(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		"the Epic is labelled with the adopted branch",
+	);
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_BRANCH, "feature-already-under-way", "the EM starts on the adopted branch");
 });
 
 void test("em --branch adopts the existing branch instead of cutting one", () => {
@@ -957,15 +1071,110 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 	assert.ok(fs.lstatSync(link).isSymbolicLink(), "the project's .env is linked into the worktree, not copied");
 	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(h.repo, ".archon", ".env")));
 	assert.equal(launch.env.FACTORY_CHECK, "make-check", "the linked settings reach the EM");
-	const instructions = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "instructions.md")));
-	assert.ok(instructions >= 0, "the Project Manager's instructions are appended first");
-	const preamble = launch.args[instructions + 2] ?? "";
-	assert.match(preamble, /Epic Manager for Epic fac-123/, "the EM preamble naming the Epic follows them");
-	assert.match(preamble, /on its branch, fac-123-build-the-epic-manager/, "the preamble names the branch the EM leads, filled in for its <branch> placeholder");
-	assert.doesNotMatch(preamble, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
-	assert.match(preamble, /You only build/, "the preamble the EM actually starts with limits it to building");
-	assert.match(preamble, /three cases/, "the preamble the EM actually starts with names its three Notice cases");
-	assert.doesNotMatch(preamble, /exactly two cases/, "the old exactly-two-cases wording is gone from the preamble the EM starts with");
+	const sharedAt = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "shared.md")));
+	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
+	const emFile = launch.args[sharedAt + 2] ?? "";
+	assert.match(emFile, /Epic Manager for Epic fac-123/, "the Epic Manager file naming the Epic follows the shared file");
+	assert.match(emFile, /on its branch, fac-123-build-the-epic-manager/, "the Epic Manager file names the branch the EM leads, filled in for its <branch> placeholder");
+	assert.doesNotMatch(emFile, /<epic id>|<branch>/, "no placeholder is left for the EM to read as its Epic or branch");
+	assert.match(emFile, /You only build/, "the Epic Manager file the EM actually starts with limits it to building");
+	assert.match(emFile, /three cases/, "the Epic Manager file the EM actually starts with names its three Notice cases");
+	assert.doesNotMatch(emFile, /exactly two cases/, "the old exactly-two-cases wording is gone from the Epic Manager file the EM starts with");
+	assert.match(emFile, /Building the Beads/, "the Epic Manager file carries the building steps");
+	assert.equal(launch.args[sharedAt + 4], fs.realpathSync(path.join(h.factory, "GLOSSARY.md")), "the glossary follows the role file, and nothing else of the Managers' instructions is given");
+	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em-preamble.md")), "the EM is given neither the Project Manager file nor the old preamble");
+});
+
+/** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
+const everyManagerSkill = ["archon-cli", "codebase-design", "gm-council", "grilling", "record-demo", "report-factory-fault", "setup", "tdd", "to-beads", "to-spec", "wayfinder"];
+
+void test("an Epic Manager loads only its own role's skills from the Managers' pi folder, and pi discovers no others", () => {
+	const h = makeHarness();
+
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => fs.realpathSync(path.join(skillsFolder, name))).sort(),
+		"the Epic Manager's skills are archon-cli, tdd and record-demo, with report-factory-fault, and no grilling, to-spec, to-beads or wayfinder",
+	);
+});
+
+void test("an Epic Manager still loads the project's own skills from its worktree", () => {
+	// The review of the first pass (fac-as77.31.2): --no-skills also turned off the
+	// project's own skill discovery, so the beads skill bd init writes to
+	// .agents/skills in every project stopped loading in an Epic Manager too. The
+	// skill is committed on develop, where em cuts the Epic branch from, so the
+	// worktree the EM starts in holds it.
+	const h = makeHarness();
+
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	git(h.repo, "checkout", "-q", "develop");
+	writeSkill(path.join(h.repo, ".agents", "skills", "beads"), "beads");
+	git(h.repo, "add", ".agents/skills/beads/SKILL.md");
+	git(h.repo, "commit", "-q", "-m", "the project's beads skill");
+	git(h.repo, "push", "-q", "origin", "develop");
+	git(h.repo, "checkout", "-q", "main");
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => path.join(skillsFolder, name)),
+			path.join(h.worktree, ".agents", "skills", "beads"),
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the worktree's beads skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
+	);
+});
+
+void test("an Epic Manager still loads the skills a pi package ships, from a local package named by a relative path", () => {
+	const h = makeHarness();
+
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	// The Managers' settings name the package by a path relative to the folder
+	// whose settings name it, as a person's own local package stands in them.
+	const pkgRoot = path.join(h.factory, "local-pkg");
+	const pkgSkill = path.join(writeSkill(path.join(pkgRoot, "skills", "pkg-skill"), "pkg-skill"), "SKILL.md");
+	fs.writeFileSync(path.join(pkgRoot, "package.json"), `${JSON.stringify({ name: "local-pkg", pi: { skills: ["./skills"] } })}\n`);
+	fs.writeFileSync(path.join(h.factory, "pm-agent", "settings.json"), `${JSON.stringify({ packages: ["../local-pkg"] })}\n`);
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => path.join(skillsFolder, name)),
+			pkgSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the package's shipped skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
+	);
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {

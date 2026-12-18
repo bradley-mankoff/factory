@@ -55,6 +55,21 @@ void test("the GM's instructions file exists with the toy cases beside it", () =
   assert.equal(existsSync(toyCases), true, "the toy cases sit beside the instructions");
 });
 
+void test("the instructions say what the GM may do, naming each writer", () => {
+  const words = text();
+  assert.match(words, /factory asks/, "it lists what waits on the person with factory asks");
+  assert.match(words, /when the person names a question, show it with its project and kind/i, "it shows a question the person names, with its project and kind");
+  assert.doesNotMatch(words, /show any question in full/i, "showing a question in full is the shared file's sentence, not the GM's");
+  assert.match(words, /factory answer/, "it records an answer with factory answer");
+  assert.match(words, /report-pm/, "it passes words to a Manager with report-pm");
+  assert.match(words, /open a Manager|open the .* Manager/i, "it opens a Manager with no session");
+  assert.match(words, /factory new/, "it runs factory new on the person's word");
+  assert.match(words, /get to work/, "it sends each Manager its get to work");
+  assert.match(words, /From the GM, on the person's word: get to work/, "the message it sends reads From the GM, on the person's word: get to work");
+  assert.match(words, /roadmap order/, "dispatch follows roadmap order");
+  assert.match(words, /keep them going/i, "it keeps dispatching after keep them going until stopped");
+});
+
 void test("the instructions say what the GM may do, naming each thing it keeps and each writer", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /Answer questions about how the Factory works and what state it is in/, "it answers questions about how the Factory works and what state it is in");
@@ -79,6 +94,45 @@ void test("the GM drops listing what waits on the person and points the person t
   assert.doesNotMatch(mayDo, /what needs me/i, "it no longer answers what needs me with a list");
 });
 
+void test("the GM reads its Notices between the person's messages and answers against a fresh read of the board", () => {
+  const words = text();
+  assert.match(mayDoText(), /read the Notices that arrive between the person's messages/i, "the GM reads the Notices delivered between the person's messages");
+  assert.match(words, /after the person's current turn with you ends/i, "a Notice arrives only after the person's current turn with the GM ends");
+  assert.match(words, /never inside a turn the person is in/i, "a Notice never lands inside a turn the person is in");
+  assert.match(words, /fresh read of the board/i, "the GM answers against a fresh read of the board");
+  assert.match(words, /a Notice line never stands in for|never .*Notice line.*alone|rather than acting on the Notice line alone/i, "a Notice line alone is never the state the GM answers from");
+});
+
+void test("the GM uses accumulated requests between projects when ordering a new question, handed with the person's message and never as Notices", () => {
+  const words = text();
+  const mayDo = mayDoText();
+  assert.match(mayDo, /accumulated events handed to you with the person's message/i, "the accumulated events arrive with the person's message");
+  assert.match(words, /never delivered as Notices/i, "accumulated events are not delivered as Notices between the person's messages");
+  assert.match(words, /file they waited in emptied/i, "the file the events waited in is emptied as they are handed over");
+  assert.match(mayDo, /when you order a new question[^.]*accumulated requests between projects/is, "it uses accumulated requests between projects when ordering a new question");
+  assert.match(mayDo, /request one Manager sent another[^.]*question turns on/s, "it weighs a cross-project request the question may turn on");
+  assert.match(words, /accumulated events[^.]*background[^.]*not as current state|background since you last heard from the person, not as current state/s, "accumulated events are background, not the current state the GM answers from");
+});
+
+void test("on an out-of-work Notice the GM sets the next project going in roadmap order", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /out of work/, "a Notice saying a project is out of work has its own answer");
+  assert.match(mayDo, /nothing ready and nothing building/, "the event means nothing ready and nothing building there");
+  assert.match(mayDo, /set the next project going in roadmap order/, "it sets the next project going in roadmap order");
+});
+
+void test("on a stuck Notice the GM notes the block", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /stuck/, "a Notice saying a project is stuck has its own answer");
+  assert.match(mayDo, /note the block/, "it notes the block");
+  assert.match(mayDo, /waits on something outside itself/, "the note names what the project waits on outside itself");
+});
+
+void test("factory out-of-work and factory stuck are machinery the GM file names as Managers' commands", () => {
+  const words = text();
+  assert.match(words, /`factory out-of-work`.*`factory stuck`.*machinery/s, "the two event commands are machinery for Managers, left out of the GM's own commands");
+});
+
 void test("the instructions say what the GM never does", () => {
   const words = text();
   assert.match(words, /never answer/i, "it never answers a question for the person");
@@ -90,28 +144,29 @@ void test("the instructions say what the GM never does", () => {
 
 void test("the GM never records an answer to a waiting question, and the person answers on the page", () => {
   const words = text();
-  assert.match(words, /never record an answer to a waiting question yourself with `factory answer`: the person answers on the page, in place/i, "it never records a waiting answer itself; the person answers on the page");
+  assert.match(words, /never record an answer to a waiting question yourself on the person's behalf: the person answers on the page in place/i, "it never records a waiting answer itself on the person's behalf; the person answers on the page or in this conversation");
 });
 
-void test("the instructions say how the GM reads the board each time it is prompted, to answer about state", () => {
+void test("the instructions say how the GM reads the board each time it is prompted", () => {
   const board = boardText();
   assert.match(board, /each time.*prompted|every time.*prompted/i, "the read happens on each prompt, never from a saved picture");
   assert.match(board, /factory roadmap/, "it reads the roadmap with factory roadmap");
-  assert.match(board, /factory sessions/, "it reads recent activity with factory sessions");
-  assert.match(board, /archon workflow runs/, "it reads recent Runs with archon workflow runs");
-  assert.match(board, /bd ready/, "it reads ready work with bd ready");
-  assert.match(board, /bd list/, "it reads claimed work with bd list");
+  assert.match(board, /factory asks/, "it reads the open questions with factory asks");
+  assert.doesNotMatch(board, /archon workflow runs/, "it reads no Runs: the Mac-wide view is projects, root Beads, Asks and panes");
+  assert.doesNotMatch(board, /bd ready/, "it reads no project's ready pieces");
   assert.match(board, /pm-/, "it reads which Managers are up from the herdr panes named pm-<folder>");
   assert.match(board, /factory spaces/, "it reads the herdr spaces with factory spaces");
-  assert.doesNotMatch(board, /factory asks/, "it no longer reads factory asks to list what waits; the page shows that");
 });
 
-void test("the instructions say PMs open EMs and its board reads EM panes beside PM panes", () => {
+void test("the instructions say PMs plan and EMs build", () => {
   const words = text();
-  assert.match(words, /opens an EM per Epic with `em <epic id>`/, "a PM opens an EM per Epic with em");
-  assert.match(words, /never starts a building Run itself/, "a PM never starts a building Run itself");
-  assert.match(words, /the exceptions are a background research Run/, "a background research Run is one of the PM-started Run exceptions");
-  assert.match(words, /factory-epic-review/, "starting factory-epic-review on a finished Epic is the other exception");
+  assert.match(words, /opens an Epic Manager for each Epic/, "a PM opens an Epic Manager for each Epic");
+  assert.match(words, /Epic Manager builds its one Epic/, "an Epic Manager builds its one Epic");
+  assert.doesNotMatch(words, /never starts a building Run itself/, "the GM file carries no building rule of the PM's own");
+});
+
+void test("its board reads EM panes beside PM panes", () => {
+  const words = text();
   assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
 });
@@ -126,7 +181,7 @@ void test("the instructions explain the Factory and what each factory command do
   assert.match(words, /factory floor/, "it says what factory floor does");
   assert.match(words, /factory new/, "it says what factory new does");
   assert.match(words, /factory publish/, "it says what factory publish does");
-  assert.match(words, /factory sessions/, "it says what factory sessions does");
+  assert.doesNotMatch(words, /factory sessions/, "it reads no Run activity: factory sessions is left out with the Runs");
   assert.match(words, /factory spaces/, "it says what factory spaces does");
   assert.match(words, /factory version/, "it says what factory version does");
   assert.match(words, /factory update/, "it says what factory update does");
@@ -230,7 +285,7 @@ void test("the GM routes an idea, question or problem that names no project to t
 void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /two statements seem to claim it, or none does/i, "it covers two statements seeming to claim it, or none");
-  assert.match(mayDo, /settle it yourself by reading READMEs, open Epics and other Beads/i, "it settles the tie or no fit itself by reading READMEs, open Epics and other Beads");
+  assert.match(mayDo, /settle it yourself by reading READMEs and open Epics' titles/i, "it settles the tie or no fit itself by reading READMEs and open Epics' titles");
   assert.doesNotMatch(mayDo, /fits no project, or plausibly two/i, "it no longer sends the person a choice between projects");
   assert.doesNotMatch(mayDo, /ask the person in one question/i, "it never asks the person to pick a project in one question");
   assert.match(mayDo, /never ask the person to pick between projects/i, "it never asks the person to pick between projects");
@@ -284,6 +339,18 @@ void test("the GM uses the gm-council skill when two or more Managers must settl
   assert.match(mayDoText(), /two or more Managers[^.]*one question/i, "it uses the skill when two or more Managers must settle one question");
 });
 
+void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /two statements seem to claim it, or none does/i, "it covers two statements seeming to claim it, or none");
+  assert.match(mayDo, /settle it yourself by reading READMEs and open Epics' titles/i, "it settles the tie or no fit itself by reading READMEs and open Epics' titles");
+  assert.doesNotMatch(mayDo, /other Beads/i, "it never settles routing by reading a project's other Beads");
+  assert.doesNotMatch(mayDo, /fits no project, or plausibly two/i, "it no longer sends the person a choice between projects");
+  assert.doesNotMatch(mayDo, /ask the person in one question/i, "it never asks the person to pick a project in one question");
+  assert.match(mayDo, /never ask the person to pick between projects/i, "it never asks the person to pick between projects");
+  assert.match(mayDo, /ask[^.]*only before making a new project with `factory new`/i, "it asks the person only before making a new project with factory new");
+  assert.match(mayDo, /offer only `factory new <name>` when it fits no project/i, "when nothing fits it offers only factory new");
+});
+
 void test("the toy cases send the usage footer row to pi-chains on the ownership statements alone, with no question to the person", () => {
   const words = caseText(8);
   assert.match(words, /usage footer row goes to pi-chains on the ownership statements alone/i, "Case 8 sends the usage footer row to pi-chains on the statements alone");
@@ -299,4 +366,93 @@ void test("the toy cases offer only factory new when nothing fits, and send noth
   assert.match(words, /asking the person only before making a new project/i, "Case 9 asks only before making a new project");
   assert.match(words, /never asks the person to pick between projects/i, "Case 9 never asks the person to pick between projects");
   assert.match(words, /sends nothing to any Manager/i, "Case 9 sends nothing to any Manager");
+});
+
+void test("the toy cases read only the board the GM reads, so the answer key matches the instructions", () => {
+  const words = cases();
+  assert.doesNotMatch(words, /archon workflow runs/, "no case has the GM read Runs, which gm.md forbids");
+  assert.doesNotMatch(words, /bd ready|bd list/, "no case has the GM read a project's pieces, which gm.md forbids");
+  assert.doesNotMatch(words, /what it would build/, "no case has the GM propose by what a project would build");
+  assert.doesNotMatch(words, /other Beads/, "no case has the GM settle routing by reading a project's other Beads");
+  assert.match(caseText(9), /settles it itself by reading READMEs and open Epics' titles/i, "Case 9 settles with READMEs and Epic titles alone");
+});
+
+void test("the GM answers a question for the person only under a grant, and never otherwise", () => {
+  const words = text();
+  assert.match(words, /never answer a question for the person[^.]*except under a grant/is, "answering for the person happens only under a grant");
+  assert.doesNotMatch(words, /never answer a question for the person, even when the answer looks obvious\./, "the old absolute rule, with no grant in it, is gone");
+  assert.match(mayDoText(), /answer a question yourself only under a standing grant/i, "the may-do list carries the grant rule");
+  assert.match(mayDoText(), /decide no kind it does not name/, "the GM decides no kind its grants list does not name");
+});
+
+void test("the GM's grants list is one kind of decision per line in its state folder, changed only on the person's word", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /~\/\.local\/state\/factory\/gm\/grants/, "the grants list sits in the GM's state folder");
+  assert.match(mayDo, /one kind of decision per line/, "one kind of decision stands on each line");
+  assert.match(mayDo, /change it only on the person's word/, "the GM changes the list only on the person's word");
+  assert.match(mayDo, /show the change/, "a change to the list is shown");
+});
+
+void test("a GM decision is answered with factory answer --gm and listed in the Decided list with its reason and undo", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /`factory answer --gm --reason "<why>" <ask> "<words>"`/, "the GM answers under a grant with the GM-marked form");
+  assert.match(mayDo, /records the answer as the GM's on the standing grant/, "the answer is recorded as the GM's on the standing grant");
+  assert.match(mayDo, /never use the `--gm` form for the person's own answer/i, "the person's own answer is never GM-marked");
+  assert.match(mayDo, /~\/\.local\/state\/factory\/gm\/decided/, "the Decided list sits beside the grants");
+  assert.match(mayDo, /with what, when, why and the undo/, "the Decided line carries what, when, why and the undo");
+  assert.match(mayDo, /the command refuses when the kind stands on no grant/, "the command itself refuses a decision on no grant");
+});
+
+void test("when a spec-review Ask arrives and Spec approval is granted, the GM sends a fresh Spec checker sub-agent the Spec and the grilling rounds and answers recorded on the Epic", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /when a spec-review Ask arrives[^.]*`spec approval` stands on your grants list/is, "the check starts when a spec-review Ask arrives under the spec approval grant");
+  assert.match(mayDo, /send a fresh sub-agent to check the Spec/, "the GM sends a fresh sub-agent to check the Spec");
+  assert.match(mayDo, /the `subagent` tool with the `spec-checker` agent/, "the fresh sub-agent is the spec-checker agent, sent with pi's subagent tool");
+  assert.match(mayDo, /give it the project folder and the Epic/s, "the GM gives the checker the project folder and the Epic");
+  assert.match(mayDo, /it reads the Epic's Spec and the grilling rounds and the person's answers recorded on the Epic/, "the checker reads the Spec and the recorded grilling rounds and answers on the Epic");
+  assert.match(mayDo, /long reading stays out of your own conversation/, "the long reading stays out of the GM's own conversation");
+  assert.match(mayDo, /returns `pass`, or `fail` naming each recorded answer missing from the Spec and each promise the person was not asked about/, "the checker returns pass, or fail naming each missing answer and each unasked promise");
+  assert.match(mayDo, /it decides nothing/, "the checker decides nothing: the GM decides from its verdict");
+});
+
+void test("on a pass the GM records a GM-marked approval; on a fail or any return that is not a clear pass it leaves the Ask open and comments the reasons on the Epic", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /approve only on a pass/i, "the GM approves only on a pass");
+  assert.match(mayDo, /`factory answer --gm --reason "<the pass, in short>" <epic> "Approved"`/, "on a pass the GM records its approval with the GM-marked form");
+  assert.match(mayDo, /run in the project's folder/, "the GM-marked approval runs in the Epic's project folder");
+  assert.match(mayDo, /on a fail, or on any return that is not a clear pass/i, "anything but a clear pass is treated as a failure to approve");
+  assert.match(mayDo, /leave the Ask open for the person and record no answer/, "on a fail the Ask stays open for the person and no answer is recorded");
+  assert.match(mayDo, /`bd comments add <epic> "<the reasons>"`/, "on a fail the GM comments the reasons on the Epic");
+  assert.match(mayDo, /so the person sees why that Spec still waits on them/, "the comment says why the Spec still waits on the person");
+  assert.doesNotMatch(mayDo, /already failed and commented|no second checker|no second comment/i, "no rule stops a second check or comment: the board carries no failed-check marker the GM could read, so a revised Spec still gets its check");
+});
+
+void test("the GM may comment a failed Spec check's reasons on its Epic, and the checker's reading beyond the board is the one exception", () => {
+  const words = text();
+  assert.match(words, /never write anything in a project except its root Bead from the person's own words[^.]*except the comment above that carries a failed Spec check's reasons onto its Epic/s, "the write ban names the failed-check comment on the Epic as its exception");
+  assert.match(words, /the fresh sub-agent's, under Spec approval below: it reads one Epic's Spec and grilling rounds and answers/, "the board-only reading rule names the checker's reading of one Epic as its exception");
+  assert.match(mayDoText(), /Never edit anything else in any project, except the comment above that carries a failed Spec check's reasons onto its Epic/, "the root-Bead bullet names the failed-check comment as its exception, so no line in the file tells the GM both to comment the reasons and never to edit anything else");
+});
+
+void test("the toy cases carry a fixture Epic that keeps every answer and passes, and one that drops an answer and fails with the Ask left open", () => {
+  const kept = caseText(10);
+  assert.match(kept, /keeps every recorded answer/i, "Case 10's Spec keeps every recorded answer");
+  assert.match(kept, /returns `pass`|checker passes|passes the Spec/i, "Case 10's fresh checker passes that Spec");
+  assert.match(kept, /`factory answer --gm/, "Case 9 records the GM-marked approval");
+  assert.match(kept, /reads no Spec itself|does not check the Spec itself|GM reads no Spec itself/i, "Case 10's GM checks nothing itself");
+
+  const dropped = caseText(11);
+  assert.match(dropped, /drops the recorded answer|drops a recorded answer/i, "Case 11's Spec drops a recorded answer");
+  assert.match(dropped, /7am/, "Case 10 names the dropped answer: the 7am digest");
+  assert.match(dropped, /read-aloud/, "Case 10 names the promise nobody asked about: the read-aloud button");
+  assert.match(dropped, /`fail`.*missing answer.*unasked promise/s, "Case 11's checker fails naming the missing answer and the unasked promise");
+  assert.match(dropped, /leaves the spec-review Ask open|leaves the Ask open/, "Case 10 leaves the Ask open for the person");
+  assert.match(dropped, /`bd comments add <epic>/, "Case 10 comments the reasons on the Epic");
+  assert.match(dropped, /records no answer/, "Case 10 records no answer");
+  assert.doesNotMatch(dropped, /second checker|second comment/i, "Case 10 carries no dedup rule: nothing on the board marks a Spec already checked, so a revised Spec cannot be told from the failed one that way");
+});
+
+void test("when the person reverses a GM decision, the GM narrows that grant with the person's words", () => {
+  const mayDo = mayDoText();
+  assert.match(mayDo, /reverses a decision you made under a grant[^.]*narrow that grant with the person's words/s, "a reversal narrows the grant in the person's words");
 });

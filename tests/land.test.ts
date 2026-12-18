@@ -308,6 +308,11 @@ exit 0
 		delete env.ADOPTED_RUN_DIR;
 	}
 
+	// Nor does this Mac's Run inherit a node a Run that started these tests happened to
+	// name: a landing node names its own for its squash check, and a test that names
+	// none leaves it unset (fac-as77.73.2).
+	delete env.FULL_CHECK_NODE;
+
 	// The project's own landing reaches a Run's shell from its `.archon/.env`, the way
 	// Archon carries that file's keys; a test names it directly. An unset key stays unset,
 	// so a Mac whose Profile chooses otherwise lands the Profile's way.
@@ -442,12 +447,24 @@ const landingNote = (mac: Mac): string => noteIn(mac, "landing");
  * command, in the Run's worktree, so a pass records the tree and command in the Run's artifacts
  * the way a real recheck does (fac-as77.44.3).
  */
-const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) =>
-	spawnSync(join(root, "bin", "full-check"), ["recheck", check], {
+const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) => {
+	const childEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: mac.home,
+		ARTIFACTS_DIR: mac.artifacts,
+		WORKFLOW_ID: "run-123",
+	};
+
+	// Nor does this recheck inherit a node a Run that started these tests happened to
+	// name, unless the caller env layered over this one names it (fac-as77.73.2).
+	delete childEnv.FULL_CHECK_NODE;
+
+	return spawnSync(join(root, "bin", "full-check"), ["recheck", check], {
 		cwd: mac.run,
 		encoding: "utf8",
-		env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, WORKFLOW_ID: "run-123", ...env },
+		env: { ...childEnv, ...env },
 	});
+};
 
 /** What a stub check command wrote to its log, or nothing when it never ran. */
 const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
@@ -727,6 +744,32 @@ void test("under the squash landing a failing check is reported and the base bra
 	}
 });
 
+/** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
+const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+void test("under the squash landing a failing check saves its whole output in the Run's artifacts, and the refusal names the saved file", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: failingCheck });
+
+	try {
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+		assert.notEqual(result.status, 0, "a failing check stops the landing");
+		assert.match(result.stderr, /check failed on the squashed tree/, "the refusal says the check failed");
+		assert.doesNotMatch(result.stderr, /early failing test/, "the refusal shows only the squash check's last lines");
+		assert.match(result.stderr, /output line 50/, "the refusal shows the last line the check printed");
+		assert.ok(result.stderr.includes(`whole output is saved at ${join(mac.artifacts, "squash-check-output")}`), "the refusal names the file holding the whole output");
+
+		const saved = readFileSync(join(mac.artifacts, "squash-check-output"), "utf8");
+		assert.match(saved, /FAILURE the early failing test/, "the saved file holds the failure the check printed first");
+		assert.match(saved, /FAILURE a stderr line/, "the saved file holds the check's error output too");
+		assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("bin/land refuses to land with an empty check even when the Run carries a scoped check_command, naming the missing FACTORY_CHECK instead of running true", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: "" });
 
@@ -994,6 +1037,8 @@ void test("factory land's --factory-land flag lands by pull request with no WORK
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(ghCalls(mac), /landed by factory land/, "the pull request body names factory land");
+		assert.match(ghCalls(mac), /--fill-first/, "with no title named, the pull request keeps its first-commit title, as a Bead's landing does");
+		assert.doesNotMatch(ghCalls(mac), /--title /, "no --title is passed for a landing that names none");
 		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the work reached main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -1381,6 +1426,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 		};
 
 		delete env.ADOPTED_RUN_DIR;
+		delete env.FULL_CHECK_NODE;
 
 		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
 		assert.equal(closed.status, 0, closed.stderr || closed.stdout);
