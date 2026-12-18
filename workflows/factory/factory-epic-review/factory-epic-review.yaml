@@ -372,15 +372,18 @@ nodes:
   # saved for the reviews, so the review lands on the branch it judged even where factory
   # land's by-hand landing-branch choice would pick another. It lands the Epic
   # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
-  # its reason, closes the Epic Manager's tab and removes its worktree. When every open
-  # child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment
-  # naming those children instead of closing it, and still closes the tab and removes the
-  # worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the
-  # `landing` note bin/finish reads. `factory land` gives its bin/land call this Run's
-  # artifacts folder, so a failing squash check there saves its whole output as
-  # `squash-check-output` in this Run's artifacts, at the path its refusal names
-  # (fac-as77.67.2). When bin/land refuses the landing, this node exits before
-  # it writes factory land's last line, so the refusal bin/land left in the
+  # its reason, closes the Epic Manager's tab and removes its worktree only when it
+  # holds no uncommitted or untracked file and no commit origin does not have — holding
+  # any, it keeps the worktree and names it with what it holds, the Epic and tab still
+  # closed (fac-as77.71.2). When every open child Bead carries `after-landing`,
+  # `factory land` leaves the Epic open with a comment naming those children instead
+  # of closing it, and still closes the tab and removes the worktree only when it is
+  # clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its
+  # `factory:` prefix, is left in the `landing` note bin/finish reads. `factory land`
+  # gives its bin/land call this Run's artifacts folder, so a failing squash check there
+  # saves its whole output as `squash-check-output` in this Run's artifacts, at the path
+  # its refusal names (fac-as77.67.2). When bin/land refuses the landing, this node
+  # exits before it writes factory land's last line, so the refusal bin/land left in the
   # `landing` note stands there and bin/finish carries that refusal reason in
   # the Run's Notice instead of saying only that the Run ended without a
   # landing. This node also names this Run's full-check pass record in
