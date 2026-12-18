@@ -315,6 +315,39 @@ void test("the record-demo skill creates the Playwright script's folder as it cr
 	assert.match(step2, /in a fresh temporary folder you create for this demo, whose exact path you keep/, "step 2 keeps the script folder's exact path, as step 1 does for the data folder");
 });
 
+/** The record-demo skill's sizes and order (fac-as77.80): every demo records at iPhone 13 mini
+ * size, and a page also meant for laptops ends with one short pass at laptop size after the
+ * phone pass, which always comes first and carries the demo. The spec's Human gate section
+ * states the same sizes in the same order. */
+void test("the record-demo skill records at 375 by 812, with an optional short 1280 by 800 pass after the phone pass", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /viewport: \{ width: 375, height: 812 \}/, "the script's viewport is 375 by 812");
+	assert.match(flat, /recordVideo: \{ dir: VIDEO_DIR, size: \{ width: 375, height: 812 \} \}/, "the script's video size is 375 by 812");
+	assert.doesNotMatch(flat, /width: 1000/, "the old 1000 by 640 viewport is gone");
+	assert.doesNotMatch(flat, /height: 640/, "the old 1000 by 640 video size is gone");
+	assert.match(flat, /viewport: \{ width: 1280, height: 800 \}/, "the laptop pass's viewport is 1280 by 800");
+	assert.match(flat, /recordVideo: \{ dir: VIDEO_DIR, size: \{ width: 1280, height: 800 \} \}/, "the laptop pass's video size is 1280 by 800");
+	assert.match(flat, /page a person also opens on a laptop/, "the second pass is for a page also opened on a laptop");
+	assert.match(flat, /one short second pass after the phone pass/, "the laptop pass is one short pass after the phone pass");
+	assert.match(flat, /the phone pass always comes first and carries the demo/, "the phone pass always comes first and carries the demo");
+	assert.match(flat, /saved demo ends with the laptop pass/, "the demo ends with the laptop pass");
+	assert.match(flat, /A page nobody opens on a laptop gets no second pass/, "a page nobody opens on a laptop gets no second pass");
+	const phoneAt = flat.indexOf("width: 375");
+	const laptopAt = flat.indexOf("width: 1280");
+	assert.ok(phoneAt >= 0 && laptopAt > phoneAt, "the phone size is stated before the laptop size");
+	const step5 = sectionBetween(flat, "5. **Check it as the Human will see it.**", "6. **Remove what you made for this demo");
+	assert.ok(step5, "the skill has a step 5 that checks the video");
+	assert.match(step5, /scale=240:-1/, "step 5 scales frames 240 wide for a tall, narrow video");
+	assert.doesNotMatch(step5, /scale=480:-1/, "step 5 no longer scales frames to the old landscape width");
+	const spec = readFileSync(join(repoRoot, "2026-10-16-factory-stack.md"), "utf8").replaceAll(/\s+/g, " ");
+	const gate = sectionBetween(spec, "**Human gate for taste and fit.**", "- **Epic landing.**");
+	assert.ok(gate, "the spec has a Human gate section");
+	assert.match(gate, /records at 375 by 812/, "the spec states the 375 by 812 demo size");
+	assert.match(gate, /second pass at 1280 by 800 after the phone pass/, "the spec states the laptop pass after the phone pass");
+	assert.match(gate, /phone pass, which always comes first and carries the demo/, "the spec states the phone pass comes first and carries the demo");
+	assert.ok(gate.indexOf("375 by 812") < gate.indexOf("1280 by 800"), "the spec states the phone size before the laptop size");
+});
+
 void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);
