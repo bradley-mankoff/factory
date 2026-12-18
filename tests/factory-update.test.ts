@@ -5,8 +5,13 @@
  * folder of versioned release trees as the source, and a stand-in archon on PATH that
  * answers `workflow runs --all` from a fixture the test owns. A test reads back what the
  * command prints, its exit status and the files it leaves, and the network is never
- * reached. Prior art: tests/install-noclone.test.ts for the unpacked install, and
- * tests/pm-update.test.ts for the Runs-in-flight check.
+ * reached. Prior art: tests/install-noclone.test.ts for the unpacked install. The
+ * extensions refresh tests moved here from the pm launcher seam when
+ * `factory update --extensions` took ownership of the refresh (fac-as77.66.1);
+ * tests/pm-update.test.ts now proves only that the old pm spelling points to this
+ * command and refreshes nothing. A decoy pi
+ * first on PATH logs to its own file, apart from the Factory's pi log, so a refresh
+ * that fell back to the person's pi is seen instead of passing as the Factory's pi.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -14,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { makeMac, pinnedValue, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -99,16 +104,44 @@ const emptyRelease = (releases: string, version: string): void => {
  * command sees the Runs in flight the test names. The stand-in and its fixture live
  * beside the temporary HOME, so the Mac's own files stay as install left them.
  */
-const runUpdate = (mac: Mac, runsJson: string, args: Array<string> = ["update"], cwd?: string) => {
+const runUpdate = (
+	mac: Mac,
+	runsJson: string,
+	args: Array<string> = ["update"],
+	cwd?: string,
+	extraEnv: NodeJS.ProcessEnv = {},
+) => {
 	const root = dirname(mac.home);
 	const dir = join(root, "update-bin");
 	const fixture = join(root, "update-runs.json");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(fixture, runsJson);
+	// The stand-in scopes like the real archon: without --all it answers for the
+	// calling folder's project alone, here always idle, and with --all it answers
+	// the Runs in flight across all projects from the fixture the test owns. A
+	// refresh that scoped its check to the calling folder would not see a Run in
+	// flight elsewhere and would fail the tests below.
 	stub(
 		join(dir, "archon"),
-		`if [ "$1" = workflow ] && [ "$2" = runs ]; then cat "$FACTORY_UPDATE_RUNS"; else printf '{}\\n'; fi\nexit 0`,
+		[
+			'if [ "$1" = workflow ] && [ "$2" = runs ]; then',
+			'  case " $* " in',
+			String.raw`    *\ --all\ *) cat "$FACTORY_UPDATE_RUNS";;`,
+			String.raw`    *) printf '{"runs": []}\n';;`,
+			"  esac",
+			String.raw`else printf '{}\n'; fi`,
+			"exit 0",
+		].join("\n"),
 	);
+	// The person's pi as it stands first on PATH: a decoy logging to its own file,
+	// apart from the Factory pi log makeMac's stand-ins share, and refusing its
+	// caller, so a refresh reaching for a bare `pi` is caught by the log, the exit
+	// status, and the tests that assert it never ran.
+	stub(
+		join(dir, "pi"),
+		[`printf '%s\\t%s\\n' "$PI_CODING_AGENT_DIR" "$*" >> "${join(root, "decoy-pi.log")}"`, "exit 99"].join("\n"),
+	);
+	writeFileSync(join(root, "decoy-pi.log"), "");
 	// The pi log holds every call install made; clear it so a test reads only the
 	// calls the refresh itself made.
 	writeFileSync(mac.logs.pi, "");
@@ -116,7 +149,7 @@ const runUpdate = (mac: Mac, runsJson: string, args: Array<string> = ["update"],
 	return spawnSync(factoryCommand(mac), args, {
 		cwd: cwd ?? mac.home,
 		encoding: "utf8",
-		env: { ...mac.env, PATH: `${dir}:${mac.env.PATH}`, FACTORY_UPDATE_RUNS: fixture },
+		env: { ...mac.env, PATH: `${dir}:${mac.env.PATH}`, FACTORY_UPDATE_RUNS: fixture, ...extraEnv },
 	});
 };
 
@@ -136,6 +169,18 @@ const piCalls = (mac: Mac): Array<{ folder: string; args: string }> =>
 
 			return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
 		});
+
+/** The calls the decoy pi on PATH recorded, each as its folder and arguments. */
+const decoyPiCalls = (mac: Mac): Array<string> => {
+	const log = join(dirname(mac.home), "decoy-pi.log");
+
+	return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+};
+
+/** Fails unless the person's pi on PATH never ran, so the Factory's own pi ran. */
+const assertDecoyPiNeverRan = (mac: Mac): void => {
+	assert.deepEqual(decoyPiCalls(mac), [], "the pi on PATH never ran; the Factory's own pi ran");
+};
 
 /** A pattern matching the given text literally, for naming a folder or package in output. */
 const patternFor = (text: string): RegExp =>
@@ -437,6 +482,7 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 		);
 		assert.match(result.stdout, patternFor(managersFolder(mac)), "the output names the Managers' folder");
 		assert.match(result.stdout, patternFor(runsFolder(mac)), "the output names the Runs' folder");
+		assertDecoyPiNeverRan(mac);
 		assert.match(result.stdout, /restart each Manager pane with pm/, "running Managers are told a restart picks the new code up");
 		assert.equal(versionRecord(mac), before, "an extensions refresh installs no release");
 	} finally {
@@ -464,8 +510,32 @@ void test("with a Run in flight, factory update --extensions refreshes the Manag
 			],
 			"the Managers' folder is refreshed, the Runs' extensions are never touched while a Run is in flight, and both model catalogs still refresh because that rewrite interrupts no session",
 		);
+		assertDecoyPiNeverRan(mac);
 		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
 		assert.match(result.stdout, /abc123/, "the output names the Run in flight");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("with no Factory pi installed, factory update --extensions refuses naming scripts/install.sh, runs no pi and prints no traceback", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		// No Factory pi stands behind this install: its link is taken away, so the
+		// refresh has no Factory pi to run and must not fall back to the pi on PATH.
+		rmSync(join(factoryRoot(mac), "commands", "pi"), { force: true });
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+		assert.notEqual(result.status, 0, "a refresh with no Factory pi refuses");
+		assert.match(`${result.stdout}${result.stderr}`, /no Factory pi/, "the refusal names the missing Factory pi");
+		assert.match(`${result.stdout}${result.stderr}`, /scripts\/install\.sh/, "the refusal names the install that puts the Factory pi there");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Traceback/, "the refusal is one plain line, never a Python traceback");
+		assert.deepEqual(piCalls(mac), [], "no pi ran");
+		assertDecoyPiNeverRan(mac);
 	} finally {
 		cleanUp(mac, releases);
 	}
@@ -540,6 +610,234 @@ void test("factory update --extensions with extra arguments is refused before an
 		assert.notEqual(result.status, 0, "extra arguments refuse");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory spelling");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed when the command is not exactly factory update --extensions");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("with a paused Run, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"a Run waiting at a Human gate resumes onto the same helpers, so its extensions are left alone while its model catalog still refreshes",
+		);
+		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
+		assert.match(result.stdout, /def456/, "the output names the paused Run in flight");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("with a pending Run, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"a pending Run is about to start, so refreshing its helpers under it is never safe, while its model catalog still refreshes",
+		);
+		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
+		assert.match(result.stdout, /ghi789 \(pending\)/, "the output names the pending Run it waited for");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("when Archon cannot be read, factory update --extensions leaves the Runs' extensions alone and still refreshes the model catalogs", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, "this is not JSON", ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"a check that cannot see the state treats a Run as in flight for extensions, while the model catalogs still refresh",
+		);
+		assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/, "the output says Archon could not be read");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, factory update --extensions still reads Archon's Runs and refreshes the Runs' folder", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		// No project is registered, as on a newcomer's Mac before their first project:
+		// the projects file install left is emptied, and the command runs from a
+		// folder inside no git repository.
+		installRelease(mac, "1.0", releases);
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const outside = join(dirname(mac.home), "outside");
+		mkdirSync(outside, { recursive: true });
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], outside);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"with no project registered and no Run in flight, both folders' extensions and model catalogs are refreshed",
+		);
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("on a Mac with no registered project, a Run in flight still holds factory update --extensions back from the Runs' folder, naming the Run", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		installRelease(mac, "1.0", releases);
+		// No project is registered either, as in the test above: the projects file is emptied.
+		writeFileSync(join(mac.home, ".config", "factory", "projects"), "");
+		const outside = join(dirname(mac.home), "outside");
+		mkdirSync(outside, { recursive: true });
+
+		const result = runUpdate(
+			mac,
+			JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }),
+			["update", "--extensions"],
+			outside,
+		);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' extensions back while its model catalog still refreshes",
+		);
+		assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/, "the output says a Run is still in flight");
+		assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions refreshes the Factory's folders whatever PI_CODING_AGENT_DIR the calling shell holds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], undefined, {
+			// In a Manager's pane this variable names the Managers' folder; the
+			// refresh must ignore it and refresh the Factory's own folders.
+			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
+		});
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.deepEqual(
+			piCalls(mac),
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"both Factory folders are refreshed, never the folder the calling shell named",
+		);
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions keeps the pinned packages at their versions", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		const pinned = `npm:${pinnedValue("web_search")}`;
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		for (const folder of [managersFolder(mac), runsFolder(mac)]) {
+			const parsed: unknown = JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"));
+			assert.ok(
+				isPackageList(parsed) && parsed.packages.includes(pinned),
+				`the pinned package stays at its installed version in ${folder}`,
+			);
+		}
+
+		for (const call of piCalls(mac)) {
+			assert.ok(
+				call.args === "update --extensions" || call.args === "update --models",
+				"no call moves pi itself or forces a pinned source: " + call.args,
+			);
+		}
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("a wrong argument to factory update prints usage: factory update [--extensions] and refreshes nothing", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--bogus"]);
+		assert.notEqual(result.status, 0, "a wrong argument refuses");
+		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory command's own usage line");
+		assert.deepEqual(piCalls(mac), [], "nothing is refreshed on a wrong argument");
 	} finally {
 		cleanUp(mac, releases);
 	}

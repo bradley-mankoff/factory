@@ -453,12 +453,12 @@ EOF
 }
 
 # The Runs still in flight, one `id (status)` a line, or nothing when none is, and a
-# nonzero exit when Archon cannot be read: the same check project-manager/start makes
-# before refreshing the Runs' folder, mirrored here because install.sh stands alone
-# and cannot source the launcher that runs a Manager. A preset archon_bin naming an
-# executable program wins, because install_manager_archon_skill has already found the
-# pinned Archon by the time the Runs' folder is asked about, and that program is the
-# one whose runs list this Mac reads. `workflow runs --all` lists
+# nonzero exit when Archon cannot be read: the same check bin/factory makes
+# before refreshing the Runs' folder, mirrored here because install.sh stands
+# alone. A preset archon_bin naming an executable program wins, because
+# install_manager_archon_skill has already found the pinned Archon by the time
+# the Runs' folder is asked about, and that program is the one whose runs list
+# this Mac reads. `workflow runs --all` lists
 # across all projects, whatever folder it runs in; Archon still needs a git repo to
 # run from, so outside any repo it runs from the first project that is one, and a Mac
 # with no registered project gets a throwaway empty repository instead.
