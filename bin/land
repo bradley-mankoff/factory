@@ -36,6 +36,11 @@
 #   --keep-branch land without deleting the source branch on origin afterwards: a
 #                 promotion lands develop on main and keeps develop standing, while an
 #                 ordinary pull-request landing deletes the branch it merged.
+#   --title       title the pull request and the squash commit after this text,
+#                 instead of the first commit's message: `factory land` passes
+#                 the Epic's own title for an Epic's landing, so main's history
+#                 names the Epic that landed (fac-as77.70.1). A landing naming
+#                 no title keeps its usual title, as a Bead's landing does.
 #   --factory-land land as `factory land` does, outside a Run: the one caller allowed
 #                 to land with no $WORKFLOW_ID, naming the Epic or the root Bead in
 #                 $ARGUMENTS, its pull request body and commit saying so. A Run that
@@ -74,11 +79,13 @@ hold=
 base=
 keep_branch=
 factory_land=
+landing_title=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
 	--keep-branch) keep_branch=1 ;;
 	--factory-land) factory_land=1 ;;
+	--title) landing_title=${2:?land: --title needs a title} && shift ;;
 	--base) base=${2:?land: --base needs a branch} && shift ;;
 	*) echo "land: unknown argument $1" >&2 && exit 2 ;;
 	esac
@@ -296,6 +303,9 @@ elif [ -n "$factory_land_alone" ] && [ -n "$bead" ]; then
 else
 	message="landed by an unnamed Run"
 fi
+# A caller naming the landing's title titles its squash commit after it, whatever
+# Bead or Run the message above names (fac-as77.70.1).
+if [ -n "$landing_title" ]; then message=$landing_title; fi
 
 # env_value <key> <file>: the value the file names for the key, with surrounding quotes
 # taken off the way install quotes one that carries a space or a quote, or nothing when
@@ -412,7 +422,11 @@ pull-request)
 		else
 			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
 		fi
-		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
+		if [ -n "$landing_title" ]; then
+			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --title "$landing_title" --body "$pr_body")
+		else
+			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
+		fi
 	fi
 	if [ -n "$hold" ]; then
 		held="the pull request $url into $base"
@@ -447,7 +461,17 @@ pull-request)
 	if [ "$pr_head" != "$worktree_head" ]; then
 		refuse "the pull request $url is at ${pr_head:-no head gh named}, not the worktree's HEAD $worktree_head, so it was not merged"
 	fi
-	gh_pr "$origin_name" merge --squash "$url"
+	# A landing that named its title also gives it to the merge as the squash
+	# commit's subject: the pull request's title alone does not settle that
+	# subject, because GitHub's usual default titles a one-commit pull
+	# request's squash commit after that commit, and another repo default
+	# titles it differently again (fac-as77.70.1). A landing naming no
+	# title keeps the merge it always had, as a Bead's landing does.
+	if [ -n "$landing_title" ]; then
+		gh_pr "$origin_name" merge --squash --subject "$landing_title" "$url"
+	else
+		gh_pr "$origin_name" merge --squash "$url"
+	fi
 	if [ -z "$keep_branch" ]; then git push -q origin --delete "$branch"; fi
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
