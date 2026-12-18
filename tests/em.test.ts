@@ -627,6 +627,19 @@ exit 0
 	return { home, repo, remote, herdrLog, bdLog, archonLog, mainTip, developTip, landingTip, worktree, factory, run, logLines };
 }
 
+/** Points origin at a folder that is not there, so fetching it fails, as a dropped connection or an expired sign-in makes it fail (fac-as77.71.1). */
+function breakOriginFetch(repo: string): void {
+	git(repo, "remote", "set-url", "origin", path.join(path.dirname(repo), "no-such-remote.git"));
+}
+
+/** The one em: sentence in a run's stderr, asserted to be the only em: line there. */
+function oneEmSentence(stderr: string): string {
+	const lines = stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
+	assert.equal(lines.length, 1, `one plain sentence says so: ${stderr}`);
+
+	return lines[0];
+}
+
 function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: string, followsBefore: string): void {
 	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
 	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
@@ -925,11 +938,10 @@ void test("em ends in one sentence naming the conflicting paths when merging the
 	const result = h.run();
 
 	assert.notEqual(result.status, 0, "a conflicting merge ends em");
-	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
-	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
-	assert.match(lines[0], /shared\.txt/, "the sentence names the conflicting path");
-	assert.match(lines[0], /develop/, "the sentence names the followed branch");
-	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /shared\.txt/, "the sentence names the conflicting path");
+	assert.match(sentence, /develop/, "the sentence names the followed branch");
+	assert.match(sentence, /owner\/poc/, "the sentence names the landing branch");
 	assertEmMadeNothing(h, landingBefore, followsBefore);
 });
 
@@ -940,12 +952,76 @@ void test("em ends in one sentence naming origin's refusal when the landing bran
 	const result = h.run();
 
 	assert.notEqual(result.status, 0, "a refused landing push ends em");
-	const lines = result.stderr.trim().split("\n").filter((line) => line.startsWith("em:"));
-	assert.equal(lines.length, 1, `one plain sentence says so: ${result.stderr}`);
-	assert.match(lines[0], /refused/, "the sentence says origin refused the push");
-	assert.match(lines[0], /owner\/poc/, "the sentence names the landing branch");
-	assert.match(lines[0], /develop/, "the sentence names the followed branch");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /refused/, "the sentence says origin refused the push");
+	assert.match(sentence, /owner\/poc/, "the sentence names the landing branch");
+	assert.match(sentence, /develop/, "the sentence names the followed branch");
 	assertEmMadeNothing(h, landingBefore, followsBefore);
+});
+
+void test("em refuses to start a new Epic when origin cannot be fetched, making nothing and moving no branch", () => {
+	const h = makeHarness();
+	const developBefore = remoteRef(h.remote, "refs/heads/develop");
+	const mainBefore = remoteRef(h.remote, "refs/heads/main");
+	breakOriginFetch(h.repo);
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a new Epic is refused when origin cannot be fetched");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /repo/, "the sentence names the project");
+	assert.match(sentence, /origin could not be fetched/, "the sentence says origin could not be fetched");
+	assert.ok(!fs.existsSync(h.worktree), "no Epic worktree is made");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 0, "no tab opens");
+	assert.ok(!h.logLines(h.bdLog).some((line) => line.includes("--add-label")), "the Epic is not labelled with a new branch");
+	assert.ok(!git(h.repo, "branch", "--format=%(refname:short)").split("\n").includes("fac-123-build-the-epic-manager"), "no Epic branch is made");
+	assert.equal(remoteRef(h.remote, "refs/heads/develop"), developBefore, "the landing branch is unmoved");
+	assert.equal(remoteRef(h.remote, "refs/heads/main"), mainBefore, "no other branch moves");
+});
+
+void test("em refuses a new Epic when origin cannot be fetched and a landing branch follows another, merging nothing into the landing branch", () => {
+	const h = makeHarness(followedLandingFixture());
+	const landingBefore = remoteRef(h.remote, "refs/heads/owner/poc");
+	const followsBefore = remoteRef(h.remote, "refs/heads/develop");
+	breakOriginFetch(h.repo);
+	const result = h.run();
+
+	assert.notEqual(result.status, 0, "a new Epic is refused when origin cannot be fetched");
+	const sentence = oneEmSentence(result.stderr);
+	assert.match(sentence, /repo/, "the sentence names the project");
+	assert.match(sentence, /origin could not be fetched/, "the sentence says origin could not be fetched");
+	assertEmMadeNothing(h, landingBefore, followsBefore);
+});
+
+void test("em restarting on a standing worktree still starts when origin cannot be fetched", () => {
+	const h = makeHarness();
+	const first = h.run();
+	assert.equal(first.status, 0, first.stderr);
+	const branch = git(h.worktree, "branch", "--show-current");
+	const head = git(h.worktree, "rev-parse", "HEAD");
+	breakOriginFetch(h.repo);
+
+	const second = h.run();
+
+	assert.equal(second.status, 0, second.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), branch, "the standing worktree leads the same Epic branch");
+	assert.equal(git(h.worktree, "rev-parse", "HEAD"), head, "no new branch was cut and no commit moved");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 2, "a new tab opens for the restarted EM");
+	assert.equal(readLaunch(second.capture).env.FACTORY_PM_BRANCH, branch, "the EM starts on the branch its worktree stands on");
+});
+
+void test("em adopting a named branch still starts when origin cannot be fetched", () => {
+	const h = makeHarness(existingBranchFixture());
+	breakOriginFetch(h.repo);
+	const result = h.run({ args: ["fac-123", "--branch", "feature-already-under-way"] });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(git(h.worktree, "branch", "--show-current"), "feature-already-under-way", "the named branch is adopted");
+	assert.equal(h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create")).length, 1, "a tab opens for the EM");
+	assert.ok(
+		h.logLines(h.bdLog).some((line) => line.includes("--add-label epic-branch:feature-already-under-way")),
+		"the Epic is labelled with the adopted branch",
+	);
+	assert.equal(readLaunch(result.capture).env.FACTORY_PM_BRANCH, "feature-already-under-way", "the EM starts on the adopted branch");
 });
 
 void test("em --branch adopts the existing branch instead of cutting one", () => {

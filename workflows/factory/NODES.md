@@ -509,8 +509,10 @@ review-only, with the approval labels and verdict comment `approve-epic` and
 pull request opened. Otherwise `land-epic` lands the Epic through
 `factory land <epic id> --onto <base branch>`, on the base `epic-target` saved and the
 reviews judged — so a review started with `--base main` lands on main, never on factory
-land's by-hand landing-branch choice — which closes the Epic Bead, the Epic Manager's tab
-and its worktree. When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the `landing`
+land's by-hand landing-branch choice — which closes the Epic Bead and the Epic Manager's tab, and removes its worktree only
+when it holds no uncommitted or untracked file and no commit origin does not have —
+holding any, it keeps the worktree and names it with what it holds in its one
+sentence, the Epic and tab still closed (fac-as77.71.2). When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree only when it is clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its `factory:` prefix, is left in the `landing`
 note `bin/finish` reads, since `factory land`'s own line is the one that names the landing;
 `factory land` gives its `bin/land` call this Run's artifacts folder, so a failing squash
 check there saves its whole output as `squash-check-output` in this Run's artifacts, at the
