@@ -416,6 +416,226 @@ void test("a failed full check records nothing in the Run's artifacts", async ()
 	}
 });
 
+/** One line of `full-check-events`: a waiting check's line, or an ended check's line with its end and result. */
+type FullCheckEvent = {
+	event: string;
+	node: string;
+	label: string;
+	run: string;
+	project: string;
+	wait_began: string | null;
+	wait_ended?: string | null;
+	check_ended?: string;
+	seconds_waited?: number;
+	seconds_run?: number;
+	result?: string;
+};
+
+/** A guard that checks a text value before the test reads it. */
+function isString(value: unknown): value is string {
+	return typeof value === "string";
+}
+
+/** A guard that checks one parsed full-check event before the test reads its fields. */
+function isFullCheckEvent(value: unknown): value is FullCheckEvent {
+	return (
+		typeof value === "object"
+		&& value !== null
+		&& !Array.isArray(value)
+		&& "event" in value && isString(value.event)
+		&& "node" in value && isString(value.node)
+		&& "label" in value && isString(value.label)
+		&& "run" in value && isString(value.run)
+		&& "project" in value && isString(value.project)
+		&& "wait_began" in value && (value.wait_began === null || isString(value.wait_began))
+		&& (!("wait_ended" in value) || value.wait_ended === null || isString(value.wait_ended))
+		&& (!("check_ended" in value) || isString(value.check_ended))
+		&& (!("seconds_waited" in value) || typeof value.seconds_waited === "number")
+		&& (!("seconds_run" in value) || typeof value.seconds_run === "number")
+		&& (!("result" in value) || isString(value.result))
+	);
+}
+
+/** The JSON lines bin/full-check left in an artifacts folder, one object per line, or none where no such file stands. */
+const fullCheckEvents = (artifacts: string): Array<FullCheckEvent> => {
+	const path = join(artifacts, "full-check-events");
+
+	if (!existsSync(path)) {return [];}
+
+	return readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => {
+		const parsed: unknown = JSON.parse(line);
+
+		if (!isFullCheckEvent(parsed)) {
+			throw new Error(`a full-check event is a JSON object naming node, label, run and project: ${line}`);
+		}
+
+		return parsed;
+	});
+};
+
+/** An ISO 8601 time in UTC, the form every full-check event time takes. */
+const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+void test("a full check that finds no free slot writes a waiting JSON line at once, naming its node, label, Run, project and the time the wait began", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const holderArtifacts = join(mac.dir, "holder-artifacts");
+	mkdirSync(holderArtifacts, { recursive: true });
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const repo = gitRepo(mac);
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder", ARTIFACTS_DIR: holderArtifacts });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "recheck", instantCheck("waiter", log), { WORKFLOW_ID: "run-waiter", FULL_CHECK_NODE: "recheck" }, repo);
+		running.push(waiter);
+		await until(() => fullCheckEvents(mac.artifacts).some((event) => event.event === "waiting"), "the waiting check to write its waiting line while it waits");
+
+		assert.equal(events(log).includes("start waiter"), false, "the waiting check has not run while its waiting line stands");
+		const lines = fullCheckEvents(mac.artifacts);
+		assert.equal(lines.length, 1, "only the waiting line stands while the wait lasts");
+		const [waiting] = lines;
+		assert.equal(waiting.event, "waiting");
+		assert.equal(waiting.node, "recheck", "the waiting line names the node the caller named");
+		assert.equal(waiting.label, "recheck", "the waiting line names the check's label");
+		assert.equal(waiting.run, "run-waiter", "the waiting line names the Run");
+		assert.equal(waiting.project, "repo", "the waiting line names the project the check runs in");
+		assert.match(String(waiting.wait_began), isoUtc, "the waiting line names the time the wait began, in UTC");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a full check that waited writes an ended JSON line naming its node, label, both wait times, the check end, the seconds waited and run, and that it passed", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const holderArtifacts = join(mac.dir, "holder-artifacts");
+	mkdirSync(holderArtifacts, { recursive: true });
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const repo = gitRepo(mac);
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder", ARTIFACTS_DIR: holderArtifacts });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "recheck", instantCheck("waiter", log), { WORKFLOW_ID: "run-waiter", FULL_CHECK_NODE: "recheck" }, repo);
+		running.push(waiter);
+		await until(() => fullCheckEvents(mac.artifacts).some((event) => event.event === "waiting"), "the waiting check to write its waiting line");
+
+		writeFileSync(releaseHolder, "");
+		const waited = await waiter.done;
+		await holder.done;
+		assert.equal(waited.status, 0, waited.stderr);
+
+		const lines = fullCheckEvents(mac.artifacts);
+		assert.equal(lines.length, 2, "the waiting line and the ended line stand together");
+		const [waiting, ended] = lines;
+		assert.equal(ended.event, "ended");
+		assert.equal(ended.node, "recheck", "the ended line names the node");
+		assert.equal(ended.label, "recheck", "the ended line names the label");
+		assert.equal(ended.run, "run-waiter", "the ended line names the Run");
+		assert.equal(ended.project, "repo", "the ended line names the project");
+		assert.equal(ended.wait_began, waiting.wait_began, "the ended line carries the time the wait began from the waiting line");
+		assert.match(String(ended.wait_ended), isoUtc, "the ended line names the time the wait ended");
+		assert.ok(String(ended.wait_ended) >= String(ended.wait_began), "the wait ended no earlier than it began");
+		assert.match(String(ended.check_ended), isoUtc, "the ended line names the time the check ended");
+		assert.ok(String(ended.check_ended) >= String(ended.wait_ended), "the check ended no earlier than the wait ended");
+		assert.ok(ended.seconds_waited !== undefined && ended.seconds_waited > 0, "the ended line names the seconds waited, counting the wait behind the held slot");
+		assert.ok(ended.seconds_run !== undefined && ended.seconds_run >= 0, "the ended line names the seconds run, the check's own time apart from the wait");
+		assert.equal(ended.result, "passed", "the ended line says the check passed");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a failed full check writes an ended JSON line saying it failed", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", "printf nope >&2; exit 3", { WORKFLOW_ID: "run-failed", FULL_CHECK_NODE: "checks" }).done;
+		assert.equal(failed.status, 3, "the failed check fails as before");
+
+		const [ended] = fullCheckEvents(mac.artifacts);
+		assert.equal(ended.event, "ended");
+		assert.equal(ended.node, "checks");
+		assert.equal(ended.result, "failed", "the ended line says the check failed");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check that found a slot at once writes no waiting line, only an ended line with no wait", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const passed = await runFullCheck(mac, "recheck", "printf ran", { WORKFLOW_ID: "run-free", FULL_CHECK_NODE: "recheck" }).done;
+		assert.equal(passed.status, 0, passed.stderr);
+
+		const lines = fullCheckEvents(mac.artifacts);
+		assert.equal(lines.some((event) => event.event === "waiting"), false, "no waiting line stands for a check that never waited");
+		assert.equal(lines.length, 1, "only the ended line stands");
+		assert.equal(lines[0].wait_began, null, "the ended line records no wait began");
+		assert.equal(lines[0].wait_ended, null, "the ended line records no wait ended");
+		assert.equal(lines[0].seconds_waited, 0, "the ended line records none waited");
+		assert.equal(lines[0].result, "passed");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check with no node known records its node empty", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const passed = await runFullCheck(mac, "some check", "printf ran", { WORKFLOW_ID: "run-nonode", FULL_CHECK_NODE: "" }).done;
+		assert.equal(passed.status, 0, passed.stderr);
+
+		const [ended] = fullCheckEvents(mac.artifacts);
+		assert.equal(ended.node, "", "no node was named, so the ended line records it empty rather than guessing");
+		assert.equal(ended.label, "some check", "the label still stands");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check outside any Run writes no events file, even while it waits", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const holderArtifacts = join(mac.dir, "holder-artifacts");
+	mkdirSync(holderArtifacts, { recursive: true });
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder", ARTIFACTS_DIR: holderArtifacts });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "recheck", "printf ran", { WORKFLOW_ID: "", ARTIFACTS_DIR: "", FULL_CHECK_NODE: "recheck" });
+		running.push(waiter);
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the check outside a Run to say it is waiting");
+
+		writeFileSync(releaseHolder, "");
+		const waited = await waiter.done;
+		await holder.done;
+		assert.equal(waited.status, 0, waited.stderr);
+		assert.equal(existsSync(join(mac.artifacts, "full-check-events")), false, "outside a Run no waiting or ended line is written anywhere");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
 /** bin/full-check-record, the one helper holding a passed full check's record: its name in an artifacts folder, its format, and the match a landing asks it for (fac-as77.44.5). */
 const recordHelper = join(root, "bin", "full-check-record");
 

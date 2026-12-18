@@ -270,7 +270,35 @@ the scoped path — and the lines shown end with one naming that file, so a fail
 test printed early is still on record for the reviews (fac-as77.67.1). `factory-task` keeps
 its one check instead: its checks node and its landing run the scoped command when given, as
 its snippet shows, and its checks node goes through
-`bin/full-check` like the epic review's checks and recheck do. An empty check command fails a node
+`bin/full-check` like the epic review's checks and recheck do.
+
+Every run of the full check in a Run also records its wait for a slot as it happens in
+`full-check-events` in the Run's artifacts folder, one JSON object per line, for a screen
+watching Runs — the archon-bar Runs menu and the status page — to read while the wait
+lasts (fac-as77.73.1). `bin/full-check` writes a `waiting` line the moment it finds no
+free slot and an `ended` line when the check ends, and the human-readable
+`full-check-timings` line stays as it is. The two lines a waited check leaves are:
+
+```json
+{"event": "waiting", "node": "recheck", "label": "recheck", "run": "<run id>", "project": "<project>", "wait_began": "2026-12-18T01:23:45.123Z"}
+{"event": "ended", "node": "recheck", "label": "recheck", "run": "<run id>", "project": "<project>", "wait_began": "2026-12-18T01:23:45.123Z", "wait_ended": "2026-12-18T01:25:01.456Z", "check_ended": "2026-12-18T01:26:00.789Z", "seconds_waited": 76.333, "seconds_run": 59.333, "result": "passed"}
+```
+
+`node` is the Archon node the check runs in, the one its caller names through the
+`FULL_CHECK_NODE` environment variable: each `checks` and `recheck` node names itself,
+and a landing node names itself (`land`, `land-hold` or `land-epic`) so its squash check
+records that node with the label `squash check`; a check whose caller names no node
+records `node` empty rather than guessing. `run` is the Run's `WORKFLOW_ID` and
+`project` the folder of the repository's main checkout, each empty when the helper can
+name none. A `land-epic` squash check's lines always carry `run` empty, because
+`factory land` removes `WORKFLOW_ID` before it calls `bin/land`; the file still stands
+in that Run's artifacts folder, which names the Run. Every time is ISO 8601 in UTC. A
+check that found a slot at once writes only its `ended` line, with `wait_began` and
+`wait_ended` null and `seconds_waited` 0. A
+check outside any Run names no artifacts folder and writes no `full-check-events` at
+all. Nothing in the Factory reads this file back except tests.
+
+An empty check command fails a node
 that runs the check, naming the missing `FACTORY_CHECK` (and, where a scoped check could fill
 it, the missing `check_command`), rather than passing a check that never ran: `sh -c ""` exits 0.
 
@@ -284,7 +312,7 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
         printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
         out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
-      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      elif out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 ```
 
@@ -301,7 +329,7 @@ research answer from a change.
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
         printf '%s\n' "$out"
         exit $status
       fi
@@ -328,7 +356,7 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out"
       exit $status
 ```
@@ -392,7 +420,9 @@ Run's scoped check_command, so the squash it checks is judged by the full check 
 scoped for the work and reviews. That squash check runs through `bin/full-check` inside
 `bin/land`, holding one of the Mac's full-check slots like every other full check
 (fac-as77.44.2), and saves its whole output as `squash-check-output`, named in the
-refusal when it fails (fac-as77.67.1). A passed full check records the tree it passed and the command it ran in
+refusal when it fails (fac-as77.67.1); the landing node also names itself through
+`FULL_CHECK_NODE`, so that squash check's lines in `full-check-events` record the
+`land`, `land-hold` or `land-epic` node it ran in (fac-as77.73.1). A passed full check records the tree it passed and the command it ran in
 the Run's artifacts through `bin/full-check-record`, the one holder of that record's format
 and match, so when the squash tree and the check command are
 exactly the tree and command this Run's recheck already passed — the base has not moved
@@ -413,7 +443,7 @@ of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`
 ```yaml
   - id: land
     depends_on: [recheck]
-    bash: '"$HOME/.local/share/factory/bin/land"'
+    bash: 'FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"'
 ```
 
 A Workflow with a Human gate holds it before the base branch moves: `--hold` opens the pull request,
@@ -423,7 +453,7 @@ what it holds, which the gate quotes.
 ```yaml
   - id: land-hold
     depends_on: [recheck]
-    bash: '"$HOME/.local/share/factory/bin/land" --hold'
+    bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 ```
 
 ### The Epic's target, approval, verdict, restore and landing (`epic-target`, `approve-epic`, `restore-worktree`, `record-verdict`, `land-epic`)
@@ -587,6 +617,7 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      export FULL_CHECK_NODE=land-epic
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
       protected_base=

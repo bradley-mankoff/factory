@@ -538,6 +538,9 @@ squash)
 		# command the check needs, which is still that the check could not run. The check runs
 		# through bin/full-check, so the squash check holds one of the Mac's full-check slots
 		# while it runs, as every other run of a project's full check does (fac-as77.44.2).
+		# The caller names the node this landing runs in through FULL_CHECK_NODE (`land`,
+		# `land-hold` or, through `factory land`, `land-epic`), which this call inherits, so
+		# the squash check's full-check-events lines record that node (fac-as77.73.1).
 		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
 		if [ "$check_status" -ne 0 ]; then
 			if [ "$check_status" -eq 127 ]; then

@@ -92,6 +92,58 @@ function isBdState(value: unknown): value is { labels: Array<string>; comments: 
 	);
 }
 
+/** One line of `full-check-events`: the node, label, Run and project, with the wait's and check's times, seconds and result on an ended line. */
+type FullCheckEvent = {
+	event: string;
+	node: string;
+	label: string;
+	run: string;
+	project: string;
+	wait_began: string | null;
+	wait_ended?: string | null;
+	check_ended?: string;
+	seconds_waited?: number;
+	seconds_run?: number;
+	result?: string;
+};
+
+/** A guard that checks one parsed full-check event before the test reads its fields. */
+function isFullCheckEvent(value: unknown): value is FullCheckEvent {
+	return (
+		typeof value === "object"
+		&& value !== null
+		&& !Array.isArray(value)
+		&& "event" in value && isText(value.event)
+		&& "node" in value && isText(value.node)
+		&& "label" in value && isText(value.label)
+		&& "run" in value && isText(value.run)
+		&& "project" in value && isText(value.project)
+		&& "wait_began" in value && (value.wait_began === null || isText(value.wait_began))
+		&& (!("wait_ended" in value) || value.wait_ended === null || isText(value.wait_ended))
+		&& (!("check_ended" in value) || isText(value.check_ended))
+		&& (!("seconds_waited" in value) || typeof value.seconds_waited === "number")
+		&& (!("seconds_run" in value) || typeof value.seconds_run === "number")
+		&& (!("result" in value) || isText(value.result))
+	);
+}
+
+/** The JSON lines a Run's full checks left in an artifacts folder (`full-check-events`), one object per line, or none where no such file stands. */
+const fullCheckEvents = (artifacts: string): Array<FullCheckEvent> => {
+	const path = join(artifacts, "full-check-events");
+
+	if (!existsSync(path)) {return [];}
+
+	return readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => {
+		const parsed: unknown = JSON.parse(line);
+
+		if (!isFullCheckEvent(parsed)) {
+			throw new Error(`a full-check event is a JSON object naming node, label, run and project: ${line}`);
+		}
+
+		return parsed;
+	});
+};
+
 /** The stand-in bd's state held in one file, read back through its guard. */
 const readBdState = (statePath: string) => {
 	const parsed: unknown = JSON.parse(readFileSync(statePath, "utf8"));
@@ -562,6 +614,33 @@ void test("land-epic passes the check --input check_command gives it to the real
 		assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", "the Epic's work reached main on the bare remote");
 		assert.equal(run.status(), "closed", "the real landing closed the Epic");
 		assert.match(run.closeReason(), /squashed onto main and pushed it/, "the close reason names the squash");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("land-epic names land-epic as its node in the ended line its squash check writes through the real factory land", () => {
+	const run = makeRun();
+
+	try {
+		const log = join(run.dir, "check.log");
+		prepareRealLanding(run);
+
+		const result = run.node("land-epic", {
+			FACTORY_CHECK: 'printf ambient >> "$CHECK_LOG"',
+			CHECK_LOG: log,
+		});
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(checkLog(log), "ambient", "the real landing's squash check ran");
+
+		const lines = fullCheckEvents(run.artifacts);
+
+		const ended = lines.find((line) => line.event === "ended");
+		assert.ok(ended, "the squash check wrote an ended line in this Run's artifacts");
+		assert.equal(ended.node, "land-epic", "the ended line names land-epic, the node that landed through factory land");
+		assert.equal(ended.label, "squash check", "the ended line names the squash check as its label");
+		assert.equal(ended.result, "passed", "the ended line says the squash check passed");
 	} finally {
 		run.remove();
 	}

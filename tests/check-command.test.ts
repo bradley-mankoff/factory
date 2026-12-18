@@ -207,6 +207,9 @@ const makeRun = (): Run => {
 		// The Run this test shapes adopts nothing, so it must not inherit the folder of
 		// whatever Run started the shell the tests run in (fac-02k).
 		delete env.ADOPTED_RUN_DIR;
+		// Nor does it inherit a node a Run that started these tests happened to name:
+		// each node under test names its own through FULL_CHECK_NODE (fac-as77.73.1).
+		delete env.FULL_CHECK_NODE;
 
 		return { ...env, ...given };
 	};
@@ -585,6 +588,70 @@ void test("factory-build's land waits for the full-check slot another full check
 		run.remove();
 	}
 });
+
+/** The JSON lines a Run's full checks left in its artifacts folder (`full-check-events`), one object per line. */
+const fullCheckEventsOf = (run: Run): Array<JsonRecord> =>
+	readFileSync(join(run.artifacts, "full-check-events"), "utf8").split("\n").filter(Boolean).map((line) => {
+		const parsed: unknown = JSON.parse(line);
+
+		if (!isRecord(parsed)) {
+			throw new Error(`a full-check event is a JSON object: ${line}`);
+		}
+
+		return parsed;
+	});
+
+/** The waiting and ended lines a site's full check left in its Run's artifacts, naming the node and label the site runs under, and saying the check passed. */
+const assertWaitingAndEndedNameNode = (run: Run, where: string, node: string, label: string): void => {
+	const lines = fullCheckEventsOf(run);
+	const waiting = lines.find((line) => line.event === "waiting");
+	const ended = lines.find((line) => line.event === "ended");
+
+	assert.ok(waiting, `${where} wrote a waiting line while it waited`);
+	assert.equal(waiting.node, node, `${where} waiting line names ${node} as its node`);
+	assert.equal(waiting.label, label, `${where} waiting line names its label`);
+	assert.ok(ended, `${where} wrote an ended line when its check ended`);
+	assert.equal(ended.node, node, `${where} ended line names ${node} as its node`);
+	assert.equal(ended.label, label, `${where} ended line names its label`);
+	assert.equal(ended.result, "passed", `${where} ended line says the check passed`);
+};
+
+for (const site of fullCheckSites) {
+	void test(`${site.workflow}'s ${site.node} names ${site.node} as its node in the waiting and ended lines its check writes`, async () => {
+		const run = makeRun();
+
+		try {
+			const result = await runHeldFullCheckSite(run, site.workflow, site.node, site.given(run.checkLog));
+			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
+			assertWaitingAndEndedNameNode(run, `${site.workflow}'s ${site.node}`, site.node, site.node);
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+/** Every landing node whose squash check runs through bin/land behind the held slot. */
+const landNodeSites = [
+	{ workflow: "factory-build", node: "land", given: ambientWithScoped("factory-build") },
+	{ workflow: "factory-build-gated", node: "land-hold", given: ambientWithScoped("factory-build-gated") },
+	{ workflow: "factory-build-gated", node: "land", given: ambientWithScoped("factory-build-gated") },
+	{ workflow: "factory-task", node: "land", given: ambientOnly },
+];
+
+for (const site of landNodeSites) {
+	void test(`${site.workflow}'s ${site.node} names ${site.node} as its node in the waiting and ended lines its squash check writes`, async () => {
+		const run = makeRun();
+
+		try {
+			const result = await runHeldFullCheckSite(run, site.workflow, site.node, site.given(run.checkLog));
+			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
+			assert.equal(run.ran(), "ambient", `${site.workflow}'s ${site.node} ran the full check once the slot freed`);
+			assertWaitingAndEndedNameNode(run, `${site.workflow}'s ${site.node} squash check`, site.node, "squash check");
+		} finally {
+			run.remove();
+		}
+	});
+}
 
 for (const workflow of ["factory-build", "factory-build-gated"]) {
 	void test(`${workflow}'s scoped check takes no full-check slot: it runs while another full check holds the slot`, async () => {
