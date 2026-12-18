@@ -127,7 +127,13 @@ looks; when the file is missing or older than twice its refreshSeconds it
 runs ~/.local/bin/<source>-snapshot once for a fresh one, when that program
 exists. A page with neither the file nor the program is left out of the
 sidebar, and a file it cannot read, or a program that prints no snapshot,
-shows one plain line on the page, never an error. Page paths sit under the
+shows one plain line on the page, never an error. A bar page whose Bar ships
+a settings program (~/.local/bin/<source>-config) also carries a settings
+icon: its window draws the bar-config/1 document that program's `get` prints
+through this server, and a save, accepted only from the person exactly as
+answering an Ask is, hands the new values to that program's `set`, which
+checks them and refuses a bad one in its own sentence; this server never
+writes a Bar's settings file (fac-as77.24.3). Page paths sit under the
 page's own path, as data.json does, so the Tailscale forward under /hub/
 keeps working on the phone.
 
@@ -139,7 +145,8 @@ Epic (a non-root Epic Bead that is not closed), an EM up, a Run in motion or
 an open Ask, by priority then name A to Z. The port is pinned in one place in
 scripts/install.sh (hub_port), which the login job reads; this server binds
 127.0.0.1 alone and answers GET, plus the POSTs that record an answer,
-change a priority, change the priority floor and set projects going.
+change a priority, change the priority floor, set projects going and hand a
+Bar page's settings save to that Bar's settings program.
 """
 import contextlib
 import importlib.machinery
@@ -1736,11 +1743,12 @@ def change_priority_floor(payload):
 
 # The Bar pages the sidebar can open (fac-as77.24.1): each page's Source in
 # ~/.local/state/bars/, the path segment it answers under this page's own
-# path, and its name in the sidebar. Memory is first; Runs and Usage join
-# this list when their Beads land, and the renderer and snapshot reading
-# below already serve any of them.
+# path, and its name in the sidebar. Memory is first and Usage follows
+# (fac-as77.24.3); Runs joins this list when its Bead lands, and the renderer
+# and snapshot reading below already serve any of them.
 BAR_PAGES = (
     {"source": "memory-bar", "path": "memory", "title": "Memory"},
+    {"source": "usage-bar", "path": "usage", "title": "Usage"},
 )
 _BAR_PROGRAM_CACHE = {}
 _BAR_PROGRAM_ATTEMPTS = {}
@@ -1767,6 +1775,16 @@ def bar_snapshot_program(source):
     return os.path.join(os.path.expanduser("~"), ".local", "bin", f"{source}-snapshot")
 
 
+def bar_config_program(source):
+    """One bar's settings program, printing its bar-config/1 settings on `get` and saving checked values on `set`."""
+    return os.path.join(os.path.expanduser("~"), ".local", "bin", f"{source}-config")
+
+
+def bar_page_has_settings(page):
+    """Whether this Mac can serve one bar page's settings: its settings program is there."""
+    return os.path.isfile(bar_config_program(page["source"]))
+
+
 def bar_page_available(page):
     """Whether this Mac can serve one bar page: its snapshot file is there, or its snapshot program is."""
     return os.path.isfile(bar_snapshot_path(page["source"])) or os.path.isfile(bar_snapshot_program(page["source"]))
@@ -1788,19 +1806,25 @@ def sidebar_pages(prefix, current):
     return pages
 
 
-def parse_bar_snapshot(text):
-    """One snapshot document as data, or None when it is not a bar-snapshot/1 snapshot.
+def parse_bar_document(text, schema, list_key):
+    """One bar document as data, or None when it is not a document of the schema
+    named holding a list under the key named.
 
-    A snapshot the server cannot read as one — not JSON, another schema, no
-    sections list — is no snapshot, never a guess at one.
+    A document the server cannot read as one — not JSON, another schema, no
+    such list — is no document of that kind, never a guess at one.
     """
     try:
-        snapshot = json.loads(text)
+        document = json.loads(text)
     except (ValueError, TypeError):
         return None
-    if not isinstance(snapshot, dict) or snapshot.get("schema") != "bar-snapshot/1" or not isinstance(snapshot.get("sections"), list):
+    if not isinstance(document, dict) or document.get("schema") != schema or not isinstance(document.get(list_key), list):
         return None
-    return snapshot
+    return document
+
+
+def parse_bar_snapshot(text):
+    """One snapshot document as data, or None when it is not a bar-snapshot/1 snapshot."""
+    return parse_bar_document(text, "bar-snapshot/1", "sections")
 
 
 def bar_refresh_seconds(snapshot):
@@ -1848,24 +1872,29 @@ def touch_bar_wanted(source):
         pass
 
 
-def run_bar_snapshot_program(source):
-    """Runs one bar's snapshot program once, handing back the snapshot it printed or None.
+def run_bar_program(program, arguments, parse):
+    """Runs one bar program once with the arguments named, handing back what
+    `parse` makes of what it printed, or None.
 
-    A program that is missing, cannot be run, times out, fails, prints no
-    snapshot or prints bytes that are not text (a UnicodeDecodeError, a
-    ValueError, while its output is decoded) hands back None: the caller
-    falls back to the file, or to one plain line.
+    A program that is missing, cannot be run, times out, fails, prints
+    nothing its parser accepts or prints bytes that are not text (a
+    UnicodeDecodeError, a ValueError, while its output is decoded) hands
+    back None: the caller falls back to the file, or to one plain line.
     """
-    program = bar_snapshot_program(source)
     if not os.path.isfile(program):
         return None
     try:
-        result = subprocess.run([program], capture_output=True, text=True, timeout=15)
+        result = subprocess.run([program, *arguments], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     if result.returncode != 0:
         return None
-    return parse_bar_snapshot(result.stdout)
+    return parse(result.stdout)
+
+
+def run_bar_snapshot_program(source):
+    """Runs one bar's snapshot program once, handing back the snapshot it printed or None."""
+    return run_bar_program(bar_snapshot_program(source), [], parse_bar_snapshot)
 
 
 def bar_snapshot(page):
@@ -1906,6 +1935,68 @@ def bar_page_data(page):
     """One bar page's data: its sidebar, its snapshot, and its plain line when it has none."""
     snapshot, message = bar_snapshot(page)
     return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
+
+
+def parse_bar_config(text):
+    """One settings document as data, or None when it is not a bar-config/1 document."""
+    return parse_bar_document(text, "bar-config/1", "fields")
+
+
+def run_bar_config_get(source):
+    """Runs one bar's settings program's `get` once, handing back its settings document or None.
+
+    A program that is missing, cannot be run, times out, fails, prints no
+    settings document or prints bytes that are not text hands back None: the
+    caller answers with one plain line instead.
+    """
+    return run_bar_program(bar_config_program(source), ["get"], parse_bar_config)
+
+
+def bar_settings(page):
+    """One bar page's settings and its plain line: (settings document or None, line or None)."""
+    settings = run_bar_config_get(page["source"])
+    if settings is None:
+        return None, f"{page['title']} settings are not available right now."
+    return settings, None
+
+
+def save_bar_settings(page, payload):
+    """Hands one save from the settings window to the bar's settings program.
+
+    The payload names the new values, by field id. They go to the program's
+    `set` as one bar-config/1 document on its standard input, and this server
+    writes no settings file of its own: the program checks every value, and
+    either saves them and prints its new settings document, handed back here
+    as (200, its saved line, that document), or refuses them changing nothing
+    and prints its one refusal sentence, handed back as (409, that sentence,
+    None). A program that cannot be run or cannot be understood is (502, one
+    plain line, None).
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("values"), dict):
+        return 400, "the settings change must name the new values", None
+    program = bar_config_program(page["source"])
+    if not os.path.isfile(program):
+        return 502, f"{page['title']} settings are not available right now.", None
+    document = {"schema": "bar-config/1", "values": payload["values"]}
+    try:
+        result = subprocess.run([program, "set"], input=json.dumps(document), capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return 502, "The settings could not be saved right now.", None
+    if result.returncode == 0:
+        settings = parse_bar_config(result.stdout)
+        if settings is None:
+            return 502, "The settings could not be saved right now.", None
+        return 200, "Settings saved.", settings
+    refusal = None
+    try:
+        refusal_document = json.loads(result.stdout)
+    except (ValueError, TypeError):
+        refusal_document = None
+    if isinstance(refusal_document, dict) and isinstance(refusal_document.get("error"), dict):
+        text = refusal_document["error"].get("text")
+        if isinstance(text, str) and text:
+            refusal = text
+    return 409, refusal or "The settings program refused the change.", None
 
 
 # The sidebar both pages carry, written once (fac-as77.24.1): its rules stand
@@ -2986,14 +3077,26 @@ body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; displ
 .snapshot-meter-fill.snapshot-color-red { background-color: #c81e1e; }
 .snapshot-meter-fill.snapshot-color-gray { background-color: #666; }
 .snapshot-unavailable { color: #666; }
+#settings-button { align-self: flex-start; font-size: 1.1rem; margin: 0 0 0.5rem; }
+.settings-window { border: 1px solid #999; padding: 0.6rem; margin: 0 0 1rem; }
+.settings-title { font-size: 1.1rem; font-weight: 700; }
+.settings-group { font-weight: 700; margin-top: 0.6rem; }
+.settings-field { padding: 0.3rem 0; }
+.settings-field-name { font-weight: 600; }
+.settings-help, .settings-message { color: #555; font-size: 0.85rem; }
+.settings-message:empty { display: none; }
+.settings-entry { border-top: 1px solid #ddd; padding: 0.3rem 0; }
+.settings-window input, .settings-window select, .settings-window button { font-size: 1rem; margin: 0.15rem 0.25rem 0.15rem 0; max-width: 100%; box-sizing: border-box; }
 """ + _SIDEBAR_MEDIA_CSS + r"""</style>
 </head>
 <body>
 <button id="menu-button" type="button">Menu</button>
 <nav id="sidebar" aria-label="Pages"></nav>
 <div id="content">
+__SETTINGS_BUTTON__
 <h1 id="page-title">__BAR_TITLE__</h1>
 <main id="snapshot">Loading…</main>
+<div id="settings-window" class="settings-window" hidden></div>
 </div>
 <script>
 """ + _SIDEBAR_JS + r"""// bar-kit's shared wording for a ticking time: under a minute in seconds,
@@ -3237,6 +3340,244 @@ async function loadBar() {
     if (container) {container.textContent = unavailableLine();}
   }
 }
+// The settings window (fac-as77.24.3): what this page's Bar lets the person
+// change, drawn from the bar-config/1 document its settings program printed
+// (`get`, through this server), and handed back to that program (`set`) on a
+// save. The page writes no settings file itself, and a save carries the key
+// the page was served with and is accepted only from the person, exactly as
+// answering an Ask is. A refusal keeps the window and its controls standing
+// and shows the program's own sentence where the person is looking.
+const ACTION_KEY = "__HUB_ACTION_KEY__";
+const settingsReaders = new Map();
+let settingsMessage = null;
+function settingsButton(text, onclick) {
+  const button = makeElement('button', '', text);
+  button.setAttribute('type', 'button');
+  button.onclick = onclick;
+  return button;
+}
+function settingsChoices(field) {
+  return (Array.isArray(field.choices) ? field.choices : []).filter((choice) => choice && typeof choice.id === 'string');
+}
+function settingsDefault(field) {
+  if (field.kind === 'toggle') {return false;}
+  if (field.kind === 'choice') {const choices = settingsChoices(field); return choices.length ? choices[0].id : '';}
+  if (field.kind === 'choices' || field.kind === 'entries') {return [];}
+  return '';
+}
+function settingsControl(field, value) {
+  if (field.kind === 'toggle') {
+    const input = document.createElement('input');
+    input.setAttribute('type', 'checkbox');
+    input.checked = value === true;
+    const label = makeElement('label', 'settings-toggle');
+    label.appendChild(input);
+    label.appendChild(makeElement('span', '', field.name || field.id || ''));
+    return {element: label, read: () => input.checked};
+  }
+  if (field.kind === 'choice') {
+    const select = document.createElement('select');
+    if (field.name) {select.setAttribute('aria-label', field.name);}
+    for (const choice of settingsChoices(field)) {
+      const option = makeElement('option', '', choice.text || choice.id);
+      option.value = choice.id;
+      select.appendChild(option);
+    }
+    select.value = typeof value === 'string' ? value : '';
+    return {element: select, read: () => select.value};
+  }
+  if (field.kind === 'choices') {
+    const container = makeElement('div', 'settings-choices');
+    const choices = settingsChoices(field);
+    const wanted = Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [];
+    const ordered = [];
+    for (const id of wanted) {
+      const found = choices.find((choice) => choice.id === id);
+      if (found && !ordered.includes(found)) {ordered.push(found);}
+    }
+    for (const choice of choices) {
+      if (!ordered.includes(choice)) {ordered.push(choice);}
+    }
+    const rows = [];
+    for (const choice of ordered) {
+      const row = makeElement('div', 'settings-choice');
+      row.setAttribute('data-choice', choice.id);
+      const input = document.createElement('input');
+      input.setAttribute('type', 'checkbox');
+      input.value = choice.id;
+      input.checked = wanted.includes(choice.id);
+      const label = makeElement('label', '');
+      label.appendChild(input);
+      label.appendChild(makeElement('span', '', choice.text || choice.id));
+      row.appendChild(label);
+      const entry = {id: choice.id, row, input};
+      const move = (step) => {
+        const at = rows.indexOf(entry);
+        const to = at + step;
+        if (to < 0 || to >= rows.length) {return;}
+        rows.splice(at, 1);
+        rows.splice(to, 0, entry);
+        for (const each of rows) {container.appendChild(each.row);}
+      };
+      const up = settingsButton('Move up', () => move(-1));
+      up.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' up');
+      const down = settingsButton('Move down', () => move(1));
+      down.setAttribute('aria-label', 'Move ' + (choice.text || choice.id) + ' down');
+      row.appendChild(up);
+      row.appendChild(down);
+      rows.push(entry);
+      container.appendChild(row);
+    }
+    return {element: container, read: () => rows.filter((entry) => entry.input.checked).map((entry) => entry.id)};
+  }
+  if (field.kind === 'number') {
+    const input = document.createElement('input');
+    input.setAttribute('type', 'number');
+    if (field.name) {input.setAttribute('aria-label', field.name);}
+    for (const attribute of ['min', 'max', 'step']) {
+      if (field[attribute] !== undefined && field[attribute] !== null) {input.setAttribute(attribute, String(field[attribute]));}
+    }
+    input.value = value === null || value === undefined ? '' : String(value);
+    const wrap = makeElement('span', '');
+    wrap.appendChild(input);
+    if (field.unit) {wrap.appendChild(makeElement('span', 'settings-unit', String(field.unit)));}
+    return {element: wrap, read: () => {
+      if (input.value === '') {return null;}
+      const number = Number(input.value);
+      return Number.isFinite(number) ? number : null;
+    }};
+  }
+  if (field.kind === 'text') {
+    const input = document.createElement('input');
+    input.setAttribute('type', 'text');
+    if (field.name) {input.setAttribute('aria-label', field.name);}
+    input.value = typeof value === 'string' ? value : '';
+    return {element: input, read: () => input.value};
+  }
+  if (field.kind === 'entries') {
+    const container = makeElement('div', 'settings-entries');
+    const entryFields = (Array.isArray(field.entryFields) ? field.entryFields : []).filter((entryField) => entryField && typeof entryField === 'object');
+    const entries = [];
+    function addEntry(entryValue) {
+      const source = entryValue && typeof entryValue === 'object' ? entryValue : {};
+      const row = makeElement('div', 'settings-entry');
+      const readers = new Map();
+      for (const entryField of entryFields) {renderSettingsField(entryField, row, source[entryField.id], readers);}
+      const entry = {row, readers};
+      row.appendChild(settingsButton('Remove', () => {
+        const at = entries.indexOf(entry);
+        if (at >= 0) {entries.splice(at, 1);}
+        row.remove();
+      }));
+      container.appendChild(row);
+      entries.push(entry);
+    }
+    for (const entryValue of Array.isArray(value) ? value : []) {addEntry(entryValue);}
+    container.appendChild(settingsButton('Add entry', () => {
+      const defaults = {};
+      for (const entryField of entryFields) {
+        if (typeof entryField.id === 'string') {defaults[entryField.id] = Object.prototype.hasOwnProperty.call(entryField, 'value') ? entryField.value : settingsDefault(entryField);}
+      }
+      addEntry(defaults);
+    }));
+    return {element: container, read: () => entries.map((entry) => {
+      const entryValues = {};
+      for (const entryField of entryFields) {
+        if (typeof entryField.id === 'string' && entry.readers.has(entryField.id)) {entryValues[entryField.id] = entry.readers.get(entryField.id)();}
+      }
+      return entryValues;
+    })};
+  }
+  return {element: makeElement('span', 'settings-unavailable', 'Unavailable'), read: () => value};
+}
+function renderSettingsField(field, container, value, readers) {
+  const box = makeElement('div', 'settings-field');
+  if (typeof field.id === 'string') {box.setAttribute('data-field', field.id);}
+  if (field.kind !== 'toggle' && field.name) {box.appendChild(makeElement('div', 'settings-field-name', field.name));}
+  const help = [];
+  if (typeof field.help === 'string' && field.help) {help.push(field.help);}
+  if (typeof field.patternText === 'string' && field.patternText) {help.push(field.patternText);}
+  if (help.length) {box.appendChild(makeElement('div', 'settings-help', help.join(' ')));}
+  const control = settingsControl(field, value);
+  box.appendChild(control.element);
+  if (typeof field.id === 'string') {readers.set(field.id, control.read);}
+  container.appendChild(box);
+}
+function drawSettings(settings, messageText) {
+  const settingsWindow = document.getElementById('settings-window');
+  if (!settingsWindow) {return;}
+  settingsWindow.textContent = '';
+  settingsReaders.clear();
+  const title = settings && typeof settings.title === 'string' && settings.title ? settings.title : 'Settings';
+  settingsWindow.appendChild(makeElement('div', 'settings-title', title));
+  settingsMessage = makeElement('div', 'settings-message', messageText || '');
+  settingsWindow.appendChild(settingsMessage);
+  const fields = settings && Array.isArray(settings.fields) ? settings.fields : [];
+  let group = null;
+  for (const field of fields) {
+    if (!field || typeof field !== 'object') {continue;}
+    if (field.group && field.group !== group) {
+      settingsWindow.appendChild(makeElement('div', 'settings-group', field.group));
+      group = field.group;
+    }
+    renderSettingsField(field, settingsWindow, field.value, settingsReaders);
+  }
+  const actions = makeElement('div', 'settings-actions');
+  actions.appendChild(settingsButton('Save settings', () => saveSettings()));
+  actions.appendChild(settingsButton('Close', () => {settingsWindow.hidden = true;}));
+  settingsWindow.appendChild(actions);
+  settingsWindow.hidden = false;
+}
+function showSettingsUnavailable(settingsWindow, message) {
+  settingsWindow.textContent = '';
+  settingsWindow.appendChild(makeElement('p', 'settings-unavailable', message || 'Settings are not available right now.'));
+}
+async function openSettings() {
+  const settingsWindow = document.getElementById('settings-window');
+  if (!settingsWindow) {return;}
+  settingsWindow.hidden = false;
+  settingsWindow.textContent = '';
+  settingsWindow.appendChild(makeElement('div', 'settings-message', 'Loading settings\u2026'));
+  try {
+    const answer = await fetch(pagePrefix() + 'settings.json');
+    const data = await answer.json();
+    if (data && data.settings) {
+      drawSettings(data.settings, data.message);
+    } else {
+      showSettingsUnavailable(settingsWindow, data && data.message);
+    }
+  } catch (error) {
+    showSettingsUnavailable(settingsWindow);
+  }
+}
+async function saveSettings() {
+  const values = {};
+  for (const [id, read] of settingsReaders) {values[id] = read();}
+  if (settingsMessage) {settingsMessage.textContent = '';}
+  try {
+    const answer = await fetch(pagePrefix() + 'settings', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Hub-Key': ACTION_KEY},
+      body: JSON.stringify({values}),
+    });
+    const data = await answer.json().catch(() => ({}));
+    if (data && data.settings) {
+      drawSettings(data.settings, data.message || 'Settings saved.');
+    } else if (settingsMessage) {
+      settingsMessage.textContent = (data && data.message) || 'Settings could not be saved right now.';
+    }
+  } catch (error) {
+    if (settingsMessage) {settingsMessage.textContent = 'Settings could not be saved right now.';}
+  }
+}
+function wireSettingsButton() {
+  const button = document.getElementById('settings-button');
+  const settingsWindow = document.getElementById('settings-window');
+  if (settingsWindow) {settingsWindow.hidden = true;}
+  if (!button) {return;}
+  button.onclick = () => openSettings();
+}
+wireSettingsButton();
 loadBar();
 setInterval(loadBar, 5000);
 </script>
@@ -3254,12 +3595,14 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 class Hub(BaseHTTPRequestHandler):
-    """Answers GET / with the page, GET /data.json with its data, GET /<page>/ and
-    GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1)
+    """Answers GET / with the page, GET /data.json with its data, GET /<page>/,
+    GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1),
+    GET /<page>/settings.json with a bar page's settings (fac-as77.24.3)
     and GET /demos/<file> with a demo video this server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
-    floor at POST /floor and sets projects going at POST /go and POST /go-all,
-    from the person alone, and refuses the rest."""
+    floor at POST /floor, sets projects going at POST /go and POST /go-all and
+    hands a settings save at POST /<page>/settings to that page's Bar settings
+    program, from the person alone, and refuses the rest."""
 
     def log_message(self, *args):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
@@ -3280,6 +3623,11 @@ class Hub(BaseHTTPRequestHandler):
         else:
             served = False
             for page in BAR_PAGES:
+                if path == f"/{page['path']}/settings.json":
+                    settings, message = bar_settings(page)
+                    self.answer(200, "application/json", json.dumps({"title": page["title"], "settings": settings, "message": message}).encode())
+                    served = True
+                    break
                 if path == f"/{page['path']}/data.json":
                     self.answer(200, "application/json", json.dumps(bar_page_data(page)).encode())
                     served = True
@@ -3294,7 +3642,13 @@ class Hub(BaseHTTPRequestHandler):
                     break
                 if path == f"/{page['path']}/":
                     touch_bar_wanted(page["source"])
-                    self.answer(200, "text/html; charset=utf-8", BAR_PAGE.replace("__BAR_TITLE__", page["title"]).encode())
+                    settings_button = '<button id="settings-button" type="button" aria-label="Settings">\u2699\ufe0f</button>' if bar_page_has_settings(page) else ""
+                    page_html = (
+                        BAR_PAGE.replace("__BAR_TITLE__", page["title"])
+                        .replace("__HUB_ACTION_KEY__", ACTION_KEY)
+                        .replace("__SETTINGS_BUTTON__", settings_button)
+                    )
+                    self.answer(200, "text/html; charset=utf-8", page_html.encode())
                     served = True
                     break
             if not served:
@@ -3356,14 +3710,16 @@ class Hub(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        """Records one Ask's answer, changes a priority or the floor, or sets projects going, from the person alone.
+        """Records one Ask's answer, changes a priority or the floor, sets projects going or hands a Bar page's settings save to its settings program, from the person alone.
 
         Every action is refused — and changes nothing — unless it carries the
         key the page was served with and arrives at the loopback address at this
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (authorized). The writes this server ever
-        takes are POST /answer, POST /priority, POST /floor, POST /go and
-        POST /go-all; every other POST is refused as before.
+        takes are POST /answer, POST /priority, POST /floor, POST /go,
+        POST /go-all and POST /<page>/settings, which hands a bar page's
+        settings save to that bar's settings program and writes nothing
+        itself (fac-as77.24.3); every other POST is refused as before.
         """
         path = urlsplit(self.path).path
         # Every write this server takes, with the refusal its guard answers in
@@ -3375,6 +3731,15 @@ class Hub(BaseHTTPRequestHandler):
             "/go-all": (set_all_projects_going, "only the person can set projects going from this page"),
             "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
         }
+        # A bar page's settings save (fac-as77.24.3): one POST under each bar
+        # page's own path, guarded exactly as an answer is, handing the new
+        # values to that bar's settings program. Its handler also hands back
+        # the program's new settings document, answered beside the message.
+        for bar_page in BAR_PAGES:
+            actions[f"/{bar_page['path']}/settings"] = (
+                lambda payload, page=bar_page: save_bar_settings(page, payload),
+                "only the person can change settings from this page",
+            )
         if path not in actions:
             self.answer(405, "text/plain; charset=utf-8", b"read only\n", headers=(("Allow", "GET"),))
             return
@@ -3393,8 +3758,14 @@ class Hub(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
         except (ValueError, UnicodeDecodeError):
             payload = None
-        status, message = handler(payload)
-        self.answer(status, "application/json", json.dumps({"message": message}).encode())
+        # Every handler hands back its status and its message; a settings
+        # handler also hands back its program's new settings document as a
+        # third item, where the other handlers hand back no third item.
+        status, message, *settings_document = handler(payload)
+        body = {"message": message}
+        if settings_document and settings_document[0] is not None:
+            body["settings"] = settings_document[0]
+        self.answer(status, "application/json", json.dumps(body).encode())
 
     def read_only(self):
         """Refuses every request that would change anything but an answer."""
