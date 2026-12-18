@@ -835,6 +835,13 @@ void test("the Project Manager's instructions say the Epic Manager runs epic-rea
 	assert.match(flat, /A Bead's own landing keeps its current title\./, "a Bead's landing keeps its title");
 });
 
+void test("the Project Manager's instructions say factory land removes the EM's worktree only when it holds nothing the landing did not take, and otherwise keeps and names it", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /removes its worktree only when the worktree holds nothing the landing did not take/, "the worktree is removed only when it is clean the same way");
+	assert.match(flat, /no uncommitted or untracked file and no commit origin does not have, read by a short script with no model call/, "the check names uncommitted and untracked files and commits origin does not have, with no model call");
+	assert.match(flat, /the landing keeps the worktree, still closes the Epic and its tab, and says in one sentence which worktree it kept and what it holds/, "a worktree holding unsaved work is kept and named while the Epic and tab still close");
+});
+
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /moving develop onto main keeps its own landing Ask/);
