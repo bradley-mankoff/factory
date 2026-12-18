@@ -1198,6 +1198,83 @@ void test("with the epic review's approval of its head, factory land lands the E
 	}
 });
 
+/**
+ * What every kept-worktree landing shares, whatever the worktree held: develop moved, the
+ * output names the worktree it kept, the Epic Bead is closed with the landing as its reason,
+ * and herdr is still asked to close the EM's tab. Each kept-worktree test then checks only
+ * what its own worktree held and that the output names it.
+ */
+function assertKeptWorktreeLanding(mac: Mac, result: ReturnType<Mac["run"]>, developBefore: string): void {
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.notEqual(ref(mac, "develop"), developBefore, "develop moved: the Epic branch landed");
+	assert.ok(result.stdout.includes(mac.epicWorktree), "the output names the worktree it kept");
+	assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is still closed by the landing");
+	assert.match(mac.bead(epic).close_reason ?? "", /squashed onto develop and pushed it/, "the Epic is closed with the landing as its reason");
+	assert.ok(
+		mac.herdrCalls().some((call) => call.startsWith("tab close")),
+		"herdr is still asked to close the EM's tab",
+	);
+}
+
+void test("factory land keeps the EM's worktree when it holds an untracked file, names it, and still closes the Epic and its tab", () => {
+	const mac = makeMac();
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "notes.txt"), "the EM's notes\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assertKeptWorktreeLanding(mac, result, before);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.ok(existsSync(join(mac.epicWorktree, "notes.txt")), "the untracked file still stands in the kept worktree");
+		assert.match(result.stdout, /untracked file notes\.txt/, "the output names the untracked file the worktree holds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land keeps the EM's worktree when it holds a commit origin does not have, names it, and still closes the Epic and its tab", () => {
+	const mac = makeMac();
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "epic-extra.txt"), "the unpushed commit's work\n");
+		git(mac.epicWorktree, "add", "epic-extra.txt");
+		git(mac.epicWorktree, "commit", "-qm", "Epic work, unpushed");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assertKeptWorktreeLanding(mac, result, before);
+		assert.equal(fileAt(mac, "develop", "epic-extra.txt"), "the unpushed commit's work\n", "the landed work reached develop");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree is kept");
+		assert.match(result.stdout, /commit origin does not have: Epic work, unpushed/, "the output names the unpushed commit the worktree holds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land keeps the EM's worktree when it holds an uncommitted change, names it, and still closes the Epic and its tab", () => {
+	const mac = makeMac();
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "epic.txt"), "the EM's unsaved edit\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assertKeptWorktreeLanding(mac, result, before);
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the landed work reached develop without the unsaved edit");
+		assert.equal(readFileSync(join(mac.epicWorktree, "epic.txt"), "utf8"), "the EM's unsaved edit\n", "the unsaved edit still stands in the kept worktree");
+		assert.match(result.stdout, /uncommitted change to epic\.txt/, "the output names the uncommitted change the worktree holds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("with the epic review's approval on a project with no develop, factory land lands the Epic branch on main", () => {
 	const mac = makeMac({ develop: false });
 
