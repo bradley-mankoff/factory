@@ -111,6 +111,26 @@ Manager was told — report-pm alone would only hold its Notice for the
 project's next session. Building the data sends nothing, and nothing starts
 until the person taps.
 
+The page carries a sidebar of its pages (fac-as77.24.1): Main, and one page
+per Bar Snapshot this Mac can serve, Memory first. A wide screen shows the
+sidebar always; a narrow one keeps it behind a menu button at the top, so
+the page keeps its full width. A Bar Snapshot (bar-snapshot/1, owned by the
+bar-kit project) is one JSON document: a label and sections of the kinds
+figures, meters, list, groups, links and notice, every number already
+formatted by the Bar that wrote it, colours as words and times in ISO 8601.
+One HTML renderer here draws any snapshot, so every later Bar page is drawn
+the same way. The server reads each snapshot from
+~/.local/state/bars/<source>.json and starts no process for it; while a Bar
+page is open it touches ~/.local/state/bars/<source>.wanted, which lets the
+Bar read its expensive detail (memory-bar's process list) while someone
+looks; when the file is missing or older than twice its refreshSeconds it
+runs ~/.local/bin/<source>-snapshot once for a fresh one, when that program
+exists. A page with neither the file nor the program is left out of the
+sidebar, and a file it cannot read, or a program that prints no snapshot,
+shows one plain line on the page, never an error. Page paths sit under the
+page's own path, as data.json does, so the Tailscale forward under /hub/
+keeps working on the phone.
+
 "In motion" is the Spec's rule: a project is in motion when one of its Epic
 Managers is up or one of its Runs is running or paused, an EM is in motion
 when its pane is up with an agent in it, and the top counts name the projects,
@@ -1714,6 +1734,238 @@ def change_priority_floor(payload):
     return 200, (result.stdout.strip() or f"priority floor is now {'no floor' if floor is None else f'P{floor}'}")
 
 
+# The Bar pages the sidebar can open (fac-as77.24.1): each page's Source in
+# ~/.local/state/bars/, the path segment it answers under this page's own
+# path, and its name in the sidebar. Memory is first; Runs and Usage join
+# this list when their Beads land, and the renderer and snapshot reading
+# below already serve any of them.
+BAR_PAGES = (
+    {"source": "memory-bar", "path": "memory", "title": "Memory"},
+)
+_BAR_PROGRAM_CACHE = {}
+_BAR_PROGRAM_ATTEMPTS = {}
+_BAR_PROGRAM_LOCK = threading.Lock()
+
+
+def bars_folder():
+    """The folder the bars publish their snapshots and wanted markers in."""
+    return os.path.join(os.path.expanduser("~"), ".local", "state", "bars")
+
+
+def bar_snapshot_path(source):
+    """One bar's snapshot file."""
+    return os.path.join(bars_folder(), f"{source}.json")
+
+
+def bar_wanted_path(source):
+    """One bar's wanted marker, touched while one of its pages is open."""
+    return os.path.join(bars_folder(), f"{source}.wanted")
+
+
+def bar_snapshot_program(source):
+    """One bar's snapshot program, printing a fresh snapshot on stdout."""
+    return os.path.join(os.path.expanduser("~"), ".local", "bin", f"{source}-snapshot")
+
+
+def bar_page_available(page):
+    """Whether this Mac can serve one bar page: its snapshot file is there, or its snapshot program is."""
+    return os.path.isfile(bar_snapshot_path(page["source"])) or os.path.isfile(bar_snapshot_program(page["source"]))
+
+
+def sidebar_pages(prefix, current):
+    """The sidebar's pages, each address relative to the page carrying it.
+
+    Main's address is the page's own path; a bar page under it is named from
+    the same root, so the links work on the Mac and through the Tailscale
+    /hub/ mount alike. `current` names the page open ("main", or a bar
+    page's path segment), and a bar page with neither file nor program on
+    this Mac is left out.
+    """
+    pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
+    for page in BAR_PAGES:
+        if bar_page_available(page):
+            pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
+    return pages
+
+
+def parse_bar_snapshot(text):
+    """One snapshot document as data, or None when it is not a bar-snapshot/1 snapshot.
+
+    A snapshot the server cannot read as one — not JSON, another schema, no
+    sections list — is no snapshot, never a guess at one.
+    """
+    try:
+        snapshot = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(snapshot, dict) or snapshot.get("schema") != "bar-snapshot/1" or not isinstance(snapshot.get("sections"), list):
+        return None
+    return snapshot
+
+
+def bar_refresh_seconds(snapshot):
+    """How often one snapshot's bar refreshes while someone looks, or 60 seconds when it names none."""
+    value = snapshot.get("refreshSeconds") if isinstance(snapshot, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 60
+
+
+def read_bar_snapshot(source):
+    """One bar's snapshot file as (snapshot or None, needs a fresh one, refreshSeconds).
+
+    The file needs a fresh one when it is missing, cannot be read as a
+    snapshot, or is older than twice the snapshot's own refreshSeconds.
+    """
+    path = bar_snapshot_path(source)
+    # A file holding bytes that are not text raises UnicodeDecodeError (a
+    # ValueError) on read: it is unreadable like any other, never an error
+    # shown to the person.
+    try:
+        with open(path) as handle:
+            text = handle.read()
+        modified = os.path.getmtime(path)
+    except (OSError, ValueError):
+        return None, True, 60
+    snapshot = parse_bar_snapshot(text)
+    if snapshot is None:
+        return None, True, 60
+    refresh = bar_refresh_seconds(snapshot)
+    return snapshot, time.time() - modified > 2 * refresh, refresh
+
+
+def touch_bar_wanted(source):
+    """Touches one bar's wanted marker, so it reads its expensive detail while its page is open.
+
+    A touch that cannot be written changes nothing the person sees, so it is
+    left alone rather than failing the page over it.
+    """
+    try:
+        os.makedirs(bars_folder(), exist_ok=True)
+        path = bar_wanted_path(source)
+        with open(path, "a"):
+            pass
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def run_bar_snapshot_program(source):
+    """Runs one bar's snapshot program once, handing back the snapshot it printed or None.
+
+    A program that is missing, cannot be run, times out, fails, prints no
+    snapshot or prints bytes that are not text (a UnicodeDecodeError, a
+    ValueError, while its output is decoded) hands back None: the caller
+    falls back to the file, or to one plain line.
+    """
+    program = bar_snapshot_program(source)
+    if not os.path.isfile(program):
+        return None
+    try:
+        result = subprocess.run([program], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if result.returncode != 0:
+        return None
+    return parse_bar_snapshot(result.stdout)
+
+
+def bar_snapshot(page):
+    """One bar page's snapshot and its plain line: (snapshot or None, line or None).
+
+    While the page is open the wanted marker is touched. A fresh file is
+    read as it stands and no process is started for it. A missing or stale
+    file runs the snapshot program once — a fresh answer is served from
+    that one run until the snapshot's own refreshSeconds pass, and a
+    failing program is not asked again sooner — and a stale readable file
+    is served when the program cannot answer. With neither, the one plain
+    line is handed back instead of a snapshot.
+    """
+    source = page["source"]
+    touch_bar_wanted(source)
+    snapshot, needs_fresh, refresh = read_bar_snapshot(source)
+    if snapshot is not None and not needs_fresh:
+        return snapshot, None
+    if os.path.isfile(bar_snapshot_program(source)):
+        with _BAR_PROGRAM_LOCK:
+            now = time.monotonic()
+            cached = _BAR_PROGRAM_CACHE.get(source)
+            if cached is not None and now - cached["at"] < cached["refresh"]:
+                return cached["snapshot"], None
+            attempted = _BAR_PROGRAM_ATTEMPTS.get(source)
+            if attempted is None or now - attempted >= refresh:
+                _BAR_PROGRAM_ATTEMPTS[source] = now
+                fresh = run_bar_snapshot_program(source)
+                if fresh is not None:
+                    _BAR_PROGRAM_CACHE[source] = {"at": now, "snapshot": fresh, "refresh": bar_refresh_seconds(fresh)}
+                    return fresh, None
+    if snapshot is not None:
+        return snapshot, None
+    return None, f"{page['title']} is not available right now."
+
+
+def bar_page_data(page):
+    """One bar page's data: its sidebar, its snapshot, and its plain line when it has none."""
+    snapshot, message = bar_snapshot(page)
+    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
+
+
+# The sidebar both pages carry, written once (fac-as77.24.1): its rules stand
+# at the head of each page's style, its wide and narrow screens at the foot
+# of the style, where they override the head, and its script where each
+# page's own script stands. A change to the sidebar is made here once and
+# both pages take it.
+_SIDEBAR_CSS = """#menu-button { display: none; font-size: 1rem; margin: 0 0 0.5rem; align-self: flex-start; }
+#sidebar { display: none; }
+#sidebar.open { display: block; }
+#sidebar a { display: block; padding: 0.4rem 0; }
+#sidebar a[aria-current="page"] { font-weight: 700; }
+"""
+_SIDEBAR_MEDIA_CSS = """@media (max-width: 720px) {
+#sidebar { display: none; }
+#sidebar.open { display: block; }
+#menu-button { display: block; }
+}
+@media (min-width: 721px) {
+body { margin: 1rem auto; padding: 0 1rem; box-sizing: border-box; max-width: 1200px; flex-direction: row; align-items: flex-start; }
+#sidebar { display: block; width: 180px; flex: none; padding-right: 1rem; }
+#menu-button { display: none; }
+}
+"""
+_SIDEBAR_JS = """// The address answers and data are asked for at: this page's own address,
+// slash-ended. The same rule load() builds its data address by, so an answer
+// posts through the /hub/ mount on the phone and to the Mac's root alike.
+function pagePrefix() {
+  return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+}
+// The sidebar's pages, drawn fresh with each data arrival so a page this
+// Mac gains or loses appears and goes without a reload: Main itself, and
+// each bar page it can serve, each address relative to this page (the
+// server names them so), with the open page marked. The menu button at
+// the top opens and closes it on a narrow screen; a wide screen shows it
+// always, by CSS, and the button hidden.
+function renderSidebar(pages) {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar) {return;}
+  sidebar.textContent = '';
+  for (const page of pages || [{title: 'Main', href: './', current: true}]) {
+    const link = document.createElement('a');
+    link.textContent = page.title;
+    link.href = page.href;
+    if (page.current) {link.setAttribute('aria-current', 'page');}
+    sidebar.appendChild(link);
+  }
+}
+function wireMenuButton() {
+  const button = document.getElementById('menu-button');
+  const sidebar = document.getElementById('sidebar');
+  if (!button || !sidebar) {return;}
+  button.onclick = () => {
+    sidebar.className = sidebar.className.split(' ').includes('open') ? '' : 'open';
+  };
+}
+wireMenuButton();
+"""
+
+
 PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1721,8 +1973,9 @@ PAGE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Factory — in motion</title>
 <style>
-body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; }
-h1 { font-size: 1.25rem; }
+body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; display: flex; flex-direction: column; }
+#content { flex: 1; min-width: 0; width: 100%; }
+""" + _SIDEBAR_CSS + r"""h1 { font-size: 1.25rem; }
 #counts { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
 details { border-top: 1px solid #ccc; padding: 0.6rem 0; }
 summary { cursor: pointer; font-weight: 600; }
@@ -1747,16 +2000,17 @@ details details details { margin-left: 1.5rem; }
 #global { margin: 0.5rem 0 1rem; }
 #global button, #global select { font-size: 1rem; margin-left: 0.5rem; }
 summary select, summary button { font-size: 1rem; margin-left: 0.5rem; }
-@media (min-width: 721px) {
-body { margin: 1rem auto; padding: 0 1rem; box-sizing: border-box; max-width: 1200px; }
-}
-</style>
+""" + _SIDEBAR_MEDIA_CSS + r"""</style>
 </head>
 <body>
+<button id="menu-button" type="button">Menu</button>
+<nav id="sidebar" aria-label="Pages"></nav>
+<div id="content">
 <h1>Factory</h1>
 <p id="counts">Loading…</p>
 <section id="global"></section>
 <main id="projects"></main>
+</div>
 <script>
 // The key this page was served with. An action posts it back, and the server
 // refuses an action without it, so another website in the browser cannot
@@ -1879,13 +2133,7 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
   }
   seenAsks.set(sectionKey, current);
 }
-// The address answers and data are asked for at: this page's own address,
-// slash-ended. The same rule load() builds its data address by, so an answer
-// posts through the /hub/ mount on the phone and to the Mac's root alike.
-function pagePrefix() {
-  return location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
-}
-// One action sent to the server with the page's key, then the page reloads
+""" + _SIDEBAR_JS + r"""// One action sent to the server with the page's key, then the page reloads
 // its data so the action's effect shows. An action that cannot be sent says
 // so in its entry's message span; a refusal shows the server's own message
 // there, where the person is looking, and so does a success: the server's own
@@ -2583,6 +2831,7 @@ function counted(count, word) {
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
 function render(data) {
+  renderSidebar(data.pages);
   renderGlobal(data, document.getElementById('global'));
   document.getElementById('counts').textContent =
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
@@ -2683,6 +2932,319 @@ setInterval(load, 5000);
 """
 
 
+# One bar page (fac-as77.24.1): the sidebar, and the one HTML renderer that
+# draws any Bar Snapshot the server hands it. The page asks for its data by
+# a name relative to its own address and asks again every few seconds, so
+# the server's wanted touch stands while the page is open and its ticking
+# times recount as they pass. Every number is drawn exactly as the bar
+# formatted it; the one exception is a ticking time, whose text is rebuilt
+# from the instant the snapshot carries, in bar-kit's shared wording. A
+# snapshot's words are only ever set as text, never as markup.
+BAR_PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__BAR_TITLE__ — Factory</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 1rem; max-width: 720px; display: flex; flex-direction: column; }
+#content { flex: 1; min-width: 0; width: 100%; }
+""" + _SIDEBAR_CSS + r""".snapshot-section { border-top: 1px solid #ccc; padding: 0.6rem 0; }
+.snapshot-section-title { font-weight: 700; font-size: 1.05rem; }
+.snapshot-section-subtitle { color: #555; margin-top: 0.15rem; }
+.snapshot-label { font-size: 1.1rem; margin: 0.5rem 0 1rem; }
+.snapshot-figure { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; }
+.snapshot-meter { padding: 0.3rem 0; }
+.snapshot-meter-row { display: flex; justify-content: space-between; gap: 1rem; }
+.snapshot-meter-track { background: #e5e5e5; border-radius: 3px; height: 6px; margin: 0.25rem 0; }
+.snapshot-meter-fill { height: 6px; border-radius: 3px; }
+.snapshot-meter-reset, .snapshot-meter-note { color: #555; font-size: 0.85rem; }
+.snapshot-columns, .snapshot-row { display: flex; gap: 0.75rem; padding: 0.15rem 0; }
+.snapshot-columns { font-weight: 700; color: #555; font-size: 0.85rem; }
+.snapshot-column, .snapshot-cell { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.snapshot-align-right { text-align: right; }
+.snapshot-align-center { text-align: center; }
+.snapshot-search { font-size: 1rem; width: 100%; box-sizing: border-box; margin: 0.25rem 0; }
+.snapshot-group-item { padding: 0.2rem 0; }
+.snapshot-group-head { display: flex; justify-content: space-between; gap: 1rem; }
+.snapshot-group-title { font-weight: 600; }
+.snapshot-group-subtitle { color: #555; font-size: 0.85rem; }
+.snapshot-group-value { font-variant-numeric: tabular-nums; }
+.snapshot-waiting { display: block; text-align: right; color: #555; font-size: 0.85rem; }
+.snapshot-group-children { margin-left: 1rem; border-left: 1px solid #ddd; padding-left: 0.5rem; }
+.snapshot-link { display: block; padding: 0.25rem 0; }
+.snapshot-link-subtitle { display: block; color: #555; font-size: 0.85rem; }
+.snapshot-note, .snapshot-updated { color: #555; font-size: 0.85rem; margin-top: 0.25rem; }
+.snapshot-color-green { color: #1a7f37; }
+.snapshot-color-yellow { color: #8a6100; }
+.snapshot-color-orange { color: #c75b12; }
+.snapshot-color-red { color: #c81e1e; }
+.snapshot-color-gray { color: #666; }
+.snapshot-meter-fill.snapshot-color-green { background-color: #1a7f37; }
+.snapshot-meter-fill.snapshot-color-yellow { background-color: #d9a400; }
+.snapshot-meter-fill.snapshot-color-orange { background-color: #c75b12; }
+.snapshot-meter-fill.snapshot-color-red { background-color: #c81e1e; }
+.snapshot-meter-fill.snapshot-color-gray { background-color: #666; }
+.snapshot-unavailable { color: #666; }
+""" + _SIDEBAR_MEDIA_CSS + r"""</style>
+</head>
+<body>
+<button id="menu-button" type="button">Menu</button>
+<nav id="sidebar" aria-label="Pages"></nav>
+<div id="content">
+<h1 id="page-title">__BAR_TITLE__</h1>
+<main id="snapshot">Loading…</main>
+</div>
+<script>
+""" + _SIDEBAR_JS + r"""// bar-kit's shared wording for a ticking time: under a minute in seconds,
+// then minutes, then hours and minutes, then days and hours; a countdown
+// to an instant reads with an "in" before it, and a time already past
+// reads as zero. The bar formats every other number itself.
+function tickingText(seconds, countingDown) {
+  const total = Math.max(0, Math.floor(seconds));
+  let wording;
+  if (total >= 86400) {wording = Math.floor(total / 86400) + 'd' + Math.floor((total % 86400) / 3600) + 'h';}
+  else if (total >= 3600) {wording = Math.floor(total / 3600) + 'h' + Math.floor((total % 3600) / 60) + 'm';}
+  else if (total >= 60) {wording = Math.floor(total / 60) + 'm';}
+  else {wording = total + 's';}
+  return countingDown ? 'in ' + wording : wording;
+}
+function displayedText(value) {
+  if (!value || typeof value !== 'object') {return 'Unavailable';}
+  const now = Date.now();
+  if (value.until) {
+    const at = Date.parse(value.until);
+    if (!Number.isNaN(at)) {return tickingText((at - now) / 1000, true);}
+  }
+  if (value.since) {
+    const at = Date.parse(value.since);
+    if (!Number.isNaN(at)) {return tickingText((now - at) / 1000, false);}
+  }
+  return typeof value.text === 'string' ? value.text : 'Unavailable';
+}
+const SNAPSHOT_COLORS = ['green', 'yellow', 'orange', 'red', 'gray'];
+function colorWordClass(word) {
+  return SNAPSHOT_COLORS.includes(word) ? ' snapshot-color-' + word : '';
+}
+function valueClass(value) {
+  const word = colorWordClass(value && value.color);
+  if (word) {return word;}
+  return value && (value.value === null || value.value === undefined) ? ' snapshot-unavailable' : '';
+}
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) {element.className = className;}
+  if (text !== undefined) {element.textContent = text;}
+  return element;
+}
+function valueSpan(value, baseClass) {
+  return makeElement('span', baseClass + valueClass(value), displayedText(value));
+}
+function openableLink(url, className) {
+  const safe = typeof url === 'string' && /^https?:\/\//i.test(url);
+  const element = document.createElement(safe ? 'a' : 'span');
+  element.className = className;
+  if (safe) {element.href = url;}
+  return element;
+}
+function sectionHeader(section, container) {
+  if (section.title) {container.appendChild(makeElement('div', 'snapshot-section-title', section.title));}
+  if (section.subtitle) {container.appendChild(makeElement('div', 'snapshot-section-subtitle', section.subtitle));}
+}
+function meterFill(item) {
+  const fill = makeElement('div', 'snapshot-meter-fill' + colorWordClass(item.value && item.value.color));
+  const percent = Math.round(Math.min(1, Math.max(0, item.fraction)) * 10000) / 100;
+  fill.setAttribute('style', 'width:' + percent + '%');
+  return fill;
+}
+function renderMeters(section, container) {
+  for (const item of section.items || []) {
+    const row = makeElement('div', 'snapshot-meter');
+    const head = makeElement('div', 'snapshot-meter-row');
+    head.appendChild(makeElement('span', 'snapshot-meter-name', item.name || ''));
+    head.appendChild(valueSpan(item.value, 'snapshot-meter-value'));
+    row.appendChild(head);
+    if (typeof item.fraction === 'number' && Number.isFinite(item.fraction)) {
+      const track = makeElement('div', 'snapshot-meter-track');
+      track.appendChild(meterFill(item));
+      row.appendChild(track);
+    }
+    const resetsAt = item.resetsAt ? Date.parse(item.resetsAt) : Number.NaN;
+    if (!Number.isNaN(resetsAt)) {
+      row.appendChild(makeElement('div', 'snapshot-meter-reset', 'resets ' + tickingText((resetsAt - Date.now()) / 1000, true)));
+    }
+    if (item.note) {row.appendChild(makeElement('div', 'snapshot-meter-note', item.note));}
+    container.appendChild(row);
+  }
+}
+const searchInputs = new Map();
+function renderList(section, container, sectionIndex) {
+  const columns = section.columns || [];
+  const rows = [];
+  const searchable = Boolean(section.searchable && section.searchColumn);
+  let search = null;
+  if (searchable) {
+    const key = section.id || 'section-' + sectionIndex;
+    search = searchInputs.get(key);
+    if (!search) {
+      search = document.createElement('input');
+      search.className = 'snapshot-search';
+      search.setAttribute('type', 'search');
+      search.setAttribute('placeholder', 'Search');
+      searchInputs.set(key, search);
+    }
+    container.appendChild(search);
+  }
+  const alignClass = (column) => column.align === 'right' || column.align === 'center' ? ' snapshot-align-' + column.align : '';
+  const heading = makeElement('div', 'snapshot-columns');
+  for (const column of columns) {
+    heading.appendChild(makeElement('span', 'snapshot-column' + alignClass(column), column.title || ''));
+  }
+  container.appendChild(heading);
+  for (const entry of section.rows || []) {
+    const row = makeElement('div', 'snapshot-row');
+    for (const column of columns) {
+      const cell = entry.cells ? entry.cells[column.id] : undefined;
+      row.appendChild(cell ? valueSpan(cell, 'snapshot-cell' + alignClass(column)) : makeElement('span', 'snapshot-cell' + alignClass(column) + ' snapshot-unavailable', 'Unavailable'));
+    }
+    container.appendChild(row);
+    const searched = entry.cells && entry.cells[section.searchColumn];
+    rows.push({element: row, text: searched ? displayedText(searched).toLowerCase() : ''});
+  }
+  if (search) {
+    const applyFilter = () => {
+      const query = String(search.value || '').toLowerCase();
+      for (const row of rows) {row.element.hidden = query !== '' && !row.text.includes(query);}
+    };
+    search.oninput = applyFilter;
+    applyFilter();
+  }
+  if (section.note) {container.appendChild(makeElement('div', 'snapshot-note', section.note));}
+}
+function groupItem(item, container) {
+  const box = makeElement('div', 'snapshot-group-item');
+  const head = makeElement('div', 'snapshot-group-head');
+  const titles = makeElement('span', 'snapshot-group-titles');
+  titles.appendChild(makeElement('span', 'snapshot-group-title', item.title || ''));
+  if (item.subtitle) {titles.appendChild(makeElement('span', 'snapshot-group-subtitle', ' ' + item.subtitle));}
+  head.appendChild(titles);
+  const values = makeElement('span', 'snapshot-group-values');
+  if (item.value) {values.appendChild(valueSpan(item.value, 'snapshot-group-value'));}
+  if (item.waiting) {
+    const waitingWord = colorWordClass(item.waiting.color) || ' snapshot-color-orange';
+    values.appendChild(makeElement('span', 'snapshot-waiting' + waitingWord, 'waiting ' + displayedText(item.waiting)));
+  }
+  head.appendChild(values);
+  box.appendChild(head);
+  for (const action of item.actions || []) {
+    if (action.kind === 'link' && action.url) {
+      const link = openableLink(action.url, 'snapshot-link snapshot-action');
+      link.textContent = action.label || '';
+      box.appendChild(link);
+    }
+  }
+  if (item.children && item.children.length) {
+    const children = makeElement('div', 'snapshot-group-children');
+    for (const child of item.children) {groupItem(child, children);}
+    box.appendChild(children);
+  }
+  container.appendChild(box);
+}
+function renderLinks(section, container) {
+  for (const item of section.items || []) {
+    const link = openableLink(item.url, 'snapshot-link');
+    link.appendChild(makeElement('span', 'snapshot-link-title', item.title || ''));
+    if (item.subtitle) {link.appendChild(makeElement('span', 'snapshot-link-subtitle', item.subtitle));}
+    container.appendChild(link);
+  }
+}
+function renderSnapshot(snapshot) {
+  const container = document.getElementById('snapshot');
+  if (!container) {return;}
+  // A search box the person is typing in keeps its focus across the
+  // redraw: the redraw takes it out and puts the same box back, and a
+  // browser drops focus from a box taken out, closing the phone's
+  // keyboard mid-word. Putting focus back on that same box is the
+  // difference between a five-second refresh and losing the search.
+  let focusedSearch = null;
+  for (const input of searchInputs.values()) {
+    if (document.activeElement === input) {focusedSearch = input;}
+  }
+  container.textContent = '';
+  const heading = document.getElementById('page-title');
+  if (heading && snapshot.title) {heading.textContent = snapshot.title;}
+  if (snapshot.label && snapshot.label.text) {
+    container.appendChild(makeElement('div', 'snapshot-label' + colorWordClass(snapshot.label.color), snapshot.label.text));
+  }
+  const sections = Array.isArray(snapshot.sections) ? snapshot.sections : [];
+  sections.forEach((section, sectionIndex) => {
+    const box = makeElement('section', 'snapshot-section');
+    sectionHeader(section, box);
+    if (section.kind === 'figures') {
+      for (const item of section.items || []) {
+        const row = makeElement('div', 'snapshot-figure');
+        row.appendChild(makeElement('span', 'snapshot-figure-name', item.name || ''));
+        row.appendChild(valueSpan(item.value, 'snapshot-value'));
+        box.appendChild(row);
+      }
+    } else if (section.kind === 'meters') {
+      renderMeters(section, box);
+    } else if (section.kind === 'list') {
+      renderList(section, box, sectionIndex);
+    } else if (section.kind === 'groups') {
+      for (const item of section.items || []) {groupItem(item, box);}
+    } else if (section.kind === 'links') {
+      renderLinks(section, box);
+    } else if (section.kind === 'notice') {
+      box.appendChild(makeElement('div', 'snapshot-notice' + colorWordClass(section.color), section.text || ''));
+    } else {
+      return;
+    }
+    container.appendChild(box);
+  });
+  if (snapshot.generatedAt) {
+    const at = Date.parse(snapshot.generatedAt);
+    const when = Number.isNaN(at) ? String(snapshot.generatedAt) : new Date(at).toLocaleString();
+    container.appendChild(makeElement('div', 'snapshot-updated', 'Updated ' + when));
+  }
+  if (focusedSearch && typeof focusedSearch.focus === 'function') {focusedSearch.focus();}
+}
+// This page's own title, as the server served it where __BAR_TITLE__ stood
+// (the same title in the page's heading): a page with no snapshot names
+// itself in its one plain line, never another page.
+const PAGE_TITLE = '__BAR_TITLE__';
+function unavailableLine() {
+  return PAGE_TITLE + ' is not available right now.';
+}
+function renderBarData(data) {
+  renderSidebar(data.pages);
+  if (!data.snapshot) {
+    const container = document.getElementById('snapshot');
+    if (container) {
+      container.textContent = '';
+      container.appendChild(makeElement('p', 'snapshot-unavailable-line', data.message || unavailableLine()));
+    }
+    return;
+  }
+  renderSnapshot(data.snapshot);
+}
+async function loadBar() {
+  try {
+    const answer = await fetch(pagePrefix() + 'data.json');
+    renderBarData(await answer.json());
+  } catch (error) {
+    const container = document.getElementById('snapshot');
+    if (container) {container.textContent = unavailableLine();}
+  }
+}
+loadBar();
+setInterval(loadBar, 5000);
+</script>
+</body>
+</html>
+"""
+
+
 # A Range request's bytes, in the three forms a player uses: a span (bytes=2-5), everything
 # from one byte (bytes=0-) and a number of bytes at the end (bytes=-4). Anything else, such
 # as several spans in one request, is answered as the whole file, which HTTP allows.
@@ -2692,8 +3254,9 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 class Hub(BaseHTTPRequestHandler):
-    """Answers GET / with the page, GET /data.json with its data and GET /demos/<file>
-    with a demo video this server itself serves, records an answer at
+    """Answers GET / with the page, GET /data.json with its data, GET /<page>/ and
+    GET /<page>/data.json with each bar page and its snapshot (fac-as77.24.1)
+    and GET /demos/<file> with a demo video this server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
     floor at POST /floor and sets projects going at POST /go and POST /go-all,
     from the person alone, and refuses the rest."""
@@ -2706,11 +3269,36 @@ class Hub(BaseHTTPRequestHandler):
         if path == "/":
             self.answer(200, "text/html; charset=utf-8", PAGE.replace("__HUB_ACTION_KEY__", ACTION_KEY).encode())
         elif path == "/data.json":
-            self.answer(200, "application/json", json.dumps(page_data()).encode())
+            # The sidebar is named fresh with each poll, so a bar page this
+            # Mac gains or loses joins and leaves without a rebuild; the
+            # build itself is the cached one.
+            payload = dict(page_data())
+            payload["pages"] = sidebar_pages("", "main")
+            self.answer(200, "application/json", json.dumps(payload).encode())
         elif path.startswith("/demos/"):
             self.serve_demo(path)
         else:
-            self.answer(404, "text/plain; charset=utf-8", b"not found\n")
+            served = False
+            for page in BAR_PAGES:
+                if path == f"/{page['path']}/data.json":
+                    self.answer(200, "application/json", json.dumps(bar_page_data(page)).encode())
+                    served = True
+                    break
+                if path == f"/{page['path']}":
+                    # Without its trailing slash the page's relative links would
+                    # resolve outside the mount it was reached through (under
+                    # /hub/, to /), so send the browser to the relative
+                    # <page>/, which stays inside it.
+                    self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", f"{page['path']}/"),))
+                    served = True
+                    break
+                if path == f"/{page['path']}/":
+                    touch_bar_wanted(page["source"])
+                    self.answer(200, "text/html; charset=utf-8", BAR_PAGE.replace("__BAR_TITLE__", page["title"]).encode())
+                    served = True
+                    break
+            if not served:
+                self.answer(404, "text/plain; charset=utf-8", b"not found\n")
 
     def serve_demo(self, path):
         """Answers one GET or HEAD for a file in the demos folder, read only.
