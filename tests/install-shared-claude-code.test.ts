@@ -35,7 +35,7 @@
  * which keeps the pid; install deletes records whose pid is gone) -- real pi sets its
  * process title to "pi", which hides its environment from ps, so no process list is
  * read. The Runs' folder is in use while any Run is in flight, through the same runs
- * check project-manager/start makes. When either check cannot tell -- no pid records
+ * check bin/factory makes. When either check cannot tell -- no pid records
  * folder at all, a pid record whose name cannot be read as a pid, Archon unreadable --
  * the copy stays too, and install says so in one line naming the folder, for a later
  * install to remove. A
