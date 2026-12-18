@@ -12,7 +12,8 @@
  * recorded and the files install leaves on that Mac. Nothing here looks inside install.sh.
  */
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, piCalls, squashProfile } from "./fixtures/install-mac.ts";
@@ -692,8 +693,8 @@ void test("install keeps a Manager's own chains file instead of re-linking it", 
 
 		const managerChains = join(managerPiFolder(mac.home), "chains.json");
 		rmSync(managerChains);
-		const scoped = '{"pm": [{"model": "scoped-only"}]}\n';
-		writeFileSync(managerChains, scoped);
+		const ownChains = '{"pm": [{"model": "manager-own-only"}]}\n';
+		writeFileSync(managerChains, ownChains);
 
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
@@ -701,9 +702,9 @@ void test("install keeps a Manager's own chains file instead of re-linking it", 
 		assert.equal(
 			lstatSync(managerChains).isSymbolicLink(),
 			false,
-			"a Manager's own chains file is a scoped edit, so the next install never silently wipes it back to a link",
+			"the Managers' folder's own Chains file stays a real file, so the next install never silently wipes it back to a link",
 		);
-		assert.equal(readFileSync(managerChains, "utf8"), scoped, "the scoped edit survives the next install");
+		assert.equal(readFileSync(managerChains, "utf8"), ownChains, "the Managers' folder's own Chains file survives the next install unchanged");
 		assert.equal(
 			readlinkSync(join(runPiFolder(mac.home), "chains.json")),
 			join(mac.home, ".config", "factory", "chains.json"),
@@ -714,37 +715,75 @@ void test("install keeps a Manager's own chains file instead of re-linking it", 
 	}
 });
 
-void test("install keeps a pane's own chains file, so a scoped edit reaches only that pane", () => {
-	// True per-pane scoping (fac-tue.2, Human decision option (a)): the pane's file lives
-	// under the Manager folder in the per-pane path start names. Install makes the folder
-	// and leaves real pane files as they are, so the next install never wipes a scoped edit.
+void test("install removes the Managers' chains folder of per-pane copies", () => {
+	// The per-pane copies are gone (fac-as77.28.1): /chains changes a project's Chains
+	// or this Mac's, never one pane's file, so install makes no chains/ folder and
+	// removes one an earlier install left, while the folder's chains.json link stands.
 	const mac = makeMac();
 
 	try {
 		const first = mac.install();
 		assert.equal(first.status, 0, first.stderr || first.stdout);
-		assert.ok(
+		assert.equal(
 			existsSync(join(managerPiFolder(mac.home), "chains")),
-			"install makes the per-pane folder, so a pane's first scoped save has somewhere to land",
+			false,
+			"install makes no per-pane chains folder",
 		);
 
-		const paneChains = join(managerPiFolder(mac.home), "chains", "pm-repo.json");
-		const scoped = '{"pm": [{"model": "scoped-only"}]}\n';
-		writeFileSync(paneChains, scoped);
+		const paneChainsFolder = join(managerPiFolder(mac.home), "chains");
+		mkdirSync(paneChainsFolder, { recursive: true });
+		writeFileSync(join(paneChainsFolder, "pm-repo.json"), '{"pm": [{"model": "gone"}]}\n');
 
 		const second = mac.install();
 		assert.equal(second.status, 0, second.stderr || second.stdout);
 
-		assert.equal(
-			lstatSync(paneChains).isSymbolicLink(),
-			false,
-			"a pane's own chains file stays a real file, so the edit reaches only that pane",
-		);
-		assert.equal(readFileSync(paneChains, "utf8"), scoped, "the pane's scoped edit survives the next install");
+		assert.equal(existsSync(paneChainsFolder), false, "the folder of per-pane copies an earlier install left is removed");
 		assert.equal(
 			readlinkSync(join(managerPiFolder(mac.home), "chains.json")),
 			join(mac.home, ".config", "factory", "chains.json"),
-			"the shared fallback still links to the Mac-wide file",
+			"the Managers' folder still links to the Mac-wide Chains file",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install links pi-chains-config to a wrapper that runs the installed program with both Factory pi folders", () => {
+	// The terminal command knows the Factory's pi folders (fac-as77.28.1): install links
+	// ~/.local/bin/pi-chains-config to the wrapper in its commands folder, and the wrapper
+	// runs the installed pi-chains program with the Managers' and the Runs' folders as
+	// --agent-dir, asking nothing. The program is the settings program another repo ships,
+	// at the system's edge, so this test stands in for it where install put the package.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const link = join(mac.home, ".local", "bin", "pi-chains-config");
+		assert.ok(lstatSync(link).isSymbolicLink(), "~/.local/bin/pi-chains-config is a link");
+		assert.equal(
+			readlinkSync(link),
+			join(mac.home, ".local", "share", "factory", "commands", "pi-chains-config"),
+			"the link points at the wrapper install keeps in its commands folder",
+		);
+
+		const programLog = join(mac.home, "pi-chains-config.log");
+		const program = join(managerPiFolder(mac.home), "git", "github.com", "bradley-mankoff", "pi-chains", "bin", "pi-chains-config.mjs");
+		mkdirSync(dirname(program), { recursive: true });
+		writeFileSync(
+			program,
+			`#!/usr/bin/env node\nimport { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(programLog)}, process.argv.slice(2).join(" ") + "\\n");\nprocess.stdout.write("stand-in\\n");\n`,
+		);
+		chmodSync(program, 0o755);
+
+		const run = spawnSync(link, ["get"], { encoding: "utf8", env: mac.env });
+		assert.equal(run.status, 0, run.stderr || run.stdout);
+		assert.equal(run.stdout, "stand-in\n", "the wrapper runs the installed program and shows its answer");
+		assert.equal(
+			readFileSync(programLog, "utf8"),
+			`get --agent-dir ${managerPiFolder(mac.home)} --agent-dir ${runPiFolder(mac.home)}\n`,
+			"pi-chains-config get reaches the program with the Managers' and the Runs' pi folders as --agent-dir",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });

@@ -697,14 +697,14 @@ void test("the glossary defines a full check as the project's FACTORY_CHECK", ()
 	assert.match(glossary, /^- \*\*Full check\*\*:.*FACTORY_CHECK/m, "a full check is the project's FACTORY_CHECK");
 });
 
-void test("the glossary defines a scoped check as the check_command a Run is given, and says it is not a Scoped edit", () => {
+void test("the glossary defines a scoped check as the check_command a Run is given, and says it is not a Project Chains edit", () => {
 	const glossary = readFileSync(join(root, "GLOSSARY.md"), "utf8");
 	const scopedCheck = glossary.split("\n").find((line) => line.startsWith("- **Scoped check**:"));
 
 	assert.ok(scopedCheck, "the glossary has a scoped check entry");
 	assert.match(scopedCheck, /^- \*\*Scoped check\*\*:.*check_command/, "a scoped check is the check_command a Run is given");
-	assert.match(scopedCheck, /not \*\*Scoped\*\*/, "the scoped check entry says it is not a Scoped edit");
-	assert.match(scopedCheck, /chains file/, "the scoped check entry names what a Scoped edit is instead");
+	assert.match(scopedCheck, /not a \*\*Project Chains\*\*/, "the scoped check entry says it is not a Project Chains edit");
+	assert.match(scopedCheck, /chains file/, "the scoped check entry names what a Project Chains edit is instead");
 });
 
 void test("the glossary defines a full-check slot by the Profile's FULL_CHECKS", () => {

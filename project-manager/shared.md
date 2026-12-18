@@ -18,7 +18,7 @@ A Notice is one dated line that arrives in your conversation as a message of its
 
 ## Setting the model roles
 
-No Manager works until every role the Factory uses has at least one model in the Chains file (`~/.config/factory/chains.json` on a Mac, or a pane's own copy beside it after a scoped edit). While any role has no model, the Manager still opens, shows one warning naming each missing role, and refuses every prompt submitted with the same warning, so no work starts on a Factory that cannot finish it. Setting the missing roles clears the block at the next prompt, with no restart.
+No Manager works until every role the Factory uses has at least one model in the Chains file (`~/.config/factory/chains.json` on a Mac). While any role has no model, the Manager still opens, shows one warning naming each missing role, and refuses every prompt submitted with the same warning, so no work starts on a Factory that cannot finish it. Setting the missing roles clears the block at the next prompt, with no restart.
 
 The roles, and what each runs:
 
@@ -31,7 +31,7 @@ The roles, and what each runs:
 - `demo`: a gate's demo step.
 - `scout`: a Scout answering one question, whether a Manager sends it or a research Run runs it.
 
-Set them from a terminal while the block stands: `~/.local/share/factory/release/scripts/setup models --yes` asks for each role's models and writes the Chains file. The pi-chains settings program `pi-chains-config` is for scripts: that setup command runs it, so no person needs to run it by hand. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
+Set them from a terminal while the block stands: `~/.local/share/factory/release/scripts/setup models --yes` asks for each role's models and writes the Chains file. The pi-chains settings program `pi-chains-config` is for scripts: that setup command runs it, so no person needs to run it by hand. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead: the project's Chains by default, so the change holds for the whole project, this Mac's Chains with `--holistic`, and this Mac's Chains in the GM pane.
 
 ## Putting work down
 

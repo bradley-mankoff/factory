@@ -458,9 +458,9 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 	]);
 	fs.mkdirSync(path.join(factory, "pm-agent"), { recursive: true });
 	// Install links the Managers' folder's chains.json to the Mac-wide Chains file
-	// the Profile names (scripts/install.sh), and start's EM routes on that file
-	// until a pane file of its own exists: mirror the link, so em's blocked-start
-	// check reads the same file the harness wrote above (fac-as77.29.3).
+	// the Profile names (scripts/install.sh), and start's EM routes on that file:
+	// mirror the link, so em's blocked-start check reads the same file the harness
+	// wrote above (fac-as77.29.3).
 	fs.symlinkSync(path.join(home, ".config", "factory", "chains.json"), path.join(factory, "pm-agent", "chains.json"));
 	const em = path.join(factory, "project-manager", "em");
 

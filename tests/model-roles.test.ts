@@ -142,7 +142,7 @@ function makeMachine(missing: Array<string>): Machine {
 }
 
 /** Writes a Chains file naming every role except the ones given, each with one model:
- * the agent folder's by default, or the file given (a pane's own copy). */
+ * the agent folder's by default, or the file given (an override file). */
 function writeChains(machine: Machine, missing: Array<string>, file: string = machine.chainsFile): void {
 	const chains: Record<string, Array<{ model: string; thinking: string }>> = {};
 
@@ -641,10 +641,10 @@ void test("an Epic Manager is refused the same way while a role has no model", a
 	await assertRefusedWhileRoleMissing(t, "em-calc-fac-1", "the Epic Manager");
 });
 
-void test("a Manager whose pane Chains file does not exist yet is checked against the agent folder's Chains file", async (t) => {
+void test("a Manager whose PI_CHAINS_FILE names no file yet is checked against the agent folder's Chains file", async (t) => {
 	const machine = makeMachine(["demo"]);
-	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
-	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: paneFile });
+	const overrideFile = path.join(machine.agentDir, "override-chains.json");
+	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: overrideFile });
 
 	try {
 		await pi.ready();
@@ -659,22 +659,22 @@ void test("a Manager whose pane Chains file does not exist yet is checked agains
 	}
 });
 
-void test("a Manager with a pane Chains file of its own is checked against that file", async (t) => {
+void test("a Manager with a PI_CHAINS_FILE override is checked against that file", async (t) => {
 	const machine = makeMachine([]);
-	const paneFile = path.join(machine.agentDir, "chains", "pm-calc.json");
-	writeChains(machine, ["scout"], paneFile);
-	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: paneFile });
+	const overrideFile = path.join(machine.agentDir, "override-chains.json");
+	writeChains(machine, ["scout"], overrideFile);
+	const pi = startSession(machine, "pm-calc", t, { PI_CHAINS_FILE: overrideFile });
 
 	try {
 		await pi.ready();
 		await pi.waitForWarning("Missing: scout");
 		await pi.request({ type: "prompt", message: "what is next?" });
 		await pi.idle();
-		assert.deepEqual(readRequests(machine.log), [], "the pane file's missing role refuses the prompt even though the agent folder's file is complete");
-		writeChains(machine, [], paneFile);
+		assert.deepEqual(readRequests(machine.log), [], "the override file's missing role refuses the prompt even though the agent folder's file is complete");
+		writeChains(machine, [], overrideFile);
 		await pi.request({ type: "prompt", message: "what is next?" });
 		const [request] = await pi.waitForRequests(1);
-		assert.ok(request.messages.join("\n").includes("what is next?"), "writing the role into the pane file lets the next prompt through");
+		assert.ok(request.messages.join("\n").includes("what is next?"), "writing the role into the override file lets the next prompt through");
 		await pi.idle();
 	} finally {
 		await pi.stop();

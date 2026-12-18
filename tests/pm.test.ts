@@ -1310,20 +1310,19 @@ void test("start sets no session folder override, so Manager sessions stay in th
 	);
 });
 
-void test("start names the pane's own chains file, so a scoped edit reaches only that pane", () => {
-	// True per-pane scoping (fac-tue.2, Human decision option (a)): each pane carries its
-	// own routing. start names the file as PI_CHAINS_FILE, which pi-chains reads with a
-	// fall-through to the Mac-wide file when it is missing.
+void test("start sets no PI_CHAINS_FILE, so a Manager reads the Chains its project and this Mac set", () => {
+	// The per-pane copies are gone (fac-as77.28.1): start names no PI_CHAINS_FILE, and
+	// clears one the calling shell carried, so pi-chains reads the Managers' folder's
+	// chains.json link and a project's Chains file over the Mac's, never a pane's copy.
 	const h = makeHarness();
-	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { PI_CHAINS_FILE: path.join(repoRoot, "pm-agent", "chains", "pm-repo.json") },
+	});
 
 	assert.equal(result.status, 0, result.stderr);
 	const launch = h.readLaunch(result.capture);
-	assert.equal(
-		launch.env.PI_CHAINS_FILE,
-		path.join(repoRoot, "pm-agent", "chains", "pm-repo.json"),
-		"the pane's file lives under the Manager folder in a per-pane path start names",
-	);
+	assert.equal(launch.env.PI_CHAINS_FILE, "<unset>", "start sets no PI_CHAINS_FILE and clears an inherited one, so no pane copy can reach the Manager");
 });
 
 void test("pm in a second pane says where the running Manager is, waits three seconds, then jumps and closes its own pane last", () => {
