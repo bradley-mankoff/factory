@@ -315,13 +315,38 @@ void test("a Profile naming three full checks lets three run at once", async () 
 	}
 });
 
-void test("a full check's own output and exit status pass through the slot helper unchanged", async () => {
+void test("a full check's output reaches its caller and its exit status passes through unchanged", async () => {
 	const mac = makeMac(null);
 
 	try {
 		const failed = await runFullCheck(mac, "failing check", String.raw`printf 'the check says no\n' >&2; exit 7`).done;
 		assert.equal(failed.status, 7, "the helper exits with the check's own status, so a node that reads it fails as the check failed");
-		assert.match(failed.stderr, /the check says no/, "the check's output reaches the caller");
+		assert.match(failed.stdout, /the check says no/, "the check's error output reaches the caller merged with its output");
+	} finally {
+		mac.remove();
+	}
+});
+
+/** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
+const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+void test("a full check saves its whole output in the Run's artifacts and shows only its last forty lines, naming the saved file", async () => {
+	const mac = makeMac(null);
+
+	try {
+		const failed = await runFullCheck(mac, "checks", failingCheck).done;
+		assert.notEqual(failed.status, 0, "the failed check fails as before");
+
+		const saved = readFileSync(join(mac.artifacts, "checks-output"), "utf8");
+		assert.match(saved, /FAILURE the early failing test/, "the saved file holds the failure the check printed first");
+		assert.match(saved, /FAILURE a stderr line/, "the saved file holds the check's error output too");
+		assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
+
+		const shown = failed.stdout.split("\n").filter(Boolean);
+		assert.equal(shown.length, 41, "the caller is shown the last forty lines and one line naming the saved file");
+		assert.doesNotMatch(failed.stdout, /early failing test/, "the failure printed first is not among the forty lines shown");
+		assert.match(failed.stdout, /output line 50/, "the last line the check printed is shown");
+		assert.equal(shown.at(-1), `full-check: the whole output is saved at ${join(mac.artifacts, "checks-output")}`, "the last line shown names the saved file");
 	} finally {
 		mac.remove();
 	}
