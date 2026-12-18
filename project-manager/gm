@@ -18,8 +18,9 @@
 # Manager's role file. Pi is started with --no-skills and a --skill for each skill
 # the GM loads, so it loads only gm-council, setup and report-factory-fault from
 # that folder; names in the person's shared skills folder that no Factory skill
-# owns, the working folder's own skills and the skills a pi package ships still
-# load beside them, named below the way pi's discovery would have found them
+# owns, the working folder's own skills and the skills a pi package ships (only from a
+# local path, an npm: source or a git:github.com/<owner>/<repo> source) still load beside
+# them, named below the way pi's discovery would have found them
 # (fac-as77.31.2). A second start finds that pane and jumps to
 # it, as a second pm does. It loads the Managers' Notice reader on its own Notice file
 # (~/.local/share/factory/notices/gm.md), so a real-time project event reaches it between

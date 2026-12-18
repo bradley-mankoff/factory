@@ -23,7 +23,8 @@
 # extensions and sessions and never the person's ~/.pi/agent. Pi is started with --no-skills
 # and a --skill for each skill this role loads, so a Manager loads only its own role's skills
 # from this folder; names in the person's shared skills folder that no Factory skill owns,
-# the project's own skills and the skills a pi package ships still load beside them, named
+# the project's own skills and the skills a pi package ships (only from a local path, an
+# npm: source or a git:github.com/<owner>/<repo> source) still load beside them, named
 # below the way pi's discovery would have found them (fac-as77.31.2). A package the owner's Mac wants in its Managers comes
 # from the Profile's PM_PACKAGES, and an extension file no package carries from its PM_EXTENSIONS, both linked
 # into the folder alone. The login is borrowed, never copied: the folder's

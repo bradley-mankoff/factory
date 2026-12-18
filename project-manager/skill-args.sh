@@ -7,7 +7,8 @@
 # the person's shared skills skipping every name a Factory skill or archon-cli
 # owns, the working folder's own skills (each .agents/skills folder from the
 # working folder up to a repo root, and its .pi/skills, skipping those same
-# names), and the skills a pi package ships. A plain file in one of those
+# names), and the skills a pi package ships, where a package's skills load only from a
+# local path, an npm: source or a git:github.com/<owner>/<repo> source. A plain file in one of those
 # skills folders (a LICENSE) is not a skill and is never named, because pi
 # warns on every one passed to it; a loose markdown file is named only where
 # pi loads one itself, in the working folder's .pi/skills and in a package
