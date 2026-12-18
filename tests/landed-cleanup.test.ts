@@ -3,7 +3,7 @@
  * destination seconds earlier, so the Project Manager checks the landing record and runs
  * the named command, with no worktrees invocation and no DEAD vocabulary. The full
  * report stays for worktrees whose provenance is unknown. The seam is the text of step 10
- * in project-manager/instructions.md.
+ * in project-manager/em.md, the Epic Manager file (fac-as77.31.1).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,13 +11,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
-const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const emInstructions = readFileSync(join(root, "project-manager", "em.md"), "utf8");
 
 /** Step 10's text, from its heading to the next heading or bold step. */
 function step10(): string {
-	const start = instructions.indexOf("10. **Clean up the Run.**");
-	assert.ok(start >= 0, "the instructions hold step 10");
-	const rest = instructions.slice(start);
+	const start = emInstructions.indexOf("10. **Clean up the Run.**");
+	assert.ok(start >= 0, "the Epic Manager file holds step 10");
+	const rest = emInstructions.slice(start);
 	const next = rest.slice("10. **Clean up the Run.**".length).search(/\n(?:## |[0-9]+\. \*\*)/);
 
 	return next < 0 ? rest : rest.slice(0, "10. **Clean up the Run.**".length + next);

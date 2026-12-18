@@ -12,7 +12,7 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..");
 const skill = join(root, "skills", "report-factory-fault", "SKILL.md");
 const toys = join(root, "skills", "report-factory-fault", "toy-cases.md");
-const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const sharedInstructions = readFileSync(join(root, "project-manager", "shared.md"), "utf8");
 
 const skillText = (): string => readFileSync(skill, "utf8");
 const toyText = (): string => readFileSync(toys, "utf8");
@@ -55,9 +55,9 @@ void test("the skill shows the text and files nothing with no GitHub account or 
 	assert.match(text, /cannot be described without/i, "the skill covers a fault that needs the person's work");
 });
 
-void test("the Manager's instructions pick report-pm on the Human's Macs and the skill otherwise", () => {
-	const para = instructions.split(/\n\n/).find((p) => p.includes("report-factory-fault"));
-	assert.ok(para, "one instructions paragraph names the skill");
+void test("the shared rules pick report-pm on the Human's Macs and the skill otherwise", () => {
+	const para = sharedInstructions.split(/\n\n/).find((p) => p.includes("report-factory-fault"));
+	assert.ok(para, "one shared-rules paragraph names the skill");
 	assert.match(para, /When the Factory's repo is one of this Mac's projects/, "the paragraph names the Human's-Mac case");
 	assert.match(para, /to its Project Manager as today/, "the paragraph keeps reporting to its Manager on those Macs");
 	assert.match(para, /Draft a short report/, "the paragraph keeps the draft-report steps");

@@ -10,13 +10,19 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
+
+// This Mac's Archon, which install.sh puts in the Factory's root: its binary and the
+// provider plugins that `archon workflow test` and a live scratch run need, the same
+// assumption tests/install-workflows.test.ts and tests/nodes-md.test.ts already make.
+const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", "factory", "archon");
 
 type Harness = {
 	artifacts: string;
@@ -40,6 +46,12 @@ type Harness = {
 	 */
 	branchTrackingLocalBranchAtHead: (name: string, upstream: string) => void;
 	note: (name: string, text?: string) => void;
+	/** Sets a note's modification time, as a note an earlier pass left it: older than a later resume. */
+	ageNote: (name: string, when: Date) => void;
+	/** The environment of a pass whose node outcomes file names this failed node, as Archon gives the finish node. */
+	outcomes: (failedNode: string | null) => Record<string, string>;
+	/** The environment of a pass with this Run transcript, with a stand-in `archon workflow logs` first on PATH. */
+	archonLogs: (lines: Array<string>) => Record<string, string>;
 	run: (workflow: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
 	notice: (pane: string) => string;
 };
@@ -94,23 +106,46 @@ function makeHarness(): Harness {
 
 	const note = (name: string, text = "") => writeFileSync(join(artifacts, name), text);
 
-	const run = (workflow: string, extraEnv: Record<string, string> = {}) =>
-		spawnSync(finish, [workflow], {
-			cwd: dir,
-			encoding: "utf8",
-			env: {
-				...process.env,
-				HOME: home,
-				ARTIFACTS_DIR: artifacts,
-				WORKFLOW_ID: "run-123",
-				ARGUMENTS: "pm-factory · fac-1",
-				...extraEnv,
-			},
-		});
+	const ageNote = (name: string, when: Date) => utimesSync(join(artifacts, name), when, when);
+
+	const outcomes = (failedNode: string | null) => {
+		const path = join(artifacts, "node-outcomes.json");
+		writeFileSync(path, JSON.stringify({ run_id: "run-123", first_failed_node: failedNode, nodes: [] }));
+
+		return { NODE_OUTCOMES_FILE: path };
+	};
+
+	const archonLogs = (lines: Array<string>) => {
+		const dir = join(home, "test-bin");
+		mkdirSync(dir, { recursive: true });
+
+		const stub = join(dir, "archon");
+		writeFileSync(stub, `#!/bin/sh\nif [ "$1" = workflow ] && [ "$2" = logs ]; then printf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}; exit 0; fi\nexit 1\n`);
+		chmodSync(stub, 0o755);
+
+		return { PATH: `${dir}:${process.env.PATH ?? ""}` };
+	};
+
+	const run = (workflow: string, extraEnv: Record<string, string> = {}) => {
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			HOME: home,
+			ARTIFACTS_DIR: artifacts,
+			WORKFLOW_ID: "run-123",
+			ARGUMENTS: "pm-factory · fac-1",
+		};
+		// The outcomes file is the Run's, given by Archon to this pass's finish node: a test
+		// harness run under Archon inherits that Run's file unless it is cleared here.
+
+		delete env.NODE_OUTCOMES_FILE;
+		Object.assign(env, extraEnv);
+
+		return spawnSync(finish, [workflow], { cwd: dir, encoding: "utf8", env });
+	};
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -122,6 +157,15 @@ function assertBareRemoval(line: string, branch: string): void {
 	assert.doesNotMatch(line, /--force/, "the Notice hands over no forced removal");
 	assert.doesNotMatch(line, /adopt or drop/, "the Notice gives no adopt-or-drop instruction");
 	assert.doesNotMatch(line, /goes with the Run/, "the Notice does not predict the worktree goes with the Run");
+}
+
+/** Every Notice line a Run left, without the dates bin/tell-pm adds, oldest first. */
+function noticeLines(h: Harness, pane = "pm-factory"): Array<string> {
+	return h
+		.notice(pane)
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, ""));
 }
 
 /** The one Notice line a Run left, without the date bin/tell-pm adds. */
@@ -517,9 +561,11 @@ void test("a squashed landing's Notice names the direct removal and cites the la
 });
 
 void test("an epic review's landed Notice names the direct removal and cites the landing as proof", () => {
-	// factory-epic-review's land-epic node lands through `factory land`, whose own
-	// bin/land notes sit in a folder of their own, so the node leaves factory land's
-	// last line in the landing note, without its `factory:` prefix. That line reports
+	// factory-epic-review's land-epic node lands through `factory land`, which gives
+	// its bin/land call this Run's artifacts folder, so bin/land's own notes stand
+	// there. On a landing that happened the node still leaves factory land's last
+	// line in the landing note, without its `factory:` prefix, in place of bin/land's
+	// own line there. That line reports
 	// a landing that happened, so it earns the same direct --force removal as bin/land's
 	// own lines, and the Notice reads as one sentence.
 	const h = makeHarness();
@@ -758,6 +804,33 @@ void test("an epic review whose landing was refused names the bare removal, beca
 	assertBareRemoval(line, "factory-epic-review-1795000000056");
 });
 
+void test("a refused epic landing's Notice carries bin/land's refusal reason, because land-epic exits before it overwrites the landing note", () => {
+	// `factory land` gives its bin/land call this Run's artifacts folder, so
+	// bin/land's refusal stands in the Run's `landing` note itself. When the
+	// landing is refused, land-epic exits before it writes factory land's last
+	// line over that note, so bin/finish reports bin/land's reason — here the
+	// squash check failing — instead of "ended without a landing". A refusal
+	// completes no Run, so even on a clean tree at the pushed Epic head the
+	// Notice keeps the bare removal and claims no proof.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000058");
+	h.note("landing", "refused to land: the check failed on the squashed tree, so develop is not pushed\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-epic-review) for Bead fac-1 refused to land: the check failed on the squashed tree, so develop is not pushed. " +
+			"When you no longer need it, remove its worktree: archon complete factory-epic-review-1795000000058. " +
+			REFUSAL,
+	);
+	assert.doesNotMatch(line, /ended without a landing/);
+	assert.doesNotMatch(line, /--force/, "a refused landing hands over no forced removal");
+	assert.doesNotMatch(line, /proves/, "a refused landing claims no proof");
+});
+
 void test("a dirty epic review's Notice names the bare removal, because Archon keeps a worktree with uncommitted changes", () => {
 	// Archon retains a completed Run's worktree with uncommitted changes for the
 	// Project Manager's look (Run d628900f: retained, reason uncommitted_changes),
@@ -876,6 +949,448 @@ void test("a clean approved review-only epic review says its worktree goes with 
 		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1). Its worktree goes with the Run, so no removal is needed.",
 	);
 	assert.doesNotMatch(line, /archon complete/);
+});
+
+// The transcript lines bin/finish reads, shaped as Archon writes them: a node's start
+// and its exec output name the step, and a resume is its own event (fac-as77.69.1).
+const workflowStarted = '{"type":"workflow_start","workflow_id":"run-123"}';
+const finishStarted = '{"type":"node_start","step":"tell-project-manager","workflow_id":"run-123"}';
+const finishOutput = '{"type":"exec_output","step":"tell-project-manager","content":"<bash>","exit_code":0,"workflow_id":"run-123"}';
+const workflowResumed = '{"type":"workflow_resume","workflow_id":"run-123"}';
+
+// A resume event stamped when Archon wrote it, as its transcript lines are (`ts`), so a note can be older or newer than the resume.
+const workflowResumedAt = (when: Date) => `{"type":"workflow_resume","workflow_id":"run-123","ts":"${when.toISOString()}"}`;
+const gateSuspended = '{"type":"node_suspended","step":"taste","workflow_id":"run-123"}';
+
+// The transcript of a Manager resuming a Run whose finish node already ran in the pass
+// the resume ended, and runs again in the pass the resume starts.
+const managerResumedTranscript = [workflowStarted, finishStarted, finishOutput, workflowResumed, finishStarted];
+const managerResumedTranscriptAt = (when: Date) => [workflowStarted, finishStarted, finishOutput, workflowResumedAt(when), finishStarted];
+
+void test("a resumed pass that fails again sends exactly one Notice naming the node that failed and saying it is the resumed pass", () => {
+	// A Manager resumes a failed Run at the node that failed. Archon reruns the finish
+	// node on the resumed pass (every core Workflow's finish node carries
+	// always_run: true, fac-as77.69.1), and bin/finish reads that pass's outcomes file
+	// and the Run's transcript: the finish node started and produced output in the
+	// first pass, before the workflow_resume event, and starts again in this pass
+	// after it, so the second ending's Notice names the recheck node and says it is
+	// the resumed pass. Without always_run Archon counted the finish node done from
+	// the first pass and the resumed ending sent nothing at all.
+	const h = makeHarness();
+
+	const first = h.run("factory-build");
+	assert.equal(first.status, 0, first.stderr);
+
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("recheck") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; the recheck node failed on the resumed pass.",
+	]);
+});
+
+void test("a gated Run the Human approved is not reported as a resumed pass when land then fails", () => {
+	// Archon also writes a workflow_resume event when a gate's answer lets a Run
+	// continue: the taste wait suspends (node_suspended), the Human approves, Archon
+	// resumes the Run and land runs. No Manager resumed this Run and no earlier pass
+	// sent an ending, so calling this a resumed pass would mistake the first and
+	// only Notice for an ending already handled, and drop the gated sentence's gate
+	// answer. A pass counts as resumed only when the finish node already started
+	// before the latest workflow_resume; here its only start follows that event, as
+	// this pass's own finish node starting (fac-as77.69.1).
+	const h = makeHarness();
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	// The held note is land-hold's, written before the gate suspended the Run, so it is
+	// older than the gate's resume event and is still this pass's own note: a gate's
+	// answer sets no cutoff, as a Manager's resume does in the stale-note tests below.
+	h.ageNote("held", new Date(Date.now() - 120_000));
+
+	const result = h.run("factory-build-gated", { ...h.archonLogs([workflowStarted, gateSuspended, workflowResumedAt(new Date(Date.now() - 60_000)), finishStarted]), ...h.outcomes("land") });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-build-gated) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; archon workflow get run-123 names the node that failed or the gate's answer.",
+	);
+});
+
+void test("a resumed gated pass that fails at land names land and says it failed on the resumed pass", () => {
+	// The gated Workflow's own resumed-pass wording, as factory-build's test above:
+	// the finish node ran in the first pass, before the resume, so the second
+	// ending's Notice names the land node and says it failed on the resumed pass
+	// instead of sending the Manager to the gate's answer (fac-as77.69.1).
+	const h = makeHarness();
+
+	const first = h.run("factory-build-gated");
+	assert.equal(first.status, 0, first.stderr);
+
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	const resumed = h.run("factory-build-gated", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("land") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build-gated) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed or the gate's answer.",
+		"Run run-123 (factory-build-gated) for Bead fac-1 held the pull request https://github.com/example/factory/pull/7 into main and did not land it; the land node failed on the resumed pass.",
+	]);
+});
+
+void test("a resumed research pass that fails again names the node that failed and says it is the resumed pass", () => {
+	// The research Workflow's own resumed-pass wording: the finish node ran in the
+	// first pass, before the resume, so the second ending's Notice names the combine
+	// node that failed this pass (fac-as77.69.1).
+	const h = makeHarness();
+
+	const first = h.run("factory-research");
+	assert.equal(first.status, 0, first.stderr);
+
+	const resumed = h.run("factory-research", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("combine") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Research Run run-123 ended without findings; archon workflow get run-123 names the node that failed",
+		"Research Run run-123 ended without findings; the combine node failed on the resumed pass",
+	]);
+});
+
+void test("a resumed pass whose land node refuses names land and says it failed on the resumed pass", () => {
+	// bin/land's refuse leaves the landing note and exits 1, so this ending takes the
+	// landing branch, not the fallback sentence the resumed wording already reached.
+	// The second Notice must still say it is the resumed pass, naming land, so the
+	// Manager does not mistake this refusal for the first ending it already handled
+	// (fac-as77.69.1).
+	const h = makeHarness();
+
+	const first = h.run("factory-build");
+	assert.equal(first.status, 0, first.stderr);
+
+	const resumedAt = new Date(Date.now() - 60_000);
+	h.note("landing", "refused to land: could not fetch main from origin\n");
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("land") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 refused to land: could not fetch main from origin; the land node failed on the resumed pass.",
+	]);
+});
+
+void test("a resumed pass whose demo left no video names ask-human and says it failed on the resumed pass", () => {
+	// The gated Workflow's ask-human node leaves demo-failed and fails, a resumed-pass
+	// ending that did not land like a land refusal, so its Notice carries the same
+	// resumed-pass wording rather than only naming the demo's failure
+	// (fac-as77.69.1).
+	const h = makeHarness();
+
+	const first = h.run("factory-build-gated");
+	assert.equal(first.status, 0, first.stderr);
+
+	const resumedAt = new Date(Date.now() - 60_000);
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+	h.note("demo-failed", "the demo node failed to record a video\n");
+	const resumed = h.run("factory-build-gated", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("ask-human") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build-gated) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed or the gate's answer.",
+		"Run run-123 (factory-build-gated) for Bead fac-1 ended because the demo node failed to record a video, so the Human gate did not open; the ask-human node failed on the resumed pass.",
+	]);
+});
+
+void test("a resumed pass does not read an earlier pass's landing refusal as its own ending", () => {
+	// The first pass's land refused and left its note; no node clears it. On the resumed
+	// pass land fails without writing a note (a gh merge or git push failure under
+	// set -eu), so the earlier refusal is older than the resume and must not be read
+	// as this pass's reason: this ending is the plain sentence naming the land node
+	// on the resumed pass (fac-as77.69.1).
+	const h = makeHarness();
+	h.note("landing", "refused to land: could not fetch main from origin\n");
+
+	const first = h.run("factory-build");
+	assert.equal(first.status, 0, first.stderr);
+
+	h.ageNote("landing", new Date(Date.now() - 120_000));
+	const resumedAt = new Date(Date.now() - 60_000);
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("land") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build) for Bead fac-1 refused to land: could not fetch main from origin.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; the land node failed on the resumed pass.",
+	]);
+});
+
+void test("a resumed research pass does not read an earlier pass's findings as its answer", () => {
+	// As the stale landing note above, for the findings file a research pass leaves:
+	// the earlier pass's answer is older than the resume, so a resumed pass whose
+	// combine node fails again ends without findings, naming combine on the resumed
+	// pass, rather than reporting the earlier answer again (fac-as77.69.1).
+	const h = makeHarness();
+	h.note("findings.md", "# The answer\n\nYes.\n");
+
+	const first = h.run("factory-research");
+	assert.equal(first.status, 0, first.stderr);
+
+	h.ageNote("findings.md", new Date(Date.now() - 120_000));
+	const resumedAt = new Date(Date.now() - 60_000);
+	const resumed = h.run("factory-research", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)), ...h.outcomes("combine") });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		`Research Run run-123 answered; the answer opens ${join(h.artifacts, "findings.md")}`,
+		"Research Run run-123 ended without findings; the combine node failed on the resumed pass",
+	]);
+});
+
+void test("a resumed epic review still names what it judged when its identifiers were written before the resume", () => {
+	// The epic-target node writes the identifiers near the start of the first pass, and
+	// does not run again when a Manager resumes the Run from recheck or a timed-out
+	// review, so they always predate the resume. They describe the Run, not this pass's
+	// ending, so the cutoff that drops an earlier pass's ending notes must not drop
+	// them: the review-only note is this pass's ending, written after the resume, and
+	// the Notice still names the four identifiers it judged (fac-as77.69.1).
+	const h = makeHarness();
+	epicIdentifiers(h);
+
+	for (const name of ["epic-target", "epic-base-commit", "epic-head", "epic-joined-tree"]) {
+		h.ageNote(name, new Date(Date.now() - 120_000));
+	}
+
+	const resumedAt = new Date(Date.now() - 60_000);
+	h.note("review-only", "the Profile protects repo's review-base in PROTECTED_TARGETS\n");
+
+	const result = h.run("factory-epic-review", { ...h.archonLogs(managerResumedTranscriptAt(resumedAt)) });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 ended review-only after both reviews approved the joined tree and the check passed, but nothing was landed (the Profile protects repo's review-base in PROTECTED_TARGETS: base branch review-base at commit base-commit-1, Epic head epic-head-1, joined tree joined-tree-1).",
+	);
+});
+
+void test("a resumed pass that lands sends exactly one Notice for that ending", () => {
+	// What this test proves, plainly: bin/finish adds one Notice for a landing ending
+	// and no second one, so the Manager acts on the landing once, not twice. What it
+	// does not prove on its own: that Archon reruns the finish node on a resumed pass
+	// at all. This test would pass without always_run, because a landing completes
+	// nodes after the resume point and Archon reran the finish node then even before
+	// fac-as77.69.1; that Archon runs the finish node once for this ending is proved
+	// by the live Archon resume tests below, which is where the change lives.
+	const h = makeHarness();
+
+	const first = h.run("factory-build");
+	assert.equal(first.status, 0, first.stderr);
+
+	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
+	const resumed = h.run("factory-build", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes(null) });
+	assert.equal(resumed.status, 0, resumed.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 merged pull request https://github.com/example/factory/pull/7 into main.",
+	]);
+});
+
+void test("a Run resumed twice, failing each time, sends one Notice per ending naming that pass's node", () => {
+	// Each resume is a new ending with its own Notice. The second resumed pass fails at
+	// a new node, and its Notice names that node, not the node that failed the pass
+	// before it, because NODE_OUTCOMES_FILE is this pass's own (fac-as77.69.1).
+	const h = makeHarness();
+
+	const first = h.run("factory-build");
+	assert.equal(first.status, 0, first.stderr);
+	const second = h.run("factory-build", { ...h.archonLogs(managerResumedTranscript), ...h.outcomes("recheck") });
+	assert.equal(second.status, 0, second.stderr);
+
+	const third = h.run("factory-build", {
+		...h.archonLogs([...managerResumedTranscript, finishOutput, workflowResumed, finishStarted]),
+		...h.outcomes("land"),
+	});
+
+	assert.equal(third.status, 0, third.stderr);
+
+	assert.deepEqual(noticeLines(h), [
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; archon workflow get run-123 names the node that failed.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; the recheck node failed on the resumed pass.",
+		"Run run-123 (factory-build) for Bead fac-1 ended without a landing; the land node failed on the resumed pass.",
+	]);
+});
+
+/** Every core Workflow that sends a Notice; factory-register sends none and has no finish node. */
+const workflowsSendingNotice = ["factory-build", "factory-build-gated", "factory-epic-review", "factory-research", "factory-task"];
+
+/** A temporary Archon home: links to this Mac's Archon binary and provider plugins, and an empty Workflow library. */
+function makeArchonHome(prefix: string) {
+	const home = scratchDir(prefix);
+	mkdirSync(join(home, "bin"), { recursive: true });
+	mkdirSync(join(home, "workflows"), { recursive: true });
+	symlinkSync(join(macArchon, "bin", "archon"), join(home, "bin", "archon"));
+	symlinkSync(join(macArchon, "plugins"), join(home, "plugins"));
+
+	return { home, archon: join(home, "bin", "archon") };
+}
+
+/**
+ * The environment for an Archon command in a temporary home, as
+ * tests/install-workflows.test.ts runs its own: this Run's Factory settings
+ * (LIBRARY, FACTORY_PM_BRANCH) name the live Mac's library and branch, never the
+ * temporary home's, so they are struck here; a live run also gets its own HOME.
+ */
+function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
+	delete env.LIBRARY;
+	delete env.FACTORY_PM_BRANCH;
+	delete env.DEFAULT_AI_ASSISTANT;
+
+	if (live) {env.HOME = join(home, "home");}
+
+	return env;
+}
+
+/** One core Workflow's tell-project-manager node block, as lines, from its id line to the next node's. */
+function finishNodeBlock(workflow: string): Array<string> {
+	const lines = readFileSync(join(repoRoot, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8").split("\n");
+	const start = lines.findIndex((line) => line.trim() === "- id: tell-project-manager");
+	assert.ok(start >= 0, `${workflow} has a tell-project-manager finish node`);
+
+	let end = start + 1;
+
+	while (end < lines.length && !/^ {2}- id: \S+/.test(lines[end])) {end++;}
+
+	return lines.slice(start, end);
+}
+
+/** How many times a scratch finish node ran, from its counter file. */
+function finishRuns(counter: string): number {
+	return existsSync(counter) ? readFileSync(counter, "utf8").split("\n").filter(Boolean).length : 0;
+}
+
+void test("Archon parses every core Workflow that sends a Notice and simulates its fixtures", () => {
+	// Archon's own parse is the seam the Spec names for this route: `archon workflow
+	// test` loads each core Workflow and simulates every dry-run fixture, finish node
+	// included, in a temporary Archon home holding this repo's core group, as
+	// tests/install-workflows.test.ts installs it (fac-as77.69.1). A Workflow Archon
+	// cannot parse, or whose finish node a fixture no longer reaches, fails here.
+	const { home, archon } = makeArchonHome("factory-finish-archon-");
+
+	try {
+		cpSync(join(repoRoot, "workflows", "factory"), join(home, "workflows", "factory"), { recursive: true });
+
+		const result = spawnSync(archon, ["workflow", "test"], { cwd: home, encoding: "utf8", timeout: 120_000, env: archonHomeEnv(home, false) });
+
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+
+		for (const workflow of workflowsSendingNotice) {
+			assert.match(result.stdout, new RegExp(`→ ${workflow}$`, "m"), `${workflow} loaded and simulated in Archon`);
+		}
+
+		assert.match(result.stdout, /, 0 failed$/m, "no fixture failed");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+void test("Archon reruns each core Workflow's finish node once per ending on a resumed pass", () => {
+	// Archon 0.19.0 reports no node's always_run value back: its dry-run trace passes
+	// identically without the setting, and its validator only warns on a key it does
+	// not know. The one proof Archon itself can give is behavioural, the live scratch
+	// resume the Spec asks for: one scratch Workflow carries each core Workflow's own
+	// finish node block as a node of its own, word for word apart from its id (unique
+	// in the scratch), its depends_on (land and start, land hanging off the flaky
+	// node, so a plain finish node would be reused as prior success on a resumed
+	// failure rather than rerun as stale) and its bash (a counter),
+	// so every other key on each node, always_run included, is core's own. Archon then
+	// decides run or skip per node on resume: a fresh failure, a resumed failure and a
+	// resumed pass that lands must each run every finish node exactly once. Remove
+	// always_run, set it false or misspell it in a core Workflow and that node's
+	// counter stays behind here, naming that Workflow.
+	const { home, archon } = makeArchonHome("factory-finish-live-");
+	const repo = scratchDir("factory-finish-live-repo-");
+
+	try {
+		mkdirSync(join(home, "home"), { recursive: true });
+		mkdirSync(join(home, "probe"), { recursive: true });
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+		execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+		writeFileSync(join(repo, "file.txt"), "one\n");
+		execFileSync("git", ["-C", repo, "add", "file.txt"]);
+		execFileSync("git", ["-C", repo, "commit", "-qm", "first"]);
+
+		const env = archonHomeEnv(home, true);
+		const modeFile = join(home, "probe", "mode");
+
+		const runArchon = (args: Array<string>) => {
+			const result = spawnSync(archon, args, { cwd: repo, encoding: "utf8", timeout: 120_000, env });
+			assert.equal(result.error, undefined, `archon ${args.join(" ")} starts: ${String(result.error)}`);
+
+			return { stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+		};
+
+		const counters = new Map<string, string>();
+		const finishNodes: Array<string> = [];
+
+		for (const workflow of workflowsSendingNotice) {
+			const short = workflow.replace("factory-", "");
+			const counter = join(home, "probe", `${short}.log`);
+			counters.set(workflow, counter);
+
+			for (const line of finishNodeBlock(workflow)) {
+				if (/^ {4}depends_on:/.test(line)) {finishNodes.push("    depends_on: [land, start]");}
+				else if (/^ {4}bash:/.test(line)) {finishNodes.push("    bash: |", `      echo finish >> ${counter}`, "      echo finish-ok");}
+				else if (line.trim() === "- id: tell-project-manager") {finishNodes.push(`  - id: finish-${short}`);}
+				else {finishNodes.push(line);}
+			}
+		}
+
+		const folder = join(home, "workflows", "factory", "resume-finishes");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "resume-finishes.yaml"),
+			[
+				"name: resume-finishes",
+				"description: A scratch Workflow carrying every core Workflow's finish node, so a live resume shows whether Archon reruns each node (fac-as77.69.1).",
+				"provider: pi",
+				"nodes:",
+				"  - id: start",
+				"    bash: echo start-ok",
+				"  - id: flaky",
+				"    depends_on: [start]",
+				"    bash: |",
+				`      if [ "$(cat ${modeFile})" = fail ]; then echo flaky-failed >&2; exit 1; fi`,
+				"      echo flaky-ok",
+				"  - id: land",
+				"    depends_on: [flaky]",
+				"    bash: echo land-ok",
+				...finishNodes,
+				"",
+			].join("\n"),
+		);
+
+		const everyFinishNodeRan = (times: number, ending: string): void => {
+			for (const workflow of workflowsSendingNotice) {
+				const counter = counters.get(workflow);
+				assert.ok(counter, `${workflow}: the scratch Workflow carries its finish node`);
+				assert.equal(finishRuns(counter), times, `${workflow}: ${ending}`);
+			}
+		};
+
+		writeFileSync(modeFile, "fail\n");
+		const fresh = runArchon(["workflow", "run", "resume-finishes", "pm-probe · fac-1"]);
+		everyFinishNodeRan(1, "the finish node runs once on the fresh failure");
+		const runId = /\/logs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/.exec(fresh.stdout + fresh.stderr)?.[1];
+		assert.ok(runId, `the fresh run names its transcript and Run id: ${fresh.stdout}${fresh.stderr}`);
+
+		runArchon(["workflow", "resume", runId]);
+		everyFinishNodeRan(2, "the finish node runs again on the resumed failure, not skipped as done");
+
+		writeFileSync(modeFile, "pass\n");
+		runArchon(["workflow", "resume", runId]);
+		everyFinishNodeRan(3, "the finish node runs once more when the resumed pass lands");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+		rmSync(repo, { recursive: true, force: true });
+	}
 });
 
 void test("a Run's Notice reaches a pane whose Manager has not started yet", () => {

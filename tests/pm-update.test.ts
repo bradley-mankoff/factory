@@ -6,502 +6,101 @@ import path from "node:path";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the pm launcher given `update --extensions`, with stand-ins for pi and
-// archon on PATH and temporary folders. The stand-in for the Factory's own pi
-// (factory/commands/pi) writes down the folder each call ran for and its arguments; the
-// tests read that instead of looking inside the launcher. A second pi on PATH is a decoy
-// that records any call reaching it, so a regression to bare `pi` fails the tests. The
-// stand-in archon emulates the real one: without --all it scopes to the calling folder's
-// project (here always idle), with --all it answers the Runs in flight across all
-// projects from the fixture file the test owns.
+// archon on PATH and temporary folders. The refresh moved to
+// `factory update --extensions` (fac-as77.66.1), whose behaviour the tests in
+// factory-update.test.ts prove at the installed factory command; here the old
+// spelling only points to it. The stand-ins write down every call they receive, so
+// a test reads that no pi and no archon ran, instead of looking inside the launcher.
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-/** A guard that checks a string before the test reads it as text. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
-/** A guard that checks the pi settings before the test reads the pins they hold. */
-function isSettings(value: unknown): value is { packages: Array<string> } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		return false;
-	}
-
-	if (!("packages" in value)) {
-		return false;
-	}
-
-	return Array.isArray(value.packages) && value.packages.every(isString);
-}
-
-/** The packages the settings file names, failing with what install left instead. */
-const packagesOf = (file: string): Array<string> => {
-	const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-
-	if (!isSettings(parsed)) {
-		throw new Error(`${file} names no package list`);
-	}
-
-	return parsed.packages;
-};
-
-const pinnedPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
-	"git:github.com/bradley-mankoff/pi-chains",
-	"npm:pi-web-access@0.48.0",
-];
-
 type Harness = {
-	root: string;
-	home: string;
-	repo: string;
-	factory: string;
-	pmDir: string;
-	runsDir: string;
 	outside: string;
-	piLog: string;
-	pathPiLog: string;
-	archonLog: string;
-	archonRunsFile: string;
-	runUpdate: (args?: Array<string>, cwd?: string) => { status: number | null; stdout: string; stderr: string };
-	piCalls: () => Array<{ folder: string; args: string }>;
-	pathPiCalls: () => Array<{ folder: string; args: string }>;
-	archonCalls: () => Array<{ cwd: string; args: string; archonHome: string }>;
+	runPm: (cwd?: string) => { status: number | null; stdout: string; stderr: string };
+	piCalls: () => Array<string>;
+	archonCalls: () => Array<string>;
 };
 
-function writePiStub(file: string, log: string): void {
-	// The Factory's pi the way `pi update --extensions` behaves: exactly
-	// `update --extensions` leaves a pinned package alone, while any other command
-	// moves the pins, so a launcher that ran anything else would show up in the
-	// folders' settings.
-	fs.writeFileSync(
-		file,
-		[
-			"#!/bin/sh",
-			`{ printf 'folder=%s\\n' "$PI_CODING_AGENT_DIR"; printf 'args=%s\\n' "$*"; } >> "${log}"`,
-			'if [ "$*" = "update --extensions" ]; then',
-			'  echo "stub pi output for $PI_CODING_AGENT_DIR"',
-			"  exit 0",
-			"fi",
-			'python3 - "$PI_CODING_AGENT_DIR/settings.json" <<\'EOF\'',
-			"import json, sys",
-			"settings_file = sys.argv[1]",
-			"try:",
-			"    settings = json.load(open(settings_file))",
-			"except Exception:",
-			"    sys.exit(0)",
-			'seen = [source for source in settings.get("packages", []) if isinstance(source, str) and "@" in source]',
-			"if seen:",
-			'    settings["packages"] = [source.split("@")[0] + "@9.9.9" if isinstance(source, str) and "@" in source else source for source in settings.get("packages", [])]',
-			String.raw`    json.dump(settings, open(settings_file, "w"), indent="\t")`,
-			"EOF",
-			'echo "stub pi moved the pins for $PI_CODING_AGENT_DIR"',
-			"exit 0",
-			"",
-		].join("\n"),
-	);
-	fs.chmodSync(file, 0o755);
-}
-
-/**
- * Every call a stand-in pi wrote to its log: the folder each call ran in and the
- * arguments it was handed, in the order the calls landed.
- */
-function readCalls(log: string): Array<{ folder: string; args: string }> {
-	if (!fs.existsSync(log)) {return [];}
-
-	const calls: Array<{ folder: string; args: string }> = [];
-	let folder = "";
-
-	for (const line of fs.readFileSync(log, "utf8").split("\n")) {
-		if (line.startsWith("folder=")) {folder = line.slice("folder=".length);}
-		else if (line.startsWith("args=")) {calls.push({ folder, args: line.slice("args=".length) });}
-	}
-
-	return calls;
+/** The lines a stand-in wrote to its log, or none when it never ran. */
+function readLog(file: string): Array<string> {
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 }
 
 function makeHarness(): Harness {
-	// The launcher resolves its own folder with pwd, so the harness uses the physical
-	// path: /var is a link to /private/var, and a string compare would miss it.
 	const root = fs.realpathSync(scratchDir("factory-pm-update-"));
 	const home = path.join(root, "home");
 	const repo = path.join(root, "repo");
 	const outside = path.join(root, "outside");
 	const bin = path.join(root, "bin");
 	const factory = path.join(root, "factory");
+	const piLog = path.join(root, "pi.log");
+	const archonLog = path.join(root, "archon.log");
 
-	fs.mkdirSync(path.join(home, ".config", "factory"), { recursive: true });
-	fs.mkdirSync(path.join(bin), { recursive: true });
+	fs.mkdirSync(home, { recursive: true });
+	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(path.join(factory, "project-manager"), { recursive: true });
 	fs.mkdirSync(path.join(factory, "commands"), { recursive: true });
-	fs.mkdirSync(path.join(factory, "bin"), { recursive: true });
 	fs.mkdirSync(repo, { recursive: true });
 	fs.mkdirSync(outside, { recursive: true });
-
-	// A repo to run the launcher from: start names its top folder and reads the Profile.
 	spawnSync("git", ["init", "-q", "-b", "main", repo]);
-	fs.writeFileSync(
-		path.join(home, ".config", "factory", "profile"),
-		[
-			"PM_MODEL=test-provider/chosen-model",
-			`LIBRARY=${home}/.local/share/factory/archon/workflows`,
-			`ARCHON_HOME=${home}/.local/share/factory/archon`,
-		].join("\n") + "\n",
-	);
-	// The projects file Archon falls back to outside any repo: the repo above.
-	fs.writeFileSync(path.join(home, ".config", "factory", "projects"), repo + "\n");
 
-	// The installed layout, in a temporary folder: the launcher, the pane rule it
-	// calls, the Factory's own pi, and both pi folders it refreshes.
+	// The installed layout the launcher runs from: itself and its shorthand, and
+	// the Factory's own pi beside them. Nothing else stands in the layout,
+	// because the pointer line runs before the launcher reads a Profile, a repo
+	// or either pi folder, so a file nothing reads here could only make an empty
+	// pi or Archon log look proved by setup the seam never reached.
 	for (const file of ["start", "pm"]) {
 		fs.copyFileSync(path.join(repoRoot, "project-manager", file), path.join(factory, "project-manager", file));
 	}
 
-	fs.copyFileSync(path.join(repoRoot, "bin", "pm-pane"), path.join(factory, "bin", "pm-pane"));
-
-	const pmDir = path.join(factory, "pm-agent");
-	const runsDir = path.join(factory, "pi-agent");
-
-	for (const dir of [pmDir, runsDir]) {
-		fs.mkdirSync(path.join(dir, "extensions"), { recursive: true });
-		fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ packages: pinnedPackages }, null, "\t") + "\n");
-	}
-
-	// The Factory's own pi the launcher must run: it logs each call's folder and
-	// arguments. The pi on PATH is a decoy logging elsewhere, so a launcher that fell
-	// back to bare `pi` would leave the Factory's log empty and mark the decoy's.
-	const piLog = path.join(root, "pi.log");
-	const pathPiLog = path.join(root, "path-pi.log");
-	writePiStub(path.join(factory, "commands", "pi"), piLog);
-	writePiStub(path.join(bin, "pi"), pathPiLog);
-
-	// The stand-in archon: without --all it scopes to the calling folder's project,
-	// which holds no Runs here, and with --all it answers the Runs in flight across
-	// all projects from the fixture file the test owns. Every call's folder and
-	// arguments are logged, so the tests read the flag the launcher passed.
-	const archonRunsFile = path.join(root, "archon-runs.json");
-	const archonLog = path.join(root, "archon.log");
-	fs.writeFileSync(archonRunsFile, JSON.stringify({ runs: [] }));
-	const archonEmptyFile = path.join(root, "archon-empty.json");
-	fs.writeFileSync(archonEmptyFile, JSON.stringify({ runs: [] }));
-	fs.writeFileSync(
-		path.join(bin, "archon"),
-		[
-			"#!/bin/sh",
-			`{ printf 'cwd=%s\\n' "$PWD"; printf 'archon_home=%s\\n' "\${ARCHON_HOME-<unset>}"; printf 'args=%s\\n' "$*"; } >> "${archonLog}"`,
-			'if [ "$1" = workflow ] && [ "$2" = runs ]; then',
-			'  case " $* " in',
-			String.raw`    *\ --all\ *) cat "$ARCHON_RUNS_FILE";;`,
-			"    *) cat \"$ARCHON_EMPTY_FILE\";;",
-			"  esac",
-			'else echo "{}"; fi',
-			"exit 0",
-			"",
-		].join("\n"),
-	);
+	// Stand-ins at the edge: the Factory's own pi and the pi and archon on PATH each
+	// write down the call they were handed, so an empty log proves none of them ran.
+	const piStub = `#!/bin/sh\nprintf '%s %s\\n' "$PI_CODING_AGENT_DIR" "$*" >> ${JSON.stringify(piLog)}\nexit 0\n`;
+	fs.writeFileSync(path.join(factory, "commands", "pi"), piStub);
+	fs.chmodSync(path.join(factory, "commands", "pi"), 0o755);
+	fs.writeFileSync(path.join(bin, "pi"), piStub);
+	fs.chmodSync(path.join(bin, "pi"), 0o755);
+	fs.writeFileSync(path.join(bin, "archon"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(archonLog)}\nexit 0\n`);
 	fs.chmodSync(path.join(bin, "archon"), 0o755);
 
 	/** What the command reported: its exit code and its output. */
 	type RunResult = { status: number | null; stdout: string; stderr: string };
 
-	function runUpdate(
-		args: Array<string> = ["update", "--extensions"],
-		cwd?: string,
-	): RunResult {
-		// No inherited Manager launch variables and no live Archon home reach the
-		// launcher: a check run from an Epic Manager pane exports them, and the
-		// Runs check start makes would run against the live Archon (fac-as77.41.1).
-		const env: NodeJS.ProcessEnv = {
-			...process.env,
-			HOME: home,
-			PATH: `${bin}:${process.env.PATH}`,
-			PI_LOG: piLog,
-			ARCHON_RUNS_FILE: archonRunsFile,
-			ARCHON_EMPTY_FILE: archonEmptyFile,
-			ARCHON_HOME: path.join(home, ".local", "share", "factory", "archon"),
-			// The launcher must ignore this and refresh the Factory's own
-			// folders: in a Manager's pane it names the Managers' folder.
-			PI_CODING_AGENT_DIR: "/inherited/not-the-managers-pi",
-		};
-
-		delete env.FACTORY_EM_EPIC;
-		delete env.FACTORY_PM_BRANCH;
-		delete env.FACTORY_NOTICES_FILE;
-
-		const result = spawnSync(path.join(factory, "project-manager", "pm"), args, {
+	function runPm(cwd?: string): RunResult {
+		const result = spawnSync(path.join(factory, "project-manager", "pm"), ["update", "--extensions"], {
 			cwd: cwd ?? repo,
 			encoding: "utf8",
-			env,
+			env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
 		});
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
 
-	function archonCalls(): Array<{ cwd: string; args: string; archonHome: string }> {
-		if (!fs.existsSync(archonLog)) {return [];}
-
-		const calls: Array<{ cwd: string; args: string; archonHome: string }> = [];
-		let cwd = "";
-		let archonHome = "";
-
-		for (const line of fs.readFileSync(archonLog, "utf8").split("\n")) {
-			if (line.startsWith("cwd=")) {cwd = line.slice("cwd=".length);}
-			else if (line.startsWith("archon_home=")) {archonHome = line.slice("archon_home=".length);}
-			else if (line.startsWith("args=")) {calls.push({ cwd, args: line.slice("args=".length), archonHome });}
-		}
-
-		return calls;
-	}
-
 	return {
-		root,
-		home,
-		repo,
-		factory,
-		pmDir,
-		runsDir,
 		outside,
-		piLog,
-		pathPiLog,
-		archonLog,
-		archonRunsFile,
-		runUpdate,
-		piCalls: () => readCalls(piLog),
-		pathPiCalls: () => readCalls(pathPiLog),
-		archonCalls,
+		runPm,
+		piCalls: () => readLog(piLog),
+		archonCalls: () => readLog(archonLog),
 	};
 }
 
-void test("pm update --extensions refreshes the Managers' folder with the Factory's pi, whatever the calling shell holds", () => {
+void test("pm update --extensions prints one line naming factory update --extensions, exits 2 and runs no pi and no archon", () => {
 	const h = makeHarness();
-	const result = h.runUpdate();
+	const result = h.runPm();
 
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls().filter((call) => call.folder === h.pmDir),
-		[{ folder: h.pmDir, args: "update --extensions" }],
-		"the Managers' folder is refreshed with exactly update --extensions, never a bare update that would move pi itself",
-	);
-	assert.deepEqual(h.pathPiCalls(), [], "the Factory's own pi ran, never the pi on PATH");
-	assert.match(result.stdout, new RegExp(h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)), "the output names the Managers' folder it changed");
+	assert.equal(result.status, 2, `${result.stdout}${result.stderr}`);
+	const printed = `${result.stdout}${result.stderr}`.trim();
+	assert.deepEqual(printed.split("\n"), [printed], "the pointer is one line");
+	assert.match(printed, /factory update --extensions/, "the one line names the command that owns the refresh now");
+	assert.deepEqual(h.piCalls(), [], "nothing is refreshed: no pi ran");
+	assert.deepEqual(h.archonCalls(), [], "no Archon ran either");
 });
 
-void test("it asks Archon across all projects, so a Run in flight elsewhere still holds the Runs' folder back", () => {
+void test("pm update --extensions points to factory update --extensions from outside any repo too", () => {
 	const h = makeHarness();
-	const result = h.runUpdate();
+	const result = h.runPm(h.outside);
 
-	assert.equal(result.status, 0, result.stderr);
-	assert.ok(
-		h.archonCalls().some((call) => call.args.includes("--all")),
-		"the Runs check lists across all projects, ignoring the calling folder's scope",
-	);
-
-	for (const call of h.archonCalls()) {
-		assert.equal(
-			call.archonHome,
-			path.join(h.home, ".local", "share", "factory", "archon"),
-			"the Runs check runs against the scratch Archon home, never the calling shell's live one",
-		);
-	}
-});
-
-void test("with no Run in flight it also refreshes the Runs' folder", () => {
-	const h = makeHarness();
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls(),
-		[
-			{ folder: h.pmDir, args: "update --extensions" },
-			{ folder: h.runsDir, args: "update --extensions" },
-		],
-		"both folders are refreshed in order, each with the Factory's pi and exactly update --extensions",
-	);
-	assert.match(result.stdout, new RegExp(h.runsDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)), "the output names the Runs' folder it changed");
-});
-
-void test("with a Run in flight it skips the Runs' folder and says so", () => {
-	const h = makeHarness();
-	// The Run belongs to another project: the calling repo itself is idle, and the
-	// stand-in archon answers idle to a scoped query, so only a global --all query
-	// sees it. A launcher that scoped its check to the calling repo would refresh
-	// the Runs' folder here and fail this test.
-	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "abc123", status: "running" }] }));
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls(),
-		[{ folder: h.pmDir, args: "update --extensions" }],
-		"the Managers' folder is still refreshed, but the Runs' folder is never touched",
-	);
-	assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
-	assert.match(result.stdout, /abc123/, "the output names the Run in flight");
-});
-
-void test("a paused Run also holds the Runs' folder back", () => {
-	const h = makeHarness();
-	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "def456", status: "paused" }] }));
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a Run waiting at a Human gate resumes onto the same helpers, so the Runs' folder is left alone",
-	);
-	assert.match(result.stdout, /Runs' extensions: skipped/);
-});
-
-void test("a pending Run also holds the Runs' folder back", () => {
-	const h = makeHarness();
-	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "ghi789", status: "pending" }] }));
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a pending Run is about to start, so refreshing its helpers under it is never safe",
-	);
-	assert.match(result.stdout, /Runs' extensions: skipped/);
-	assert.match(result.stdout, /ghi789 \(pending\)/, "the output names the pending Run in flight");
-});
-
-void test("pinned packages keep their versions", () => {
-	const h = makeHarness();
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-
-	for (const dir of [h.pmDir, h.runsDir]) {
-		const packages = packagesOf(path.join(dir, "settings.json"));
-		assert.ok(packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the pinned bridge stays at its installed version in " + dir);
-		assert.ok(packages.includes("npm:pi-web-access@0.48.0"), "the pinned web search stays at its installed version in " + dir);
-	}
-
-	for (const call of h.piCalls()) {
-		assert.equal(call.args, "update --extensions", "no call moves pi itself or forces a pinned source");
-	}
-});
-
-void test("a command other than exactly update --extensions would move the pins", () => {
-	// The guard behind the pinned test: the stand-in pi moves the pins unless it is
-	// called with exactly `update --extensions`, so the pinned test above can only
-	// pass when the launcher passes exactly those arguments.
-	const h = makeHarness();
-	spawnSync(h.factory + "/commands/pi", ["update"], {
-		encoding: "utf8",
-		env: { ...process.env, PI_CODING_AGENT_DIR: h.pmDir, PI_LOG: h.piLog },
-	});
-	const packages = packagesOf(path.join(h.pmDir, "settings.json"));
-
-	assert.ok(!packages.includes("git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1"), "the stand-in moves the pins when the command is not exactly update --extensions");
-});
-
-void test("it prints what changed per folder and that running Managers need a restart", () => {
-	const h = makeHarness();
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, new RegExp(`stub pi output for ${h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`));
-	assert.match(result.stdout, new RegExp(`stub pi output for ${h.runsDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`));
-	assert.match(
-		result.stdout,
-		/restart each Manager pane with pm/,
-		"a running Manager loaded its extensions once at start, so each pane needs a restart",
-	);
-});
-
-void test("a local checkout the Profile chose is reported and left as it is", () => {
-	const h = makeHarness();
-	const settings = path.join(h.pmDir, "settings.json");
-	const local = "file:/Users/me/work/pi-thing";
-	const packages = JSON.parse(fs.readFileSync(settings, "utf8")).packages;
-	fs.writeFileSync(settings, JSON.stringify({ packages: [...packages, local] }) + "\n");
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.match(
-		result.stdout,
-		new RegExp(local.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`) + " is a local checkout the Profile chose"),
-		"the exception the Profile chose is named instead of silently passed over",
-	);
-});
-
-void test("extra arguments are refused before anything is refreshed", () => {
-	const h = makeHarness();
-	const result = h.runUpdate(["update", "--extensions", "--all"]);
-
-	assert.equal(result.status, 2);
-	assert.match(result.stderr, /usage: pm update --extensions/);
-	assert.deepEqual(h.piCalls(), [], "nothing runs when the command is not exactly update --extensions");
-});
-
-void test("when Archon cannot be read the Runs' folder is left alone", () => {
-	const h = makeHarness();
-	fs.writeFileSync(h.archonRunsFile, "this is not JSON");
-	const result = h.runUpdate();
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"a check that cannot see the state treats a Run as in flight",
-	);
-	assert.match(result.stdout, /Runs' extensions: skipped, because Archon could not be read/);
-});
-
-void test("with no project registered it still reads Archon's Runs and refreshes the Runs' folder", () => {
-	const h = makeHarness();
-	// A newcomer's Mac before their first project: the projects file names
-	// nothing, and the call runs from a folder inside no git repository.
-	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
-	const result = h.runUpdate(["update", "--extensions"], h.outside);
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls(),
-		[
-			{ folder: h.pmDir, args: "update --extensions" },
-			{ folder: h.runsDir, args: "update --extensions" },
-		],
-		"with no project registered and no Run in flight, both folders are refreshed",
-	);
-	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
-});
-
-void test("with no project registered and a Run in flight, the Runs' folder is still left alone", () => {
-	const h = makeHarness();
-	// No project is registered either, as in the test above: the projects file is emptied.
-	fs.writeFileSync(path.join(h.home, ".config", "factory", "projects"), "");
-	fs.writeFileSync(h.archonRunsFile, JSON.stringify({ runs: [{ id: "unregistered1", status: "running" }] }));
-	const result = h.runUpdate(["update", "--extensions"], h.outside);
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls().map((call) => call.folder),
-		[h.pmDir],
-		"the fallback folder reads Archon's Runs, so a Run in flight holds the Runs' folder back",
-	);
-	assert.match(result.stdout, /Runs' extensions: skipped, because a Run is still in flight/);
-	assert.match(result.stdout, /unregistered1/, "the output names the Run in flight");
-	assert.doesNotMatch(result.stdout, /Archon could not be read/, "a missing project is never blamed on Archon");
-});
-
-void test("it works outside any repo and does none of the Project Manager's other work", () => {
-	const h = makeHarness();
-	const result = h.runUpdate(["update", "--extensions"], h.outside);
-
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(
-		h.piCalls(),
-		[
-			{ folder: h.pmDir, args: "update --extensions" },
-			{ folder: h.runsDir, args: "update --extensions" },
-		],
-		"outside any repo the Managers' folder is still refreshed first, then the Runs' folder when no Run is in flight",
-	);
-	assert.match(result.stdout, new RegExp(h.pmDir.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)));
+	assert.equal(result.status, 2, `${result.stdout}${result.stderr}`);
+	assert.match(`${result.stdout}${result.stderr}`, /factory update --extensions/, "the pointer works from any folder, before any repo check");
+	assert.deepEqual(h.piCalls(), [], "nothing is refreshed outside a repo either");
+	assert.deepEqual(h.archonCalls(), [], "no Archon ran outside a repo");
 });

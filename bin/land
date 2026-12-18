@@ -36,6 +36,11 @@
 #   --keep-branch land without deleting the source branch on origin afterwards: a
 #                 promotion lands develop on main and keeps develop standing, while an
 #                 ordinary pull-request landing deletes the branch it merged.
+#   --title       title the pull request and the squash commit after this text,
+#                 instead of the first commit's message: `factory land` passes
+#                 the Epic's own title for an Epic's landing, so main's history
+#                 names the Epic that landed (fac-as77.70.1). A landing naming
+#                 no title keeps its usual title, as a Bead's landing does.
 #   --factory-land land as `factory land` does, outside a Run: the one caller allowed
 #                 to land with no $WORKFLOW_ID, naming the Epic or the root Bead in
 #                 $ARGUMENTS, its pull request body and commit saying so. A Run that
@@ -74,11 +79,13 @@ hold=
 base=
 keep_branch=
 factory_land=
+landing_title=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hold) hold=1 ;;
 	--keep-branch) keep_branch=1 ;;
 	--factory-land) factory_land=1 ;;
+	--title) landing_title=${2:?land: --title needs a title} && shift ;;
 	--base) base=${2:?land: --base needs a branch} && shift ;;
 	*) echo "land: unknown argument $1" >&2 && exit 2 ;;
 	esac
@@ -219,7 +226,9 @@ for bead in beads:
 	return 1
 }
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
-# then refuse, so a failure reads as one message instead of a bare exit.
+# then refuse, so a failure reads as one message instead of a bare exit. For the check
+# below the output already ends with bin/full-check's line naming the file holding the
+# check's whole output, so the refusal names that file too (fac-as77.67.1).
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
@@ -294,6 +303,9 @@ elif [ -n "$factory_land_alone" ] && [ -n "$bead" ]; then
 else
 	message="landed by an unnamed Run"
 fi
+# A caller naming the landing's title titles its squash commit after it, whatever
+# Bead or Run the message above names (fac-as77.70.1).
+if [ -n "$landing_title" ]; then message=$landing_title; fi
 
 # env_value <key> <file>: the value the file names for the key, with surrounding quotes
 # taken off the way install quotes one that carries a space or a quote, or nothing when
@@ -410,7 +422,11 @@ pull-request)
 		else
 			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
 		fi
-		url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
+		if [ -n "$landing_title" ]; then
+			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --title "$landing_title" --body "$pr_body")
+		else
+			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
+		fi
 	fi
 	if [ -n "$hold" ]; then
 		held="the pull request $url into $base"
@@ -445,7 +461,17 @@ pull-request)
 	if [ "$pr_head" != "$worktree_head" ]; then
 		refuse "the pull request $url is at ${pr_head:-no head gh named}, not the worktree's HEAD $worktree_head, so it was not merged"
 	fi
-	gh_pr "$origin_name" merge --squash "$url"
+	# A landing that named its title also gives it to the merge as the squash
+	# commit's subject: the pull request's title alone does not settle that
+	# subject, because GitHub's usual default titles a one-commit pull
+	# request's squash commit after that commit, and another repo default
+	# titles it differently again (fac-as77.70.1). A landing naming no
+	# title keeps the merge it always had, as a Bead's landing does.
+	if [ -n "$landing_title" ]; then
+		gh_pr "$origin_name" merge --squash --subject "$landing_title" "$url"
+	else
+		gh_pr "$origin_name" merge --squash "$url"
+	fi
 	if [ -z "$keep_branch" ]; then git push -q origin --delete "$branch"; fi
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
@@ -484,9 +510,12 @@ squash)
 	# Run's artifacts through bin/full-check-record, the one holder of that record's name,
 	# format and match, which this landing asks here, and the squash tree is that tree
 	# exactly when the base has not moved since the recheck that passed it
-	# (fac-as77.44.3). `factory land` places the record its caller names into the folder it
-	# gives this landing for its note through the same helper, so an epic review landing
-	# through it skips on the same match. Any other squash — the base moved, so
+	# (fac-as77.44.3). `factory land` places a record its caller names into the folder it
+	# gives this landing for its note through the same helper, unless that folder is
+	# already the record's own folder — as it is for an epic review landing, where
+	# `factory land` gives this landing the Run's folder the record already stands in,
+	# so this landing reads the record where it stands. Either way an epic review
+	# landing through it skips on the same match. Any other squash — the base moved, so
 	# its tree differs, or no check passed this tree and command here — is checked in full
 	# below, so nothing lands unchecked; a gate inside the project's check therefore still
 	# runs on every tree that can land.
@@ -509,6 +538,9 @@ squash)
 		# command the check needs, which is still that the check could not run. The check runs
 		# through bin/full-check, so the squash check holds one of the Mac's full-check slots
 		# while it runs, as every other run of a project's full check does (fac-as77.44.2).
+		# The caller names the node this landing runs in through FULL_CHECK_NODE (`land`,
+		# `land-hold` or, through `factory land`, `land-epic`), which this call inherits, so
+		# the squash check's full-check-events lines record that node (fac-as77.73.1).
 		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
 		if [ "$check_status" -ne 0 ]; then
 			if [ "$check_status" -eq 127 ]; then

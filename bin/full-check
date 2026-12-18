@@ -3,12 +3,19 @@
 
     full-check <label> <command>
 
-`command` is a shell command string, run with `sh -c` in the caller's folder with its
-output and exit status passed through unchanged, the way every place that runs a check
-ran it before (fac-as77.44.2). `label` names the check in plain words — `recheck`, a
-build's `checks`, a landing's `squash check` — and the helper adds the Run from the
-environment and the project from the repository it runs in, so a line in a log says
-whose check it was.
+`command` is a shell command string, run with `sh -c` in the caller's folder, the way
+every place that runs a check ran it before (fac-as77.44.2). Its standard output and
+error are merged, and its exit status passes through unchanged. The caller is shown
+only the output's last forty lines, with one last line naming the file that holds the
+whole output: when the Run names its artifacts folder, the whole output stands there
+under a name made from `label` — `checks-output` for a build's `checks`, `recheck-output`
+for its `recheck`, `squash-check-output` for a landing's `squash check` — so a failing
+test the check printed early, long before those last forty lines, is still on record
+for the reviews and the Managers to read without running the check again
+(fac-as77.67.1). `label` also names the check in plain words in the helper's own
+lines — `recheck`, a build's `checks`, a landing's `squash check` — and the helper adds
+the Run from the environment and the project from the repository it runs in, so a line
+in a log says whose check it was.
 
 At most the number of full checks named by the Profile's FULL_CHECKS line run at the
 same moment on the Mac, across every project: the slots live in one folder under the
@@ -23,6 +30,22 @@ checks hold the slots. When the check ends, the helper prints — and, when the 
 its artifacts folder, appends one line there — the time the check waited for its slot
 apart from the time it ran, so a Run's record says the Mac was busy rather than that
 the check was slow.
+
+When the Run names its artifacts folder, the helper also writes `full-check-events`
+there, one JSON object per line, for a screen watching Runs (the archon-bar Runs menu
+and the status page) to read while a wait lasts (fac-as77.73.1): a `waiting` line the
+moment the check finds no free slot — `event`, `node`, `label`, `run`, `project` and
+`wait_began` — and an `ended` line when the check ends — the same `node`, `label`,
+`run` and `project`, then `wait_began` and `wait_ended` (both null when the check
+found a slot at once and never waited), `check_ended`, `seconds_waited` (0 when it
+never waited), `seconds_run` and `result` (`passed` or `failed`). Every time is
+ISO 8601 in UTC. `node` is the Archon node the check runs in, from the
+`FULL_CHECK_NODE` environment variable the calling node sets — `checks` or `recheck`
+for those steps, `land`, `land-hold` or `land-epic` for a landing's squash check —
+and empty when the caller names no node, rather than guessed from the label. `run`
+is `WORKFLOW_ID` and `project` the repository's main checkout folder, each empty
+when the helper can name none. A check outside a Run names no artifacts folder and
+writes no events. Nothing in the Factory reads this file back except tests.
 
 A check that passes also records, in the Run's artifacts folder when it names one, the git
 tree it passed and the command it ran, through `bin/full-check-record`, the one holder of
@@ -41,13 +64,20 @@ termination signal it receives to the check, and exits with the check's own stat
 plus the signal when the check itself was killed by one).
 
 Scoped checks never come here: a build Run's checks node runs its `check_command`
-directly, so only a project's full check takes a slot.
+directly and saves its whole output beside this helper's file itself, so only a
+project's full check takes a slot.
 """
+import collections
+import datetime
 import fcntl
+import json
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -150,16 +180,39 @@ def project_name():
     return Path(common.stdout.strip()).parent.name
 
 
-def describe_check(label):
-    """What this check is, in one line: its label, its Run and its project when known."""
+def describe_check(label, project):
+    """What this check is, in one line: its label, its Run and its project when known.
+
+    The project is passed in rather than read here, so the caller reads it once and
+    the same reading names both this line and the check's events.
+    """
     run = os.environ.get("WORKFLOW_ID", "")
-    project = project_name()
     description = label
     if run:
         description += f" for Run {run}"
     if project:
         description += f" in {project}"
     return description
+
+
+def utc_now():
+    """The current time as ISO 8601 in UTC, the form every time in a full-check event takes."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def write_event(artifacts, event):
+    """Append one JSON line to the Run's `full-check-events`, or nothing outside a Run.
+
+    Best effort, like the timings line: a folder that cannot be written holds no
+    line and the check still runs, so a screen missing a wait never stops a check.
+    """
+    if not artifacts:
+        return
+    try:
+        with open(Path(artifacts) / "full-check-events", "a") as note:
+            note.write(json.dumps(event) + "\n")
+    except OSError:
+        pass
 
 
 def lock_path(slots_dir, slot):
@@ -197,7 +250,23 @@ def main(argv):
     slots_dir = home / ".local" / "share" / "factory" / "check-slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
     count = slot_count(home)
-    description = describe_check(label)
+    # The project is read once here: it names this check in its waiting line and its
+    # slot-holder record, in the summary line it writes when the check ends, and again
+    # in its events, so one reading serves every naming.
+    project = project_name()
+    description = describe_check(label, project)
+    # Who this check is, for its events in the Run's artifacts: the node is the one
+    # the calling node named through FULL_CHECK_NODE (empty when it named none,
+    # rather than guessed from the label, which a landing's squash check would
+    # misname), the Run is WORKFLOW_ID, and the project is the reading above, named
+    # only for a Run, the only case that writes events (fac-as77.73.1).
+    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    base_event = {
+        "node": os.environ.get("FULL_CHECK_NODE", ""),
+        "label": label,
+        "run": os.environ.get("WORKFLOW_ID", ""),
+        "project": project if artifacts else "",
+    }
 
     # One open file per slot, held open until this helper exits, so the flock on it is
     # held for the check's whole run and freed when this process dies.
@@ -205,8 +274,14 @@ def main(argv):
     started_waiting = time.monotonic()
     held_slot = free_slot(handles)
     waiting_announced = False
+    wait_began = None
+    wait_ended = None
     while held_slot is None:
         if not waiting_announced:
+            # The waiting line stands at once, before the check runs, so a screen
+            # watching Runs shows this check waiting while the wait lasts.
+            wait_began = utc_now()
+            write_event(artifacts, {"event": "waiting", **base_event, "wait_began": wait_began})
             holders = []
             for slot in range(1, count + 1):
                 try:
@@ -222,6 +297,8 @@ def main(argv):
         time.sleep(POLL_SECONDS)
         held_slot = free_slot(handles)
     waited = time.monotonic() - started_waiting
+    if waiting_announced:
+        wait_ended = utc_now()
 
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
     # waiter that reads the slot before this line lands names it only as another check.
@@ -246,14 +323,107 @@ def main(argv):
     # before it runs so nothing the check itself does can change what its pass records.
     # A folder that already differs from HEAD records nothing, for the reason above.
     tree = head_tree_if_clean()
+    # The file holding this check's whole output, named for the step that ran it: the
+    # label with every run of non-letters and non-digits folded to one dash, so the
+    # steps' `checks`, `recheck` and `squash check` land on `checks-output`,
+    # `recheck-output` and `squash-check-output`. It is opened before the check runs,
+    # so the output of a check that is killed stands there too, as far as it got.
+    # Best effort, like the timings line below: a folder that cannot be written holds
+    # no file and the last line naming it is not printed, but the check still runs.
+    output_path = None
+    output_file = None
+    if artifacts:
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "check"
+        candidate = Path(artifacts) / f"{slug}-output"
+        try:
+            output_file = open(candidate, "wb")
+            output_path = candidate
+        except OSError:
+            output_file = None
+
+    # The check's two streams merge into one pipe, pumped on a thread into the saved
+    # file as it arrives and into the last forty lines kept for the caller, so the
+    # order the check printed in stands in the file and no line of it is the helper's
+    # to reorder. The caller is not shown the output as it runs: every caller is a
+    # Workflow node or bin/land capturing it whole to show its end, so the full output
+    # reaches it at the check's end either way. The pump stops shortly after the check
+    # ends even if something the check started still holds the pipe open, rather than
+    # holding the slot past the check it slots (fac-as77.67.1).
+    last_lines = collections.deque(maxlen=40)
+    leftover = bytearray()
+    child_done = threading.Event()
+
     began_running = time.monotonic()
-    child = subprocess.Popen(["/bin/sh", "-c", command])
+    child = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+
+    def pump():
+        fd = child.stdout.fileno()
+        drain_deadline = None
+        while True:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                if output_file is not None:
+                    try:
+                        output_file.write(chunk)
+                        output_file.flush()
+                    except OSError:
+                        pass
+                leftover.extend(chunk)
+                while True:
+                    newline = leftover.find(b"\n")
+                    if newline < 0:
+                        break
+                    last_lines.append(bytes(leftover[: newline + 1]))
+                    del leftover[: newline + 1]
+                if child_done.is_set():
+                    if drain_deadline is None:
+                        drain_deadline = time.monotonic() + 1.0
+                    elif time.monotonic() > drain_deadline:
+                        break
+                continue
+            if child_done.is_set():
+                break
+
+    pump_thread = threading.Thread(target=pump, daemon=True)
+    pump_thread.start()
     status = child.wait()
+    check_ended = utc_now()
+    child_done.set()
+    pump_thread.join()
     ran = time.monotonic() - began_running
+
+    if output_file is not None:
+        try:
+            output_file.close()
+        except OSError:
+            pass
+    if leftover:
+        last_lines.append(bytes(leftover))
+        leftover.clear()
+
+    # The last forty lines, then the timings summary on stderr, then the line naming
+    # the saved file on stdout last of all, so a caller merging the two streams and
+    # cutting the result to its last forty lines — bin/land on failure — still ends
+    # with the name of the file holding the whole output (fac-as77.67.1).
+    try:
+        for line in last_lines:
+            sys.stdout.buffer.write(line if line.endswith(b"\n") else line + b"\n")
+        sys.stdout.buffer.flush()
+    except OSError:
+        pass
 
     summary = f"full-check: {description} waited {waited:.1f}s, ran {ran:.1f}s"
     print(summary, file=sys.stderr, flush=True)
-    artifacts = os.environ.get("ARTIFACTS_DIR", "")
+    if output_path is not None:
+        print(f"full-check: the whole output is saved at {output_path}", flush=True)
     if artifacts and status == 0 and tree and head_tree_if_clean() == tree:
         # Only a passed check is recorded, and only in this Run's folder: the record is what
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
@@ -275,6 +445,20 @@ def main(argv):
                 note.write(summary + "\n")
         except OSError:
             pass
+    # The ended line stands beside the timings line, with the wait's own times and
+    # the seconds apart, so a screen can show how long the wait lasted after it
+    # ended (fac-as77.73.1). A check that never waited records no wait times and
+    # none waited, rather than the moment it took a free slot at once.
+    write_event(artifacts, {
+        "event": "ended",
+        **base_event,
+        "wait_began": wait_began,
+        "wait_ended": wait_ended,
+        "check_ended": check_ended,
+        "seconds_waited": round(waited, 3) if waiting_announced else 0.0,
+        "seconds_run": round(ran, 3),
+        "result": "passed" if status == 0 else "failed",
+    })
 
     # A check killed by a signal reads to a shell caller as 128 plus that signal.
     return 128 - status if status < 0 else status

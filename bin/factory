@@ -14,6 +14,8 @@ reads it from there instead of from a label.
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
+    factory out-of-work --project <repo>                           has this project run out of work?
+    factory stuck "<what the project waits on>"                    tell the GM this project is stuck outside itself
     factory land <epic id>                                         land an approved Epic
     factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
@@ -24,7 +26,7 @@ reads it from there instead of from a label.
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
     factory update                                                 bring this Mac to the newest release
-    factory update --extensions                                    refresh the Managers' extensions, and the Runs' when no Run is in flight
+    factory update --extensions                                    refresh the Managers' extensions and both model catalogs; the Runs' extensions only when no Run is in flight
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -56,9 +58,14 @@ and no label: the gate waits in Archon's queue already and is answered there wit
 id, and a label would make `factory asks` read a second, stale copy of it.
 
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
-in full in the pane: the pane is the only way the Human sees it. It tells no other program
-and starts none, so a Profile that still names retired keys
-changes nothing. The Ask's comment also records the pane that asked it, from the caller's
+in full in the pane: the pane is the only way the Human sees it in full. It also leaves a
+one-line real-time event in the GM's Notice file through bin/tell-pm, naming the project
+and the new question, so the GM hears of it between the person's messages to it rather
+than only when the person next asks (fac-as77.31.4). That event is attempted only after
+the Ask is recorded, so its failure is a warning, not the command's failure: the command
+still prints that the question must be shown in full in the pane and ends well, so a
+Manager seeing it never retries into a duplicate Ask. A Profile that still names retired
+keys changes nothing there either. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
 recorded, and such an Ask is read as the project's Project Manager's.
@@ -90,6 +97,21 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
+`factory answer --gm [--reason <why>] <ask> <words>` is the GM's form of the same
+command, for a decision the person has granted it: the grants are one kind of
+decision per line in `grants` in the GM's state folder
+(`~/.local/state/factory/gm/`), which the GM changes only on the person's word, and
+a new install's list is empty. The GM-marked form is accepted only on a standing
+grant for the Ask's kind — today spec approval, for a spec-review Ask — and
+refuses, writing nothing, when the list names none. It records the answer as the
+GM's, on the standing grant, in the Bead comment and in the Notice to the pane
+that asked, and `factory asks` shows such an answered Ask as the GM's, so a
+Manager or a screen tells it from the person's own answer. Every GM decision is
+also appended to `decided` beside the grants: one line with what was decided,
+when, why — the reason given, or the standing grant itself — and the undo where
+one exists, reopening the Ask. A GM-marked answer is a Bead Ask's answer only:
+the GM answers no Human gate under a grant (fac-as77.31.7).
+
 `factory land <epic id>` lands a finished Epic on the project's landing branch (its
 `FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
 one, else main; bin/landing-branch is the one reader, and a landing branch the Profile
@@ -108,31 +130,48 @@ review's own landing passes the base it judged as --onto, so a review started wi
 main lands on main, while `factory land <epic id>` with no destination lands on the
 project's landing branch, for a landing run by hand. It also lands nothing while an open Ask
 waits on the Epic or any Bead under it, naming each such Bead and its Ask kind and leaving the approval
-unused, so the Manager settles the question first. No landing Ask is put to the Human for an Epic:
+unused, so the Manager settles the question first. Before any git command moves a branch it
+runs bin/epic-ready, the check an Epic Manager runs before its ready-to-land Notice, and
+refuses by name each child still in the way — by id, title and status — leaving the approval
+unused, so a landing never half happens at the Epic's close (fac-as77.70.1). No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
 approval it runs the Epic Manager worktree's branch through bin/land onto that target,
+with the landing titled "Epic <id>: <title>, landed by Archon Run <run id>" (landed by
+factory land where no Run lands it) in its pull request and squash commit — a Bead's
+landing, which passes no title, keeps its current one (fac-as77.70.1) —
 the way the project lands, so protected targets still apply (and, under --onto, are
-refused here first) and, the landing having happened, the main checkout is
+refused here first); where that target is main, the
+landing also leaves a one-line accumulated event for the GM through bin/tell-pm
+--accumulated, so the GM meets it with the person's next message rather than being woken
+for it, and a landing on develop leaves none until a promotion moves the work onto main
+(fac-as77.31.5), and, the landing having happened, the main checkout is
 fast-forwarded to the target and the project's AFTER_LAND command, when its
 `.archon/.env` names one, runs there in the background logging to a file the output
 names (fac-mre8.39);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
-removes its worktree. When every open child Bead of the Epic carries the
+removes its worktree only when the worktree holds nothing the landing did not
+take: no uncommitted or untracked file and no commit origin does not have, read
+by a short script with no model call. Finding any, it keeps the worktree, still
+closes the Epic and its tab, and says in one sentence which worktree it kept and
+what it holds, so a person or a Manager can look before removing it
+(fac-as77.71.2). When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
-child stands open — and still closes the tab and removes the worktree
-(fac-mre8.49). An Epic landed on develop carries `carried-on-develop` until a
-promotion moves it onto main — the record `--promote` lists Epics from. A refused
+child stands open — and still closes the tab and removes the worktree only when
+it is clean the same way (fac-mre8.49, fac-as77.71.2). An Epic landed on develop
+carries `carried-on-develop` until a promotion moves it onto main — the record
+`--promote` lists Epics from. A refused
 landing closes nothing and leaves the Epic open, as it left everything else standing.
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
-with no develop, and one approval promotes once, the way an Epic approval lands once.
-A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+with no develop, and one approval promotes once, the way an Epic approval lands once. A
+promotion that happened leaves the same one-line accumulated event for the GM, naming the
+Epics it carried (fac-as77.31.5). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
 words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -144,12 +183,15 @@ file, the person's Workflow groups in the library or their projects. When it is 
 says that running Project Managers pick the change up at their next start. On a Mac
 installed from a clone it says so and changes nothing.
 
-`factory update --extensions` refreshes the Managers' extensions instead (fac-as77.1.8):
-it runs the one refresh the Project Manager's launcher holds, the same one
-`pm update --extensions` runs under its old name, so the two spellings do the same work
-and neither can drift from the other. It refreshes the one folder every Manager starts
-from, then the Runs' folder when no Run is in flight anywhere, and says plainly when it
-left the Runs alone because one is. Pinned versions move only through a Factory change.
+`factory update --extensions` owns the extensions refresh and refreshes the Managers'
+extensions instead of bringing the Mac to a new release (fac-as77.1.8, fac-as77.66.1):
+the one copy of the refresh lives here in the factory family, because the folder it
+refreshes is the one folder every Manager starts from and belongs to none of them; the
+old spelling typed at `pm` refreshes nothing and only prints a line naming this command.
+It refreshes the one folder every Manager starts
+from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
+left the Runs' extensions alone because one is, while both folders' model catalogs
+refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
 With no arguments `factory update` still brings the Mac to the newest release and
 nothing else.
 
@@ -235,6 +277,24 @@ inside the budget and leaves the rest for the next — instead of running past
 pi-herdr-ding's 2-second kill on the arrival turn and sounding without ever reading
 presence (fac-as77.37.4).
 
+`factory out-of-work --project <repo>` is machinery for the check at the end of each
+Project Manager turn, which project-manager/out-of-work.ts runs: it reads the project's
+Beads the way the status check does — any Bead in progress is work building, and
+`bd ready --exclude-type=spike,epic` is work ready to start — and when neither exists it
+leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project.
+It writes the project's folder in gm.out-of-work beside the GM's Notice file once that
+line is sent, and sends nothing while the mark stands; a check that finds work again
+takes the mark away, so the next run-out sends again: once per run-out, not every turn.
+A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
+because a check that cannot see the state must not claim a project ran out of work on
+a guess (fac-as77.31.6).
+
+`factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
+real-time line in the GM's Notice file naming the project and what it waits on. Sending
+it is the Project Manager's judgment — a sign-in only the person can do, the other Mac,
+another project's release — so no script decides it and the command only carries the
+line: it ends nonzero and tells the GM nothing when tell-pm cannot leave the line, so
+the Project Manager sees the block still waits to be sent (fac-as77.31.6).
 `factory gm-send "<line>" [files or folders...]` sends one line, and any files or folders
 named after it, to the other Mac's GM (fac-as77.48.1; files in fac-as77.48.2): the two-
 computer link of fac-as77.48, beside the single-Mac Factory above, which needs no peer and
@@ -450,10 +510,35 @@ FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.
 SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
+# The mark that a project already sent the GM its out-of-work line for the run-out it is
+# in, beside the GM's Notice file: one project folder a line, so the end-of-turn check
+# sends once per run-out and a check that finds work again clears the project's line
+# (fac-as77.31.6).
+GM_OUT_OF_WORK = os.path.join(FACTORY_ROOT, "notices", "gm.out-of-work")
+# The GM's own state folder, beside its councils: `grants` is the one short list
+# of the kinds of decision the person has granted the GM, one kind a line, which
+# the GM changes only on the person's word, and `decided` beside it holds one
+# receipt line for every decision the GM makes under a grant (fac-as77.31.7).
+# A new install's grants list is empty: install creates the file empty, and a
+# missing file reads as no grants at all.
+GM_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "factory", "gm")
+GM_GRANTS = os.path.join(GM_STATE_DIR, "grants")
+GM_DECIDED = os.path.join(GM_STATE_DIR, "decided")
+# The one standing grant there is today, spec approval, and the standing grant each
+# kind of Ask can be answered under, by the kind's name on the grants list: a
+# spec-review Ask is answered under spec approval, and an Ask of any other kind has
+# no grant to stand on (fac-as77.31.7).
+SPEC_APPROVAL_GRANT = "spec approval"
+GM_GRANTS_BY_KIND = {"spec-review": SPEC_APPROVAL_GRANT}
+# How a GM-marked answer opens on the Bead, as "The Human's answer" opens the
+# person's: `factory asks` reads a GM answer back by this opening and the grant
+# it names, so an answered Ask shows as the GM's rather than the person's.
+GM_ANSWER_PREFIX = "The GM's answer, "
 USAGE = (
-    "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
+    "usage: factory ask <bead id> <kind> <question> | factory answer [--gm [--reason <why>]] <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
+    "| factory out-of-work --project <repo> | factory stuck <words> "
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
@@ -772,6 +857,66 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
+def tell_gm(line, accumulated=False):
+    """Leaves one dated line for the GM through bin/tell-pm, or says why not.
+
+    The line goes with --known, the pane name its caller derived rather than typed by
+    hand, like every other Notice this command leaves: tell-pm dates it and flattens
+    it to the one line the Notice reader delivers. With accumulated, the line goes to
+    the GM's second file instead (gm.accumulated, fac-as77.31.5), never to its Notice
+    file, so no Notice reader delivers it and the GM is handed it when the person next
+    sends it a message. True when the line is left; on failure tell-pm's own words are
+    passed on and False comes back, so each caller decides what the failure means for
+    the work it already did (fac-as77.31.6).
+    """
+    flags = ["--known", "--accumulated"] if accumulated else ["--known"]
+    told = subprocess.run(
+        [os.path.join(BIN, "tell-pm"), *flags, "gm", line], capture_output=True, text=True
+    )
+    if told.returncode != 0:
+        sys.stderr.write(told.stderr)
+        return False
+    return True
+
+
+def tell_gm_of_new_ask(record):
+    """Leaves the one-line real-time event for a new Ask in the GM's Notice file.
+
+    The line goes through bin/tell-pm with --known, the pane name its caller derived
+    rather than typed by hand, like every other Notice this command leaves: tell-pm dates
+    it and flattens a question over several lines to the one line the Notice reader
+    delivers. It runs only after the Ask is recorded, so a failure here is a warning,
+    never the command's failure: `factory ask` ends well and still prints that the
+    question must be shown in full in the pane, so a Manager seeing the warning never
+    retries into a duplicate Ask. The GM still meets the question on a fresh read of
+    the board when the person next talks to it.
+    """
+    notice = (
+        f"New question waiting on the person in {record['project']} "
+        f"({record['bead']}, {record['kind']}): {record['question']}"
+    )
+    if not tell_gm(notice):
+        sys.stderr.write(
+            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
+            "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
+        )
+
+
+def tell_gm_of_work_reaching_main(line):
+    """Leaves one accumulated line for the GM saying work reached main in a project.
+
+    The line goes through bin/tell-pm with --known and --accumulated, so it is dated and
+    kept in the GM's second file beside its Notice file (gm.accumulated), never in the
+    Notice file itself: no Notice reader delivers it, and the GM is handed it when the
+    person next sends it a message (fac-as77.31.5). It runs only after the landing
+    happened, so a failure here is a warning, never the landing command's failure: the
+    work is already on main, and failing would invite a retry on an approval already spent.
+    """
+    if not tell_gm(line, accumulated=True):
+        sys.stderr.write(
+            f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
+            "so the GM has not heard of it yet\n"
+        )
 def sending_mac():
     """This Mac's name as the other Mac's GM will read it in its Notice: the hostname.
 
@@ -963,7 +1108,9 @@ def ask(argv):
         # A fresh landing Ask starts unused: whatever an earlier approval landed is
         # history, and this Ask's answer must be asked for again (fac-as77.1.5).
         bd_write(bead, "label", "remove", bead, LANDING_USED)
-    # The pane is the only way the Human sees this Ask, and the line says so plainly.
+    # The GM hears of the new question at once, between the person's messages to it.
+    tell_gm_of_new_ask(record)
+    # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
     delivery = "show the question in full in the pane."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
@@ -1127,23 +1274,32 @@ def project_asks(repo):
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            fields, readable, _index = latest_ask_fields(repo, bead["id"])
+            fields, readable, index = latest_ask_fields(repo, bead["id"])
             if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
             if fields:
-                found.append(
-                    {
-                        "project": project,
-                        "kind": fields["kind"],
-                        "bead": bead["id"],
-                        "status": status,
-                        "question": fields["question"],
-                        "how_to_answer": fields["how_to_answer"],
-                        "asked": fields["asked"],
-                        "asking_pane": fields.get("asking_pane") or manager_pane,
-                    }
-                )
+                entry = {
+                    "project": project,
+                    "kind": fields["kind"],
+                    "bead": bead["id"],
+                    "status": status,
+                    "question": fields["question"],
+                    "how_to_answer": fields["how_to_answer"],
+                    "asked": fields["asked"],
+                    "asking_pane": fields.get("asking_pane") or manager_pane,
+                }
+                # A GM-marked answer after the Ask shows the Ask as the GM's,
+                # on its standing grant, in both forms of the list; the
+                # person's own answer carries neither field (fac-as77.31.7).
+                if index is not None:
+                    comments = bd_json("-C", repo, "comments", bead["id"], "--json")
+                    if isinstance(comments, list):
+                        grant = gm_grant_of_answers(comments[index + 1 :])
+                        if grant:
+                            entry["answered_by"] = "gm"
+                            entry["grant"] = grant
+                found.append(entry)
     return found
 
 
@@ -1285,6 +1441,8 @@ def asks(argv):
         heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
         if ask.get("asking_pane"):
             heading += f"  asked by {ask['asking_pane']}"
+        if ask.get("answered_by") == "gm":
+            heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
         print(heading)
         for line in ask["question"].split("\n"):
             print(f"  {line}")
@@ -1754,6 +1912,130 @@ def quiet(argv):
         )
 
 
+def out_of_work_marks():
+    """The project folders gm.out-of-work marks as already told, one folder a line.
+    A mark file no one can read marks none, so the next check sends rather than
+    stays silent on a guess the other way (fac-as77.31.6)."""
+    try:
+        with open(GM_OUT_OF_WORK) as handle:
+            return [marked for marked in handle.read().splitlines() if marked]
+    except OSError:
+        return []
+
+
+def out_of_work_told(repo):
+    """Whether this run-out already sent the GM its out-of-work line: the project's
+    folder stands in gm.out-of-work beside the GM's Notice file (fac-as77.31.6)."""
+    return repo in out_of_work_marks()
+
+
+def mark_out_of_work_told(repo):
+    """Writes this run-out's mark, once the GM's line is safely left, so the next
+    turn's check sends nothing new."""
+    if out_of_work_told(repo):
+        return
+    os.makedirs(os.path.dirname(GM_OUT_OF_WORK), exist_ok=True)
+    with open(GM_OUT_OF_WORK, "a") as handle:
+        handle.write(repo + "\n")
+
+
+def clear_out_of_work_told(repo):
+    """Takes this run-out's mark away when a check finds work again, so the next
+    run-out sends a fresh line. An empty mark file is removed whole."""
+    marked = out_of_work_marks()
+    if repo not in marked:
+        return
+    remaining = [folder for folder in marked if folder != repo]
+    if remaining:
+        with open(GM_OUT_OF_WORK, "w") as handle:
+            handle.write("\n".join(remaining) + "\n")
+    else:
+        try:
+            os.unlink(GM_OUT_OF_WORK)
+        except OSError:
+            pass
+
+
+def project_out_of_work(repo):
+    """Whether the project has run out of work, or None when bd could not answer.
+
+    Two script reads of the project's Beads, never a model call: a Bead in progress
+    is work building — claimed work of any kind counts, a Decision waiting on the
+    Human or a wayfinding spike included, so the check stays silent while any of it
+    stands — and `bd ready --exclude-type=spike,epic`, the status check's own read,
+    is work ready to start. Out of work is both lists empty, both read completely;
+    a read that fails or answers with something other than its list is None, never
+    an empty list (fac-as77.31.6).
+    """
+    building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "0")
+    if not isinstance(building, list):
+        return None
+    if building:
+        return False
+    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "0")
+    if not isinstance(ready, list):
+        return None
+    return not ready
+
+
+def out_of_work(argv):
+    """Sends the GM one out-of-work line for this run-out, and no second one.
+
+    It takes the project folder as --project, with ~ and a link resolved, the way
+    `factory quiet` does, and reads the project's state from there. Work found
+    clears the run-out's mark and sends nothing; no work sends one line and writes
+    the mark, unless the mark already stands, when it sends nothing. A read that
+    cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
+    leave ends nonzero with no mark written, so the next turn's check tries again:
+    the caller is a Project Manager's turn-end script, which ignores the answer,
+    and a person running it by hand sees why nothing was sent (fac-as77.31.6).
+    """
+    project = None
+    while argv:
+        if argv[0] == "--project":
+            if len(argv) < 2:
+                sys.exit(f"factory: --project needs the repo to ask about\n{USAGE}")
+            project = argv[1]
+            argv = argv[2:]
+        else:
+            sys.exit(f"factory: out-of-work does not take '{argv[0]}'\n{USAGE}")
+    if project is None:
+        sys.exit(f"factory: out-of-work needs --project <repo>\n{USAGE}")
+    repo = os.path.realpath(os.path.expanduser(project))
+    name = project_name(repo)
+    is_out_of_work = project_out_of_work(repo)
+    if is_out_of_work is None:
+        sys.exit(f"factory: out-of-work could not read {name}'s ready or building work")
+    if not is_out_of_work:
+        clear_out_of_work_told(repo)
+        return
+    if out_of_work_told(repo):
+        return
+    if not tell_gm(f"{name} is out of work: nothing ready and nothing building"):
+        sys.exit(f"factory: out-of-work could not tell gm that {name} is out of work")
+    mark_out_of_work_told(repo)
+
+
+def stuck(argv):
+    """Sends the GM one stuck line for the project this command runs in.
+
+    The words are what the project waits on outside itself, in the Project
+    Manager's judgment, given as one quoted line the way `factory ask` takes its
+    question; the rest of the words still make the one block named. The project is
+    the folder the command runs in, named the way its Asks name it. A line
+    tell-pm cannot leave ends nonzero with tell-pm's words passed on, and nothing
+    claims the GM was told, so the Project Manager can send it again
+    (fac-as77.31.6)."""
+    if not argv:
+        sys.exit(f"factory: stuck needs what the project waits on\n{USAGE}")
+    words = " ".join(argv)
+    name = project_name(os.getcwd())
+    line = f"{name} is stuck: {words}"
+    if not tell_gm(line):
+        sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
+    print(f"factory: {line}; the GM has been told.")
+
+
 def due_moment(stamp):
     """The moment a root Bead's due date names, or None when it names none or no date.
 
@@ -2064,18 +2346,92 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
-def answer_comment(text):
-    """The Human's answer as the Bead records it, dated, for every kind of Ask."""
-    return f"The Human's answer, {datetime.now().strftime('%Y-%m-%d %H:%M')}: {text}"
+def gm_grants():
+    """The kinds of decision the person has granted the GM, one a line in `grants`.
+
+    A grants list no one can read — a new install's before install made it, say —
+    grants nothing: the GM has no standing to decide, and a GM-marked answer is
+    refused rather than taken on trust (fac-as77.31.7).
+    """
+    try:
+        with open(GM_GRANTS) as handle:
+            return [line.strip() for line in handle.read().splitlines() if line.strip()]
+    except OSError:
+        return []
 
 
-def record_answer(bead, words):
-    """Writes the Human's answer into state: the dated comment, then the label swap.
+def on_the_standing_grant(grant):
+    """How an answer names the standing grant it stood on, in the Bead, the Decided
+    list and the Notice to the asking pane (fac-as77.31.7)."""
+    return f'on the standing grant "{grant}"'
+
+
+def answer_comment(text, grant=None):
+    """An answer as the Bead records it, dated, for every kind of Ask.
+
+    The person's answer opens "The Human's answer"; a GM-marked answer opens
+    "The GM's answer" and names the standing grant it stood on, so the Bead
+    itself tells the two from each other (fac-as77.31.7).
+    """
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if grant:
+        return f"{GM_ANSWER_PREFIX}{stamp}, {on_the_standing_grant(grant)}: {text}"
+    return f"The Human's answer, {stamp}: {text}"
+
+
+def record_gm_decision(bead, kind, words, grant, reason):
+    """Appends one GM decision to the Decided list beside the grants.
+
+    One line carries what was decided, when, why — the reason the GM gave, or the
+    standing grant itself when it gave none — and the undo where one exists:
+    reopening the Ask, which for a Spec approval puts the spec-review Ask back
+    to the person. The answer is already on the Bead when this runs, so a list
+    that cannot be written warns and changes nothing else (fac-as77.31.7).
+    """
+    def one_line(text):
+        return " ".join(str(text).split())
+
+    why = f"{one_line(reason)} ({on_the_standing_grant(grant)})" if reason else on_the_standing_grant(grant)
+    line = (
+        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}; "
+        f"what: GM answered {kind} Ask {bead} in {project_name(os.getcwd())}: {one_line(words)}; "
+        f"why: {why}; undo: reopen the {kind} Ask on {bead}\n"
+    )
+    try:
+        os.makedirs(GM_STATE_DIR, exist_ok=True)
+        with open(GM_DECIDED, "a") as handle:
+            handle.write(line)
+    except OSError as failure:
+        sys.stderr.write(
+            f"factory: warning: recorded the GM's answer on {bead}, but the Decided list "
+            f"at {GM_DECIDED} could not be written: {failure}\n"
+        )
+
+
+def gm_grant_of_answers(comments):
+    """The standing grant words of a GM-marked answer among later comments, or None.
+
+    `factory asks` reads an answered Ask's showing from the answer comment that
+    follows its Ask: a GM-marked one opens with GM_ANSWER_PREFIX and names its
+    grant, and that grant is what the list shows; one naming none reads as spec
+    approval, the only grant there is today (fac-as77.31.7).
+    """
+    for comment in comments:
+        text = comment_text(comment)
+        if text.startswith(GM_ANSWER_PREFIX):
+            named = re.search(r'on the standing grant "([^"]+)"', text)
+            return named.group(1) if named else SPEC_APPROVAL_GRANT
+    return None
+
+
+def record_answer(bead, words, grant=None):
+    """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises.
+    carries the words its status promises. A grant names a GM-marked answer, recorded
+    as the GM's on that standing grant rather than as the person's.
     """
-    bd_write(bead, "comments", "add", bead, answer_comment(words))
+    bd_write(bead, "comments", "add", bead, answer_comment(words, grant))
     bd_write(bead, "label", "remove", bead, LABEL)
     bd_write(bead, "label", "add", bead, ANSWERED)
 
@@ -2342,7 +2698,7 @@ def answer_manager(bead, asking_pane, repo):
     return pane, main, MANAGER_START
 
 
-def tell_asking_pane(bead, words, asking_pane):
+def tell_asking_pane(bead, words, asking_pane, grant=None):
     """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
@@ -2363,6 +2719,8 @@ def tell_asking_pane(bead, words, asking_pane):
     the Bead — state first, as it was written — and the command ends well saying no
     Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
     started) is reported as that failure, non-zero, never as no Manager running.
+    A grant names a GM-marked answer: the Notice and this command's lines then
+    say the GM answered on that standing grant, never the Human (fac-as77.31.7).
     """
     repo = os.getcwd()
     project = project_name(repo)
@@ -2371,11 +2729,14 @@ def tell_asking_pane(bead, words, asking_pane):
     # as every answer was; only a pane with no running Manager needs one started, and
     # answer_manager says which one that is.
     pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    # How the record is named in this command's own lines: the person's answer as
+    # ever, or the GM's on its standing grant, so no line here calls a GM decision
+    # the Human's (fac-as77.31.7).
+    recorded = f"recorded the GM's answer on {bead}" if grant else f"recorded the Human's answer on {bead}"
+    if grant:
+        recorded += f" {on_the_standing_grant(grant)}"
     if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
-        print(
-            f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
-            "itself, so no Notice was left."
-        )
+        print(f"factory: {recorded}; {pane} is the asking pane itself, so no Notice was left.")
         return
     started = False
     no_manager = False
@@ -2397,21 +2758,25 @@ def tell_asking_pane(bead, words, asking_pane):
     except ManagerNotStarted:
         no_manager = True
     if no_manager:
-        print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
+        print(f"factory: {recorded}, but no Manager is running to act on it.")
         return
     # --known: the pane above came from the Ask's record or the project's .env, recorded
     # state rather than a name typed at send time, so tell-pm leaves the Notice without
     # its hand-typed-name check (fac-mre8.26).
     tell_pm = os.path.join(BIN, "tell-pm")
-    notice = f"The Human answered Ask {bead} in {project}: {words}"
+    notice = (
+        f"The GM answered Ask {bead} in {project} {on_the_standing_grant(grant)}: {words}"
+        if grant
+        else f"The Human answered Ask {bead} in {project}: {words}"
+    )
     told = subprocess.run([tell_pm, "--known", pane, notice], capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
-        sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
+        sys.exit(f"factory: {recorded}, but bin/tell-pm could not tell {pane}")
     if started:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}; started {pane}.")
+        print(f"factory: {recorded} and told {pane}; started {pane}.")
     else:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+        print(f"factory: {recorded} and told {pane}.")
 
 
 def login_shell_path():
@@ -2530,7 +2895,27 @@ def answer(argv):
     is refused and nothing is written, so a late relay or a second tap changes nothing.
     A gate's answer goes to Archon, whose queue is its state; a Bead id names no Run, so an
     answer to a Bead that begins with "approve" or "reject" still goes to the Bead.
+
+    The GM-marked form (--gm, with its --reason when the GM gives one) answers
+    only an open Bead Ask on a standing grant for its kind, records the answer
+    as the GM's on that grant, and appends the decision to the Decided list;
+    see the module docstring (fac-as77.31.7).
     """
+    # The GM's flags stand before the Ask, so the words themselves stay untouched:
+    # --gm marks the answer as the GM's, --reason gives the why its Decided line
+    # carries, and either flag makes the answer GM-marked.
+    gm = False
+    gm_reason = None
+    while argv and argv[0] in ("--gm", "--reason"):
+        if argv[0] == "--gm":
+            gm = True
+            argv = argv[1:]
+        else:
+            if len(argv) < 2:
+                sys.exit(f"factory: --reason needs the why after it\n{USAGE}")
+            gm = True
+            gm_reason = argv[1].strip() or None
+            argv = argv[2:]
     if len(argv) < 2:
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
     ask_id, *words = argv
@@ -2548,6 +2933,8 @@ def answer(argv):
         if isinstance(item, dict):
             if not is_human_gate(item):
                 sys.exit(f"factory: Run {ask_id} waits on something other than a Human gate, so nothing was answered")
+            if gm:
+                sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask_id}")
             answer_gate(ask_id, words)
             return
         if isinstance(waiting, dict) and waiting.get("ok"):
@@ -2563,6 +2950,24 @@ def answer(argv):
     # The asking pane is read before the answer is written, from the Ask as it was put in.
     fields, _readable, _index = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
+    # A GM-marked answer stands only on a standing grant for this Ask's kind, read
+    # from the grants list the person keeps: without one the command refuses
+    # before anything is written, so no Manager can mistake an ungranted GM
+    # decision for the person's answer (fac-as77.31.7).
+    grant = None
+    if gm:
+        kind = fields.get("kind") if fields else None
+        grant = GM_GRANTS_BY_KIND.get(kind)
+        if not grant:
+            sys.exit(
+                f"factory: the GM has no standing grant to answer a {kind or 'unknown kind'} Ask, "
+                f"so nothing was recorded for {ask_id}"
+            )
+        if grant not in gm_grants():
+            sys.exit(
+                f'factory: the GM cannot answer {ask_id}: the grants list names no "{grant}" '
+                "standing grant, so nothing was recorded"
+            )
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
     # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
@@ -2580,8 +2985,10 @@ def answer(argv):
         is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
     if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
-    record_answer(ask_id, joined)
-    tell_asking_pane(ask_id, joined, asking_pane)
+    record_answer(ask_id, joined, grant)
+    if grant:
+        record_gm_decision(ask_id, fields.get("kind"), joined, grant, gm_reason)
+    tell_asking_pane(ask_id, joined, asking_pane, grant)
 
 
 def run_command(args, cwd):
@@ -2857,8 +3264,7 @@ def find_archon():
     """The Archon to ask about Runs in flight, or None when this Mac names none.
 
     The wrapper install keeps in ~/.local/bin answers with the Profile's Archon home,
-    so a copy on PATH is asked first and that wrapper second, the way
-    project-manager/start looks one up.
+    so a copy on PATH is asked first and that wrapper second.
     """
     found = shutil.which("archon")
     if found:
@@ -2874,7 +3280,7 @@ def find_run_scope():
 
     `workflow runs --all` lists across all projects whatever folder it runs in, but
     Archon still needs a git repo to run from, so outside any repo the first project
-    that is one names the folder, the way project-manager/start does.
+    that is one names the folder.
     """
     try:
         here = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -3120,21 +3526,121 @@ def install_tree(tree, release_version, release_source):
         sys.exit(f"factory: installing {release_version} failed, so this Mac still runs its earlier release")
 
 
-def update_extensions():
-    """Refreshes the extensions through the one refresh the Manager launcher holds.
+def factory_pi():
+    """The Factory's own pi, or one plain line naming the install that puts it there.
 
-    `pm update --extensions` has always run from project-manager/start, ahead of that
-    launcher's repo precondition, so it works from any folder and does none of a
-    Project Manager's other work. `factory update --extensions` runs that same refresh
-    under the factory family's update, beside the release update it sits next to, so
-    the two spellings are one refresh and cannot drift apart (fac-as77.1.8). The
-    alternative, a second copy of the refresh here, would drift the first time one
-    spelling changed and the other did not.
+    Install pins the Factory's pi under the Factory root and links it as commands/pi,
+    so a refresh runs the version the Factory set and never the person's own pi on
+    PATH. When that link is missing there is no pi to run, so the command ends
+    naming scripts/install.sh rather than falling back to another pi or ending in a
+    traceback.
     """
-    refresh = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    if not os.path.isfile(refresh):
-        sys.exit(f"factory: no extensions refresh at {refresh}; run scripts/install.sh")
-    sys.exit(subprocess.run([refresh, "update", "--extensions"]).returncode)
+    candidate = os.path.join(FACTORY_ROOT, "commands", "pi")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    sys.exit(f"update: no Factory pi at {candidate}; run scripts/install.sh")
+
+
+def note_local_checkouts(folder):
+    """Prints one note for each package in a folder's settings that is a local checkout.
+
+    A Profile entry that names a local checkout, which `pi update --extensions` cannot
+    pull: Managers and Runs install from pushed git or npm sources, so an unfinished
+    edit in a person's own pi never reaches them, and the Profile's own exception is
+    reported and left as it is. A settings file that cannot be read names nothing.
+    """
+    try:
+        with open(os.path.join(folder, "settings.json")) as handle:
+            packages = json.load(handle).get("packages", [])
+    except (OSError, ValueError, AttributeError):
+        return
+    if not isinstance(packages, list):
+        return
+    for source in packages:
+        if isinstance(source, str) and source.startswith(("file:", "/", "~", ".")):
+            print(
+                f"note: {source} is a local checkout the Profile chose, so update --extensions leaves it as it is.",
+                flush=True,
+            )
+
+
+def refresh_extensions_folder(pi, folder):
+    """Refreshes one pi folder with the Factory's pi, then reports its local checkouts.
+
+    The folder is named for the call, whatever PI_CODING_AGENT_DIR the calling shell
+    holds, because in a Manager's pane that variable names the Managers' folder and a
+    bare refresh there would change the Managers' pi by surprise (fac-rlf). Only
+    `update --extensions` runs, so a pinned package keeps its version: pinned
+    versions move only through a Factory change to scripts/install.sh. A failed
+    refresh ends the command with pi's exit status, before anything else happens.
+    """
+    done = subprocess.run(
+        [pi, "update", "--extensions"], env=dict(os.environ, PI_CODING_AGENT_DIR=folder)
+    )
+    if done.returncode != 0:
+        sys.exit(done.returncode if done.returncode > 0 else 1)
+    note_local_checkouts(folder)
+
+
+def update_extensions():
+    """Refreshes the extensions every Manager and every Run uses, once, from here.
+
+    The refresh lives in the factory family and nowhere else, beside the release
+    update it sits next to (fac-as77.66.1): it refreshes the one folder every
+    Manager starts from with the Factory's own pi, from any folder and whatever the
+    calling shell's PI_CODING_AGENT_DIR holds, then the Runs' folder only when no Run
+    is in flight anywhere, saying plainly that it left the Runs' extensions alone
+    because one is — naming the Run — or because Archon could not be read and no Run
+    in flight could be ruled out, since a helper changing under a live Run breaks it.
+    Both folders' model catalogs then refresh through bin/refresh-models either way,
+    even while a Run is in flight, because that rewrite only rewrites each folder's
+    models-store.json and interrupts no running session (fac-as77.52). Running
+    Managers loaded their extensions at start, so each pane needs a restart to pick
+    up the new code. The alternative, keeping the refresh in the Project Manager's
+    launcher ahead of its repo check, named a shared refresh after one kind of
+    Manager; the person typed the factory spelling about as often as the old one, so
+    the factory command owns it outright now (fac-as77.1.8, fac-as77.66.1).
+    """
+    managers_dir = os.path.join(FACTORY_ROOT, "pm-agent")
+    runs_dir = os.path.join(FACTORY_ROOT, "pi-agent")
+    if not os.path.isdir(managers_dir):
+        sys.exit(f"update: no Managers' folder at {managers_dir}; run scripts/install.sh")
+    pi = factory_pi()
+    print(f"Managers' extensions ({managers_dir}):", flush=True)
+    refresh_extensions_folder(pi, managers_dir)
+    if os.path.isdir(runs_dir):
+        in_flight = runs_in_flight()
+        if in_flight is None:
+            print(
+                "Runs' extensions: skipped, because Archon could not be read and no Run in flight could be ruled out; the Runs' extensions were left alone.",
+                flush=True,
+            )
+        elif not in_flight:
+            print(f"Runs' extensions ({runs_dir}):", flush=True)
+            refresh_extensions_folder(pi, runs_dir)
+        else:
+            print(
+                "Runs' extensions: skipped, because a Run is still in flight and the Runs' extensions were left alone:",
+                flush=True,
+            )
+            for run_id, status in in_flight:
+                print(f"  {run_id} ({status})", flush=True)
+    else:
+        print(
+            f"Runs' extensions: skipped, because there is no Runs' folder at {runs_dir}; run scripts/install.sh.",
+            flush=True,
+        )
+    refresh_models = os.path.join(FACTORY_ROOT, "bin", "refresh-models")
+    if not (os.path.isfile(refresh_models) and os.access(refresh_models, os.X_OK)):
+        sys.exit(f"update: no model catalog refresh at {refresh_models}; run scripts/install.sh")
+    print(f"Model catalogs ({managers_dir}, {runs_dir}):", flush=True)
+    done = subprocess.run([refresh_models])
+    if done.returncode != 0:
+        sys.exit(done.returncode if done.returncode > 0 else 1)
+    print(
+        "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code.",
+        flush=True,
+    )
 
 
 def update(argv):
@@ -3151,6 +3657,7 @@ def update(argv):
     """
     if argv == ["--extensions"]:
         update_extensions()
+        return
     if argv:
         sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
     current, source = read_version_record()
@@ -3788,6 +4295,39 @@ def require_no_open_ask(repo, epic):
         )
 
 
+def require_epic_ready(repo, epic):
+    """Ends the command unless bin/epic-ready passes for the Epic.
+
+    The check is the one `bin/epic-ready` answers, the same one an Epic Manager
+    runs before its ready-to-land Notice, so the Manager's word and this landing
+    cannot disagree about whether anything under the Epic still blocks closing
+    it. It runs before any git command moves a branch and before the epic
+    review's approval is spent: a failure forwards the check's own lines naming
+    each blocking child by id, title and status, and leaves the approval unused,
+    so the same approval lands the Epic once those children are settled
+    (fac-as77.70.1).
+    """
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "epic-ready"), epic], cwd=repo, capture_output=True, text=True
+        )
+    except OSError as failure:
+        sys.exit(
+            f"factory: bin/epic-ready could not run ({failure}), so whether {epic} is ready "
+            "to land could not be checked and nothing was landed. "
+            "The epic review's approval is unused."
+        )
+    if done.returncode == 0:
+        return
+    details = (done.stderr or done.stdout).strip()
+    if details:
+        sys.stderr.write(details + "\n")
+    sys.exit(
+        f"factory: {epic} is not ready to land, so nothing was landed. "
+        "The epic review's approval is unused."
+    )
+
+
 def git_at(repo, *args):
     """Runs git in a repo and hands back (exit status, stdout), or (None, '') unreadable."""
     try:
@@ -3865,7 +4405,7 @@ def epic_branch_of(bead):
     return None
 
 
-def run_bin_land(worktree, base, arguments, main, extra=()):
+def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     """Lands the worktree's branch on the base through bin/land, the project's way.
 
     The landing runs as bin/land's own caller, not as a Run: no Run id rides along, and
@@ -3874,17 +4414,31 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     refusal a pull-request landing owes it (fac-as77.1.5). A project
     landing the shell does not carry comes from its `.archon/.env`, the way a Run's
     shell carries it (fac-amz.5). bin/land leaves how a landing ended in one line in
-    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back; this gives
-    bin/land a folder of its own for that note and returns (True, that line) — the
-    merged pull request or the squash — or (False, '') when bin/land refused. The
-    note is the wording a Run's Bead record and an Epic's close reason share, read
-    from the place bin/land writes it for a reader, not scraped from what it prints
-    for a person. A caller that names a passed full check's record in
-    `FULL_CHECK_PASSED_FILE` — the epic review's landing node, naming the pass its
-    checks node recorded in that Run's artifacts — has the record placed into the
-    folder given to bin/land by bin/full-check-record, the one holder of the
-    record's name and format, so its squash check skips exactly as a Run's own
-    landing does (fac-as77.44.3, fac-as77.44.5).
+    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back. When the
+    caller names an artifacts folder that stands — the epic review's landing node,
+    in its Run — bin/land is given that folder itself as its artifacts folder, so
+    the squash check's whole output (`squash-check-output`, fac-as77.67.1) stands
+    in the Run's artifacts at the path bin/land's refusal names, instead of in a
+    folder of this command's own that this command then removed with the file
+    still named in it. A caller naming no folder that stands, as a hand run does,
+    gets a folder of this command's own for the note, removed once the landing
+    ends — except that a refused landing which
+    left a squash check's whole output there keeps that folder standing, at the
+    path the refusal names, for the caller to read the failure from. This returns
+    (True, that line) — the merged pull request or the squash — or (False, '')
+    when bin/land refused. The note is the wording a Run's Bead record and an
+    Epic's close reason share, read from the place bin/land writes it for a
+    reader, not scraped from what it prints for a person. A caller that names a
+    passed full check's record in `FULL_CHECK_PASSED_FILE` — the epic review's
+    landing node, naming the pass its checks node recorded in that Run's
+    artifacts — has the record placed into the folder given to bin/land by
+    bin/full-check-record, the one holder of the record's name and format, unless
+    that folder is already the record's own, so its squash check skips exactly as
+    a Run's own landing does (fac-as77.44.3, fac-as77.44.5, fac-as77.67.2). A
+    caller naming `title` titles the landing itself with it — an Epic's pull
+    request and squash commit, as `land_epic` passes the Epic's own title — which
+    bin/land reads as --title; no title leaves bin/land's own naming as it was,
+    as a promotion's landing does (fac-as77.70.1).
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -3893,37 +4447,66 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
     if landing:
         env["FACTORY_LANDING"] = landing
-    landing_note_dir = tempfile.mkdtemp(prefix="factory-land-")
-    env["ARTIFACTS_DIR"] = landing_note_dir
+    caller_artifacts = env.get("ARTIFACTS_DIR", "")
+    if caller_artifacts:
+        # Made absolute against this command's folder, since bin/land runs in the
+        # worktree, where a caller's relative folder would name another place.
+        caller_artifacts = os.path.abspath(caller_artifacts)
+    own_folder = not (caller_artifacts and os.path.isdir(caller_artifacts))
+    landing_artifacts_dir = tempfile.mkdtemp(prefix="factory-land-") if own_folder else caller_artifacts
+    env["ARTIFACTS_DIR"] = landing_artifacts_dir
     # The caller's pass record, when one is named, is placed into bin/land's folder
     # by bin/full-check-record, the one holder of the record's name, rather than
     # bin/land learning a second place to look for it; the name itself does not ride
-    # along. A record that cannot be read places nothing, and bin/land then checks
-    # the squash as it always did.
+    # along. A record already standing in that folder, as the epic review's is when
+    # the folder is the Run's own, needs no placing. A record that cannot be read
+    # places nothing, and bin/land then checks the squash as it always did.
     passed_record = env.pop("FULL_CHECK_PASSED_FILE", "")
     if passed_record:
+        destination = ""
         try:
-            subprocess.run(
-                [os.path.join(BIN, "full-check-record"), "place", passed_record, landing_note_dir],
-                capture_output=True, timeout=10,
+            path_result = subprocess.run(
+                [os.path.join(BIN, "full-check-record"), "path", landing_artifacts_dir],
+                capture_output=True, text=True, timeout=10,
             )
+            destination = path_result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             pass
+        if not destination or os.path.realpath(destination) != os.path.realpath(passed_record):
+            try:
+                subprocess.run(
+                    [os.path.join(BIN, "full-check-record"), "place", passed_record, landing_artifacts_dir],
+                    capture_output=True, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    land_args = [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra]
+    if title:
+        land_args += ["--title", title]
+    refused = False
     try:
         done = subprocess.run(
-            [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],
+            land_args,
             cwd=worktree,
             env=env,
         )
         if done.returncode != 0:
+            refused = True
             return False, ""
         try:
-            with open(os.path.join(landing_note_dir, "landing")) as note:
+            with open(os.path.join(landing_artifacts_dir, "landing")) as note:
                 return True, note.read().strip()
         except OSError:
             return True, ""
     finally:
-        shutil.rmtree(landing_note_dir, ignore_errors=True)
+        # A folder of this command's own goes away with the landing, unless the
+        # landing was refused and a squash check's whole output stands in it: the
+        # refusal named that file, so the folder stands at the named path until
+        # its reader has read the failure (fac-as77.67.2).
+        if own_folder and not (
+            refused and os.path.isfile(os.path.join(landing_artifacts_dir, "squash-check-output"))
+        ):
+            shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
 
 
 def find_herdr():
@@ -3972,6 +4555,57 @@ def close_em_tab(main, epic):
         print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
 
 
+def unsaved_files_in(worktree):
+    """What a worktree holds that no landing took: its uncommitted and untracked files, each named plainly.
+
+    The short script `git status --porcelain` in its strict `-z` form, the same reading
+    bin/worktrees makes: one record per entry, a rename's second record (its old path)
+    skipped. A worktree git cannot read holds what cannot be named, so it is reported
+    as holding unsaved work rather than being called clean (fac-as77.71.2).
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        done = None
+    if done is None or done.returncode != 0:
+        return ["unsaved work git could not read"]
+    unsaved_files = []
+    skip_rename_old_path = False
+    for record in done.stdout.split("\0"):
+        if not record:
+            continue
+        if skip_rename_old_path:
+            skip_rename_old_path = False
+            continue
+        code, path = record[:2], record[3:]
+        if code == "??":
+            unsaved_files.append(f"untracked file {path}")
+        else:
+            unsaved_files.append(f"uncommitted change to {path}")
+        if "R" in code or "C" in code:
+            skip_rename_old_path = True
+    return unsaved_files
+
+
+def commits_origin_does_not_have(worktree):
+    """The commits on a worktree's branch that origin does not have, each named by its subject.
+
+    Read before the landing runs: a pull-request landing pushes the branch to origin
+    and then deletes it there, so read afterwards every landed commit would look
+    unpushed and a clean worktree would be kept for work the landing just took
+    (fac-as77.71.2). A branch git cannot read is reported as holding a commit, so
+    the worktree is kept rather than called clean.
+    """
+    status, listed = git_at(worktree, "log", "--format=%s", "HEAD", "--not", "--remotes=origin")
+    if status != 0:
+        return ["a commit origin does not have that git could not read"]
+    return [f"commit origin does not have: {subject}" for subject in listed.splitlines() if subject]
+
+
 def remove_worktree(main, worktree):
     """Removes a worktree from the repo listing it, leaving the branch itself standing."""
     status, _ = git_at(main, "worktree", "remove", "--force", worktree)
@@ -3998,9 +4632,12 @@ def land_epic(epic, onto=None):
     (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
     through bin/land, and only a landing that happened closes the Epic Bead with the
     landing as its reason, closes the Epic Manager's tab and removes its worktree
-    (fac-as77.1.5, fac-as77.1.10). When every open child Bead carries `after-landing`,
-    the Epic instead stays open with a comment naming those children, and the tab and
-    worktree go the same way (fac-mre8.49).
+    only when it holds no uncommitted or untracked file and no commit origin does
+    not have; holding any, the worktree is kept and named with what it holds in the
+    landing's one sentence, the Epic and tab still closed (fac-as77.71.2). When
+    every open child Bead carries `after-landing`, the Epic instead stays open with
+    a comment naming those children, and the tab and worktree go the same way,
+    the worktree removal only when it is clean (fac-mre8.49, fac-as77.71.2).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4022,6 +4659,10 @@ def land_epic(epic, onto=None):
     # spent: an open Ask on the Epic or a Bead under it refuses the landing, so the
     # Manager settles the question first (fac-as77.34.1).
     require_no_open_ask(main, epic)
+    # Before any git command moves a branch and before the epic review's approval is
+    # spent: bin/epic-ready refuses an Epic with a child still in the way, naming
+    # each one, so a landing never half happens at the Epic's close (fac-as77.70.1).
+    require_epic_ready(main, epic)
     git_at(main, "fetch", "-q", "origin")
     target = onto or project_landing_branch(main)
     # The approval gate reads the branch's head where the repo names it, before the
@@ -4050,7 +4691,22 @@ def land_epic(epic, onto=None):
             f"factory: {epic}'s worktree at {worktree} stands on {worktree_branch or 'no branch'}, "
             f"not its Epic branch {branch}, so nothing was landed"
         )
-    landed, landing_note = run_bin_land(worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main)
+    # The landing is titled after the Epic itself, with the Run landing it where
+    # the epic review's Run is the caller naming itself through WORKFLOW_ID, and
+    # by factory land where a person runs this command: a Bead's own landing
+    # keeps its title, because it passes no title here (fac-as77.70.1).
+    epic_title = str(bead.get("title") or "").strip()
+    run_id = os.environ.get("WORKFLOW_ID", "").strip()
+    landing_title = ""
+    if epic_title:
+        landed_by = f"Archon Run {run_id}" if run_id else "factory land"
+        landing_title = f"Epic {epic}: {epic_title}, landed by {landed_by}"
+    # Read now, before bin/land moves origin's refs, and used after the landing
+    # below: commits origin does not have then (fac-as77.71.2).
+    unpushed = commits_origin_does_not_have(worktree)
+    landed, landing_note = run_bin_land(
+        worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
+    )
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so the approval is spent: mark it used on the Epic, and where
@@ -4092,10 +4748,23 @@ def land_epic(epic, onto=None):
     else:
         outcome = "closed the Epic Bead"
     close_em_tab(main, epic)
+    # The landing took the Epic branch as landed; anything still only in this worktree
+    # must not be deleted with it: the worktree stands and the landing's one sentence
+    # names it and what it holds, for a person or a Manager to look before removing it
+    # (fac-as77.71.2). A clean worktree is removed as before.
+    unsaved_work = unsaved_files_in(worktree) + unpushed
+    if unsaved_work:
+        print(
+            f"factory: landed {epic} on {target} ({reason}), {outcome}, "
+            f"and kept its worktree at {worktree}, which holds {', '.join(unsaved_work)}."
+        )
+        return
     if not remove_worktree(main, worktree):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
         )
+    if target == "main":
+        tell_gm_of_work_reaching_main(f"Work reached main in {project}: {epic} landed on main ({reason})")
     print(
         f"factory: landed {epic} on {target} ({reason}), {outcome}, "
         f"and removed its worktree at {worktree}."
@@ -4183,7 +4852,7 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed, _landing_note = run_bin_land(
+        landed, landing_note = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
     finally:
@@ -4197,6 +4866,10 @@ def land_promote():
     label_bead(main, root_id, LANDING_USED)
     for epic_id, _title in carried:
         label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
+    carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
+    tell_gm_of_work_reaching_main(
+        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing_note or 'promoted by factory land --promote'})"
+    )
     print(f"factory: promoted develop onto main for {project}.")
 
 
@@ -4574,6 +5247,10 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "out-of-work":
+        out_of_work(rest)
+    elif verb == "stuck":
+        stuck(rest)
     elif verb == "land":
         land(rest)
     elif verb == "roadmap":

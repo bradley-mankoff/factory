@@ -682,9 +682,9 @@ void test("a Manager with a pane Chains file of its own is checked against that 
 });
 
 void test("the Managers' instructions say how to set each model role", () => {
-	const instructions = fs.readFileSync(path.join(repoRoot, "project-manager", "instructions.md"), "utf8");
+	const instructions = fs.readFileSync(path.join(repoRoot, "project-manager", "shared.md"), "utf8");
 	const heading = instructions.indexOf("## Setting the model roles");
-	assert.ok(heading >= 0, "the Managers' instructions have a section on setting the model roles");
+	assert.ok(heading >= 0, "the shared Managers' instructions have a section on setting the model roles");
 	const after = instructions.slice(heading + 1);
 	const nextHeading = after.indexOf("\n## ");
 	const section = nextHeading >= 0 ? after.slice(0, nextHeading) : after;
@@ -701,9 +701,9 @@ void test("the Managers' instructions say how to set each model role", () => {
 	}
 
 	assert.ok(section.includes("`/chains` does not work while the block stands"), "the section says /chains does not work while the block stands, because it is a prompt the Manager's model follows and the block refuses it");
-	const gm = fs.readFileSync(path.join(repoRoot, "project-manager", "gm.md"), "utf8");
+	const gm = fs.readFileSync(path.join(repoRoot, "project-manager", "shared.md"), "utf8");
 	const gmHeading = gm.indexOf("## Setting the model roles");
-	assert.ok(gmHeading >= 0, "the GM's instructions have a section on setting the model roles");
+	assert.ok(gmHeading >= 0, "the GM's shared instructions have a section on setting the model roles");
 	const gmSection = gm.slice(gmHeading);
 	assert.ok(gmSection.includes("`/chains` does not work while the block stands"), "the GM's section says the same of /chains while the block stands");
 
@@ -742,7 +742,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/start", "project-manager/status-check.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
 		copyInto(path.join(repoRoot, file), path.join(factory, file));
 	}
 

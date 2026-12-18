@@ -13,7 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -197,7 +198,7 @@ void test("every Run node prompt carries the same put-work-down conventions", ()
 
 void test("the Run node prompts carry the same conditional pi-soft-delete paragraph as the instructions", () => {
 	const copies = [buildPrompts.work, buildPrompts.review_spec, buildPrompts.review_standards, taskPrompts.task].map(softDelete);
-	assert.equal(new Set([...copies, softDelete(part("## Putting work down"))]).size, 1, `one paragraph everywhere:\n${copies.join("\n\n")}`);
+	assert.equal(new Set([...copies, softDelete(part("## Putting work down", sharedInstructions))]).size, 1, `one paragraph everywhere:\n${copies.join("\n\n")}`);
 });
 
 /** The conventions a put-work-down paragraph states, whichever document carries the copy. */
@@ -670,73 +671,98 @@ void test("both build Workflows gate the standards review on the spec review's a
 });
 
 /**
- * The Project Manager's instructions as its session loads them (fac-3mz.6). The seam is the
- * file project-manager/start appends to pi's system prompt, which tests/pm.test.ts holds to
- * that path: every question the Project Manager puts to the Human is an Ask, and every answer
- * is recorded, whether the Human typed it into the pane or a connector carried it.
+ * The Managers' instructions as each session loads them (fac-3mz.6, fac-as77.31.1): the
+ * shared file and the role file project-manager/start appends to pi's system prompt, which
+ * the start tests hold to those paths. Every question a Manager puts to the Human is an Ask,
+ * and every answer is recorded, whether the Human typed it into the pane or a connector
+ * carried it.
  */
 const instructions = readFileSync(join(root, "project-manager", "instructions.md"), "utf8");
+const sharedInstructions = readFileSync(join(root, "project-manager", "shared.md"), "utf8");
+const emInstructions = readFileSync(join(root, "project-manager", "em.md"), "utf8");
 
-/** One part of the instructions, from the line it starts on to the next heading or bold
- * paragraph, so a rule is checked where the Project Manager reads it and no further. */
-const part = (start: string): string => {
-	const lines = instructions.split("\n");
+/** The preamble's text, folded into the Epic Manager file's head (fac-as77.31.1). */
+const emPreamble = emInstructions;
+
+/** One part of a Manager file, from the line it starts on to the next heading or bold
+ * paragraph, so a rule is checked where the Manager reads it and no further. */
+const part = (start: string, text: string = instructions): string => {
+	const lines = text.split("\n");
 	const at = lines.findIndex((line) => line.startsWith(start));
-	assert.ok(at >= 0, `the instructions hold ${start}`);
+	assert.ok(at >= 0, `a Manager file holds ${start}`);
 	const end = lines.findIndex((line, index) => index > at && /^(?:#|\*\*)/.test(line));
 
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
-/** The EM preamble `project-manager/start` appends after the Project Manager's instructions when it starts as an EM (fac-as77.1.4). Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
-const emPreamble = readFileSync(join(root, "project-manager", "em-preamble.md"), "utf8");
-
-void test("the EM preamble names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+/** The Epic Manager file `project-manager/start` appends after the shared file when it starts as an EM (fac-as77.31.1); the old em-preamble.md is folded into it. Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
+void test("the Epic Manager file names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You are the Epic Manager for Epic <epic id>/);
 	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <branch>/);
 	assert.match(flat, /The Project Manager leads the project/);
 	assert.match(flat, /You reach your Project Manager through its pane, `pm-<folder>`/, "the preamble names the Project Manager's pane the EM reaches it through");
 });
 
-void test("the EM preamble limits the EM to building its own Epic's Beads", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file limits the EM to building its own Epic's Beads", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You only build/);
 	assert.match(flat, /For the Beads of your Epic you choose Workflows, start and read Runs, record each Run on its Bead, and clean up each Run's worktree/);
 	assert.doesNotMatch(flat, /follow up when a Run ends/, "the preamble no longer sends the EM to follow up a Run that ended on its own");
-	assert.match(flat, /The building steps in the Project Manager's instructions above are yours, for your Epic's Beads only/);
+	assert.match(flat, /The building steps in this file are yours, for your Epic's Beads only/);
 });
 
-void test("the EM preamble says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file says the EM writes the Workflows its Beads need, in its opening", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You write the Workflows your Epic's Beads need/, "writing Workflows is the Epic Manager's work, said in its opening");
+});
+
+void test("the Writing Workflows section names the archon-cli skill, the Managers' Archon skill, as the home of the full syntax", () => {
+	const flat = part("## Writing Workflows", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(flat, /The `archon-cli` skill has the full syntax/);
+	assert.doesNotMatch(flat, /The `archon` skill has the full syntax/, "the archon skill was retired in favour of archon-cli");
+});
+
+void test("the Epic Manager file says an EM starts Runs only for its own Epic's Beads, and the wrapper refuses any other", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You start Runs only for Beads of your Epic/);
 	assert.match(flat, /the archon wrapper refuses a Run for a Bead outside it/);
 	assert.match(flat, /the Project Manager plans other work/);
 });
 
-void test("the EM preamble forbids the EM to grill, write Specs or split Epics", () => {
-	const flat = emPreamble.replaceAll(/\s+/g, " ");
+void test("the Epic Manager file forbids the EM to grill, write Specs or split Epics", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You never plan/);
 	assert.match(flat, /never grill the Human, write Specs, or split Epics into Beads/);
 });
 
+void test("the Epic Manager file puts the EM's questions to the Human on its Epic's Beads, asked from its own tab", () => {
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /You ask the Human about your Epic's own Beads yourself, from your own tab/);
+	assert.match(flat, /taste, a Decision inside your Epic from a Run that landed, and a gate on one of its Beads/);
+});
+
+void test("the shared rules carry factory ask and showing each question in full", () => {
+	const shared = sharedInstructions.replaceAll(/\s+/g, " ");
+	assert.match(shared, /Put an Ask in with `factory ask <bead id> <kind>/);
+	assert.match(shared, /Show the question in full in this pane/);
+});
+
 void test("the EM preamble puts the EM's questions to the Human on its Epic's Beads, shown in full in its own tab", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /Ask the Human yourself about your Epic's Beads/);
-	assert.match(flat, /put each question on the Bead it concerns with `factory ask`/);
-	assert.match(flat, /show the question in full in your own tab/);
-	assert.match(flat, /taste, a Decision inside your Epic from a Run that landed, a gate on one of its Beads — stay with you/, "taste, landed-Run Decisions and gates stay with the Epic Manager");
+	assert.match(flat, /You ask the Human about your Epic's own Beads yourself, from your own tab/);
+	assert.match(flat, /taste, a Decision inside your Epic from a Run that landed, and a gate on one of its Beads/, "taste, landed-Run Decisions and gates stay with the Epic Manager");
 });
 
 void test("the EM preamble sends a question a Bead's Run that ended without landing leaves to the Human through its Project Manager's answer, not from the Epic Manager itself", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /except for a question a Bead's Run that ended without landing leaves/, "the rule telling the Epic Manager to ask the Human itself names the unlanded-Run exception first");
-	assert.match(flat, /When a Bead's Run ended without landing leaves a question, that question reaches the Human through your Project Manager's answer, not from you/, "a question from a Run that ended without landing reaches the Human through the Project Manager's answer");
+	assert.match(flat, /exception is a question a Bead's Run that ended without landing leaves/, "the rule telling the Epic Manager to ask the Human itself names the unlanded-Run exception first");
+	assert.match(flat, /that question reaches the Human through your Project Manager's answer, not from you/, "a question from a Run that ended without landing reaches the Human through the Project Manager's answer");
 });
 
 void test("the EM preamble sends its Project Manager a Notice in three cases, by who owns what an answer would change", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /You send your Project Manager a Notice in three cases, and in no others/);
+	assert.match(flat, /You send your Project Manager a Notice in exactly three cases, and in no others/);
 	assert.doesNotMatch(flat, /exactly two cases/, "the old exactly-two-cases wording is gone");
 	assert.match(flat, /your Epic's last Bead has closed and your Epic is ready to land, naming its branch and its landing target \(its landing branch: the branch its FACTORY_LANDING_BRANCH names where it names one, else develop where it has one, else main\) so your Project Manager can start the epic review on it/);
 	assert.match(flat, /whole Epic reviewed as one change and landed on the two reviews' approvals, through `factory land`, with no landing question to the Human/);
@@ -747,6 +773,25 @@ void test("the EM preamble sends its Project Manager a Notice in three cases, by
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
+void test("the Project Manager's opening says it opens an EM per Epic, the Epic Manager starts its Runs, and it writes Specs, Beads, the glossary and ADRs — without Workflows, the never-start rule or its exceptions, which Opening an Epic Manager states once", () => {
+	const opening = instructions.split("## When a session starts")[0].replaceAll(/\s+/g, " ");
+	assert.match(opening, /open an EM per Epic with `em <epic id>`/);
+	assert.match(opening, /The Epic Manager starts and reads the Runs that build its Epic's Beads/);
+	assert.match(opening, /You write Specs, Beads, the project's `GLOSSARY\.md` and its ADRs\./);
+	assert.doesNotMatch(opening, /Workflows, the project's `GLOSSARY\.md`/, "writing Workflows is the Epic Manager's work, not the Project Manager's");
+	assert.doesNotMatch(opening, /never start a building Run yourself/, "the never-start rule is stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(opening, /exceptions are/, "the rule's two exceptions are stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(opening, /A lone fix is an Epic of one Bead/, "a lone fix is stated once, in Opening an Epic Manager");
+});
+
+void test("the EM preamble says to run epic-ready before the ready-to-land Notice, send it only on a pass, and ask the Project Manager about a deferred or unwanted child", () => {
+	const flat = emPreamble.replaceAll(/\s+/g, " ");
+	assert.match(flat, /run `~\/\.local\/share\/factory\/bin\/epic-ready <epic id>` and send it only when the check passes/, "the ready-to-land Notice follows a passing epic-ready check");
+	assert.match(flat, /every child Bead of your Epic is closed or carries `after-landing`/, "the pass the preamble names is every child closed or after-landing");
+	assert.match(flat, /When the check fails on a deferred or unwanted child, do not send the ready-to-land Notice/, "a failing check stops the ready Notice");
+	assert.match(flat, /ask your Project Manager by Notice what to do with it/, "the deferred or unwanted child goes to the Project Manager to decide");
+});
+
 void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
@@ -754,9 +799,9 @@ void test("the EM preamble's third Notice case names the facts of a Run that end
 
 void test("the EM preamble says the EM records an unlanded Run, sends one Notice, ends its turn, and waits for the PM's answer", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /you record the Run on its Bead first, send your Project Manager one Notice with those facts, and end your turn/);
+	assert.match(flat, /you record the Run on its Bead first, send your Project Manager one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state, and end your turn/);
 	assert.match(flat, /You do not adopt, resume, rerun, merge, hand-edit or write a new Bead until your Project Manager's answer Notice arrives/);
-	assert.match(flat, /When that answer Notice arrives, do the next step it names/);
+	assert.match(flat, /then you do the next step it names/);
 });
 
 void test("the EM preamble states the Epic-to-Project-Manager Notice form explicitly, so the EM sends any of its Notices to its Project Manager and not back to itself", () => {
@@ -771,8 +816,8 @@ void test("the Project Manager's instructions say it opens an EM per Epic with e
 	const flat = instructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
 	assert.match(flat, /never start a building Run yourself, on any Mac/);
-	assert.match(flat, /the exceptions are a background research Run \(`factory-research`\), which only reads/);
-	assert.match(flat, /`factory-epic-review`, which reviews a finished Epic as one change and lands it on two approvals and builds nothing/);
+	assert.match(flat, /The exceptions are a background research Run \(`factory-research`\), which only reads/);
+	assert.match(flat, /which reviews the finished Epic as one change and lands it and builds nothing/);
 	assert.doesNotMatch(flat, /never start a Run yourself, on any Mac\. A lone fix/);
 	assert.match(flat, /A lone fix is an Epic of one Bead/);
 });
@@ -786,11 +831,11 @@ void test("the Opening an Epic Manager section agrees that a PM never starts a b
 	assert.match(flat, /building an Epic is the Epic Manager's work from the first Bead to the last/);
 });
 
-void test("the Research Workflows section names factory-research as one of the two exceptions, because it only reads and lands nothing", () => {
+void test("the Research Workflows section starts factory-research by its one command, without restating the never-start rule or its exceptions", () => {
 	const flat = part("## Research Workflows").replaceAll(/\s+/g, " ");
-	assert.match(flat, /one of the two exceptions to the rule that you never start a building Run yourself \(`factory-epic-review` is the other, for a finished Epic\)/);
-	assert.match(flat, /`factory-research` only reads and writes a findings note, never changes code and lands nothing/);
-	assert.match(flat, /research feeds your planning/);
+	assert.doesNotMatch(flat, /one of the two exceptions/, "the exceptions are stated once, in Opening an Epic Manager");
+	assert.doesNotMatch(flat, /never start a building Run yourself/, "the never-start rule is stated once, in Opening an Epic Manager");
+	assert.match(flat, /start a research Workflow in the background/);
 	assert.match(flat, /`archon workflow run factory-research --detach/);
 });
 
@@ -818,6 +863,22 @@ void test("the Project Manager's instructions say the epic review Run lands the 
 	assert.match(flat, /A withheld review's findings are on the Epic as a comment: send them back to the Epic Manager as a Notice for rework, with `bin\/tell-pm` to its pane naming the findings on the Epic/);
 });
 
+void test("the Project Manager's instructions say the Epic Manager runs epic-ready before its ready Notice, factory land runs the same check refusing by name, and an Epic lands under its own title", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /sends that ready-to-land Notice only after `bin\/epic-ready <epic id>` passes/, "the ready Notice means the check passed");
+	assert.match(flat, /asks you by Notice what to do with it rather than deciding alone/, "a deferred or unwanted child is the Project Manager's to decide");
+	assert.match(flat, /`factory land` runs the same check before any branch moves and refuses by name, by id, title and status, any child still in the way, leaving the epic review's approval unused/, "factory land refuses by name before a branch moves");
+	assert.match(flat, /titled `Epic <epic id>: <title>, landed by Archon Run <run id>` in its pull request and its squash commit/, "an Epic lands under its own title");
+	assert.match(flat, /A Bead's own landing keeps its current title\./, "a Bead's landing keeps its title");
+});
+
+void test("the Project Manager's instructions say factory land removes the EM's worktree only when it holds nothing the landing did not take, and otherwise keeps and names it", () => {
+	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
+	assert.match(flat, /removes its worktree only when the worktree holds nothing the landing did not take/, "the worktree is removed only when it is clean the same way");
+	assert.match(flat, /no uncommitted or untracked file and no commit origin does not have, read by a short script with no model call/, "the check names uncommitted and untracked files and commits origin does not have, with no model call");
+	assert.match(flat, /the landing keeps the worktree, still closes the Epic and its tab, and says in one sentence which worktree it kept and what it holds/, "a worktree holding unsaved work is kept and named while the Epic and tab still close");
+});
+
 void test("the Project Manager's instructions say promoting develop onto main takes its own approved landing Ask on the root Bead", () => {
 	const flat = part("## Landing an Epic").replaceAll(/\s+/g, " ");
 	assert.match(flat, /moving develop onto main keeps its own landing Ask/);
@@ -828,21 +889,16 @@ void test("the Project Manager's instructions say promoting develop onto main ta
 	assert.match(flat, /The landing Ask kind is for promotions of this kind only/);
 });
 
-void test("the PM's instructions give no archon workflow run outside the building section apart from the factory-research and factory-epic-review exceptions", () => {
-	// The building section is the Epic Manager's work, so a `run` there instructs the EM, not the PM.
-	// Outside it, the Runs a PM may start are factory-research and factory-epic-review; the one other
-	// `run` line is a `--dry-run` fixture command, which starts no Run (fac-as77.1.4 review).
-	const lines = instructions.split("\n");
-	const buildingStart = lines.findIndex((line) => line.startsWith("## Building the Beads"));
-	assert.ok(buildingStart >= 0, "the instructions hold the building section");
-	const buildingEnd = lines.findIndex((line, index) => index > buildingStart && line.startsWith("## "));
-	const outside = lines.filter((line, index) => index < buildingStart || (buildingEnd >= 0 && index >= buildingEnd));
-	const starts = outside.filter((line) => line.includes("archon workflow run "));
-	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands outside the building section");
-	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands outside the building section");
+void test("the PM file gives no archon workflow run apart from the factory-research and factory-epic-review exceptions", () => {
+	// The building steps are the Epic Manager's file, so every `run` in the PM file must be
+	// one of the two exceptions; the one other `run` line is a `--dry-run` fixture command,
+	// which starts no Run.
+	const starts = instructions.split("\n").filter((line) => line.includes("archon workflow run "));
+	assert.ok(starts.some((line) => line.includes("factory-research")), "the research exception stands in the PM file");
+	assert.ok(starts.some((line) => line.includes("factory-epic-review")), "the epic review exception stands in the PM file");
 
 	for (const line of starts) {
-		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start outside the building section apart from the two exceptions: ${line}`);
+		assert.ok(line.includes("factory-research") || line.includes("factory-epic-review") || line.includes("--dry-run"), `no Run start apart from the two exceptions: ${line}`);
 	}
 });
 
@@ -853,9 +909,9 @@ void test("the status check's step 7 has a PM propose Epics it would open an EM 
 });
 
 void test("the status check's step 7 has an EM propose its own Epic's ready Beads it would start", () => {
-	const check = part("## When a session starts").replaceAll(/\s+/g, " ");
-	assert.match(check, /an Epic Manager proposes its own Epic's Beads that are ready and that it would start/);
-	assert.match(check, /any claimed Bead of its Epic whose Run ended without landing, which it has recorded and reported to its Project Manager and waits on rather than deciding itself/);
+	const check = part("## When a session starts", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(check, /propose your own Epic's Beads that are ready and that you would start/);
+	assert.match(check, /any claimed Bead of your Epic whose Run ended without landing, which you have recorded and reported to your Project Manager and wait on rather than deciding yourself/);
 	assert.doesNotMatch(check, /how it will finish it/, "the old follow-up wording is gone: the EM does not say how it will finish an unlanded Run");
 });
 
@@ -867,7 +923,7 @@ void test("the Project Manager's instructions except an unlanded Run from the EM
 
 void test("the Opening an Epic Manager section says the PM hears from an EM in three cases", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
-	assert.match(flat, /You hear from an Epic Manager only in the three cases its preamble names/);
+	assert.match(flat, /You hear from an Epic Manager only in the three cases its Epic Manager file names/);
 	assert.match(flat, /when a Bead's Run ended without landing/);
 	assert.doesNotMatch(flat, /only in the two cases/, "the old two-cases wording is gone");
 });
@@ -881,7 +937,7 @@ void test("the Opening an Epic Manager section says the PM reads the Run and Bea
 });
 
 void test("the Epic Manager's instructions give every build Run on a project with a slow full check a scoped check_command scoped by the paths the Bead can reach, keep recheck and the landing on the full check, and say a red base cannot land until it is fixed on the base", () => {
-	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	const flat = part("## Building the Beads", emInstructions).replaceAll(/\s+/g, " ");
 	assert.match(flat, /When the project's full check is slow, give every build Run a scoped check_command/);
 	assert.match(flat, /Scope the command by the paths the Bead's change can reach, including the shared code it leans on/);
 	assert.match(flat, /recheck and the landing still run the full FACTORY_CHECK/);
@@ -889,14 +945,14 @@ void test("the Epic Manager's instructions give every build Run on a project wit
 });
 
 void test("the Building steps say an EM waits for the PM's answer after a Run ends without landing", () => {
-	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
-	assert.match(flat, /an Epic Manager does not plan the follow-up itself/);
-	assert.match(flat, /sends its Project Manager one Notice/);
-	assert.match(flat, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until its Project Manager's answer Notice arrives/);
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /you record the Run on its Bead first, send your Project Manager one Notice with the Run id/);
+	assert.match(flat, /send your Project Manager one Notice with the Run id/);
+	assert.match(flat, /do not adopt, resume, rerun, merge, hand-edit or write a new Bead until your Project Manager's answer Notice arrives/);
 });
 
 void test("the Building steps adopt a withheld Run only on the PM's answer", () => {
-	const flat = part("## Building the Beads").replaceAll(/\s+/g, " ");
+	const flat = part("## Building the Beads", emInstructions).replaceAll(/\s+/g, " ");
 	assert.match(flat, /When your Project Manager's answer Notice names adopting a withheld Run/);
 });
 
@@ -908,7 +964,7 @@ void test("the Factory spec states the new rule for a Run that ends without land
 });
 
 void test("the Notices paragraph sends only an unlanded Run's Decision to the Human through the PM, keeping a landed Run's Decision with the Epic Manager", () => {
-	const flat = instructions.replaceAll(/\s+/g, " ");
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /Ask the Human only when the ending leaves a Decision\. When an Epic Manager's Bead's Run ended without landing, its question reaches the Human through its Project Manager's answer; when that Run landed, the Epic Manager asks the Human itself/, "only a Run that ended without landing sends an Epic Manager's question to the Human through its Project Manager");
 	assert.doesNotMatch(flat, /for an Epic Manager, that question reaches the Human through its Project Manager's answer\./, "the old clause that covered every ending, landed Runs included, is gone");
 });
@@ -924,17 +980,16 @@ void test("the GM's instructions say an EM reports back in three cases", () => {
 	assert.match(gm, /reports back only when the Epic is ready to land, when the Epic itself is wrong and needs the PM's planning, or when a Bead's Run ended without landing/);
 });
 
-void test("the Project Manager's instructions leave the building steps to the Epic Manager", () => {
-	const building = part("## Building the Beads");
-	const flat = building.replaceAll(/\s+/g, " ");
-	assert.match(flat, /the Epic Manager's building work/);
-	assert.match(flat, /A Project Manager does not follow these steps/);
-	assert.match(flat, /An Epic Manager reading these instructions follows them for its own Epic's Beads/);
+void test("the Project Manager's file leaves the building steps to the Epic Manager file", () => {
+	assert.doesNotMatch(instructions, /## Building the Beads/, "the PM file carries no building steps");
+	const flat = emInstructions.replaceAll(/\s+/g, " ");
+	assert.match(flat, /## Building the Beads/, "the EM file carries the building steps");
+	assert.match(part("## Building the Beads", emInstructions), /Take ready Beads with/);
 });
 
-void test("the Project Manager's started comment carries the Run's Archon web UI address after the Run id", () => {
-	const lines = linesMatching(instructions, '"Run <run id> <address> started with <name>');
-	assert.ok(lines.length > 0, "the instructions hold the started comment");
+void test("the Epic Manager file's started comment carries the Run's Archon web UI address after the Run id", () => {
+	const lines = linesMatching(emInstructions, '"Run <run id> <address> started with <name>');
+	assert.ok(lines.length > 0, "the Epic Manager file holds the started comment");
 
 	for (const line of lines) {
 		assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
@@ -942,51 +997,53 @@ void test("the Project Manager's started comment carries the Run's Archon web UI
 	}
 });
 
-void test("the Project Manager's own Run record carries the Run's Archon web UI address after the Run id", () => {
-	const line = lineMatching(instructions, "Run <run id> <address>, Workflow <name>");
+void test("the Epic Manager file's own Run record carries the Run's Archon web UI address after the Run id", () => {
+	const line = lineMatching(emInstructions, "Run <run id> <address>, Workflow <name>");
 	assert.match(line, /bin\/run-link <run id>/, "the address is the one bin/run-link prints for the Run");
 	assert.match(line, /right after the Run id/, "the address follows the Run id, so the Bead links to the Run's page");
 });
 
 void test("the Project Manager reaches the Human with factory ask", () => {
-	const line = lineMatching(part("## Reaching the Human"), /factory ask <bead id> <kind>/);
+	const line = lineMatching(part("## Reaching the Human", sharedInstructions), /factory ask <bead id> <kind>/);
 	assert.match(line, /"<the question>"/);
 });
 
 void test("the Project Manager's instructions carry no connector's own command", () => {
-	assert.doesNotMatch(instructions, /openclaw agent/);
+	assert.doesNotMatch(instructions + sharedInstructions + emInstructions, /openclaw agent/);
 });
 
 void test("the instructions record an answer typed into the pane with factory answer before acting on it", () => {
-	const line = lineMatching(part("## Reaching the Human"), "factory answer");
+	const line = lineMatching(part("## Reaching the Human", sharedInstructions), "factory answer");
 	assert.match(line, /typed into this pane/);
 	assert.match(line, /before you act/);
 });
 
 void test("the instructions remove the answered label once the Project Manager has acted", () => {
-	const line = lineMatching(instructions, "bd label remove <bead id> answered");
+	const line = lineMatching(sharedInstructions, "bd label remove <bead id> answered");
 	assert.match(line, /acted/i);
 });
 
-void test("the Decisions section puts a Decision in with factory ask", () => {
-	const line = lineMatching(part("## Decisions"), "factory ask");
-	assert.match(line, /factory ask <bead id> decision "<the question>"/);
+void test("the Decisions section makes a Decision an Ask of kind decision on its Bead, which stays claimed", () => {
+	const flat = part("## Decisions").replaceAll(/\s+/g, " ");
+	assert.match(flat, /put it in as an Ask of kind `decision` on that Bead/);
+	assert.match(flat, /stays claimed, so `bd ready` leaves it out until you go on/);
 });
 
-void test("the Decisions section records the Human's answer with factory answer", () => {
-	const line = lineMatching(part("## Decisions"), "factory answer");
-	assert.match(line, /factory answer <bead id> "<the Human's answer>"/);
+void test("the shared rules record a Decision's answer with factory answer before the Project Manager acts on it", () => {
+	const line = lineMatching(sharedInstructions, "factory answer <bead id>");
+	assert.match(line, /before you act on the answer/);
 });
 
-void test("the Human gates paragraph records the gate's question with factory ask", () => {
-	const line = lineMatching(part("**Human gates.**"), "factory ask");
+void test("the Human gates section records the gate's question with factory ask", () => {
+	const line = lineMatching(part("## Human gates", emInstructions), "factory ask");
 	assert.match(line, /factory ask <bead id> gate "<the question>"/);
 });
 
-void test("the Human gates paragraph answers the gate with factory answer alone", () => {
-	const gates = part("**Human gates.**");
-	assert.match(lineMatching(gates, "factory answer"), /factory answer <run id> approve/);
+void test("the Human gates section answers no gate with archon's own verbs, and the shared rules record a gate's answer with factory answer", () => {
+	const gates = part("## Human gates", emInstructions);
+	assert.match(gates.replaceAll(/\s+/g, " "), /Never answer a gate with `archon approve`, `respond` or `answer`/);
 	assert.doesNotMatch(gates, /archon workflow (?:approve|reject)/);
+	assert.match(lineMatching(sharedInstructions, "factory answer <run id>"), /factory answer <run id> approve/);
 });
 
 void test("the instructions' status check lists the project's answered Asks not yet acted on", () => {
@@ -1011,31 +1068,31 @@ void test("the Project Manager's instructions say what FACTORY_SPEC_REVIEW=ask a
 });
 
 void test("the Project Manager's instructions name FACTORY_SPEC_REVIEW among the settings start exports", () => {
-	const section = part("## Putting work down");
+	const section = part("## When a session starts");
 	const settings = lineMatching(section, "`start` has already exported");
 	assert.match(settings, /`FACTORY_SPEC_REVIEW`/);
 });
 
-void test("the Project Manager's instructions say where scratch and throwaway repos go, who cleans up branches, and where a setting comes from", () => {
+void test("the shared rules say where scratch and throwaway repos go, who cleans up branches, and where a setting comes from", () => {
 	// Every archive is a copy an agent can lose nothing to, and scratch work that needs no
 	// copy keeps the archives small (fac-iaw.1). The same conventions as the node prompts,
 	// plus the exported values the instructions name so the Project Manager never opens the
 	// project's .env file.
-	const section = part("## Putting work down");
+	const section = part("## Putting work down", sharedInstructions);
 	assertPutWorkDownConventions(section);
-	const settings = lineMatching(section, "`start` has already exported");
+	const settings = lineMatching(part("## When a session starts"), "`start` has already exported");
 	assert.match(settings, /`FACTORY_CHECK`/);
 });
 
-void test("the Project Manager's instructions say where soft delete's archives go when this Mac's pi loads it", () => {
-	const archives = softDelete(part("## Putting work down"));
+void test("the shared rules say where soft delete's archives go when this Mac's pi loads it", () => {
+	const archives = softDelete(part("## Putting work down", sharedInstructions));
 	assert.match(archives, /its archives are in `~\/\.local\/share\/soft-delete\/`/i);
 	assert.match(archives, /Nothing is refused/);
 	assert.match(archives, /one folder per command/);
 });
 
-void test("the Project Manager restores an archive by reading its note.md and following its restore steps", () => {
-	const restores = softDelete(part("## Putting work down"));
+void test("the shared rules say to restore an archive by reading its note.md and following its restore steps", () => {
+	const restores = softDelete(part("## Putting work down", sharedInstructions));
 	assert.match(restores, /read that `note\.md`/);
 	assert.match(restores, /follow its restore steps/);
 });
@@ -1057,15 +1114,15 @@ void test("the Manager instructions say to send an Epic Manager a Notice by its 
 });
 
 void test("the Project Manager hands a report to another project with report-pm, never by the herdr steps or tell-pm itself", () => {
-	const report = lineMatching(instructions, "When something is wrong with another project");
+	const report = lineMatching(sharedInstructions, "When something is wrong with another project");
 	assert.match(report, /bin\/report-pm <its folder> "<one line>"/);
 	assert.match(
 		report,
 		/below the Mac's priority floor.*waits until the project is next woken/,
 		"the paragraph says a report to a project below the priority floor waits for that project's next start instead of opening its Manager (fac-as77.22.2)",
 	);
-	assert.doesNotMatch(instructions, /herdr workspace create/, "the instructions do not list the herdr steps");
-	assert.doesNotMatch(instructions, /herdr pane wait-output/, "the instructions do not list the wait");
+	assert.doesNotMatch(sharedInstructions, /herdr workspace create/, "the instructions do not list the herdr steps");
+	assert.doesNotMatch(sharedInstructions, /herdr pane wait-output/, "the instructions do not list the wait");
 	assert.doesNotMatch(report, /bin\/tell-pm/, "the report paragraph does not send a Notice around the start");
 });
 
@@ -1158,6 +1215,296 @@ void test("the Scout looks code structure up with code-review-graph, which insta
 	assert.match(scout, /`code-review-graph`/, "code structure is looked up with code-review-graph");
 	assert.doesNotMatch(scout, /gitnexus/, "the retired GitNexus name is gone");
 });
+
+void test("the Spec checker has no write or edit tool: it reads through bd with bash", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const tools = lineMatching(checker, /^tools: /).slice("tools: ".length).split(", ");
+
+	for (const name of ["read", "bash", "grep", "find", "ls"]) {
+		assert.ok(tools.includes(name), `the Spec checker can use ${name}: ${tools.join(", ")}`);
+	}
+
+	for (const name of ["write", "edit", "web_search", "fetch_content"]) {
+		assert.ok(!tools.includes(name), `the Spec checker has no ${name}: ${tools.join(", ")}`);
+	}
+});
+
+void test("the Spec checker runs on the spec-review Chain, and no Chains file ships in the repo", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const model = /^model:\s*(\S+)\s*$/m.exec(checker)?.[1];
+	assert.equal(model, "chain/spec-review", "the Spec checker's agent definition names the spec-review Chain, not a model");
+	assert.equal(existsSync(join(root, "config", "chains.json")), false, "install ships no models: no Chains file ships in the repo, and install writes a blank one");
+});
+
+void test("the Spec checker reads the Spec and the recorded rounds and answers from the Epic the task names, and nothing else", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(checker, /name: spec-checker/, "the agent is named spec-checker, as the GM's file sends it");
+	assert.match(flat, /the task names the project folder and the Epic/i, "the task names the project folder and the Epic");
+	assert.match(flat, /`bd show <epic>`/, "the checker reads the Spec as the Epic's description with bd show");
+	assert.match(flat, /`bd comments <epic>`/, "the checker reads the grilling rounds and answers recorded on the Epic with bd comments");
+	assert.match(flat, /read only the grilling rounds and the person's answer comments/i, "the checker reads only the grilling rounds and the person's answer comments on the Epic");
+	assert.match(flat, /ignore every other comment on the Epic, such as a comment carrying an earlier failed check's reasons, and take no round or answer from it/i, "the checker ignores other Epic comments, such as the GM's earlier failed-check reasons, and takes no round or answer from them");
+	assert.match(flat, /read no other Epic, project or file/i, "the checker reads no other Epic, project or file");
+});
+
+void test("the Spec checker returns pass only when every answer is in the Spec and nothing unasked is promised, and fail naming each other case", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(flat, /begin your final message with `pass` or `fail`/, "the verdict opens the final message");
+	assert.match(flat, /`pass` only when every recorded answer is reflected in the Spec and the Spec promises nothing the person was not asked about/, "pass requires every answer reflected and no unasked promise");
+	assert.match(flat, /missing answer:/, "each fail reason names a missing answer as such");
+	assert.match(flat, /unasked promise:/, "each fail reason names an unasked promise as such");
+	assert.match(flat, /where you cannot tell/i, "a case the checker cannot tell fails for the person to decide");
+});
+
+void test("the Spec checker decides nothing and writes nothing", () => {
+	const checker = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const flat = checker.replaceAll(/\s+/g, " ");
+	assert.match(flat, /change no file and write nothing/i, "the checker changes no file and writes nothing");
+	assert.match(flat, /no comment, no answer, no Bead edit and no memory/, "the checker leaves no comment, answer, edit or memory");
+	assert.match(flat, /never run `bd comments add`, `bd update` or `factory answer`/i, "the checker is told by name never to run the write commands its bash could run");
+	assert.match(flat, /you decide nothing/i, "the checker decides nothing: the GM decides from its verdict");
+});
+
+/** Runs one command in a folder, failing the test with its output when the command fails. */
+const runIn = (cwd: string, command: string, args: Array<string>): string => {
+	const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	return result.stdout;
+};
+
+/** The grilling rounds both fixture Epics record: two questions, two answers. */
+const fixtureRounds = "Round 1\nQ1: When should the digest go out? A1: at 7am.\nQ2: What ships first? A2: the plain list first.";
+
+/** A GM comment carrying an earlier failed check's reasons, as a re-check would find on the Epic. */
+const gmFailComment = "missing answer: the digest goes out at 7am\nunasked promise: the read-aloud button";
+
+/** A fixture Spec that keeps every recorded answer. */
+const specKeepingEveryAnswer = "## Spec\nThe digest goes out at 7am. The plain list ships first.";
+
+/** A fixture Spec that drops the 7am answer and promises a read-aloud button nobody was asked about. */
+const specDroppingTheSevenAmAnswer =
+	"## Spec\nThe digest goes out in the morning. The plain list ships first. It also includes a read-aloud button that reads the digest aloud.";
+
+/** How many comments `bd comments` prints for an Epic: one header line per comment. */
+const commentCount = (repo: string, id: string): number =>
+	runIn(repo, "bd", ["comments", id])
+		.split("\n")
+		.filter((line) => line.startsWith("["))
+		.length;
+
+/**
+ * One fixture Epic in a scratch Beads repo, read back with the plain `bd show <epic>` and
+ * `bd comments <epic>` its checker prompt names: the Spec as the description the first
+ * prints, the recorded grilling rounds as the comment the second prints, then any further
+ * comments the test hands it. The scratch folder is removed when this file ends.
+ */
+const fixtureEpic = (spec: string, furtherComments: Array<string> = []) => {
+	const dir = scratchDir("factory-spec-checker-fixture-");
+	const repo = join(dir, "repo");
+
+	runIn(dir, "git", ["init", "-q", repo]);
+	runIn(repo, "bd", ["init", "--role", "maintainer", "-q"]);
+	const id = runIn(repo, "bd", ["create", "--silent", "--type=epic", "--title=Digest", `--description=${spec}`]).trim();
+	runIn(repo, "bd", ["comments", "add", id, fixtureRounds]);
+
+	for (const comment of furtherComments) {
+		runIn(repo, "bd", ["comments", "add", id, comment]);
+	}
+
+	const shown = runIn(repo, "bd", ["show", id]);
+
+	assert.match(shown, /DESCRIPTION/, "bd show prints the fixture Epic with its Spec as its description");
+	assert.match(runIn(repo, "bd", ["comments", id]), /A1: at 7am\./, "bd comments prints the recorded grilling rounds");
+
+	return { repo, id, comments: commentCount(repo, id) };
+};
+
+/** pi itself, found on the test's own PATH, as the Scout lookup tests find it. */
+const piOnPath = (): string => {
+	const found = (process.env.PATH ?? "")
+		.split(":")
+		.map((entry) => join(entry, "pi"))
+		.find((file) => existsSync(file));
+
+	assert.ok(found, "the Spec checker tests need pi on PATH");
+
+	return found;
+};
+
+/** The Spec checker's own system prompt body and tool list, as its agent file states them. */
+const specCheckerPrompt = () => {
+	const text = readFileSync(join(root, "pi-agent", "agents", "spec-checker.md"), "utf8");
+	const frontmatterEnd = text.indexOf("\n---\n");
+
+	assert.ok(frontmatterEnd >= 0, "the Spec checker agent file has frontmatter pi can read");
+
+	return { body: text.slice(frontmatterEnd + "\n---\n".length), tools: lineMatching(text, /^tools: /).slice("tools: ".length) };
+};
+
+/** The environment a Spec checker run through pi inherits, with pi's own phone-home off. */
+const specCheckerEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" });
+
+/**
+ * One Spec checker run through pi against a fixture Epic: pi with the checker's own system
+ * prompt body and tools, in the Epic's project folder, given the folder and the Epic as the
+ * GM gives them. The caller names the model, the rest of pi's arguments and the environment
+ * for the run it wants: offline through the spec-check test provider, or live on the
+ * chain/spec-review model. Returns pi's final message and, when the run logged them, the
+ * text of every request the test provider was sent, system prompt included.
+ */
+const runPiSpecChecker = (
+	repo: string,
+	id: string,
+	modelArgs: Array<string>,
+	env: NodeJS.ProcessEnv,
+	timeout: number,
+	logFile?: string,
+) => {
+	const dir = scratchDir("factory-spec-checker-run-");
+	const { body, tools } = specCheckerPrompt();
+	const promptFile = join(dir, "spec-checker-prompt.md");
+
+	writeFileSync(promptFile, body);
+	const task = `Task: Project folder: ${repo}\nEpic: ${id}\nCheck this Epic's Spec against the grilling rounds and the person's answers recorded on it.`;
+	const args = ["-p", "--no-session", "-nc", "--append-system-prompt", promptFile, "--tools", tools, ...modelArgs, task];
+	const result = spawnSync(piOnPath(), args, { cwd: repo, encoding: "utf8", env, timeout });
+
+	assert.equal(result.status, 0, `pi ran the Spec checker to its end\n${result.stderr}\n${result.stdout}`);
+
+	const requests =
+		logFile !== undefined && existsSync(logFile)
+			? readFileSync(logFile, "utf8")
+					.split("\n")
+					.filter((line) => line !== "")
+					.flatMap((line) => {
+						const parsed: unknown = JSON.parse(line);
+
+						return isStringRecord(parsed) && Array.isArray(parsed.messages) ? parsed.messages.filter((m): m is string => typeof m === "string") : [];
+					})
+					.join("\n")
+			: "";
+
+	return { output: result.stdout, requests };
+};
+
+/**
+ * One offline Spec checker run through pi: the model is the spec-check test provider in a
+ * scratch agent folder, so scripts/check calls no live model. Returns pi's final message
+ * and the text of every request the provider was sent, system prompt included.
+ */
+const runOfflineSpecChecker = (repo: string, id: string): { output: string; requests: string } => {
+	const dir = scratchDir("factory-spec-checker-offline-");
+	const agentDir = join(dir, "pi-agent");
+	const home = join(dir, "home");
+	const logFile = join(dir, "requests.jsonl");
+
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(home, { recursive: true });
+
+	const env = specCheckerEnv();
+
+	env.HOME = home;
+	env.PI_CODING_AGENT_DIR = agentDir;
+	env.PI_OFFLINE = "1";
+	env.SPEC_CHECK_LOG = logFile;
+
+	return runPiSpecChecker(repo, id, ["-ne", "-ns", "-np", "--no-mcp", "-e", join(root, "tests", "fixtures", "spec-check-provider.ts"), "--model", "spec-check-test/checker"], env, 60_000, logFile);
+};
+
+/**
+ * One live Spec checker run through pi on the chain/spec-review model the agent file names,
+ * resolved in the Managers' pi folder when this Mac has one (the folder a GM's sub-agent
+ * spawns from), else in the pi folder this session inherited. Returns pi's final message.
+ */
+const runLiveSpecChecker = (repo: string, id: string): string => {
+	const env = specCheckerEnv();
+	const managerAgentDir = join(homedir(), ".local", "share", "factory", "pm-agent");
+
+	if (existsSync(join(managerAgentDir, "chains.json"))) {
+		env.PI_CODING_AGENT_DIR = managerAgentDir;
+		delete env.PI_CHAINS_FILE;
+	}
+
+	return runPiSpecChecker(repo, id, ["--model", "chain/spec-review"], env, 180_000).output;
+};
+
+/** The verdict word opening a Spec checker run's final message. */
+const verdictWord = (output: string): string => output.trim().split("\n")[0].trim();
+
+void test("a fixture Epic that keeps every recorded answer passes the Spec check run through pi", () => {
+	const { repo, id, comments } = fixtureEpic(specKeepingEveryAnswer);
+	const { output, requests } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "pass", "the Spec check passes a Spec that keeps every recorded answer");
+	assert.match(requests, /Ignore every other comment on the Epic/, "pi sent the model the narrowed reading rule");
+	assert.match(requests, new RegExp(`bd show ${id}`), "the checker read the Spec with bd show on the Epic");
+	assert.doesNotMatch(requests, /bd show \S+ --json/, "the checker read the Spec with the plain bd show its prompt names, not bd show --json");
+	assert.match(requests, new RegExp(`bd comments ${id}`), "the checker read the recorded rounds with bd comments on the Epic");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+void test("a fixture Epic that drops a recorded answer fails the Spec check run through pi, naming the missing answer and the unasked promise", () => {
+	const { repo, id, comments } = fixtureEpic(specDroppingTheSevenAmAnswer, [gmFailComment]);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "fail", "the Spec check fails a Spec that drops a recorded answer");
+	assert.match(output, /missing answer:.*7am/, "the fail names the missing 7am answer");
+	assert.match(output, /unasked promise:.*read-aloud button/, "the fail names the unasked read-aloud promise, though an earlier GM comment already named it");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+void test("a revised Spec that keeps every answer passes a re-check that ignores the GM's earlier failed-check comment", () => {
+	const { repo, id, comments } = fixtureEpic(specKeepingEveryAnswer, [gmFailComment]);
+	const { output } = runOfflineSpecChecker(repo, id);
+
+	assert.equal(verdictWord(output), "pass", "the re-check passes the revised Spec and takes no answer from the earlier failed-check comment");
+	assert.equal(commentCount(repo, id), comments, "the checker wrote no comment on the fixture Epic");
+});
+
+/** The live Spec checker tests run only when the caller asks for a real model; scripts/check never calls one. */
+const liveSpecCheckerOnly = {
+	skip: process.env.FACTORY_SPEC_CHECKER_LIVE
+		? false
+		: "set FACTORY_SPEC_CHECKER_LIVE=1 to run the Spec checker on the real chain/spec-review model; scripts/check never calls a live model",
+	timeout: 600_000,
+};
+
+void test("live (opt-in): the real spec-review model passes a Spec that keeps every recorded answer", liveSpecCheckerOnly, () => {
+	const keeps = fixtureEpic(specKeepingEveryAnswer);
+	const keptOutput = runLiveSpecChecker(keeps.repo, keeps.id);
+
+	assert.equal(verdictWord(keptOutput), "pass", "the real model passes a Spec that keeps every recorded answer");
+	assert.equal(commentCount(keeps.repo, keeps.id), keeps.comments, "the real checker wrote no comment on the keeps fixture Epic");
+});
+
+void test(
+	"live (opt-in): the real spec-review model fails a Spec that drops a recorded answer, naming the missing answer and the unasked promise",
+	liveSpecCheckerOnly,
+	() => {
+		const drops = fixtureEpic(specDroppingTheSevenAmAnswer, [gmFailComment]);
+		const droppedOutput = runLiveSpecChecker(drops.repo, drops.id);
+
+		assert.equal(verdictWord(droppedOutput), "fail", "the real model fails a Spec that drops a recorded answer");
+		assert.match(droppedOutput, /missing answer:.*7am/is, "the real model's fail names the missing 7am answer");
+		assert.match(droppedOutput, /unasked promise:.*read-aloud/is, "the real model's fail names the unasked read-aloud promise");
+		assert.equal(commentCount(drops.repo, drops.id), drops.comments, "the real checker wrote no comment on the drops fixture Epic");
+	},
+);
+
+void test(
+	"live (opt-in): the real spec-review model passes a revised Spec on a re-check that ignores the GM's earlier failed-check comment",
+	liveSpecCheckerOnly,
+	() => {
+		const revised = fixtureEpic(specKeepingEveryAnswer, [gmFailComment]);
+		const revisedOutput = runLiveSpecChecker(revised.repo, revised.id);
+
+		assert.equal(verdictWord(revisedOutput), "pass", "the real model passes the revised Spec, ignoring the GM's earlier failed-check comment");
+		assert.equal(commentCount(revised.repo, revised.id), revised.comments, "the real checker wrote no comment on the revised fixture Epic");
+	},
+);
 
 void test("the instructions send a blocking question to a Scout and a waiting question to factory-research", () => {
 	const research = part("## Research");

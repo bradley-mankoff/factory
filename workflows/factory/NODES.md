@@ -264,9 +264,41 @@ of the Mac's full-check slots while the check runs — two at once unless the Pr
 `FULL_CHECKS` names another number, across every project on the Mac (fac-as77.44.2): in the
 builds that is this node when no scoped check is given, recheck, and `bin/land`'s squash
 check at the landing. A scoped check takes no slot, so the builds' checks node above runs it
-directly. `factory-task` keeps its one check instead: its checks node and its landing
-run the scoped command when given, as its snippet shows, and its checks node goes through
-`bin/full-check` like the epic review's checks and recheck do. An empty check command fails a node
+directly. Either way the check's whole output stands in the Run's artifacts as
+`checks-output` — `bin/full-check` writes it on the full path and the node itself on
+the scoped path — and the lines shown end with one naming that file, so a failing
+test printed early is still on record for the reviews (fac-as77.67.1). `factory-task` keeps
+its one check instead: its checks node and its landing run the scoped command when given, as
+its snippet shows, and its checks node goes through
+`bin/full-check` like the epic review's checks and recheck do.
+
+Every run of the full check in a Run also records its wait for a slot as it happens in
+`full-check-events` in the Run's artifacts folder, one JSON object per line, for a screen
+watching Runs — the archon-bar Runs menu and the status page — to read while the wait
+lasts (fac-as77.73.1). `bin/full-check` writes a `waiting` line the moment it finds no
+free slot and an `ended` line when the check ends, and the human-readable
+`full-check-timings` line stays as it is. The two lines a waited check leaves are:
+
+```json
+{"event": "waiting", "node": "recheck", "label": "recheck", "run": "<run id>", "project": "<project>", "wait_began": "2026-12-18T01:23:45.123Z"}
+{"event": "ended", "node": "recheck", "label": "recheck", "run": "<run id>", "project": "<project>", "wait_began": "2026-12-18T01:23:45.123Z", "wait_ended": "2026-12-18T01:25:01.456Z", "check_ended": "2026-12-18T01:26:00.789Z", "seconds_waited": 76.333, "seconds_run": 59.333, "result": "passed"}
+```
+
+`node` is the Archon node the check runs in, the one its caller names through the
+`FULL_CHECK_NODE` environment variable: each `checks` and `recheck` node names itself,
+and a landing node names itself (`land`, `land-hold` or `land-epic`) so its squash check
+records that node with the label `squash check`; a check whose caller names no node
+records `node` empty rather than guessing. `run` is the Run's `WORKFLOW_ID` and
+`project` the folder of the repository's main checkout, each empty when the helper can
+name none. A `land-epic` squash check's lines always carry `run` empty, because
+`factory land` removes `WORKFLOW_ID` before it calls `bin/land`; the file still stands
+in that Run's artifacts folder, which names the Run. Every time is ISO 8601 in UTC. A
+check that found a slot at once writes only its `ended` line, with `wait_began` and
+`wait_ended` null and `seconds_waited` 0. A
+check outside any Run names no artifacts folder and writes no `full-check-events` at
+all. Nothing in the Factory reads this file back except tests.
+
+An empty check command fails a node
 that runs the check, naming the missing `FACTORY_CHECK` (and, where a scoped check could fill
 it, the missing `check_command`), rather than passing a check that never ran: `sh -c ""` exits 0.
 
@@ -278,8 +310,10 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
-      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
-      printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
+        printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
+        out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
+      elif out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      printf 'CHECKS %s\n%s\n' "$r" "$out"
 ```
 
 A Workflow whose node may answer instead of commit has no check to run: it marks the Run so the
@@ -295,7 +329,9 @@ research answer from a change.
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-        "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK"
+        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        printf '%s\n' "$out"
+        exit $status
       fi
 ```
 
@@ -320,8 +356,8 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
-      printf '%s\n' "$out" | tail -40
+      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      printf '%s\n' "$out"
       exit $status
 ```
 
@@ -352,11 +388,13 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
     depends_on: [spec]
     when: "$spec.output.approved == false"
     bash: |
-      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$(cat <<'FEEDBACK'
-      Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+      feedback=$(cat <<'FEEDBACK'
       $spec.output.feedback
       FEEDBACK
-      )" || exit $?
+      )
+      bd comments add "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "Spec review withheld approval in Run $WORKFLOW_ID; the commits stay on its branch:
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   - id: standards-withheld
@@ -381,7 +419,10 @@ push in one node. A build's landing node gives it only the ambient `FACTORY_CHEC
 Run's scoped check_command, so the squash it checks is judged by the full check even on a Run
 scoped for the work and reviews. That squash check runs through `bin/full-check` inside
 `bin/land`, holding one of the Mac's full-check slots like every other full check
-(fac-as77.44.2). A passed full check records the tree it passed and the command it ran in
+(fac-as77.44.2), and saves its whole output as `squash-check-output`, named in the
+refusal when it fails (fac-as77.67.1); the landing node also names itself through
+`FULL_CHECK_NODE`, so that squash check's lines in `full-check-events` record the
+`land`, `land-hold` or `land-epic` node it ran in (fac-as77.73.1). A passed full check records the tree it passed and the command it ran in
 the Run's artifacts through `bin/full-check-record`, the one holder of that record's format
 and match, so when the squash tree and the check command are
 exactly the tree and command this Run's recheck already passed — the base has not moved
@@ -391,8 +432,9 @@ lands unchecked (fac-as77.44.3). A passed check records nothing while uncommitte
 untracked work stands in the folder it ran in, since that work is not in the tree a record
 would name; such a Run's squash is therefore still checked in full. The epic review's
 recheck follows the same rule against its checks node's pass, its standards node changing
-nothing, and its landing node names that same pass record to `factory land`, which hands
-it to its `bin/land` call, whose squash check then skips on the same match — so the joined
+nothing, and its landing node names that same pass record to `factory land`, which gives
+its `bin/land` call this Run's folder, so `bin/land` reads the record where it stands there
+and its squash check then skips on the same match — so the joined
 tree gets one full check and not two, not three. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
 of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`: Archon refuses
 `--base` with `--adopt`, so an adopting Run's own `$BASE_BRANCH` is the project's default branch
@@ -401,7 +443,7 @@ of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`
 ```yaml
   - id: land
     depends_on: [recheck]
-    bash: '"$HOME/.local/share/factory/bin/land"'
+    bash: 'FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"'
 ```
 
 A Workflow with a Human gate holds it before the base branch moves: `--hold` opens the pull request,
@@ -411,7 +453,7 @@ what it holds, which the gate quotes.
 ```yaml
   - id: land-hold
     depends_on: [recheck]
-    bash: '"$HOME/.local/share/factory/bin/land" --hold'
+    bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 ```
 
 ### The Epic's target, approval, verdict, restore and landing (`epic-target`, `approve-epic`, `restore-worktree`, `record-verdict`, `land-epic`)
@@ -467,10 +509,17 @@ review-only, with the approval labels and verdict comment `approve-epic` and
 pull request opened. Otherwise `land-epic` lands the Epic through
 `factory land <epic id> --onto <base branch>`, on the base `epic-target` saved and the
 reviews judged — so a review started with `--base main` lands on main, never on factory
-land's by-hand landing-branch choice — which closes the Epic Bead, the Epic Manager's tab
-and its worktree. When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the `landing`
-note `bin/finish` reads, since `factory land`'s own `bin/land` calls keep their notes in a
-folder of their own. No landing Ask is put to the Human for an Epic (fac-mre8.28).
+land's by-hand landing-branch choice — which closes the Epic Bead and the Epic Manager's tab, and removes its worktree only
+when it holds no uncommitted or untracked file and no commit origin does not have —
+holding any, it keeps the worktree and names it with what it holds in its one
+sentence, the Epic and tab still closed (fac-as77.71.2). When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree only when it is clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its `factory:` prefix, is left in the `landing`
+note `bin/finish` reads, since `factory land`'s own line is the one that names the landing;
+`factory land` gives its `bin/land` call this Run's artifacts folder, so a failing squash
+check there saves its whole output as `squash-check-output` in this Run's artifacts, at the
+path its refusal names (fac-as77.67.2). When `bin/land` refuses the landing, `land-epic` exits before
+it writes that note, so the refusal `bin/land` left in the `landing` note stands there and
+`bin/finish` carries that refusal reason in the Run's Notice instead of saying only that the
+Run ended without a landing. No landing Ask is put to the Human for an Epic (fac-mre8.28).
 
 ```yaml
   - id: epic-target
@@ -570,6 +619,7 @@ folder of their own. No landing Ask is put to the Human for an Epic (fac-mre8.28
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      export FULL_CHECK_NODE=land-epic
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
       protected_base=
@@ -682,14 +732,19 @@ Human's backticks and dollar signs stay text, as the withheld reviews do with th
     bash: echo "registered $(pwd)"
 ```
 
-The notice is the last node of every Workflow, marked `all_done` so it runs however the Run ended. It reads the
-Run's notes, never a node's output, because Archon refuses to splice a failed node's output, which
+The notice is the last node of every Workflow, marked `all_done` so it runs however the Run ended.
+`always_run: true` is what makes Archon rerun it on every resume of the Run instead of counting it
+done from an earlier pass, so a resumed Run sends its Notice for each ending like any other (a
+cancelled Run excepted: Archon runs no further node once it is cancelled, so it sends no Notice), and
+when the resumed pass failed at a node the Notice names that node as the resumed pass (fac-as77.69.1).
+It reads the Run's notes, never a node's output, because Archon refuses to splice a failed node's output, which
 would stop the notice when it is most needed. Its argument is that Workflow's name.
 
 ```yaml
   - id: tell-project-manager
     depends_on: [land, close-bead, work-finished, spec-withheld, standards-withheld]
     trigger_rule: all_done
+    always_run: true
     bash: '"$HOME/.local/share/factory/bin/finish" factory-build'
 ```
 

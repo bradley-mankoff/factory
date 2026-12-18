@@ -16,41 +16,52 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
 const yamlOf = (workflow: string) => join(root, "workflows", "factory", workflow, `${workflow}.yaml`);
 
+/** One field of one node of a core Workflow: its one-line scalar, and its dedented block when it has one. */
+type NodeField = { scalar: string; body: string };
+
 /**
- * The shell Archon runs for one node of a core Workflow, dedented from its YAML: a
- * `bash: |` block runs to the next line the Workflow writes at its own level, and a
- * one-line `bash:` is a single-quoted scalar.
+ * One field of one node of a core Workflow, dedented from its YAML: a `<field>: |` block
+ * runs to the next line the Workflow writes at its own level, and a one-line field is a
+ * single-quoted scalar, which `body` leaves empty.
  */
-const nodeBash = (workflow: string, id: string): string => {
+const nodeField = (workflow: string, id: string, field: string): NodeField => {
 	const lines = readFileSync(yamlOf(workflow), "utf8").split("\n");
 	const start = lines.indexOf(`  - id: ${id}`);
 	assert.ok(start >= 0, `${workflow} has a ${id} node`);
-	let bash = start + 1;
+	let at = start + 1;
 
-	while (bash < lines.length && !lines[bash].startsWith("  - id: ") && !lines[bash].startsWith("    bash:")) {bash++;}
+	while (at < lines.length && !lines[at].startsWith("  - id: ") && !lines[at].startsWith(`    ${field}:`)) {at++;}
 
-	assert.ok(lines[bash]?.startsWith("    bash:"), `${workflow}'s ${id} node runs a bash command`);
-	const scalar = lines[bash].slice("    bash:".length).trim();
+	assert.ok(lines[at]?.startsWith(`    ${field}:`), `${workflow}'s ${id} node carries a ${field}`);
+	const scalar = lines[at].slice(`    ${field}:`.length).trim();
 
-	if (scalar !== "|") {return scalar.replace(/^'/, "").replace(/'$/, "");}
+	if (scalar !== "|") {return { scalar, body: "" };}
 
 	const body: Array<string> = [];
 
 	// A block's blank lines are empty rather than indented, so only a line with text at or
 	// left of the Workflow's own level ends it.
-	for (const line of lines.slice(bash + 1)) {
+	for (const line of lines.slice(at + 1)) {
 		if (line.trim() !== "" && !line.startsWith("      ")) {break;}
 
 		body.push(line.slice(6));
 	}
 
-	return body.join("\n");
+	return { scalar, body: body.join("\n") };
+};
+
+/** The shell Archon runs for one node of a core Workflow, dedented from its YAML. */
+const nodeBash = (workflow: string, id: string): string => {
+	const field = nodeField(workflow, id, "bash");
+
+	return field.scalar !== "|" ? field.scalar.replace(/^'/, "").replace(/'$/, "") : field.body;
 };
 
 /**
@@ -197,6 +208,9 @@ const makeRun = (): Run => {
 		// The Run this test shapes adopts nothing, so it must not inherit the folder of
 		// whatever Run started the shell the tests run in (fac-02k).
 		delete env.ADOPTED_RUN_DIR;
+		// Nor does it inherit a node a Run that started these tests happened to name:
+		// each node under test names its own through FULL_CHECK_NODE (fac-as77.73.1).
+		delete env.FULL_CHECK_NODE;
 
 		return { ...env, ...given };
 	};
@@ -439,10 +453,21 @@ const holdTheSlot = async (run: Run): Promise<SlotHolder> => {
 	const holderArtifacts = join(folder, "holder-artifacts");
 	mkdirSync(holderArtifacts, { recursive: true });
 
+	const holderEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: run.home,
+		ARTIFACTS_DIR: holderArtifacts,
+		WORKFLOW_ID: "holder-run",
+	};
+
+	// Nor does the holder inherit a node a Run that started these tests happened to
+	// name: it is no node's check, and the site behind it names its own (fac-as77.73.2).
+	delete holderEnv.FULL_CHECK_NODE;
+
 	const done = new Promise<number | null>((resolve, reject) => {
 		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; while [ ! -f '${releaseFile}' ]; do sleep 0.05; done`], {
 			cwd: run.home,
-			env: { ...process.env, HOME: run.home, ARTIFACTS_DIR: holderArtifacts, WORKFLOW_ID: "holder-run" },
+			env: holderEnv,
 		});
 
 		child.on("error", reject);
@@ -576,6 +601,61 @@ void test("factory-build's land waits for the full-check slot another full check
 	}
 });
 
+/** The waiting and ended lines a site's full check left in its Run's artifacts, naming the node and label the site runs under, and saying the check passed. */
+const assertWaitingAndEndedNameNode = (run: Run, where: string, node: string, label: string): void => {
+	const lines = fullCheckEvents(run.artifacts);
+	const waiting = lines.find((line) => line.event === "waiting");
+	const ended = lines.find((line) => line.event === "ended");
+
+	assert.ok(waiting, `${where} wrote a waiting line while it waited`);
+	assert.equal(waiting.node, node, `${where} waiting line names ${node} as its node`);
+	assert.equal(waiting.label, label, `${where} waiting line names its label`);
+	assert.ok(ended, `${where} wrote an ended line when its check ended`);
+	assert.equal(ended.node, node, `${where} ended line names ${node} as its node`);
+	assert.equal(ended.label, label, `${where} ended line names its label`);
+	assert.equal(ended.result, "passed", `${where} ended line says the check passed`);
+};
+
+for (const site of fullCheckSites) {
+	void test(`${site.workflow}'s ${site.node} names ${site.node} as its node in the waiting and ended lines its check writes`, async () => {
+		const run = makeRun();
+
+		try {
+			const result = await runHeldFullCheckSite(run, site.workflow, site.node, site.given(run.checkLog));
+			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
+			assertWaitingAndEndedNameNode(run, `${site.workflow}'s ${site.node}`, site.node, site.node);
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+/**
+ * Every landing node whose squash check runs through bin/land behind the held slot,
+ * derived from the landing maps above so a landing node added there is held here too:
+ * a build's landings run the ambient FACTORY_CHECK beside the scoped check they must
+ * never run, and factory-task's landing, keeping its one check, runs ambient alone.
+ */
+const landNodeSites = [
+	...Object.entries(buildLandingNodes).flatMap(([workflow, nodes]) => nodes.map((node) => ({ workflow, node, given: ambientWithScoped(workflow) }))),
+	...Object.entries(taskLandingNodes).flatMap(([workflow, nodes]) => nodes.map((node) => ({ workflow, node, given: ambientOnly }))),
+];
+
+for (const site of landNodeSites) {
+	void test(`${site.workflow}'s ${site.node} names ${site.node} as its node in the waiting and ended lines its squash check writes`, async () => {
+		const run = makeRun();
+
+		try {
+			const result = await runHeldFullCheckSite(run, site.workflow, site.node, site.given(run.checkLog));
+			assert.equal(result.status, 0, `${site.workflow}'s ${site.node}: ${result.stderr}`);
+			assert.equal(run.ran(), "ambient", `${site.workflow}'s ${site.node} ran the full check once the slot freed`);
+			assertWaitingAndEndedNameNode(run, `${site.workflow}'s ${site.node} squash check`, site.node, "squash check");
+		} finally {
+			run.remove();
+		}
+	});
+}
+
 for (const workflow of ["factory-build", "factory-build-gated"]) {
 	void test(`${workflow}'s scoped check takes no full-check slot: it runs while another full check holds the slot`, async () => {
 		const run = makeRun();
@@ -604,6 +684,104 @@ for (const workflow of ["factory-build", "factory-build-gated"]) {
 		}
 	});
 }
+
+/** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
+const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+/**
+ * The prompt Archon splices into one AI node of a core Workflow, dedented from its YAML
+ * the way nodeBash reads a bash block.
+ */
+const nodePrompt = (workflow: string, id: string): string => {
+	const field = nodeField(workflow, id, "prompt");
+	assert.equal(field.scalar, "|", `${workflow}'s ${id} prompt is a block this test can read`);
+
+	return field.body;
+};
+
+/** What a failed check step's saved whole output must hold, read back from the Run's artifacts. */
+const assertWholeOutputSaved = (run: Run, outputName: string, where: string): void => {
+	const saved = readFileSync(join(run.artifacts, outputName), "utf8");
+	assert.match(saved, /FAILURE the early failing test/, `${where}: the saved file holds the failure the check printed first`);
+	assert.match(saved, /FAILURE a stderr line/, `${where}: the saved file holds the check's error output too`);
+	assert.match(saved, /output line 50\n/, `${where}: the saved file holds the last line the check printed`);
+};
+
+/** What a failed check step must not show, and must name, in the output its node prints. */
+const assertStepShowsOnlyTheLastLines = (run: Run, outputName: string, stdout: string, where: string): void => {
+	assert.doesNotMatch(stdout, /early failing test/, `${where}: the failure printed first is not among the lines shown`);
+	assert.match(stdout, /output line 50/, `${where}: the last line the check printed is shown`);
+	assert.ok(stdout.includes(`whole output is saved at ${join(run.artifacts, outputName)}`), `${where}: the step output names the file holding the whole output`);
+	assert.ok(stdout.split("\n").filter(Boolean).length <= 44, `${where}: the step output stays short, at the last forty lines plus the line naming the saved file`);
+};
+
+for (const workflow of ["factory-build", "factory-build-gated"]) {
+	void test(`${workflow}'s scoped checks step saves the scoped check's whole output and shows only its last forty lines, naming the saved file`, () => {
+		const run = makeRun();
+
+		try {
+			const result = run.node(workflow, "checks", { FACTORY_CHECK: checkCommand("ambient", run.checkLog), ...scopedCheckEnv(workflow, failingCheck) });
+			assert.equal(result.status, 0, `${workflow}'s checks: ${result.stderr}`);
+			assert.equal(run.ran(), "", `${workflow}'s checks ran the scoped check, not the ambient FACTORY_CHECK the saved output came from`);
+			assert.match(result.stdout, /CHECKS FAILED/, `${workflow}'s checks says the scoped check failed`);
+			assertStepShowsOnlyTheLastLines(run, "checks-output", result.stdout, `${workflow}'s scoped checks`);
+			assertWholeOutputSaved(run, "checks-output", `${workflow}'s scoped checks`);
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+/**
+ * Every step that runs a Run's full check through bin/full-check: the builds' checks (given
+ * no scoped check) and recheck, factory-epic-review's checks and recheck, and factory-task's
+ * checks. The checks steps of the builds and the Epic review report a failure and still
+ * succeed, so the reviews read it; a recheck and factory-task's checks fail their node.
+ */
+const fullCheckOutputSites = [
+	{ workflow: "factory-build", node: "checks", output: "checks-output", nodeFails: false },
+	{ workflow: "factory-build", node: "recheck", output: "recheck-output", nodeFails: true },
+	{ workflow: "factory-build-gated", node: "checks", output: "checks-output", nodeFails: false },
+	{ workflow: "factory-build-gated", node: "recheck", output: "recheck-output", nodeFails: true },
+	{ workflow: "factory-epic-review", node: "checks", output: "checks-output", nodeFails: false },
+	{ workflow: "factory-epic-review", node: "recheck", output: "recheck-output", nodeFails: true },
+	{ workflow: "factory-task", node: "checks", output: "checks-output", nodeFails: true },
+];
+
+for (const site of fullCheckOutputSites) {
+	void test(`${site.workflow}'s ${site.node} step saves the check's whole output in the Run's artifacts and shows only its last forty lines, naming the saved file`, () => {
+		const run = makeRun();
+
+		try {
+			const result = run.node(site.workflow, site.node, { FACTORY_CHECK: failingCheck, INPUTS_CHECK_COMMAND: "" });
+			const where = `${site.workflow}'s ${site.node}`;
+
+			if (site.nodeFails) {
+				assert.notEqual(result.status, 0, `${where} fails when the check fails`);
+			} else {
+				assert.equal(result.status, 0, `${where}: ${result.stderr}`);
+				assert.match(result.stdout, /CHECKS FAILED/, `${where} says the check failed`);
+			}
+
+			assertStepShowsOnlyTheLastLines(run, site.output, result.stdout, where);
+			assertWholeOutputSaved(run, site.output, where);
+		} finally {
+			run.remove();
+		}
+	});
+}
+
+void test("the review prompts and the withheld-review comments point to the file holding the whole checks output", () => {
+	for (const workflow of ["factory-build", "factory-build-gated", "factory-epic-review"]) {
+		for (const node of ["spec", "standards"]) {
+			assert.ok(nodePrompt(workflow, node).includes("$ARTIFACTS_DIR/checks-output"), `${workflow}'s ${node} prompt points to the saved whole output`);
+		}
+
+		for (const node of ["spec-withheld", "standards-withheld"]) {
+			assert.match(nodeBash(workflow, node), /checks-output/, `${workflow}'s ${node} comment points to the saved whole output`);
+		}
+	}
+});
 
 void test("a Run given no check_command runs the ambient FACTORY_CHECK at every check and landing site, as before", () => {
 	for (const [workflow, nodes] of Object.entries(buildScopedCheckNodes)) {for (const node of nodes) {assertAmbientCheckRunsWithNoInput(workflow, node);}}
