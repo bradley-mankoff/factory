@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
@@ -59,8 +59,13 @@ type HubAsk = {
 	change_branch?: string;
 };
 
+/** One entry in the sidebar the hub server lists its pages with (fac-as77.24.1): its title, the address relative to the page carrying it, and whether that page is the one open. */
+type HubPageLink = { title: string; href: string; current: boolean };
+
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
+	/** The sidebar's pages (fac-as77.24.1): Main, and Memory where this Mac can serve it. Absent only on older fixtures, which the page reads as Main alone. */
+	pages?: Array<HubPageLink>;
 	/** This Mac's priority floor (fac-ook.14): the lowest priority number the Factory sets going, or null when the Profile names no floor. Older page fixtures without one read as no floor. */
 	priority_floor?: number | null;
 	projects: Array<{
@@ -190,6 +195,11 @@ function isHubProject(value: unknown): value is HubData["projects"][number] {
 	);
 }
 
+/** A guard that checks one sidebar entry before the test reads it. */
+function isHubPageLink(value: unknown): value is HubPageLink {
+	return isRecord(value) && isText(value.title) && isText(value.href) && typeof value.current === "boolean";
+}
+
 /** A guard that checks a kernel address given as text rather than as a port-bearing record. */
 function isTextAddress(value: AddressInfo | string | null): value is string {
 	return typeof value === "string";
@@ -209,6 +219,7 @@ function isHubData(value: unknown): value is HubData {
 		isNumber(value.counts.ems) &&
 		isNumber(value.counts.runs) &&
 		(value.priority_floor === undefined || isNumberOrNothing(value.priority_floor)) &&
+		(value.pages === undefined || (Array.isArray(value.pages) && value.pages.every(isHubPageLink))) &&
 		Array.isArray(value.projects) &&
 		value.projects.every(isHubProject)
 	);
@@ -421,6 +432,8 @@ type PageElement = {
 	disabled: boolean;
 	onclick: (() => Promise<void>) | null;
 	onchange: (() => Promise<void>) | null;
+	/** A search box's handler, as the bar page sets it and a test fires it by typing. */
+	oninput: (() => void) | null;
 	parent: PageElement | null;
 	textContent: string;
 	innerHTML: string;
@@ -523,6 +536,7 @@ const pageElement = (tagName = "div"): PageElement => {
 		disabled: false,
 		onclick: null,
 		onchange: null,
+		oninput: null,
 		parent: null,
 		innerHTML: "",
 		get textContent() {
@@ -586,6 +600,22 @@ type Mac = {
 	gammaBead: string;
 	alphaEpic: string;
 	archonCalls: string;
+};
+
+/** The stand-in document's elements by id, made once per id as a browser's document holds one element per id. The entries given stand first, so a test can hold the very element a page writes to. */
+const elementsById = (entries: Array<[string, PageElement]> = []): ((id: string) => PageElement) => {
+	const registry = new Map<string, PageElement>(entries);
+
+	return (id: string): PageElement => {
+		const found = registry.get(id);
+
+		if (found) {return found;}
+
+		const made = pageElement();
+		registry.set(id, made);
+
+		return made;
+	};
 };
 
 /** Run a command in a folder, failing the test with the command's own words when it refuses. */
@@ -1580,13 +1610,15 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 		const counts = pageElement();
 		const globalSection = pageElement();
 		const projects = pageElement();
+		const byId = elementsById([["counts", counts], ["global", globalSection], ["projects", projects]]);
+
 		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
 
 		const sandbox = {
 			location: { pathname, href: pageUrl.href },
 			document: {
 				createElement: (tag: string) => pageElement(tag),
-				getElementById: (id: string) => (id === "counts" ? counts : id === "global" ? globalSection : projects),
+				getElementById: byId,
 			},
 			fetch: async (asked: string) => {
 				const { reply } = await getThrough(new URL(asked, pageUrl));
@@ -1638,6 +1670,8 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	counts: PageElement;
 	globalSection: PageElement;
 	projects: PageElement;
+	/** The element the page writes to under the id named, made once per id as a browser's document holds one element per id. */
+	byId: (id: string) => PageElement;
 	sectionUnder: (parent: PageElement, prefix: string) => PageElement;
 	refreshPage: () => Promise<void>;
 	/** Every POST the page sent to be answered: its address, headers and body as text. */
@@ -1648,6 +1682,8 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	const counts = pageElement();
 	const globalSection = pageElement();
 	const projects = pageElement();
+	const byId = elementsById([["counts", counts], ["global", globalSection], ["projects", projects]]);
+
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
 
@@ -1655,7 +1691,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 		location: { pathname: "/" },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
-			getElementById: (id: string) => (id === "counts" ? counts : id === "global" ? globalSection : projects),
+			getElementById: byId,
 		},
 		fetch: async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
 			if (options?.method === "POST") {
@@ -1686,6 +1722,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 		counts,
 		globalSection,
 		projects,
+		byId,
 		sentToServer,
 		sectionUnder: (parent, prefix) => {
 			const section = Array.from(parent.children).find((child) => child.children[0]?.textContent.startsWith(prefix) ?? false);
@@ -3792,4 +3829,625 @@ void test("changing the priority floor from the page writes the Profile the way 
 	assert.ok(readFileSync(profilePath, "utf8").split("\n").includes("PRIORITY_FLOOR="), "removing the floor leaves its line empty, as factory floor none does");
 	const cleared = hubDataOf((await hub.ask("/data.json")).body);
 	assert.equal(cleared.priority_floor, null, "and the next data carries no floor");
+});
+
+/** The data the Memory page's endpoint answers (fac-as77.24.1): the sidebar's pages, the snapshot it draws, or the one plain line when it cannot be read. */
+type BarData = { title: string; pages: Array<HubPageLink>; snapshot: JsonRecord | null; message: string | null };
+
+/** A guard that checks the Memory page's data body before the test reads it. */
+function isBarData(value: unknown): value is BarData {
+	return (
+		isRecord(value) &&
+		isText(value.title) &&
+		Array.isArray(value.pages) &&
+		value.pages.every(isHubPageLink) &&
+		(value.snapshot === null || isRecord(value.snapshot)) &&
+		(value.message === null || isText(value.message))
+	);
+}
+
+/** The Memory page's data body, parsed once at the boundary the server answers on. */
+const barDataOf = (body: string): BarData => {
+	const parsed: unknown = JSON.parse(body);
+
+	if (!isBarData(parsed)) {
+		throw new Error("the hub server did not answer with the Memory page's data");
+	}
+
+	return parsed;
+};
+
+/** One example snapshot bar-kit keeps beside its own code (bar-kit v0.1.0, Examples/), copied here as the contract both renderers test against. */
+const barFixture = (name: string): string => readFileSync(join(repoRoot, "tests", "fixtures", "bar-snapshots", `${name}.json`), "utf8");
+
+/** The folder the bars publish their snapshots and wanted markers in, under the scratch Mac's home. */
+const barsFolderOf = (machine: Mac): string => join(machine.home, ".local", "state", "bars");
+
+/** One bar's snapshot file under the scratch Mac. */
+const snapshotPathOf = (machine: Mac, source: string): string => join(barsFolderOf(machine), `${source}.json`);
+
+/** One bar's wanted marker under the scratch Mac. */
+const wantedPathOf = (machine: Mac, source: string): string => join(barsFolderOf(machine), `${source}.wanted`);
+
+/** One bar's snapshot program under the scratch Mac's bin folder. */
+const programPathOf = (machine: Mac, source: string): string => join(machine.home, ".local", "bin", `${source}-snapshot`);
+
+/** One file as it stood before a test changed it, so the test can put it back. */
+type SavedFile = { path: string; content: string | null; modified: Date | null };
+
+/** The files named, as they stand now, for restoring after a bar test. */
+const backupFiles = (paths: Array<string>): Array<SavedFile> =>
+	paths.map((path) => existsSync(path) ? { path, content: readFileSync(path, "utf8"), modified: statSync(path).mtime } : { path, content: null, modified: null });
+
+/** Puts every backed-up file back as it was, and takes away one that was not there before. */
+const restoreFiles = (saved: Array<SavedFile>): void => {
+	for (const file of saved) {
+		if (file.content === null) {
+			rmSync(file.path, { force: true });
+		} else {
+			mkdirSync(join(file.path, ".."), { recursive: true });
+			writeFileSync(file.path, file.content);
+
+			if (file.modified) {
+				utimesSync(file.path, file.modified, file.modified);
+			}
+		}
+	}
+};
+
+/** The bar paths a Memory test touches, backed up as one restore. */
+const barsBackupOf = (machine: Mac): Array<SavedFile> => {
+	const log = join(barsFolderOf(machine), "memory-bar-program.log");
+
+	return backupFiles([snapshotPathOf(machine, "memory-bar"), wantedPathOf(machine, "memory-bar"), programPathOf(machine, "memory-bar"), log]);
+};
+
+/** Writes one snapshot file under the scratch Mac, aged by the seconds named when given. */
+const writeSnapshotFile = (machine: Mac, source: string, text: string, ageSeconds = 0): string => {
+	const path = snapshotPathOf(machine, source);
+
+	mkdirSync(barsFolderOf(machine), { recursive: true });
+	writeFileSync(path, text);
+
+	if (ageSeconds > 0) {
+		const when = new Date(Date.now() - ageSeconds * 1000);
+		utimesSync(path, when, when);
+	}
+
+	return path;
+};
+
+/** A stand-in snapshot program under the scratch Mac: it logs each run and prints the text named. */
+const writeSnapshotProgram = (machine: Mac, source: string, logPath: string, printed: string): string => {
+	const path = programPathOf(machine, source);
+
+	mkdirSync(join(machine.home, ".local", "bin"), { recursive: true });
+	writeFileSync(path, `#!/bin/sh\nprintf 'ran\\n' >> '${logPath}'\ncat <<'SNAPSHOT_JSON'\n${printed}\nSNAPSHOT_JSON\n`, { mode: 0o755 });
+
+	return path;
+};
+
+/** Where the stand-in snapshot program logs its runs, under the scratch Mac's bars folder. */
+const programLogOf = (machine: Mac): string => join(barsFolderOf(machine), "memory-bar-program.log");
+
+/** How many times the stand-in snapshot program has run, from its log. */
+const programRuns = (machine: Mac): number => {
+	const log = programLogOf(machine);
+
+	return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0;
+};
+
+/** A snapshot the stand-in program prints, carrying the marker text named so a test can tell its answer from the file's. */
+const programSnapshot = (marker: string): string => JSON.stringify({
+	schema: "bar-snapshot/1",
+	source: "memory-bar",
+	title: "Memory",
+	generatedAt: new Date().toISOString(),
+	refreshSeconds: 60,
+	label: { text: marker },
+	sections: [{ kind: "notice", text: marker }],
+});
+
+/**
+ * The Memory page's own script run against the stand-in browser document: the
+ * elements it writes to, its fetch of its data handing back whatever `data`
+ * holds when it asks, and its refresh interval captured so a test can fire
+ * the next poll the way the phone's own timer does.
+ */
+const runBarPage = async (body: string, data: () => BarData): Promise<{
+	byId: (id: string) => PageElement;
+	snapshot: PageElement;
+	/** Every address the page asked its server for, in order. */
+	asked: Array<string>;
+	refreshPage: () => Promise<void>;
+}> => {
+	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(body);
+	assert.ok(scriptMatch, "the Memory page carries its script");
+	const byId = elementsById();
+
+	const asked: Array<string> = [];
+	let refresh: (() => Promise<void>) | undefined;
+
+	const sandbox = {
+		location: { pathname: "/memory/" },
+		document: {
+			createElement: (tag: string) => pageElement(tag),
+			getElementById: byId,
+		},
+		fetch: async (askedAddress: string) => {
+			asked.push(askedAddress);
+
+			return { ok: true, status: 200, json: async () => data() };
+		},
+		setInterval: (load: () => Promise<void>) => {
+			refresh = load;
+
+			return 1;
+		},
+	};
+
+	runInContext(scriptMatch[1] ?? "", createContext(sandbox));
+
+	await tick();
+	assert.ok(refresh, "the Memory page refreshes on an interval");
+	const captured = refresh;
+
+	return {
+		byId,
+		snapshot: byId("snapshot"),
+		asked,
+		refreshPage: async () => {
+			await captured();
+			await tick();
+		},
+	};
+};
+
+/** Every element under a root carrying the class word named among its classes. */
+const withClassPart = (root: PageElement, part: string): Array<PageElement> =>
+	walkPage(root).filter((each) => each.className.split(" ").includes(part));
+
+/** The link under a root whose text carries the words named, failing the test when none does. */
+const anchorWithText = (root: PageElement, text: string): PageElement => {
+	const found = walkPage(root).find((each) => each.tagName === "a" && each.textContent.includes(text));
+	assert.ok(found, `a link carrying ${text} shows`);
+
+	return found;
+};
+
+/** The Memory page's data and rendered page over the snapshot file the test wrote. */
+const memoryPageOver = async (hub: Awaited<ReturnType<typeof start>>) => {
+	const data = barDataOf((await hub.ask("/memory/data.json")).body);
+	const shell = await hub.ask("/memory/");
+	const page = await runBarPage(shell.body, () => data);
+
+	return { data, page };
+};
+
+void test("the Memory page shows a fixed memory-bar snapshot: each memory figure, total CPU and the process list", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { data, page } = await memoryPageOver(hub);
+	assert.deepEqual(data.pages, [
+		{ title: "Main", href: "../", current: false },
+		{ title: "Memory", href: "../memory/", current: true },
+	], "the sidebar's Memory entry sits under the page's own path, as data.json does");
+	assert.deepEqual(page.asked, ["/memory/data.json"], "the page asks for its snapshot by a name relative to its own address");
+
+	const shown = page.snapshot.textContent;
+
+	const expected = [
+		"Memory Used", "47.21 GB", "Physical Memory", "64.00 GB", "Cached Files", "8.40 GB", "Swap Used", "1.10 GB",
+		"App Memory", "20.30 GB", "Wired Memory", "9.80 GB", "Compressed", "6.20 GB", "Total CPU Used", "46%",
+		"Process Name", "Memory footprint", "Safari Web Content", "1.2 GB", "WindowServer", "812.4 MB",
+		"kernel_task", "Unavailable", "Ghostty", "240.0 MB", "Sizes approximate", "47G · 46%",
+	];
+
+	for (const text of expected) {
+		assert.ok(shown.includes(text), `the Memory page shows ${text}`);
+	}
+
+	assert.ok(shown.indexOf("Safari Web Content") < shown.indexOf("WindowServer"), "the process list keeps the snapshot's order");
+	assert.ok(shown.indexOf("WindowServer") < shown.indexOf("Ghostty"), "and the snapshot's order to its last process");
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-yellow").length > 0, "the label's yellow colour word is drawn as a colour");
+	// The sidebar the page draws: Main back to the page's parent, Memory to itself.
+	const sidebar = page.byId("sidebar");
+	assert.equal(anchorWithText(sidebar, "Main").href, "http://hub.test/", "Main resolves one step up from the Memory page");
+	assert.equal(anchorWithText(sidebar, "Memory").href, "http://hub.test/memory/", "and Memory resolves to the Memory page itself");
+});
+
+void test("the renderer draws bar-kit's archon-bar example: its groups, notice and links, with the red colour word", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("archon-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const shown = page.snapshot.textContent;
+
+	const expected = [
+		"Waiting on you", "factory · fac-example", "Approve landing the change?", "waiting 3m",
+		"build", "Muse Spark · max", "9m", "check", "bar-kit · bar-kit-ssb.1.1",
+		"DeepSeek V4.1 Flash", "work", "review", "Skipped",
+		"Could not read one Run's nodes.",
+	];
+
+	for (const text of expected) {
+		assert.ok(shown.includes(text), `the page shows ${text} from the archon-bar example`);
+	}
+
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-red").length > 0, "the notice's red colour word is drawn as a colour");
+	assert.equal(anchorWithText(page.snapshot, "Factory status page").href, "https://example.invalid/status", "a links section draws its address");
+	assert.equal(anchorWithText(page.snapshot, "Open this Run").href, "https://example.invalid/runs/run-example-waiting", "a group item's link action is offered, the one action kind the page offers");
+	assert.doesNotMatch(shown, /Approve and land the change/, "a button action is not offered on the page, where no bar stands behind it");
+});
+
+void test("the renderer draws bar-kit's usage-bar example: its meters and figures, with the green and orange colour words", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("usage-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const shown = page.snapshot.textContent;
+
+	const expected = [
+		"Claude", "Max plan", "5 Hour", "12% used", "Weekly", "40% used", "5 Hour reset",
+		"OpenCode Go", "4% used", "18% used", "Unavailable",
+		"Codex", "seat@example.com", "62% used", "31% used",
+		"OpenRouter", "credits", "$18.00 left of $25.00",
+		"OpenAI status", "Anthropic status", "Claude services",
+	];
+
+	for (const text of expected) {
+		assert.ok(shown.includes(text), `the page shows ${text} from the usage-bar example`);
+	}
+
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-green").length > 0, "a meter's green colour word is drawn as a colour");
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-orange").length > 0, "and its orange one is");
+	assert.ok(shown.includes("resets in"), "a meter's reset instant counts down in the shared wording");
+	const fills = withClassPart(page.snapshot, "snapshot-meter-fill");
+	assert.equal(fills.length, 7, "every meter with a fraction draws its bar, and the one without draws none");
+	assert.ok(fills.some((fill) => fill.attrs["style"]?.includes("width:12%")), "a meter's bar reaches its fraction of the track");
+	assert.ok(fills.some((fill) => fill.attrs["style"]?.includes("width:62%")), "and the Codex meter's bar reaches its own");
+	assert.equal(anchorWithText(page.snapshot, "OpenAI status").href, "https://status.openai.com/", "a links section draws its address, read back resolved as a browser resolves it");
+});
+
+void test("a ticking time counts up and down in bar-kit's wording, case by case", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	const parsed: unknown = JSON.parse(barFixture("ticking-time"));
+	assert.ok(isRecord(parsed) && Array.isArray(parsed.cases), "the ticking-time cases are the contract both renderers test against");
+
+	type TickingCase = { direction: string; seconds: number; text: string };
+
+	const cases: Array<TickingCase> = [];
+
+	for (const each of parsed.cases) {
+		if (isRecord(each) && isText(each.direction) && isNumber(each.seconds) && isText(each.text)) {
+			cases.push({ direction: each.direction, seconds: each.seconds, text: each.text });
+		}
+	}
+
+	assert.ok(cases.length > 0, "the wording cases were read");
+	const now = Date.now();
+
+	const items = cases.map((each) => each.direction === "down"
+		? { id: `down-${each.seconds}`, name: `down-${each.seconds}`, value: { text: "unused", until: new Date(now + each.seconds * 1000 + 750).toISOString() } }
+		: { id: `up-${each.seconds}`, name: `up-${each.seconds}`, value: { text: "unused", since: new Date(now - each.seconds * 1000).toISOString() } });
+
+	writeSnapshotFile(machine, "memory-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "memory-bar",
+		title: "Memory",
+		generatedAt: new Date(now).toISOString(),
+		refreshSeconds: 60,
+		label: { text: "Ticking" },
+		sections: [{ kind: "figures", items }],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const shown = page.snapshot.textContent;
+
+	for (const each of cases) {
+		const prefix = each.direction === "down" ? `down-${each.seconds}` : `up-${each.seconds}`;
+		assert.ok(shown.includes(`${prefix}${each.text}`), `a ${each.direction} time of ${each.seconds} seconds reads ${each.text}`);
+	}
+});
+
+void test("the Memory page's process list searches on its search column and clears back to every row", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const search = walkPage(page.snapshot).find((each) => each.tagName === "input");
+	assert.ok(search, "a searchable list carries its search box");
+	const rows = withClassPart(page.snapshot, "snapshot-row");
+	assert.equal(rows.length, 4, "every row the snapshot sent is drawn");
+	search.value = "ghost";
+	search.oninput?.();
+	const visible = rows.filter((row) => !row.hidden);
+	assert.equal(visible.length, 1, "only the matching row stays shown");
+	assert.ok(visible[0]?.textContent.includes("Ghostty"), "and it is Ghostty's row");
+	search.value = "";
+	search.oninput?.();
+	assert.equal(rows.filter((row) => !row.hidden).length, 4, "clearing the search shows every row again");
+});
+
+void test("the server touches memory-bar.wanted while the Memory page is open, and not for the main page", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	rmSync(wantedPathOf(machine, "memory-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+	const wanted = wantedPathOf(machine, "memory-bar");
+
+	await hub.ask("/data.json");
+	assert.equal(existsSync(wanted), false, "the main page's polls do not touch the wanted marker: no Memory page is open");
+	await hub.ask("/memory/");
+	assert.ok(existsSync(wanted), "opening the Memory page touches it");
+	assert.ok(Date.now() - statSync(wanted).mtimeMs < 5000, "and the touch is fresh");
+	const longAgo = new Date(Date.now() - 60_000);
+	utimesSync(wanted, longAgo, longAgo);
+	await hub.ask("/memory/data.json");
+	assert.ok(Date.now() - statSync(wanted).mtimeMs < 5000, "each poll while the page is open touches it again");
+	// Nothing asks while no page is open, so nothing touches it: age it by hand and
+	// watch the same instant stand over a wait longer than a poll.
+	utimesSync(wanted, longAgo, longAgo);
+	const untouched = statSync(wanted).mtimeMs;
+	await new Promise<void>((resolve) => { setTimeout(resolve, 1100); });
+	assert.equal(statSync(wanted).mtimeMs, untouched, "with no page open asking, the marker is left alone");
+});
+
+void test("the server does not run the snapshot program for a fresh snapshot file", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	writeSnapshotProgram(machine, "memory-bar", programLogOf(machine), programSnapshot("fresh from the snapshot program"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	await hub.ask("/memory/data.json");
+	const second = barDataOf((await hub.ask("/memory/data.json")).body);
+	assert.equal(JSON.stringify(second.snapshot).includes("fresh from the snapshot program"), false, "a fresh file is read as it stands");
+	assert.equal(programRuns(machine), 0, "and no process is started for it");
+});
+
+void test("the server runs the snapshot program once for a missing snapshot file", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	rmSync(snapshotPathOf(machine, "memory-bar"), { force: true });
+	writeSnapshotProgram(machine, "memory-bar", programLogOf(machine), programSnapshot("fresh from the snapshot program"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const first = barDataOf((await hub.ask("/memory/data.json")).body);
+	assert.ok(JSON.stringify(first.snapshot).includes("fresh from the snapshot program"), "the fresh snapshot the program printed is the page's");
+	assert.equal(programRuns(machine), 1, "the program ran once for the missing file");
+	await hub.ask("/memory/data.json");
+	assert.equal(programRuns(machine), 1, "the next poll serves that fresh snapshot rather than running the program again");
+});
+
+void test("the server runs the snapshot program once for a stale snapshot file", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	// The example snapshot refreshes every 60 seconds, so a file ten refreshes old is stale.
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"), 600);
+	writeSnapshotProgram(machine, "memory-bar", programLogOf(machine), programSnapshot("fresh from the snapshot program"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = barDataOf((await hub.ask("/memory/data.json")).body);
+	assert.ok(JSON.stringify(data.snapshot).includes("fresh from the snapshot program"), "the stale file is replaced by the program's fresh snapshot");
+	assert.equal(programRuns(machine), 1, "the program ran once for the stale file");
+});
+
+void test("with neither a snapshot file nor a program, Memory is left out of the sidebar and its page shows one plain line", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	rmSync(snapshotPathOf(machine, "memory-bar"), { force: true });
+	rmSync(programPathOf(machine, "memory-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const main = hubDataOf((await hub.ask("/data.json")).body);
+	assert.deepEqual(main.pages, [{ title: "Main", href: "./", current: true }], "the sidebar lists Main alone");
+	const { data, page } = await memoryPageOver(hub);
+	assert.equal(data.snapshot, null, "there is no snapshot to draw");
+	assert.equal(data.message, "Memory is not available right now.", "and the page carries one plain line instead");
+	assert.equal(page.snapshot.textContent.trim(), "Memory is not available right now.", "which is all the page shows");
+	assert.doesNotMatch(page.snapshot.textContent, /error|traceback/i, "never an error");
+});
+
+void test("a snapshot file that cannot be read shows one plain line, never an error", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", "this is not a snapshot\n");
+	rmSync(programPathOf(machine, "memory-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const main = hubDataOf((await hub.ask("/data.json")).body);
+	assert.deepEqual(main.pages?.map((each) => each.title), ["Main", "Memory"], "the file is there, so Memory stays in the sidebar");
+	const { data, page } = await memoryPageOver(hub);
+	assert.equal(data.snapshot, null, "and there is no snapshot to draw from it");
+	assert.equal(page.snapshot.textContent.trim(), "Memory is not available right now.", "the page shows one plain line for it");
+	assert.doesNotMatch(page.snapshot.textContent, /error|traceback/i, "never an error");
+});
+
+void test("a snapshot file holding bytes that are not text shows one plain line, never an error", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	mkdirSync(barsFolderOf(machine), { recursive: true });
+	writeFileSync(snapshotPathOf(machine, "memory-bar"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("not text\n")]));
+	rmSync(programPathOf(machine, "memory-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { data, page } = await memoryPageOver(hub);
+	assert.equal(data.snapshot, null, "and there is no snapshot to draw from it");
+	assert.equal(data.message, "Memory is not available right now.", "and the page carries one plain line instead");
+	assert.equal(page.snapshot.textContent.trim(), "Memory is not available right now.", "the page shows one plain line for it");
+	assert.doesNotMatch(page.snapshot.textContent, /error|traceback/i, "never an error");
+});
+
+void test("a snapshot program that prints nothing shows one plain line, never an error", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	rmSync(snapshotPathOf(machine, "memory-bar"), { force: true });
+	writeSnapshotProgram(machine, "memory-bar", programLogOf(machine), "");
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { data, page } = await memoryPageOver(hub);
+	assert.equal(programRuns(machine), 1, "the program ran once for the missing file");
+	assert.equal(data.snapshot, null, "and it printed no snapshot");
+	assert.equal(page.snapshot.textContent.trim(), "Memory is not available right now.", "the page shows one plain line for it");
+	assert.doesNotMatch(page.snapshot.textContent, /error|traceback/i, "never an error");
+	await hub.ask("/memory/data.json");
+	assert.equal(programRuns(machine), 1, "the next poll does not run the empty program again at once");
+});
+
+void test("a snapshot program printing bytes that are not text shows one plain line, never an error", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	rmSync(snapshotPathOf(machine, "memory-bar"), { force: true });
+	const program = programPathOf(machine, "memory-bar");
+	mkdirSync(join(machine.home, ".local", "bin"), { recursive: true });
+	writeFileSync(program, `#!/bin/sh\nprintf 'ran\\n' >> '${programLogOf(machine)}'\nprintf '\\377\\376not text\\n'\n`, { mode: 0o755 });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { data, page } = await memoryPageOver(hub);
+	assert.equal(programRuns(machine), 1, "the program ran once for the missing file");
+	assert.equal(data.snapshot, null, "and it printed no snapshot");
+	assert.equal(page.snapshot.textContent.trim(), "Memory is not available right now.", "the page shows one plain line for it");
+	assert.doesNotMatch(page.snapshot.textContent, /error|traceback/i, "never an error");
+	await hub.ask("/memory/data.json");
+	assert.equal(programRuns(machine), 1, "the next poll does not run the program again at once");
+});
+
+void test("when a bar page's data carries no line, or its fetch fails, the page shows one plain line naming the page itself", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	rmSync(snapshotPathOf(machine, "memory-bar"), { force: true });
+	rmSync(programPathOf(machine, "memory-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = barDataOf((await hub.ask("/memory/data.json")).body);
+	const shell = await hub.ask("/memory/");
+	const noLine = await runBarPage(shell.body, () => ({ ...data, message: null }));
+	assert.equal(noLine.snapshot.textContent.trim(), "Memory is not available right now.", "a data answer carrying no line still shows the page's own plain line");
+	const failed = await runBarPage(shell.body, () => { throw new Error("the fetch failed"); });
+	assert.equal(failed.snapshot.textContent.trim(), "Memory is not available right now.", "and a fetch that fails shows the same plain line, naming this page itself");
+	assert.doesNotMatch(failed.snapshot.textContent, /error|traceback/i, "never an error");
+});
+
+void test("the sidebar is always shown on a wide screen and sits behind the menu button on a narrow one", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	for (const path of ["/", "/memory/"]) {
+		const answer = await hub.ask(path);
+		assert.equal(answer.status, 200, `${path} answers`);
+		assert.match(answer.body, /@media \(min-width:\s*721px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*block/, "on a wide screen the sidebar is shown");
+		assert.match(answer.body, /@media \(max-width:\s*720px\)[\s\S]*?#sidebar\s*\{[^}]*display:\s*none/, "on a narrow screen it is hidden until called for");
+		assert.match(answer.body, /#sidebar\.open\s*\{[^}]*display:\s*block/, "and the menu button's open sidebar is shown");
+		assert.match(answer.body, /id="menu-button"/, "and the menu button stands at the top");
+		assert.match(answer.body, /id="sidebar"/, "beside the sidebar it opens");
+	}
+});
+
+void test("the menu button opens the sidebar on a narrow screen and closes it again", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const menu = page.byId("menu-button");
+	const sidebar = page.byId("sidebar");
+	assert.equal(sidebar.className.includes("open"), false, "the sidebar starts closed behind the button");
+	assert.ok(menu.onclick, "the menu button carries its tap");
+	await menu.onclick?.();
+	assert.ok(sidebar.className.split(" ").includes("open"), "one tap opens it");
+	await menu.onclick?.();
+	assert.equal(sidebar.className.split(" ").includes("open"), false, "and the next tap closes it");
+});
+
+void test("the main page's sidebar lists Main and Memory, each address resolved against the page itself", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+
+	const data: HubData = {
+		...dataOf(0),
+		pages: [
+			{ title: "Main", href: "./", current: true },
+			{ title: "Memory", href: "memory/", current: false },
+		],
+	};
+
+	const page = await runPage(answer.body, () => data);
+	const sidebar = page.byId("sidebar");
+	assert.equal(anchorWithText(sidebar, "Main").href, "http://hub.test/", "Main is the page itself");
+	assert.equal(anchorWithText(sidebar, "Memory").href, "http://hub.test/memory/", "and Memory sits under it");
+});
+
+void test("every page path works under the Tailscale /hub/ mount", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", barFixture("memory-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+	const mount = await startTailscaleStandin(hub.port);
+	t.after(mount.stop);
+
+	const bare = await hub.ask("/memory");
+	assert.equal(bare.status, 301, "the Memory page without its trailing slash is answered with a redirect, not the page itself");
+	assert.equal(bare.headers.location, "memory/", "and the redirect names the relative memory/, so it stays inside whatever mount the page was reached through");
+	const bareThrough = await getThrough(new URL(`http://127.0.0.1:${mount.port}/hub/memory`));
+	assert.equal(bareThrough.reply.status, 200, "following the redirect through /hub/ answers the Memory page");
+	assert.equal(bareThrough.url.pathname, "/hub/memory/", "and the page the browser lands on stands under /hub/, trailing slash and all");
+	assert.match(bareThrough.reply.body, /id="snapshot"/, "carrying the Memory page itself");
+	const memory = await getThrough(new URL(`http://127.0.0.1:${mount.port}/hub/memory/`));
+	assert.equal(memory.reply.status, 200, "the Memory page answers through /hub/");
+	const snapshot = await getThrough(new URL(`http://127.0.0.1:${mount.port}/hub/memory/data.json`));
+	assert.equal(snapshot.reply.status, 200, "and its data answers through /hub/ too");
+	assert.ok(barDataOf(snapshot.reply.body).snapshot !== null, "carrying the snapshot");
+	assert.equal(new URL("memory/", "http://hub.test/hub/").pathname, "/hub/memory/", "from Main, Memory's relative address stays under /hub/");
+	assert.equal(new URL("../memory/", "http://hub.test/hub/memory/").pathname, "/hub/memory/", "from Memory, its own relative address stays under /hub/");
+	assert.equal(new URL("../", "http://hub.test/hub/memory/").pathname, "/hub/", "and Main's does");
 });
