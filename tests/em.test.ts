@@ -46,6 +46,17 @@ function git(repo: string, ...args: Array<string>): string {
 	return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
 }
 
+/** The label on a stubbed herdr `tab create` line, between --label and --no-focus. */
+function tabLabel(createLine: string): string {
+	const start = createLine.indexOf("--label ");
+	assert.ok(start >= 0, `the tab create names a label: ${createLine}`);
+	const rest = createLine.slice(start + "--label ".length);
+	const end = rest.indexOf(" --no-focus");
+	assert.ok(end >= 0, `the tab create ends its label with --no-focus: ${createLine}`);
+
+	return rest.slice(0, end);
+}
+
 /** The non-blank lines of a harness log file, or no lines when the file is not there. */
 const logLines = (file: string): Array<string> =>
 	(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
@@ -74,6 +85,7 @@ type Fixture = {
 	issueType: string;
 	title: string;
 	labels: Array<string>;
+	shortName: string;
 	sessionMode: SessionMode;
 };
 
@@ -261,6 +273,7 @@ const standardFixture = (): Fixture => ({
 	issueType: "epic",
 	title: "Build the Epic Manager",
 	labels: [],
+	shortName: "",
 	sessionMode: "started",
 });
 
@@ -348,17 +361,19 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 	const { mainTip, developTip, landingTip } = fixture.seed(repo, remote);
 	fs.mkdirSync(path.join(repo, ".archon"));
 	fs.writeFileSync(path.join(repo, ".archon", ".env"), fixture.envLines.join("\n") + "\n");
-	fs.writeFileSync(
-		bdShow,
-		JSON.stringify([
-			{
-				id: "fac-123",
-				issue_type: fixture.issueType,
-				title: fixture.title,
-				labels: fixture.labels,
-			},
-		]) + "\n",
-	);
+
+	const epic = {
+		id: "fac-123",
+		issue_type: fixture.issueType,
+		title: fixture.title,
+		labels: fixture.labels,
+	};
+
+	if (fixture.shortName) {
+		Object.assign(epic, { metadata: { short_name: fixture.shortName } });
+	}
+
+	fs.writeFileSync(bdShow, JSON.stringify([epic]) + "\n");
 
 	fs.writeFileSync(
 		path.join(home, ".config", "factory", "profile"),
@@ -624,7 +639,7 @@ function assertEmMadeNothing(h: ReturnType<typeof makeHarness>, landingBefore: s
 	assert.equal(worktrees.length, 1, "no temporary merge worktree is left behind");
 }
 
-void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project's herdr space and starts the EM there", () => {
+void test("em opens a tab labelled with the Epic title's first whole words, with no Epic id, in the project's herdr space and starts the EM there", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -632,23 +647,43 @@ void test("em opens a tab labelled \"<Epic title> · <epic id>\" in the project'
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
 	assert.match(creates[0], /^tab create --workspace w1 /);
-	assert.match(creates[0], /--label Build the Epic Manager · fac-123/);
+	assert.match(creates[0], /--label Build the Epic Manager --no-focus/, "an Epic with no short_name yet is labelled with its title's first whole words and no Epic id (fac-as77.56.1)");
 	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
 	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its readable tab label");
 });
 
-void test("em caps a long Epic title in its tab label so the label stays usable, while the pane keeps its machine name", () => {
+void test("em opens a tab labelled with exactly the Epic's short_name, with no Epic id, and the pane keeps its machine name", () => {
+	const h = makeHarness({ ...standardFixture(), shortName: "GM link" });
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
+	assert.equal(creates.length, 1, "one tab is opened");
+	assert.match(creates[0], /^tab create --workspace w1 /);
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "GM link", "the tab label is exactly the Epic's metadata short_name");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
+	assert.match(creates[0], new RegExp(`--cwd ${h.worktree}`));
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the EM starts in its worktree");
+	assert.equal(launch.env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, under its short-name tab label");
+	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
+});
+
+void test("em labels a tab for an Epic with no short_name with the first whole words of its title, at most four and never cut mid-word, with no Epic id, and the pane keeps its machine name", () => {
 	const h = makeHarness({ ...standardFixture(), title: "One owner for Run cleanup, and an Epic Manager's Notice reaches its Project Manager" });
 	const result = h.run();
 
 	assert.equal(result.status, 0, result.stderr);
 	const creates = h.logLines(h.herdrLog).filter((line) => line.startsWith("tab create"));
 	assert.equal(creates.length, 1, "one tab is opened");
-	assert.ok(creates[0].includes("--label One owner for Run cleanup, and an Epic M · fac-123"), `the title is capped at 40 characters before the Epic id: ${creates[0]}`);
-	assert.doesNotMatch(creates[0], /Notice reaches its Project Manager/, "the full long title is not put in the tab label");
+	const label = tabLabel(creates[0]);
+	assert.equal(label, "One owner for Run", "the label is the title's first four whole words, never cut mid-word");
+	assert.doesNotMatch(label, /fac-123/, "no Epic id is in the tab label");
 	assert.equal(readLaunch(result.capture).env.FACTORY_PM_AGENT, "em-repo-fac-123", "the pane keeps the machine name bin/pm-pane routing uses, whatever the tab label reads");
+	assert.ok(h.logLines(h.herdrLog).includes("pane rename w1:p9 em-repo-fac-123"), "the pane is still named em-<project>-<epic id> as bin/pm-pane gives it");
 });
 
 void test("em opens its tab without taking focus, so the person keeps typing where they were", () => {
