@@ -89,6 +89,24 @@ priority is P0 to P4 and nothing else; a project with no root Bead has nothing
 to hold a new one and is refused. The same key and identity guard this action
 as every other.
 
+Each project section and each Epic Manager section also shows that
+Manager's latest turn — the model that answered it and when it was, from the
+Factory's activity record alone (~/.local/share/factory/activity.db, the
+per-pane turn log project-manager/activity.ts writes) — and, from usage-bar's
+snapshot read the way the Usage page reads it, how much of that model's
+account is left in its five-hour and weekly windows with each window's reset
+time (fac-as77.24.6). The account is the model's provider as the activity
+record names it (claude-bridge to usage-bar's claude, opencode-go to
+opencode-go); a model whose account usage-bar does not read shows its model
+and time with no usage, and on a Mac without usage-bar the sections show
+model and time only. The page draws those facts as one compact footer row
+under the section heading, in the shared stylesheet's look: the model as a
+small muted monospace label without its provider prefix, when it answered
+in short form with the full time on hover, and each window as a small
+labelled bar filled to its percent left and coloured by how much is left,
+its reset in smaller muted words after the number, the row wrapping
+cleanly on a narrow screen. The heading itself is unchanged.
+
 The top of the page is a global section holding only this Mac's priority
 floor and one global go (fac-ook.14). The floor is an editable control: changing
 it runs `factory floor`, the one command that writes the Profile's
@@ -167,6 +185,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1132,6 +1151,11 @@ def build_data():
     em_total, em_by_project = em_panes(repos)
     registrations = archon_registrations()
     loaded_model_files = model_files()
+    # Each Manager section's latest turn and account usage (fac-as77.24.6):
+    # one read of the activity record and one of usage-bar's snapshot, as the
+    # Usage page reads it, serve every section in this build.
+    turns = latest_manager_turns()
+    usage_snapshot = manager_usage_snapshot()
     def state_for(repo):
         return project_state(
             repo,
@@ -1194,6 +1218,7 @@ def build_data():
                     "epic": pane["epic"],
                     "epic_title": titles_by_id.get(pane["epic"]),
                     "label": pane["label"],
+                    "manager": manager_fact(pane["label"], turns, usage_snapshot),
                     "run_count": runs_by_pane.get(pane["label"], 0),
                     "asks": em_asks.get(pane["label"], []),
                     "beads": grouped.get(pane["label"], []),
@@ -1218,6 +1243,7 @@ def build_data():
                         "open_epics": state["open_epics"],
                         "open_asks": state["open_asks"],
                         "asks": project_asks,
+                        "manager": manager_fact(project_manager_pane(repo), turns, usage_snapshot),
                         "epic_managers": epic_managers,
                     },
                 )
@@ -1956,6 +1982,188 @@ def bar_page_data(page):
     return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
 
 
+def activity_db_path():
+    """The Factory's session activity store, beside the Notices and demos under the Factory's one root."""
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "activity.db")
+
+
+def latest_manager_turns():
+    """Each pane's latest Manager turn from the activity record: {pane: {at, model}}.
+
+    The record is project-manager/activity.ts's per-pane turn log through
+    bin/activity (manager_sessions), opened read-only so a build creates
+    nothing and changes nothing it reads. A Mac with no record, or one that
+    cannot be read, names no turns: every Manager section then shows no
+    latest turn rather than a guess. Latest is by the turn's own time, then
+    by its row, so the choice never depends on the order rows were read in.
+    """
+    path = activity_db_path()
+    if not os.path.isfile(path):
+        return {}
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            rows = db.execute("SELECT pane, at, model FROM manager_sessions ORDER BY at DESC, id DESC")
+            latest = {}
+            for pane, at, model in rows:
+                if pane in latest:
+                    continue
+                if isinstance(pane, str) and pane and isinstance(at, str) and at and isinstance(model, str) and model:
+                    latest[pane] = {"at": at, "model": model}
+            return latest
+        finally:
+            db.close()
+    except (OSError, ValueError, sqlite3.Error):
+        return {}
+
+
+def manager_usage_snapshot():
+    """usage-bar's snapshot as the Usage page reads it, or None when this Mac has none to read.
+
+    The main page's Manager sections take their usage from the one snapshot
+    the Usage page draws, through bar_snapshot: a fresh file as it stands, a
+    missing or stale one through the snapshot program once, and nothing when
+    neither answers. A Mac without usage-bar (no file, no program) gets None,
+    and its Manager sections show model and time only.
+    """
+    for page in BAR_PAGES:
+        if page["source"] == "usage-bar":
+            snapshot, _message = bar_snapshot(page)
+            return snapshot
+    return None
+
+
+def project_manager_pane(repo):
+    """The pane a project's Project Manager runs in, as everywhere else names it.
+
+    The project's .archon/.env FACTORY_PM_AGENT when it names one, else the
+    pane bin/pm-pane names for the project's folder, else pm-<project>.
+    """
+    pane = FACTORY.file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT")
+    if pane:
+        return pane
+    named = FACTORY.pane_named_by_pm_pane(repo)
+    return named or f"pm-{project_name(repo)}"
+
+
+# The account a model's provider names in usage-bar's snapshot when the
+# snapshot itself does not say: usage-bar's Claude account is the one the
+# claude-bridge and anthropic providers both reach. A snapshot section's own
+# piProviders list, when it carries one, names its providers directly and
+# wins over this table.
+PROVIDER_ACCOUNT_IDS = {"claude-bridge": "claude", "anthropic": "claude"}
+
+
+def usage_account_section(provider, snapshot):
+    """The meters section of usage-bar's snapshot for one model provider, or None.
+
+    A section naming the provider in its piProviders is the provider's
+    account, as usage-bar writes it. Failing that, the section whose id is
+    the provider, its mapped account id, or a Codex seat named for the
+    provider (codex:<provider>) is. A provider no section names has no
+    account usage-bar reads, and its Manager shows no usage.
+    """
+    if not provider or not isinstance(snapshot, dict):
+        return None
+    sections = [section for section in snapshot.get("sections") or [] if isinstance(section, dict) and section.get("kind") == "meters"]
+    for section in sections:
+        providers = section.get("piProviders")
+        if isinstance(providers, list) and provider in providers:
+            return section
+    account = PROVIDER_ACCOUNT_IDS.get(provider, provider)
+    for section in sections:
+        if section.get("id") in (provider, account, f"codex:{provider}"):
+            return section
+    return None
+
+
+# How usage-bar names the two windows the main page spreads, by meter id:
+# the five-hour window is five_hour, a Codex seat's primary_window and
+# OpenCode Go's rolling window in older snapshots; the weekly window is
+# weekly, seven_day and secondary_window there. A window's name ("5 Hour",
+# "Weekly") names it too, so either spelling is read.
+FIVE_HOUR_WINDOW_IDS = ("five_hour", "primary_window", "rolling")
+WEEKLY_WINDOW_IDS = ("weekly", "seven_day", "secondary_window")
+
+
+def usage_window_kind(item):
+    """Which of the two spread windows one usage meter is — five_hour or weekly — or None for any other window."""
+    name = item.get("name").casefold() if isinstance(item.get("name"), str) else ""
+    item_id = item.get("id") if isinstance(item.get("id"), str) else ""
+    if "5 hour" in name or "five" in name or item_id in FIVE_HOUR_WINDOW_IDS:
+        return "five_hour"
+    if "week" in name or "seven" in name or item_id in WEEKLY_WINDOW_IDS:
+        return "weekly"
+    return None
+
+
+def percent_left(item):
+    """How much of one window is left, as a percent: 100 minus the percent usage-bar shows used.
+
+    The meter's value is the percent used, as the Usage page shows it; its
+    fraction (0 to 1 used) says the same when the value names none. A meter
+    with neither — an unavailable window — has no percent left to show. The
+    left percent is rounded to two places, as the Usage page's meter rounds
+    its percent, so a fraction-only meter reads 89% left rather than the
+    88.99999999999999 the subtraction alone would hand the page.
+    """
+    value = item.get("value") if isinstance(item.get("value"), dict) else {}
+    used = value.get("value")
+    if isinstance(used, bool) or not isinstance(used, (int, float)):
+        fraction = item.get("fraction")
+        if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+            return None
+        used = fraction * 100
+    elif value.get("unit") not in (None, "%"):
+        return None
+    left = round(max(0, min(100, 100 - used)), 2)
+    return int(left) if float(left).is_integer() else left
+
+
+def manager_usage(model, snapshot):
+    """One model's account usage from usage-bar's snapshot: each spread window's percent left and reset time, or None.
+
+    The account is the model's provider as the activity record names it
+    (claude-bridge to usage-bar's claude, opencode-go to opencode-go). A
+    model naming no provider, or whose account usage-bar does not read,
+    has no usage to show.
+    """
+    if not isinstance(model, str) or "/" not in model:
+        return None
+    section = usage_account_section(model.split("/", 1)[0], snapshot)
+    if section is None:
+        return None
+    windows = {}
+    for item in section.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = usage_window_kind(item)
+        left = percent_left(item) if kind else None
+        if kind is None or left is None or kind in windows:
+            continue
+        resets_at = item.get("resetsAt") if isinstance(item.get("resetsAt"), str) else None
+        windows[kind] = {"left": left, "resets_at": resets_at}
+    return windows or None
+
+
+def manager_fact(pane, turns, snapshot):
+    """One Manager section's facts: its pane's latest turn, and its account's usage left when usage-bar reads it.
+
+    {pane, model, at} from the activity record, with a usage entry (the
+    five-hour and weekly windows, each a percent left and a reset time)
+    when the model's account is one usage-bar reads. A pane with no turn in
+    the record has no facts, and the section shows none.
+    """
+    turn = turns.get(pane) if isinstance(pane, str) else None
+    if turn is None:
+        return None
+    fact = {"pane": pane, "model": turn["model"], "at": turn["at"]}
+    usage = manager_usage(turn["model"], snapshot)
+    if usage:
+        fact["usage"] = usage
+    return fact
+
+
 def parse_bar_config(text):
     """One settings document as data, or None when it is not a bar-config/1 document."""
     return parse_bar_document(text, "bar-config/1", "fields")
@@ -2055,6 +2263,30 @@ function wireMenuButton() {
   };
 }
 wireMenuButton();
+"""
+
+
+_TICKING_JS = """// bar-kit's shared wording for a ticking time: under a minute in seconds,
+// then minutes, then hours and minutes, then days and hours; a countdown
+// to an instant reads with an "in" before it, and a time already past
+// reads as zero. The bar formats every other number itself; the main page
+// draws a Manager window's reset in the same wording.
+function tickingText(seconds, countingDown) {
+  const total = Math.max(0, Math.floor(seconds));
+  let wording;
+  if (total >= 86400) {wording = Math.floor(total / 86400) + 'd' + Math.floor((total % 86400) / 3600) + 'h';}
+  else if (total >= 3600) {wording = Math.floor(total / 3600) + 'h' + Math.floor((total % 3600) / 60) + 'm';}
+  else if (total >= 60) {wording = Math.floor(total / 60) + 'm';}
+  else {wording = total + 's';}
+  return countingDown ? 'in ' + wording : wording;
+}
+// One reset instant as both pages draw it: 'resets in 3h12m', or '' when
+// the instant is missing or names no time the page can parse, so a window
+// with no readable reset carries no reset words at all.
+function resetText(resetsAt) {
+  const at = resetsAt ? Date.parse(resetsAt) : Number.NaN;
+  return Number.isNaN(at) ? '' : 'resets ' + tickingText((at - Date.now()) / 1000, true);
+}
 """
 
 
@@ -2197,7 +2429,7 @@ function openForNewAsks(sectionKey, entry, projectName, asks) {
   }
   seenAsks.set(sectionKey, current);
 }
-""" + _SIDEBAR_JS + r"""// One action sent to the server with the page's key, then the page reloads
+""" + _SIDEBAR_JS + _TICKING_JS + r"""// One action sent to the server with the page's key, then the page reloads
 // its data so the action's effect shows. An action that cannot be sent says
 // so in its entry's message span; a refusal shows the server's own message
 // there, where the person is looking, and so does a success: the server's own
@@ -2894,6 +3126,111 @@ function renderGlobal(data, container) {
 function counted(count, word) {
   return count + ' ' + word + (count === 1 ? '' : 's');
 }
+// One Manager section's facts as one compact footer row under its heading
+// (fac-as77.24.6, reworked at the person's gate: footer-like tid-bits, not
+// a plain sentence). The model its latest turn answered with stands as a
+// small muted monospace label (bin/hub.css .manager-model), its provider
+// prefix left out as an internal word, as the page's Run lines drop it.
+// When that turn was stands short: the time of day alone for today, the
+// day and time for an earlier day, with the full time on the answered
+// item for hover. Then one small item per account window: its label, a
+// thin bar filled to the percent left and coloured by how much is left
+// (half or more green, a fifth or more orange, less red), the percent
+// left beside the bar, and the window's reset rebuilt from the snapshot's
+// instant the way the Usage page draws it. A Manager with no usage spells
+// only its model and time. The row is styled in bin/hub.css; its words
+// are only ever set as text, never as markup.
+function managerModelText(model) {
+  const id = String(model || '').split('/').pop();
+  return id || String(model || '');
+}
+function managerAnswered(at) {
+  const parsed = Date.parse(at);
+  if (Number.isNaN(parsed)) {return {text: 'answered ' + at, title: ''};}
+  const date = new Date(parsed);
+  const now = new Date();
+  const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const day = date.toLocaleDateString([], sameYear ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
+  return {text: 'answered ' + (sameDay ? time : day + ', ' + time), title: date.toLocaleString()};
+}
+function managerWindowColor(left) {
+  return left >= 50 ? 'green' : left >= 20 ? 'orange' : 'red';
+}
+// The row's items as data first, so one formatting pass serves both the
+// change check in managerBlock and the elements it builds: a model item,
+// an answered item, and one window item per window the snapshot reads.
+function managerRowItems(manager) {
+  const items = [{className: 'manager-model', text: managerModelText(manager.model)}];
+  if (manager.at) {
+    const answered = managerAnswered(manager.at);
+    items.push({className: 'manager-answered', text: answered.text, title: answered.title});
+  }
+  const usage = manager.usage || {};
+  for (const [key, label] of [['five_hour', '5h'], ['weekly', 'week']]) {
+    const facts = usage[key];
+    if (!facts || typeof facts.left !== 'number' || !Number.isFinite(facts.left)) {continue;}
+    const left = Math.max(0, Math.min(100, facts.left));
+    items.push({className: 'manager-window', label, left, color: managerWindowColor(left), reset: resetText(facts.resets_at)});
+  }
+  return items;
+}
+function managerSpan(className, text) {
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
+// Each section's Manager row and the signature of the items it was built
+// from, kept together across refreshes by the section's key like the
+// section itself, so its items are rebuilt only when they change (a
+// reset's ticking wording counts, so a row shown across a minute redraws
+// then) and stand in place under the summary, ahead of the section's
+// Asks; a Manager with no latest turn leaves no row behind. Returns
+// whether a row stands there, which the Asks and sections below it count
+// in their wanted places.
+const managerRows = new Map();
+function managerBlock(key, parent, manager, position) {
+  let row = managerRows.get(key);
+  if (!manager) {
+    if (row) {row.entry.remove(); managerRows.delete(key);}
+    return false;
+  }
+  if (!row) {
+    const entry = document.createElement('div');
+    entry.className = 'manager-facts';
+    row = {entry, signature: null};
+    managerRows.set(key, row);
+  }
+  const entry = row.entry;
+  const items = managerRowItems(manager);
+  const signature = JSON.stringify(items);
+  if (row.signature !== signature) {
+    while (entry.children.length) {entry.children[entry.children.length - 1].remove();}
+    for (const item of items) {
+      if (item.className === 'manager-window') {
+        const windowItem = managerSpan('manager-window', '');
+        windowItem.appendChild(managerSpan('manager-window-label', item.label));
+        const track = managerSpan('manager-window-track', '');
+        const fill = managerSpan('manager-window-fill snapshot-color-' + item.color, '');
+        fill.setAttribute('style', 'width:' + item.left + '%');
+        track.appendChild(fill);
+        windowItem.appendChild(track);
+        windowItem.appendChild(managerSpan('manager-window-left', item.left + '% left'));
+        if (item.reset) {windowItem.appendChild(managerSpan('manager-window-reset', item.reset));}
+        entry.appendChild(windowItem);
+      } else {
+        const span = managerSpan(item.className, item.text);
+        if (item.title) {span.setAttribute('title', item.title);}
+        entry.appendChild(span);
+      }
+    }
+    row.signature = signature;
+  }
+  placeAt(parent, entry, position);
+  return true;
+}
 function render(data) {
   renderSidebar(data.pages);
   renderGlobal(data, document.getElementById('global'));
@@ -2923,7 +3260,11 @@ function render(data) {
     // The project's own Asks first, at its level and never collapsed, before
     // the Epic Manager sections inside it: each block is placed by its
     // position among them, so they stay first however often data arrives.
-    let askPosition = 0;
+    // The Project Manager's own row stands under the summary, ahead of the
+    // project's Asks: the Asks and Epic Manager sections below it count it
+    // in their wanted places.
+    const projectManagerShown = managerBlock(project.project, projectEntry.section, project.manager, 1);
+    let askPosition = projectManagerShown ? 1 : 0;
     for (const ask of project.asks || []) {
       shownAsks.add(keyForAsk(project.project, ask));
       askBlock(project.project, ask, projectEntry.section, askPosition++);
@@ -2932,11 +3273,13 @@ function render(data) {
     for (const em of project.epic_managers || []) {
       const emKey = project.project + '\0' + em.label;
       shown.add(emKey);
-      // The Epic Manager sections sit under the summary and the project's own
-      // Ask blocks, so their wanted place counts both ahead of them.
-      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (project.asks || []).length + emPosition++);
+      // The Epic Manager sections sit under the summary, the Project
+      // Manager row and the project's own Ask blocks, so their wanted
+      // place counts all of those ahead of them.
+      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + emPosition++);
       openForNewAsks(emKey, emEntry, project.project, em.asks || []);
-      let emAskPosition = 0;
+      const emManagerShown = managerBlock(emKey, emEntry.section, em.manager, 1);
+      let emAskPosition = emManagerShown ? 1 : 0;
       for (const ask of em.asks || []) {
         shownAsks.add(keyForAsk(project.project, ask));
         askBlock(project.project, ask, emEntry.section, emAskPosition++);
@@ -2945,9 +3288,10 @@ function render(data) {
       for (const bead of em.beads || []) {
         const beadKey = emKey + '\0' + bead.id;
         shown.add(beadKey);
-        // The Bead sections sit under the summary and the Epic Manager's own
-        // Ask blocks, ahead of nothing else, so their wanted place counts both.
-        const beadEntry = section(beadKey, emEntry.section, bead.title + ' · ' + bead.state, 1 + (em.asks || []).length + beadPosition++);
+        // The Bead sections sit under the summary, the Epic Manager row and
+        // the Epic Manager's own Ask blocks, ahead of nothing else, so their
+        // wanted place counts all of those ahead of them.
+        const beadEntry = section(beadKey, emEntry.section, bead.title + ' · ' + bead.state, 1 + (emManagerShown ? 1 : 0) + (em.asks || []).length + beadPosition++);
         // The Bead's contents are redrawn each refresh under its kept header:
         // its Run's node tree, then the Bead's text as Markdown.
         while (beadEntry.section.children.length > 1) {
@@ -2970,7 +3314,7 @@ function render(data) {
   }
   clearAsks(shownAsks);
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); }
   }
 }
 async function load() {
@@ -3022,20 +3366,7 @@ __SETTINGS_BUTTON__
 <div id="settings-window" class="settings-window" hidden></div>
 </div>
 <script>
-""" + _SIDEBAR_JS + r"""// bar-kit's shared wording for a ticking time: under a minute in seconds,
-// then minutes, then hours and minutes, then days and hours; a countdown
-// to an instant reads with an "in" before it, and a time already past
-// reads as zero. The bar formats every other number itself.
-function tickingText(seconds, countingDown) {
-  const total = Math.max(0, Math.floor(seconds));
-  let wording;
-  if (total >= 86400) {wording = Math.floor(total / 86400) + 'd' + Math.floor((total % 86400) / 3600) + 'h';}
-  else if (total >= 3600) {wording = Math.floor(total / 3600) + 'h' + Math.floor((total % 3600) / 60) + 'm';}
-  else if (total >= 60) {wording = Math.floor(total / 60) + 'm';}
-  else {wording = total + 's';}
-  return countingDown ? 'in ' + wording : wording;
-}
-function displayedText(value) {
+""" + _SIDEBAR_JS + _TICKING_JS + r"""function displayedText(value) {
   if (!value || typeof value !== 'object') {return 'Unavailable';}
   const now = Date.now();
   if (value.until) {
@@ -3095,9 +3426,9 @@ function renderMeters(section, container) {
       track.appendChild(meterFill(item));
       row.appendChild(track);
     }
-    const resetsAt = item.resetsAt ? Date.parse(item.resetsAt) : Number.NaN;
-    if (!Number.isNaN(resetsAt)) {
-      row.appendChild(makeElement('div', 'snapshot-meter-reset', 'resets ' + tickingText((resetsAt - Date.now()) / 1000, true)));
+    const resetWording = resetText(item.resetsAt);
+    if (resetWording) {
+      row.appendChild(makeElement('div', 'snapshot-meter-reset', resetWording));
     }
     if (item.note) {row.appendChild(makeElement('div', 'snapshot-meter-note', item.note));}
     container.appendChild(row);

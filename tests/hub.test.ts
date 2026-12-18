@@ -62,6 +62,17 @@ type HubAsk = {
 /** One entry in the sidebar the hub server lists its pages with (fac-as77.24.1): its title, the address relative to the page carrying it, and whether that page is the one open. */
 type HubPageLink = { title: string; href: string; current: boolean };
 
+/** One Manager's latest turn and its account's usage left (fac-as77.24.6): the pane, the model that answered its latest turn and when that turn was, each from the activity record, and whatever five-hour and weekly windows usage-bar reads for that model's account, each window's percent left and reset time. A Manager with no turn in the record, and a model whose account usage-bar does not read, carry less: no manager at all in the first case, and no usage in the second. Absent only on older fixtures, which the page reads as no Manager facts. */
+type HubManager = {
+	pane: string;
+	model: string;
+	at: string;
+	usage?: {
+		five_hour?: { left: number; resets_at: string | null };
+		weekly?: { left: number; resets_at: string | null };
+	};
+};
+
 type HubData = {
 	counts: { projects: number; ems: number; runs: number };
 	/** The sidebar's pages (fac-as77.24.1): Main, and Memory where this Mac can serve it. Absent only on older fixtures, which the page reads as Main alone. */
@@ -74,7 +85,9 @@ type HubData = {
 		em_count: number;
 		run_count: number;
 		asks: Array<HubAsk>;
-		epic_managers: Array<{ epic: string | null; epic_title: string | null; label: string; run_count: number; asks: Array<HubAsk>; beads: Array<HubBead> }>;
+		/** The project's Project Manager's latest turn (fac-as77.24.6), or null when the activity record names no turn for its pane. Absent only on older fixtures. */
+		manager?: HubManager | null;
+		epic_managers: Array<{ epic: string | null; epic_title: string | null; label: string; run_count: number; asks: Array<HubAsk>; beads: Array<HubBead>; /** That Epic Manager's latest turn (fac-as77.24.6), or null when the activity record names no turn for its pane. Absent only on older fixtures. */ manager?: HubManager | null }>;
 	}>;
 };
 
@@ -165,6 +178,25 @@ function isHubAsk(value: unknown): value is HubAsk {
 	);
 }
 
+/** A guard that checks one usage window in a Manager's facts before the test reads it. */
+function isHubManagerWindow(value: unknown): value is { left: number; resets_at: string | null } {
+	return isRecord(value) && isNumber(value.left) && isTextOrNothing(value.resets_at);
+}
+
+/** A guard that checks one Manager's facts in the page's data before the test reads them. */
+function isHubManager(value: unknown): value is HubManager {
+	return (
+		isRecord(value) &&
+		isText(value.pane) &&
+		isText(value.model) &&
+		isText(value.at) &&
+		(value.usage === undefined ||
+			(isRecord(value.usage) &&
+				(value.usage.five_hour === undefined || isHubManagerWindow(value.usage.five_hour)) &&
+				(value.usage.weekly === undefined || isHubManagerWindow(value.usage.weekly))))
+	);
+}
+
 /** A guard that checks one Epic Manager's entry in the page's data before the test reads it. */
 function isEpicManagerEntry(value: unknown): value is HubData["projects"][number]["epic_managers"][number] {
 	return (
@@ -176,7 +208,8 @@ function isEpicManagerEntry(value: unknown): value is HubData["projects"][number
 		Array.isArray(value.asks) &&
 		value.asks.every(isHubAsk) &&
 		Array.isArray(value.beads) &&
-		value.beads.every(isHubBead)
+		value.beads.every(isHubBead) &&
+		(value.manager === undefined || value.manager === null || isHubManager(value.manager))
 	);
 }
 
@@ -190,6 +223,7 @@ function isHubProject(value: unknown): value is HubData["projects"][number] {
 		isNumber(value.run_count) &&
 		Array.isArray(value.asks) &&
 		value.asks.every(isHubAsk) &&
+		(value.manager === undefined || value.manager === null || isHubManager(value.manager)) &&
 		Array.isArray(value.epic_managers) &&
 		value.epic_managers.every(isEpicManagerEntry)
 	);
@@ -751,6 +785,45 @@ const tick = async (): Promise<void> => {
 	for (let step = 0; step < 5; step++) {
 		await new Promise((resolve) => { setTimeout(resolve, 0); });
 	}
+};
+
+/**
+ * Every fetch one page under test started, recorded as it started it and waited on
+ * as a set, and the wait for them the harness settles on: a harness that drives a
+ * page through a real hub server waits for the page's own asks to be answered,
+ * then ticks, instead of counting timer turns. Five zero timers fire at once
+ * while a hub answer is still on its way under load, and the page stood empty
+ * when the test read what it drew.
+ */
+type PageFetches = {
+	/** Record one fetch the page started, handing the page that same promise back. */
+	record: <Answer>(fetching: Promise<Answer>) => Promise<Answer>;
+	/** Wait until every recorded fetch has been answered, ticking after each round so the page can go on from an answer; a page that asks again from an answer is waited on again, until it asks no more. */
+	waitUntilAnswered: () => Promise<void>;
+};
+
+const fetchesOf = (): PageFetches => {
+	const started: Array<Promise<unknown>> = [];
+
+	return {
+		record: (fetching) => {
+			started.push(fetching);
+
+			return fetching;
+		},
+		waitUntilAnswered: async () => {
+			let waitedOn = 0;
+
+			while (waitedOn < started.length) {
+				const round = started.slice(waitedOn);
+				waitedOn = started.length;
+				await Promise.allSettled(round);
+				await tick();
+			}
+
+			await tick();
+		},
+	};
 };
 
 /** The page's data with the given count of alpha's Runs running, as the stand-in hub answers it. */
@@ -1695,6 +1768,22 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 		const byId = elementsById([["counts", counts], ["global", globalSection], ["projects", projects]]);
 
 		const pageUrl = new URL(`http://127.0.0.1:${mount.port}${pathname}`);
+		const fetches = fetchesOf();
+
+		/** The real hub server's answer to one of the page's asks, through the stand-in mount, recorded as the page starts it so the harness waits for the page's own ask to be answered. */
+		const fetchPage = async (asked: string) => {
+			const { reply } = await getThrough(new URL(asked, pageUrl));
+
+			return { ok: reply.status === 200, status: reply.status, json: async (): Promise<JsonValue> => {
+				const parsed: unknown = JSON.parse(reply.body);
+
+				if (!isJsonValue(parsed)) {
+					throw new Error("the hub server answered with a body that is not JSON data");
+				}
+
+				return parsed;
+			} };
+		};
 
 		const sandbox = {
 			location: { pathname, href: pageUrl.href },
@@ -1702,28 +1791,12 @@ void test("through a Tailscale /hub/ mount that strips the prefix, the page open
 				createElement: (tag: string) => pageElement(tag),
 				getElementById: byId,
 			},
-			fetch: async (asked: string) => {
-				const { reply } = await getThrough(new URL(asked, pageUrl));
-
-				return { ok: reply.status === 200, status: reply.status, json: async (): Promise<JsonValue> => {
-					const parsed: unknown = JSON.parse(reply.body);
-
-					if (!isJsonValue(parsed)) {
-						throw new Error("the hub server answered with a body that is not JSON data");
-					}
-
-					return parsed;
-				} };
-			},
+			fetch: (asked: string) => fetches.record(fetchPage(asked)),
 			setInterval: () => 1,
 		};
 
 		runInContext(scriptMatch[1] ?? "", createContext(sandbox));
-		const deadline = Date.now() + 30_000;
-
-		while (counts.textContent === "" && Date.now() < deadline) {
-			await new Promise((resolve) => { setTimeout(resolve, 100); });
-		}
+		await fetches.waitUntilAnswered();
 
 		return counts.textContent;
 	};
@@ -1768,6 +1841,21 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
+	const fetches = fetchesOf();
+
+	/** The stand-in hub's answer to one of the page's asks, recorded as the page starts it so the harness can wait for the page's own asks to be answered. */
+	const fetchPage = async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+		if (options?.method === "POST") {
+			sentToServer.push({ path: asked, headers: options.headers ?? {}, body: options.body ?? "" });
+			const replied = postReply?.();
+
+			if (replied) {
+				return { ok: replied.status >= 200 && replied.status < 300, status: replied.status, json: async () => ({ message: replied.message }) };
+			}
+		}
+
+		return { ok: true, status: 200, json: async () => data() };
+	};
 
 	const sandbox = {
 		location: { pathname: "/" },
@@ -1775,18 +1863,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 			createElement: (tag: string) => pageElement(tag),
 			getElementById: byId,
 		},
-		fetch: async (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => {
-			if (options?.method === "POST") {
-				sentToServer.push({ path: asked, headers: options.headers ?? {}, body: options.body ?? "" });
-				const replied = postReply?.();
-
-				if (replied) {
-					return { ok: replied.status >= 200 && replied.status < 300, status: replied.status, json: async () => ({ message: replied.message }) };
-				}
-			}
-
-			return { ok: true, status: 200, json: async () => data() };
-		},
+		fetch: (asked: string, options?: { method?: string; headers?: Record<string, string>; body?: string }) => fetches.record(fetchPage(asked, options)),
 		setInterval: (load: () => Promise<void>) => {
 			refresh = load;
 
@@ -1796,7 +1873,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 
 	runInContext(scriptMatch[1], createContext(sandbox));
 
-	await tick();
+	await fetches.waitUntilAnswered();
 	assert.ok(refresh, "the page refreshes on an interval");
 	const captured = refresh;
 
@@ -1814,7 +1891,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 		},
 		refreshPage: async () => {
 			await captured();
-			await tick();
+			await fetches.waitUntilAnswered();
 		},
 	};
 };
@@ -4132,6 +4209,89 @@ const usageSnapshotText = (): string => {
 	});
 };
 
+/** The scratch activity record's file, as bin/activity writes it under the scratch home. */
+const activityDbPathOf = (machine: Mac): string => join(machine.home, ".local", "share", "factory", "activity.db");
+
+/** Takes away a scratch activity record a Manager test wrote, with any journal beside it, so the next test's Mac stands as it was built. */
+const removeActivityRecord = (machine: Mac): void => {
+	const path = activityDbPathOf(machine);
+
+	for (const candidate of [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]) {
+		rmSync(candidate, { force: true });
+	}
+};
+
+/** Records one Manager turn in the scratch activity record through the real bin/activity, as project-manager/activity.ts records a turn: its time, pane and the model that answered. */
+const writeManagerTurn = (machine: Mac, at: string, pane: string, model: string): void => {
+	const result = spawnSync(join(repoRoot, "bin", "activity"), ["manager-turn", at, pane, "scratch", "1", model, "10", "0"], {
+		cwd: machine.home,
+		encoding: "utf8",
+		env: { ...process.env, HOME: machine.home },
+	});
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+};
+
+/** A reset instant the named milliseconds from now, thirty seconds past it, so the ticking wording still floors to the named minutes when the page is drawn after a build that reads every project. */
+const managerResetIn = (milliseconds: number): string => new Date(Date.now() + milliseconds + 30_000).toISOString();
+
+/**
+ * A fixed usage-bar snapshot for the Manager tests, as usage-bar writes it on this Mac: the Claude and OpenCode Go accounts it reads, each with its five-hour and weekly windows, percents used and reset instants, and the pi providers each account is read for. The reset instants ride along so a test can check them word for word in the page's data.
+ */
+const managerUsageSnapshot = () => {
+	const now = Date.now();
+	const claudeFiveReset = managerResetIn(3 * 3_600_000 + 12 * 60_000);
+	const claudeWeeklyReset = managerResetIn(6 * 86_400_000 + 3 * 3_600_000);
+	const goFiveReset = managerResetIn(90 * 60_000);
+	const goWeeklyReset = managerResetIn(26 * 3_600_000);
+
+	return {
+		text: JSON.stringify({
+			schema: "bar-snapshot/1",
+			source: "usage-bar",
+			title: "Usage",
+			generatedAt: new Date(now).toISOString(),
+			refreshSeconds: 60,
+			label: { text: "11% \u00b7 93%", color: "red" },
+			sections: [
+				{
+					kind: "meters", id: "claude", title: "Claude", subtitle: "Max plan", piProviders: ["anthropic", "claude-bridge"],
+					items: [
+						{ id: "five_hour", name: "5 Hour", fraction: 0.11, value: { text: "11% used", value: 11, unit: "%", color: "green" }, resetsAt: claudeFiveReset },
+						{ id: "weekly", name: "Weekly", fraction: 0.93, value: { text: "93% used", value: 93, unit: "%", color: "red" }, resetsAt: claudeWeeklyReset },
+					],
+				},
+				{
+					kind: "meters", id: "opencode-go", title: "OpenCode Go", piProviders: ["opencode-go"],
+					items: [
+						{ id: "five_hour", name: "5 Hour", fraction: 0.04, value: { text: "4% used", value: 4, unit: "%", color: "green" }, resetsAt: goFiveReset },
+						{ id: "weekly", name: "Weekly", fraction: 0.18, value: { text: "18% used", value: 18, unit: "%", color: "orange" }, resetsAt: goWeeklyReset },
+					],
+				},
+			],
+		}),
+		claudeFiveReset,
+		claudeWeeklyReset,
+		goFiveReset,
+		goWeeklyReset,
+	};
+};
+
+/** The short answered wording a Manager row shows for one turn instant (fac-as77.24.6): the time of day alone when it was today, the day and time on an earlier day. The expected words are built from the instant's own local clock parts — a 24-hour HH:MM time with no seconds, and the month's short name in the reader's locale — never from the page's own time formatting, so a change to that formatting is what this catches. The full time rides on the answered item's title attribute, where a test reads it back as the full locale string. */
+const managerAnsweredText = (at: string): string => {
+	const date = new Date(at);
+	const now = new Date();
+	const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+
+	if (sameDay) {return `answered ${time}`;}
+
+	const month = date.toLocaleDateString([], { month: "short" });
+	const year = date.getFullYear() === now.getFullYear() ? "" : `, ${date.getFullYear()}`;
+
+	return `answered ${month} ${date.getDate()}${year}, ${time}`;
+};
+
 /**
  * The Memory page's own script run against the stand-in browser document: the
  * elements it writes to, its fetch of its data handing back whatever `data`
@@ -4154,6 +4314,39 @@ const runBarPage = async (body: string, data: () => BarData, options?: { pathnam
 	const asked: Array<string> = [];
 	const sent: Array<{ path: string; method: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
+	const fetches = fetchesOf();
+
+	/**
+	 * The answer to one of the page's asks — through a real hub server when the test
+	 * gave one, in memory otherwise — recorded as the page starts it, so the harness
+	 * waits for the page's own asks to be answered instead of counting timer turns
+	 * while a hub answer is still on its way.
+	 */
+	const fetchPage = async (askedAddress: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+		asked.push(askedAddress);
+		sent.push({ path: askedAddress, method: init?.method ?? "GET", headers: init?.headers ?? {}, body: init?.body ?? "" });
+		const hub = options?.hub;
+
+		if (hub) {
+			const reply = await hub.ask(askedAddress, init?.method ?? "GET", init?.body, init?.headers ?? {});
+
+			return {
+				ok: reply.status >= 200 && reply.status < 300,
+				status: reply.status,
+				json: async () => {
+					const parsed: unknown = JSON.parse(reply.body);
+
+					if (!isJsonValue(parsed)) {
+						throw new Error("the hub server did not answer with JSON data");
+					}
+
+					return parsed;
+				},
+			};
+		}
+
+		return { ok: true, status: 200, json: async () => data() };
+	};
 
 	const sandbox = {
 		location: { pathname: options?.pathname ?? "/memory/" },
@@ -4161,31 +4354,7 @@ const runBarPage = async (body: string, data: () => BarData, options?: { pathnam
 			createElement: (tag: string) => pageElement(tag),
 			getElementById: byId,
 		},
-		fetch: async (askedAddress: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
-			asked.push(askedAddress);
-			sent.push({ path: askedAddress, method: init?.method ?? "GET", headers: init?.headers ?? {}, body: init?.body ?? "" });
-			const hub = options?.hub;
-
-			if (hub) {
-				const reply = await hub.ask(askedAddress, init?.method ?? "GET", init?.body, init?.headers ?? {});
-
-				return {
-					ok: reply.status >= 200 && reply.status < 300,
-					status: reply.status,
-					json: async () => {
-						const parsed: unknown = JSON.parse(reply.body);
-
-						if (!isJsonValue(parsed)) {
-							throw new Error("the hub server did not answer with JSON data");
-						}
-
-						return parsed;
-					},
-				};
-			}
-
-			return { ok: true, status: 200, json: async () => data() };
-		},
+		fetch: (askedAddress: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => fetches.record(fetchPage(askedAddress, init)),
 		setInterval: (load: () => Promise<void>) => {
 			refresh = load;
 
@@ -4195,7 +4364,7 @@ const runBarPage = async (body: string, data: () => BarData, options?: { pathnam
 
 	runInContext(scriptMatch[1] ?? "", createContext(sandbox));
 
-	await tick();
+	await fetches.waitUntilAnswered();
 	assert.ok(refresh, "the Memory page refreshes on an interval");
 	const captured = refresh;
 
@@ -4206,7 +4375,7 @@ const runBarPage = async (body: string, data: () => BarData, options?: { pathnam
 		sent,
 		refreshPage: async () => {
 			await captured();
-			await tick();
+			await fetches.waitUntilAnswered();
 		},
 	};
 };
@@ -4732,10 +4901,13 @@ void test("the Usage page shows a fixed usage-bar snapshot: each account's windo
 	assert.ok(Date.now() - statSync(wanted).mtimeMs < 5000, "and the touch is fresh");
 });
 
-void test("no usage shows on the main page", async (t) => {
+void test("the main page shows a Manager's percent left, never the Usage page's percents used or balances", async (t) => {
 	const machine = scratchMac();
 	const saved = usageBarsBackupOf(machine);
 	t.after(() => restoreFiles(saved));
+	t.after(() => removeActivityRecord(machine));
+	removeActivityRecord(machine);
+	writeManagerTurn(machine, "2026-12-17T12:00:00.000Z", "pm-alpha", "claude-bridge/claude-opus-5-5");
 	writeSnapshotFile(machine, "usage-bar", usageSnapshotText());
 	const hub = await start();
 	t.after(hub.stop);
@@ -4745,8 +4917,249 @@ void test("no usage shows on the main page", async (t) => {
 	const page = await runPage(shell.body, () => data);
 	const shown = [page.counts, page.globalSection, page.projects, page.byId("sidebar")].map((each) => each.textContent).join("\n");
 
-	for (const text of ["11% used", "93% used", "$16.21 left of $20.00"]) {
-		assert.equal(shown.includes(text), false, `the main page shows no usage: not ${text}`);
+	// Alpha's Project Manager answered on Claude, so its section spreads its Claude account's left percents (100 minus the snapshot's 11% and 93% used); no other account's windows, no used percent and no balance rides along on the main page.
+	assert.ok(shown.includes("89% left"), "alpha's section shows its Claude five-hour percent left");
+	assert.ok(shown.includes("7% left"), "and its Claude weekly percent left");
+
+	for (const text of ["11% used", "93% used", "4% used", "62% used", "$16.21 left of $20.00"]) {
+		assert.equal(shown.includes(text), false, `the main page shows no Usage-page wording: not ${text}`);
+	}
+});
+
+void test("each Manager section on the main page shows its latest model, its last turn's time, and its account's five-hour and weekly percent left with reset times", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	t.after(() => removeActivityRecord(machine));
+	removeActivityRecord(machine);
+	// Alpha's Project Manager answered last on Claude through the bridge, after an earlier OpenCode Go turn the record must not show; its Epic Manager answered last on OpenCode Go, after an earlier Claude turn.
+	const pmAt = "2026-12-17T10:15:00.000Z";
+	const emAt = "2026-12-17T11:45:00.000Z";
+
+	writeManagerTurn(machine, "2026-12-17T09:00:00.000Z", "pm-alpha", "opencode-go/old-model");
+	writeManagerTurn(machine, pmAt, "pm-alpha", "claude-bridge/claude-opus-5-5");
+	writeManagerTurn(machine, "2026-12-17T10:00:00.000Z", "em-alpha-fac-99", "claude-bridge/claude-haiku-5-5");
+	writeManagerTurn(machine, emAt, "em-alpha-fac-99", "opencode-go/muse-ember-1.1");
+	const snapshot = managerUsageSnapshot();
+
+	writeSnapshotFile(machine, "usage-bar", snapshot.text);
+	const hub = await start();
+	t.after(hub.stop);
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const alpha = data.projects.find((each) => each.project === "alpha");
+
+	assert.ok(alpha, "alpha has a section");
+	assert.deepEqual(
+		alpha.manager,
+		{
+			pane: "pm-alpha",
+			model: "claude-bridge/claude-opus-5-5",
+			at: pmAt,
+			usage: {
+				five_hour: { left: 89, resets_at: snapshot.claudeFiveReset },
+				weekly: { left: 7, resets_at: snapshot.claudeWeeklyReset },
+			},
+		},
+		"alpha's Project Manager section carries its latest turn's model and time, and its Claude account's percent left in each window with its reset time: 100 minus the 11% and 93% used the Usage page shows from the same snapshot",
+	);
+	const em = alpha.epic_managers[0];
+
+	assert.ok(em, "alpha's Epic Manager has a section");
+	assert.deepEqual(
+		em.manager,
+		{
+			pane: "em-alpha-fac-99",
+			model: "opencode-go/muse-ember-1.1",
+			at: emAt,
+			usage: {
+				five_hour: { left: 96, resets_at: snapshot.goFiveReset },
+				weekly: { left: 82, resets_at: snapshot.goWeeklyReset },
+			},
+		},
+		"the Epic Manager section carries its latest turn's model and time, and its OpenCode Go account's percent left: 100 minus the 4% and 18% used",
+	);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const pmShown = alphaSection.textContent;
+
+	for (const text of [
+		"claude-opus-5-5",
+		managerAnsweredText(pmAt),
+		"5h",
+		"89% left",
+		"resets in 3h12m",
+		"week",
+		"7% left",
+		"resets in 6d3h",
+	]) {
+		assert.ok(pmShown.includes(text), `alpha's section shows ${text}`);
+	}
+
+	assert.equal(pmShown.includes("claude-bridge/"), false, "alpha's row shows the model without its provider prefix, an internal word");
+	const pmRow = withClassPart(alphaSection, "manager-facts")[0];
+	assert.ok(pmRow, "alpha's Project Manager section carries a Manager row");
+	const pmAnswered = withClassPart(pmRow, "manager-answered")[0];
+	assert.ok(pmAnswered, "and its answered item");
+	assert.equal(pmAnswered.attrs["title"], new Date(pmAt).toLocaleString(), "the full turn time rides on the answered item, for hover");
+
+	const emSection = page.sectionUnder(alphaSection, "Alpha Epic Title \u00b7");
+	const emShown = emSection.textContent;
+
+	for (const text of [
+		"muse-ember-1.1",
+		managerAnsweredText(emAt),
+		"5h",
+		"96% left",
+		"resets in 1h30m",
+		"week",
+		"82% left",
+		"resets in 1d2h",
+	]) {
+		assert.ok(emShown.includes(text), `the Epic Manager section shows ${text}`);
+	}
+
+	assert.equal(emShown.includes("opencode-go/"), false, "the Epic Manager row shows the model without its provider prefix, an internal word");
+
+	const { page: usagePage } = await usagePageOver(hub);
+
+	for (const text of ["11% used", "93% used", "4% used", "18% used"]) {
+		assert.ok(usagePage.snapshot.textContent.includes(text), `the Usage page shows ${text} from the same snapshot the manager sections' left percents came from`);
+	}
+});
+
+void test("a Manager whose model's account usage-bar does not read shows its model and time with no usage", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	t.after(() => removeActivityRecord(machine));
+	removeActivityRecord(machine);
+	const at = "2026-12-17T12:00:00.000Z";
+
+	writeManagerTurn(machine, at, "pm-beta", "someone-else/some-model-1");
+	writeSnapshotFile(machine, "usage-bar", managerUsageSnapshot().text);
+	const hub = await start();
+	t.after(hub.stop);
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const beta = data.projects.find((each) => each.project === "beta");
+
+	assert.ok(beta, "beta has a section");
+	assert.deepEqual(beta.manager, { pane: "pm-beta", model: "someone-else/some-model-1", at }, "beta's Project Manager section carries its latest turn and no usage, its model's account being one usage-bar does not read");
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const shown = page.sectionUnder(page.projects, "beta \u00b7").textContent;
+
+	assert.ok(shown.includes("some-model-1"), "beta's section shows its latest model");
+	assert.equal(shown.includes("someone-else/"), false, "without its provider prefix, an internal word");
+	assert.ok(shown.includes(managerAnsweredText(at)), "and when it answered");
+	assert.equal(shown.includes("% left"), false, "and no percent left, there being no account usage to take it from");
+});
+
+void test("a missing usage-bar snapshot drops only the usage from a Manager section, keeping its model and time", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	t.after(() => removeActivityRecord(machine));
+	removeActivityRecord(machine);
+	const at = "2026-12-17T12:30:00.000Z";
+
+	writeManagerTurn(machine, at, "pm-alpha", "claude-bridge/claude-opus-5-5");
+	// No usage-bar snapshot file and no snapshot program: this Mac has no usage-bar to read.
+	rmSync(snapshotPathOf(machine, "usage-bar"), { force: true });
+	rmSync(programPathOf(machine, "usage-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const alpha = data.projects.find((each) => each.project === "alpha");
+
+	assert.ok(alpha, "alpha has a section");
+	assert.deepEqual(alpha.manager, { pane: "pm-alpha", model: "claude-bridge/claude-opus-5-5", at }, "alpha's Project Manager section carries its latest turn and no usage, there being no snapshot to take usage from");
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const shown = page.sectionUnder(page.projects, "alpha \u00b7").textContent;
+
+	assert.ok(shown.includes("claude-opus-5-5"), "alpha's section still shows its latest model");
+	assert.ok(shown.includes(managerAnsweredText(at)), "and when it answered");
+	assert.equal(shown.includes("% left"), false, "and no percent left, only the usage dropped");
+});
+
+void test("each Manager row on the main page carries its model, answered time and window bar classes, each bar coloured by how much is left", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+	const answeredAt = new Date().toISOString();
+
+	const data: HubData = {
+		counts: { projects: 1, ems: 1, runs: 0 },
+		projects: [{
+			project: "alpha",
+			priority: 2,
+			em_count: 1,
+			run_count: 0,
+			asks: [],
+			manager: {
+				pane: "pm-alpha",
+				model: "claude-bridge/claude-opus-5-5",
+				at: answeredAt,
+				usage: {
+					five_hour: { left: 89, resets_at: managerResetIn(3 * 3_600_000 + 12 * 60_000) },
+					weekly: { left: 35, resets_at: managerResetIn(26 * 3_600_000) },
+				},
+			},
+			epic_managers: [{
+				epic: "fac-99",
+				epic_title: "Alpha Epic Title",
+				label: "em-alpha-fac-99",
+				run_count: 0,
+				asks: [],
+				beads: [],
+				manager: {
+					pane: "em-alpha-fac-99",
+					model: "opencode-go/muse-ember-1.1",
+					at: answeredAt,
+					usage: {
+						five_hour: { left: 7, resets_at: managerResetIn(90 * 60_000) },
+						weekly: { left: 35, resets_at: managerResetIn(6 * 86_400_000 + 3 * 3_600_000) },
+					},
+				},
+			}],
+		}],
+	};
+
+	const answer = await hub.ask("/");
+	const page = await runPage(answer.body, () => data);
+	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const rows = withClassPart(alphaSection, "manager-facts");
+	assert.equal(rows.length, 2, "the Project Manager and the Epic Manager each carry one Manager row under their heading");
+
+	const [pmRow, emRow] = rows;
+	assert.ok(pmRow && emRow, "both Manager rows stand");
+	const pmModel = withClassPart(pmRow, "manager-model")[0];
+	assert.ok(pmModel, "the Project Manager row carries its model item");
+	assert.equal(pmModel.textContent, "claude-opus-5-5", "the model item shows the model without its provider prefix");
+	const pmAnswered = withClassPart(pmRow, "manager-answered")[0];
+	assert.ok(pmAnswered, "and its answered item");
+	assert.equal(pmAnswered.textContent, managerAnsweredText(answeredAt), "a turn answered today shows the time of day alone, its date left out");
+	assert.equal(pmAnswered.attrs["title"], new Date(answeredAt).toLocaleString(), "and the full time rides on it, for hover");
+	const emModel = withClassPart(emRow, "manager-model")[0];
+	assert.ok(emModel, "the Epic Manager row carries its model item");
+	assert.equal(emModel.textContent, "muse-ember-1.1", "the Epic Manager model item likewise drops the provider prefix");
+
+	for (const expected of [
+		{ row: pmRow, label: "5h", left: 89, color: "green", reset: "resets in 3h12m" },
+		{ row: pmRow, label: "week", left: 35, color: "orange", reset: "resets in 1d2h" },
+		{ row: emRow, label: "5h", left: 7, color: "red", reset: "resets in 1h30m" },
+		{ row: emRow, label: "week", left: 35, color: "orange", reset: "resets in 6d3h" },
+	]) {
+		const windows = withClassPart(expected.row, "manager-window");
+		const windowItem = windows.find((each) => withClassPart(each, "manager-window-label")[0]?.textContent === expected.label);
+		assert.ok(windowItem, `the row carries its ${expected.label} window item`);
+		assert.equal(withClassPart(windowItem, "manager-window-track").length, 1, `the ${expected.label} item carries its bar track`);
+		const fill = withClassPart(windowItem, "manager-window-fill")[0];
+		assert.ok(fill, `the ${expected.label} item carries its bar fill`);
+		assert.equal(fill.className, `manager-window-fill snapshot-color-${expected.color}`, `the ${expected.label} bar's fill carries the ${expected.color} colour its ${expected.left}% left calls for`);
+		assert.equal(fill.attrs["style"], `width:${expected.left}%`, `and the fill reaches ${expected.left}% of its track, the percent left`);
+		assert.equal(withClassPart(windowItem, "manager-window-left")[0]?.textContent, `${expected.left}% left`, `the ${expected.label} item shows its percent left beside the bar`);
+		assert.equal(withClassPart(windowItem, "manager-window-reset")[0]?.textContent, expected.reset, `and its reset in muted smaller words after the number`);
 	}
 });
 
