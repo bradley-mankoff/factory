@@ -15,6 +15,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symli
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parseFullCheckEvent } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -142,10 +143,22 @@ void test("every snippet passes archon workflow test when pasted into a Workflow
 			cases.push(name);
 		});
 
+		const archonEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			ARCHON_HOME: home,
+			ARCHON_TELEMETRY_DISABLED: "1",
+			DO_NOT_TRACK: "1",
+			PI_SKIP_VERSION_CHECK: "1",
+		};
+
+		// Nor does the Archon under test inherit a node a Run that started these tests
+		// happened to name (fac-as77.73.2).
+		delete archonEnv.FULL_CHECK_NODE;
+
 		const result = spawnSync(join(home, "bin", "archon"), ["workflow", "test"], {
 			cwd: home,
 			encoding: "utf8",
-			env: { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" },
+			env: archonEnv,
 		});
 
 		assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -213,47 +226,9 @@ void test("NODES.md's prompts snippet passes the Run's scoped check to bin/node-
 	assert.equal(snippetBash, workflowBash, "the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs");
 });
 
-/** One line of the `full-check-events` example in NODES.md: the waiting line a check leaves the moment it waits, or its ended line. */
-type FullCheckEventExample = {
-	event: string;
-	node: string;
-	label: string;
-	run: string;
-	project: string;
-	wait_began: string | null;
-};
-
-/** A guard that checks a text value before the test reads it. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
-/** A guard that checks one parsed example line before the test reads its fields. */
-function isFullCheckEventExample(value: unknown): value is FullCheckEventExample {
-	return (
-		typeof value === "object"
-		&& value !== null
-		&& !Array.isArray(value)
-		&& "event" in value && isString(value.event)
-		&& "node" in value && isString(value.node)
-		&& "label" in value && isString(value.label)
-		&& "run" in value && isString(value.run)
-		&& "project" in value && isString(value.project)
-		&& "wait_began" in value && (value.wait_began === null || isString(value.wait_began))
-	);
-}
-
 void test("NODES.md's full-check-events example shows one waited check's waiting and ended lines", () => {
 	const examples = [...readFileSync(nodesMd, "utf8").matchAll(/^```json\n([\s\S]*?)^```$/gm)]
-		.flatMap((block) => block[1].split("\n").filter((line) => line.trim()).map((line) => {
-			const parsed: unknown = JSON.parse(line);
-
-			if (!isFullCheckEventExample(parsed)) {
-				throw new Error(`a full-check-events example line is a JSON object naming node, label, run and project: ${line}`);
-			}
-
-			return parsed;
-		}))
+		.flatMap((block) => block[1].split("\n").filter((line) => line.trim()).map((line) => parseFullCheckEvent(line)))
 		.filter((example) => example.event === "waiting" || example.event === "ended");
 
 	const waiting = examples.filter((example) => example.event === "waiting");

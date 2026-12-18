@@ -18,6 +18,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -57,10 +58,21 @@ type RunningFullCheck = {
 const runFullCheck = (mac: Mac, label: string, command: string, env: Record<string, string> = {}, cwd: string = mac.dir): RunningFullCheck => {
 	let stderr = "";
 
+	const childEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: mac.home,
+		ARTIFACTS_DIR: mac.artifacts,
+	};
+
+	// Nor does a check under test inherit a node a Run that started these tests happened
+	// to name: each check names its own where it cares, and one that names none records
+	// its node empty, as a caller env layered over this one still may (fac-as77.73.2).
+	delete childEnv.FULL_CHECK_NODE;
+
 	const done = new Promise<Outcome>((resolve, reject) => {
 		const child = spawn(helper, [label, command], {
 			cwd,
-			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, ...env },
+			env: { ...childEnv, ...env },
 		});
 
 		let stdout = "";
@@ -415,63 +427,6 @@ void test("a failed full check records nothing in the Run's artifacts", async ()
 		mac.remove();
 	}
 });
-
-/** One line of `full-check-events`: a waiting check's line, or an ended check's line with its end and result. */
-type FullCheckEvent = {
-	event: string;
-	node: string;
-	label: string;
-	run: string;
-	project: string;
-	wait_began: string | null;
-	wait_ended?: string | null;
-	check_ended?: string;
-	seconds_waited?: number;
-	seconds_run?: number;
-	result?: string;
-};
-
-/** A guard that checks a text value before the test reads it. */
-function isString(value: unknown): value is string {
-	return typeof value === "string";
-}
-
-/** A guard that checks one parsed full-check event before the test reads its fields. */
-function isFullCheckEvent(value: unknown): value is FullCheckEvent {
-	return (
-		typeof value === "object"
-		&& value !== null
-		&& !Array.isArray(value)
-		&& "event" in value && isString(value.event)
-		&& "node" in value && isString(value.node)
-		&& "label" in value && isString(value.label)
-		&& "run" in value && isString(value.run)
-		&& "project" in value && isString(value.project)
-		&& "wait_began" in value && (value.wait_began === null || isString(value.wait_began))
-		&& (!("wait_ended" in value) || value.wait_ended === null || isString(value.wait_ended))
-		&& (!("check_ended" in value) || isString(value.check_ended))
-		&& (!("seconds_waited" in value) || typeof value.seconds_waited === "number")
-		&& (!("seconds_run" in value) || typeof value.seconds_run === "number")
-		&& (!("result" in value) || isString(value.result))
-	);
-}
-
-/** The JSON lines bin/full-check left in an artifacts folder, one object per line, or none where no such file stands. */
-const fullCheckEvents = (artifacts: string): Array<FullCheckEvent> => {
-	const path = join(artifacts, "full-check-events");
-
-	if (!existsSync(path)) {return [];}
-
-	return readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => {
-		const parsed: unknown = JSON.parse(line);
-
-		if (!isFullCheckEvent(parsed)) {
-			throw new Error(`a full-check event is a JSON object naming node, label, run and project: ${line}`);
-		}
-
-		return parsed;
-	});
-};
 
 /** An ISO 8601 time in UTC, the form every full-check event time takes. */
 const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;

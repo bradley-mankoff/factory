@@ -35,6 +35,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -91,58 +92,6 @@ function isBdState(value: unknown): value is { labels: Array<string>; comments: 
 		value.comments.every(isText)
 	);
 }
-
-/** One line of `full-check-events`: the node, label, Run and project, with the wait's and check's times, seconds and result on an ended line. */
-type FullCheckEvent = {
-	event: string;
-	node: string;
-	label: string;
-	run: string;
-	project: string;
-	wait_began: string | null;
-	wait_ended?: string | null;
-	check_ended?: string;
-	seconds_waited?: number;
-	seconds_run?: number;
-	result?: string;
-};
-
-/** A guard that checks one parsed full-check event before the test reads its fields. */
-function isFullCheckEvent(value: unknown): value is FullCheckEvent {
-	return (
-		typeof value === "object"
-		&& value !== null
-		&& !Array.isArray(value)
-		&& "event" in value && isText(value.event)
-		&& "node" in value && isText(value.node)
-		&& "label" in value && isText(value.label)
-		&& "run" in value && isText(value.run)
-		&& "project" in value && isText(value.project)
-		&& "wait_began" in value && (value.wait_began === null || isText(value.wait_began))
-		&& (!("wait_ended" in value) || value.wait_ended === null || isText(value.wait_ended))
-		&& (!("check_ended" in value) || isText(value.check_ended))
-		&& (!("seconds_waited" in value) || typeof value.seconds_waited === "number")
-		&& (!("seconds_run" in value) || typeof value.seconds_run === "number")
-		&& (!("result" in value) || isText(value.result))
-	);
-}
-
-/** The JSON lines a Run's full checks left in an artifacts folder (`full-check-events`), one object per line, or none where no such file stands. */
-const fullCheckEvents = (artifacts: string): Array<FullCheckEvent> => {
-	const path = join(artifacts, "full-check-events");
-
-	if (!existsSync(path)) {return [];}
-
-	return readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => {
-		const parsed: unknown = JSON.parse(line);
-
-		if (!isFullCheckEvent(parsed)) {
-			throw new Error(`a full-check event is a JSON object naming node, label, run and project: ${line}`);
-		}
-
-		return parsed;
-	});
-};
 
 /** The stand-in bd's state held in one file, read back through its guard. */
 const readBdState = (statePath: string) => {
@@ -321,6 +270,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	delete env.FACTORY_CHECK;
 	delete env.FACTORY_LANDING;
 	delete env.INPUTS_CHECK_COMMAND;
+	delete env.FULL_CHECK_NODE;
 	delete env.FULL_CHECK_PASSED_FILE;
 
 	return {

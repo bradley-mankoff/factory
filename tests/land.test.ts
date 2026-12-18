@@ -308,6 +308,11 @@ exit 0
 		delete env.ADOPTED_RUN_DIR;
 	}
 
+	// Nor does this Mac's Run inherit a node a Run that started these tests happened to
+	// name: a landing node names its own for its squash check, and a test that names
+	// none leaves it unset (fac-as77.73.2).
+	delete env.FULL_CHECK_NODE;
+
 	// The project's own landing reaches a Run's shell from its `.archon/.env`, the way
 	// Archon carries that file's keys; a test names it directly. An unset key stays unset,
 	// so a Mac whose Profile chooses otherwise lands the Profile's way.
@@ -442,12 +447,24 @@ const landingNote = (mac: Mac): string => noteIn(mac, "landing");
  * command, in the Run's worktree, so a pass records the tree and command in the Run's artifacts
  * the way a real recheck does (fac-as77.44.3).
  */
-const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) =>
-	spawnSync(join(root, "bin", "full-check"), ["recheck", check], {
+const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) => {
+	const childEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: mac.home,
+		ARTIFACTS_DIR: mac.artifacts,
+		WORKFLOW_ID: "run-123",
+	};
+
+	// Nor does this recheck inherit a node a Run that started these tests happened to
+	// name, unless the caller env layered over this one names it (fac-as77.73.2).
+	delete childEnv.FULL_CHECK_NODE;
+
+	return spawnSync(join(root, "bin", "full-check"), ["recheck", check], {
 		cwd: mac.run,
 		encoding: "utf8",
-		env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: mac.artifacts, WORKFLOW_ID: "run-123", ...env },
+		env: { ...childEnv, ...env },
 	});
+};
 
 /** What a stub check command wrote to its log, or nothing when it never ran. */
 const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
@@ -1409,6 +1426,7 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 		};
 
 		delete env.ADOPTED_RUN_DIR;
+		delete env.FULL_CHECK_NODE;
 
 		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
 		assert.equal(closed.status, 0, closed.stderr || closed.stdout);

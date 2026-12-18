@@ -180,10 +180,13 @@ def project_name():
     return Path(common.stdout.strip()).parent.name
 
 
-def describe_check(label):
-    """What this check is, in one line: its label, its Run and its project when known."""
+def describe_check(label, project):
+    """What this check is, in one line: its label, its Run and its project when known.
+
+    The project is passed in rather than read here, so the caller reads it once and
+    the same reading names both this line and the check's events.
+    """
     run = os.environ.get("WORKFLOW_ID", "")
-    project = project_name()
     description = label
     if run:
         description += f" for Run {run}"
@@ -247,18 +250,22 @@ def main(argv):
     slots_dir = home / ".local" / "share" / "factory" / "check-slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
     count = slot_count(home)
-    description = describe_check(label)
+    # The project is read once here: it names this check in its waiting line and its
+    # slot-holder record, in the summary line it writes when the check ends, and again
+    # in its events, so one reading serves every naming.
+    project = project_name()
+    description = describe_check(label, project)
     # Who this check is, for its events in the Run's artifacts: the node is the one
     # the calling node named through FULL_CHECK_NODE (empty when it named none,
     # rather than guessed from the label, which a landing's squash check would
-    # misname), the Run is WORKFLOW_ID, and the project is read only for a Run, the
-    # only case that writes events (fac-as77.73.1).
+    # misname), the Run is WORKFLOW_ID, and the project is the reading above, named
+    # only for a Run, the only case that writes events (fac-as77.73.1).
     artifacts = os.environ.get("ARTIFACTS_DIR", "")
     base_event = {
         "node": os.environ.get("FULL_CHECK_NODE", ""),
         "label": label,
         "run": os.environ.get("WORKFLOW_ID", ""),
-        "project": project_name() if artifacts else "",
+        "project": project if artifacts else "",
     }
 
     # One open file per slot, held open until this helper exits, so the flock on it is

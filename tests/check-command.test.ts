@@ -16,6 +16,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -452,10 +453,21 @@ const holdTheSlot = async (run: Run): Promise<SlotHolder> => {
 	const holderArtifacts = join(folder, "holder-artifacts");
 	mkdirSync(holderArtifacts, { recursive: true });
 
+	const holderEnv: NodeJS.ProcessEnv = {
+		...process.env,
+		HOME: run.home,
+		ARTIFACTS_DIR: holderArtifacts,
+		WORKFLOW_ID: "holder-run",
+	};
+
+	// Nor does the holder inherit a node a Run that started these tests happened to
+	// name: it is no node's check, and the site behind it names its own (fac-as77.73.2).
+	delete holderEnv.FULL_CHECK_NODE;
+
 	const done = new Promise<number | null>((resolve, reject) => {
 		const child = spawn(join(root, "bin", "full-check"), ["holder check", `touch '${started}'; while [ ! -f '${releaseFile}' ]; do sleep 0.05; done`], {
 			cwd: run.home,
-			env: { ...process.env, HOME: run.home, ARTIFACTS_DIR: holderArtifacts, WORKFLOW_ID: "holder-run" },
+			env: holderEnv,
 		});
 
 		child.on("error", reject);
@@ -589,21 +601,9 @@ void test("factory-build's land waits for the full-check slot another full check
 	}
 });
 
-/** The JSON lines a Run's full checks left in its artifacts folder (`full-check-events`), one object per line. */
-const fullCheckEventsOf = (run: Run): Array<JsonRecord> =>
-	readFileSync(join(run.artifacts, "full-check-events"), "utf8").split("\n").filter(Boolean).map((line) => {
-		const parsed: unknown = JSON.parse(line);
-
-		if (!isRecord(parsed)) {
-			throw new Error(`a full-check event is a JSON object: ${line}`);
-		}
-
-		return parsed;
-	});
-
 /** The waiting and ended lines a site's full check left in its Run's artifacts, naming the node and label the site runs under, and saying the check passed. */
 const assertWaitingAndEndedNameNode = (run: Run, where: string, node: string, label: string): void => {
-	const lines = fullCheckEventsOf(run);
+	const lines = fullCheckEvents(run.artifacts);
 	const waiting = lines.find((line) => line.event === "waiting");
 	const ended = lines.find((line) => line.event === "ended");
 
@@ -630,12 +630,15 @@ for (const site of fullCheckSites) {
 	});
 }
 
-/** Every landing node whose squash check runs through bin/land behind the held slot. */
+/**
+ * Every landing node whose squash check runs through bin/land behind the held slot,
+ * derived from the landing maps above so a landing node added there is held here too:
+ * a build's landings run the ambient FACTORY_CHECK beside the scoped check they must
+ * never run, and factory-task's landing, keeping its one check, runs ambient alone.
+ */
 const landNodeSites = [
-	{ workflow: "factory-build", node: "land", given: ambientWithScoped("factory-build") },
-	{ workflow: "factory-build-gated", node: "land-hold", given: ambientWithScoped("factory-build-gated") },
-	{ workflow: "factory-build-gated", node: "land", given: ambientWithScoped("factory-build-gated") },
-	{ workflow: "factory-task", node: "land", given: ambientOnly },
+	...Object.entries(buildLandingNodes).flatMap(([workflow, nodes]) => nodes.map((node) => ({ workflow, node, given: ambientWithScoped(workflow) }))),
+	...Object.entries(taskLandingNodes).flatMap(([workflow, nodes]) => nodes.map((node) => ({ workflow, node, given: ambientOnly }))),
 ];
 
 for (const site of landNodeSites) {
