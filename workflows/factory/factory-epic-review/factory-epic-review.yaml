@@ -24,7 +24,13 @@ provider: pi
 # recorded in this Run's artifacts, and its landing node names that record to
 # `factory land` by the path the same helper prints, so the squash check there skips on
 # the same match too: the joined tree gets one full check and not two, not three
-# (fac-as77.44.3, fac-as77.44.5).
+# (fac-as77.44.3, fac-as77.44.5). Every check through bin/full-check saves its whole
+# output in the Run's artifacts under a name for its step (`checks-output`,
+# `recheck-output`, and `squash-check-output` for the landing's squash check, which
+# `factory land` saves in this Run's artifacts too by giving its bin/land call this
+# Run's folder), and the step shows only its last forty lines with a line naming
+# that file, so a failing test printed early is still on record for the reviews and
+# the Managers (fac-as77.67.1, fac-as77.67.2).
 inputs:
   check_command:
     default: ""
@@ -101,7 +107,7 @@ nodes:
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
-      printf 'CHECKS %s\n%s\n' "$r" "$(printf '%s\n' "$out" | tail -40)"
+      printf 'CHECKS %s\n%s\n' "$r" "$out"
 
   # The code map report the standards review reads and the map the spec review queries,
   # as in factory-build: the spec review depends on this node, so its map is built before
@@ -143,6 +149,10 @@ nodes:
       $bead.output
 
       $checks.output
+
+      The checks output above shows only the check's last forty lines: its whole output is
+      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
+      when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -188,6 +198,10 @@ nodes:
       $bead.output
 
       $checks.output
+
+      The checks output above shows only the check's last forty lines: its whole output is
+      saved at $ARTIFACTS_DIR/checks-output, named at the end of that output. Open that file
+      when a failing test you need to name is not in the lines shown.
     output_format:
       type: object
       properties:
@@ -234,7 +248,7 @@ nodes:
       if [ $status -eq 0 ]; then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
-      printf '%s\n' "$out" | tail -40
+      printf '%s\n' "$out"
       exit $status
 
   # Both approvals stand and the check after them passed, so this node records the
@@ -328,7 +342,7 @@ nodes:
       elif [ "$current_head" != "$reviewed_head" ]; then
         conclusion="Both reviews approved the joined tree, but the Epic branch moved since the reviews approved head $reviewed_head (it now stands at ${current_head:-no commit git can name}), so that approval labels nothing; a fresh epic review must approve the new head."
       elif [ "$recheck_result" = "FAILED" ]; then
-        conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed."
+        conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "PASSED" ]; then
         conclusion="Both reviews approved the joined tree and the check after the reviews passed, but the approval was not recorded, so the Epic is not approved at this head against this base and nothing was landed."
       else
@@ -362,12 +376,18 @@ nodes:
   # child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment
   # naming those children instead of closing it, and still closes the tab and removes the
   # worktree (fac-mre8.49). Its last line, without its `factory:` prefix, is left in the
-  # `landing` note bin/finish reads,
-  # since `factory land`'s own bin/land calls keep their notes in a folder of their own.
-  # That folder of its own is also why this node names this Run's full-check pass record in
-  # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it: `factory land`
-  # hands the record to its bin/land call through the same helper, whose squash check then
-  # skips on the same tree-and-command match the recheck skipped on, instead of checking
+  # `landing` note bin/finish reads. `factory land` gives its bin/land call this Run's
+  # artifacts folder, so a failing squash check there saves its whole output as
+  # `squash-check-output` in this Run's artifacts, at the path its refusal names
+  # (fac-as77.67.2). When bin/land refuses the landing, this node exits before
+  # it writes factory land's last line, so the refusal bin/land left in the
+  # `landing` note stands there and bin/finish carries that refusal reason in
+  # the Run's Notice instead of saying only that the Run ended without a
+  # landing. This node also names this Run's full-check pass record in
+  # FULL_CHECK_PASSED_FILE, by the path bin/full-check-record prints for it.
+  # `factory land` gives its bin/land call this Run's folder, so bin/land reads
+  # that record where it stands there, and its squash check then skips on the
+  # same tree-and-command match the recheck skipped on, instead of checking
   # the joined tree a second time (fac-as77.44.3).
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
@@ -417,7 +437,8 @@ nodes:
       )
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" withheld "not run")
       bd comments add "$epic_id" "$prefix Spec review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
-      $feedback" || exit $?
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the spec review" >"$ARTIFACTS_DIR/withheld"
 
   - id: standards-withheld
@@ -431,7 +452,8 @@ nodes:
       )
       prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved withheld)
       bd comments add "$epic_id" "$prefix Standards review withheld approval in Run $WORKFLOW_ID; the Epic branch stays unlanded:
-      $feedback" || exit $?
+      $feedback
+      The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf '%s\n' "the standards review" >"$ARTIFACTS_DIR/withheld"
 
   # always_run: true makes Archon rerun this node on every resume of the Run instead of

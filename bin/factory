@@ -26,7 +26,7 @@ reads it from there instead of from a label.
     factory publish [<name>]                                       move a local project to GitHub
     factory version                                                print which version this Mac runs, and where from
     factory update                                                 bring this Mac to the newest release
-    factory update --extensions                                    refresh the Managers' extensions, and the Runs' when no Run is in flight
+    factory update --extensions                                    refresh the Managers' extensions and both model catalogs; the Runs' extensions only when no Run is in flight
 
 `factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
 
@@ -175,8 +175,9 @@ installed from a clone it says so and changes nothing.
 it runs the one refresh the Project Manager's launcher holds, the same one
 `pm update --extensions` runs under its old name, so the two spellings do the same work
 and neither can drift from the other. It refreshes the one folder every Manager starts
-from, then the Runs' folder when no Run is in flight anywhere, and says plainly when it
-left the Runs alone because one is. Pinned versions move only through a Factory change.
+from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
+left the Runs' extensions alone because one is, while both folders' model catalogs
+refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
 With no arguments `factory update` still brings the Mac to the newest release and
 nothing else.
 
@@ -4266,17 +4267,27 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     refusal a pull-request landing owes it (fac-as77.1.5). A project
     landing the shell does not carry comes from its `.archon/.env`, the way a Run's
     shell carries it (fac-amz.5). bin/land leaves how a landing ended in one line in
-    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back; this gives
-    bin/land a folder of its own for that note and returns (True, that line) — the
-    merged pull request or the squash — or (False, '') when bin/land refused. The
-    note is the wording a Run's Bead record and an Epic's close reason share, read
-    from the place bin/land writes it for a reader, not scraped from what it prints
-    for a person. A caller that names a passed full check's record in
-    `FULL_CHECK_PASSED_FILE` — the epic review's landing node, naming the pass its
-    checks node recorded in that Run's artifacts — has the record placed into the
-    folder given to bin/land by bin/full-check-record, the one holder of the
-    record's name and format, so its squash check skips exactly as a Run's own
-    landing does (fac-as77.44.3, fac-as77.44.5).
+    `$ARTIFACTS_DIR/landing`, the note a Run's last node reads back. When the
+    caller names an artifacts folder that stands — the epic review's landing node,
+    in its Run — bin/land is given that folder itself as its artifacts folder, so
+    the squash check's whole output (`squash-check-output`, fac-as77.67.1) stands
+    in the Run's artifacts at the path bin/land's refusal names, instead of in a
+    folder of this command's own that this command then removed with the file
+    still named in it. A caller naming no folder that stands, as a hand run does,
+    gets a folder of this command's own for the note, removed once the landing
+    ends — except that a refused landing which
+    left a squash check's whole output there keeps that folder standing, at the
+    path the refusal names, for the caller to read the failure from. This returns
+    (True, that line) — the merged pull request or the squash — or (False, '')
+    when bin/land refused. The note is the wording a Run's Bead record and an
+    Epic's close reason share, read from the place bin/land writes it for a
+    reader, not scraped from what it prints for a person. A caller that names a
+    passed full check's record in `FULL_CHECK_PASSED_FILE` — the epic review's
+    landing node, naming the pass its checks node recorded in that Run's
+    artifacts — has the record placed into the folder given to bin/land by
+    bin/full-check-record, the one holder of the record's name and format, unless
+    that folder is already the record's own, so its squash check skips exactly as
+    a Run's own landing does (fac-as77.44.3, fac-as77.44.5, fac-as77.67.2).
     """
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
@@ -4285,22 +4296,40 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
     landing = env.get("FACTORY_LANDING") or file_value(os.path.join(main, ".archon", ".env"), "FACTORY_LANDING")
     if landing:
         env["FACTORY_LANDING"] = landing
-    landing_note_dir = tempfile.mkdtemp(prefix="factory-land-")
-    env["ARTIFACTS_DIR"] = landing_note_dir
+    caller_artifacts = env.get("ARTIFACTS_DIR", "")
+    if caller_artifacts:
+        # Made absolute against this command's folder, since bin/land runs in the
+        # worktree, where a caller's relative folder would name another place.
+        caller_artifacts = os.path.abspath(caller_artifacts)
+    own_folder = not (caller_artifacts and os.path.isdir(caller_artifacts))
+    landing_artifacts_dir = tempfile.mkdtemp(prefix="factory-land-") if own_folder else caller_artifacts
+    env["ARTIFACTS_DIR"] = landing_artifacts_dir
     # The caller's pass record, when one is named, is placed into bin/land's folder
     # by bin/full-check-record, the one holder of the record's name, rather than
     # bin/land learning a second place to look for it; the name itself does not ride
-    # along. A record that cannot be read places nothing, and bin/land then checks
-    # the squash as it always did.
+    # along. A record already standing in that folder, as the epic review's is when
+    # the folder is the Run's own, needs no placing. A record that cannot be read
+    # places nothing, and bin/land then checks the squash as it always did.
     passed_record = env.pop("FULL_CHECK_PASSED_FILE", "")
     if passed_record:
+        destination = ""
         try:
-            subprocess.run(
-                [os.path.join(BIN, "full-check-record"), "place", passed_record, landing_note_dir],
-                capture_output=True, timeout=10,
+            path_result = subprocess.run(
+                [os.path.join(BIN, "full-check-record"), "path", landing_artifacts_dir],
+                capture_output=True, text=True, timeout=10,
             )
+            destination = path_result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             pass
+        if not destination or os.path.realpath(destination) != os.path.realpath(passed_record):
+            try:
+                subprocess.run(
+                    [os.path.join(BIN, "full-check-record"), "place", passed_record, landing_artifacts_dir],
+                    capture_output=True, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    refused = False
     try:
         done = subprocess.run(
             [os.path.join(BIN, "land"), "--factory-land", "--base", base, *extra],
@@ -4308,14 +4337,22 @@ def run_bin_land(worktree, base, arguments, main, extra=()):
             env=env,
         )
         if done.returncode != 0:
+            refused = True
             return False, ""
         try:
-            with open(os.path.join(landing_note_dir, "landing")) as note:
+            with open(os.path.join(landing_artifacts_dir, "landing")) as note:
                 return True, note.read().strip()
         except OSError:
             return True, ""
     finally:
-        shutil.rmtree(landing_note_dir, ignore_errors=True)
+        # A folder of this command's own goes away with the landing, unless the
+        # landing was refused and a squash check's whole output stands in it: the
+        # refusal named that file, so the folder stands at the named path until
+        # its reader has read the failure (fac-as77.67.2).
+        if own_folder and not (
+            refused and os.path.isfile(os.path.join(landing_artifacts_dir, "squash-check-output"))
+        ):
+            shutil.rmtree(landing_artifacts_dir, ignore_errors=True)
 
 
 def find_herdr():

@@ -19,7 +19,8 @@
 # Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
-# that start the herdr server and the board at login, and `archon-web` writes the launchd
+# that start the herdr server and the board at login and refresh both pi folders' model
+# catalogs hourly (fac-as77.52), and `archon-web` writes the launchd
 # job that starts Archon's web page at login, and `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
@@ -130,6 +131,12 @@ archon_web_port=3090
 # forwards the Mac's Tailscale address to it both read it from here, so the two cannot name
 # different ports.
 hub_port=8794
+# How often the launchd job factory.models refreshes both Factory pi folders' model
+# catalogs, in seconds (fac-as77.52). Hourly, the Human's choice on 2026-12-16: the
+# refresh only rewrites each folder's models-store.json and interrupts no running
+# session, so an hour costs nothing and a provider's rename reaches the Runs within
+# the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
+models_refresh_interval=3600
 
 # The first executable program in a colon-separated list ($1), printed for the caller, or
 # nothing with failure when none of the list is executable. Homebrew and Claude Code are
@@ -1275,10 +1282,15 @@ WRAPPER
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
-	# The login jobs that start the herdr server and the board, only where the Profile
-	# names the login-jobs add-on, so a neutral install writes no LaunchAgent (fac-amz.5).
+	# The login jobs that start the herdr server and the board and refresh both pi
+	# folders' model catalogs, only where the Profile names the login-jobs add-on, so a
+	# neutral install writes no LaunchAgent (fac-amz.5).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
+	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
+	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
+	# model breaks every Run while Managers keep working.
+	if addon_on login-jobs; then models_job; fi
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
@@ -1637,6 +1649,34 @@ hub_job() {
 PLIST
 )
 	login_job factory.hub "$new"
+}
+
+# The model catalog refresh, hourly (fac-as77.52): bin/refresh-models runs the Factory's
+# pi with `update --models` for both Factory pi folders, so the Runs' catalog stays as
+# fresh as the Managers' and a Chain entry a Manager runs on works in a Run too. It
+# starts at load and then every models_refresh_interval seconds; it only rewrites each
+# folder's models-store.json, so it interrupts no running session. login_job writes the
+# file again and reloads the job only when its text changes, so a second install leaves
+# the schedule standing. The job's PATH carries Homebrew's bin folder, where node
+# lives: the Factory's pi is a node program launchd's bare PATH cannot start.
+models_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.models</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/refresh-models</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$models_refresh_interval</integer>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.models "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon

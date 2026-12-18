@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -356,6 +356,7 @@ if (args[1] === "create") {
 
 	delete inherited.WORKFLOW_ID;
 	delete inherited.ARGUMENTS;
+	delete inherited.ARTIFACTS_DIR;
 	delete inherited.ADOPTED_RUN_DIR;
 	delete inherited.FACTORY_LANDING;
 
@@ -1241,9 +1242,10 @@ void test("a landing that happened closes the Epic Bead with the squash in its r
 
 void test("factory land skips the squash check when the caller names a pass record for exactly the squash tree and check command", () => {
 	// The epic review's land-epic node names the pass its checks node recorded in the
-	// Run's artifacts: `factory land` gives bin/land an artifacts folder of its own for
-	// the landing note, so the record must be handed through to that call or the joined
-	// tree is checked again there (fac-as77.44.3).
+	// Run's artifacts. This call names no artifacts folder, so `factory land` gives
+	// bin/land an artifacts folder of its own for the landing note, and the record
+	// must be handed through to that call or the joined tree is checked again there
+	// (fac-as77.44.3).
 	const mac = makeMac();
 
 	try {
@@ -1277,6 +1279,81 @@ void test("factory land skips the squash check when the caller names a pass reco
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n");
 		assert.match(mac.bead(epic).close_reason ?? "", /skipping the full check because this tree and check command already passed in this Run/, "the landing note carried to the close reason says the check was skipped for that reason");
 	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
+const failingSquashCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+/** The path a refusal names as holding a check's whole output, read out of what the caller was shown. */
+const namedSavedOutput = (shown: string): string => {
+	const named = /whole output is saved at (\S+)/.exec(shown);
+	assert.ok(named, "the refusal names the file holding the whole output");
+
+	return named[1];
+};
+
+/** What the file holding a failing check's whole output must hold, for either caller. */
+const assertWholeOutputKept = (path: string): void => {
+	assert.ok(existsSync(path), "the file named in the refusal still exists after factory land returns");
+	const saved = readFileSync(path, "utf8");
+	assert.match(saved, /FAILURE the early failing test/, "the saved file holds the failure the check printed first");
+	assert.match(saved, /FAILURE a stderr line/, "the saved file holds the check's error output too");
+	assert.match(saved, /output line 50\n/, "the saved file holds the last line the check printed");
+};
+
+void test("factory land leaves a failing squash check's whole output in the caller's artifacts, at the path its refusal names", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const runArtifacts = join(mac.dir, "run-artifacts");
+		mkdirSync(runArtifacts, { recursive: true });
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: failingSquashCheck, ARTIFACTS_DIR: runArtifacts } });
+
+		assert.notEqual(result.status, 0, "a failing squash check refuses the landing");
+		const shown = result.stdout + result.stderr;
+		assert.match(shown, /check failed on the squashed tree/, "the refusal says the check failed");
+		assert.doesNotMatch(shown, /early failing test/, "the refusal shows only the squash check's last lines");
+		const named = namedSavedOutput(shown);
+		assert.equal(named, join(runArtifacts, "squash-check-output"), "the refusal names the file in the caller's artifacts folder, the Run's folder");
+		assertWholeOutputKept(named);
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land run by hand keeps a failing squash check's whole output at the path its refusal names", () => {
+	const mac = makeMac();
+
+	// The folder factory land keeps standing outside this test's own folder, when the
+	// refusal names a file in it: the finally below removes it even when an assert fails.
+	let keptFolder = "";
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		// No artifacts folder rides along on a hand run, so the folder factory land
+		// gives its bin/land call is one of its own: the file its refusal names must
+		// still stand there after it returns, not be removed with that folder.
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: failingSquashCheck } });
+
+		assert.notEqual(result.status, 0, "a failing squash check refuses the landing");
+		const named = namedSavedOutput(result.stdout + result.stderr);
+		keptFolder = dirname(named);
+		assertWholeOutputKept(named);
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+	} finally {
+		if (keptFolder) {rmSync(keptFolder, { recursive: true, force: true });}
+
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });

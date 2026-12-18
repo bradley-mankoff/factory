@@ -561,9 +561,11 @@ void test("a squashed landing's Notice names the direct removal and cites the la
 });
 
 void test("an epic review's landed Notice names the direct removal and cites the landing as proof", () => {
-	// factory-epic-review's land-epic node lands through `factory land`, whose own
-	// bin/land notes sit in a folder of their own, so the node leaves factory land's
-	// last line in the landing note, without its `factory:` prefix. That line reports
+	// factory-epic-review's land-epic node lands through `factory land`, which gives
+	// its bin/land call this Run's artifacts folder, so bin/land's own notes stand
+	// there. On a landing that happened the node still leaves factory land's last
+	// line in the landing note, without its `factory:` prefix, in place of bin/land's
+	// own line there. That line reports
 	// a landing that happened, so it earns the same direct --force removal as bin/land's
 	// own lines, and the Notice reads as one sentence.
 	const h = makeHarness();
@@ -800,6 +802,33 @@ void test("an epic review whose landing was refused names the bare removal, beca
 	assert.equal(result.status, 0, result.stderr);
 	const line = noticeText(h);
 	assertBareRemoval(line, "factory-epic-review-1795000000056");
+});
+
+void test("a refused epic landing's Notice carries bin/land's refusal reason, because land-epic exits before it overwrites the landing note", () => {
+	// `factory land` gives its bin/land call this Run's artifacts folder, so
+	// bin/land's refusal stands in the Run's `landing` note itself. When the
+	// landing is refused, land-epic exits before it writes factory land's last
+	// line over that note, so bin/finish reports bin/land's reason — here the
+	// squash check failing — instead of "ended without a landing". A refusal
+	// completes no Run, so even on a clean tree at the pushed Epic head the
+	// Notice keeps the bare removal and claims no proof.
+	const h = makeHarness();
+	h.branchAtPushedHead("factory-epic-review-1795000000058");
+	h.note("landing", "refused to land: the check failed on the squashed tree, so develop is not pushed\n");
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	const line = noticeText(h);
+	assert.equal(
+		line,
+		"Run run-123 (factory-epic-review) for Bead fac-1 refused to land: the check failed on the squashed tree, so develop is not pushed. " +
+			"When you no longer need it, remove its worktree: archon complete factory-epic-review-1795000000058. " +
+			REFUSAL,
+	);
+	assert.doesNotMatch(line, /ended without a landing/);
+	assert.doesNotMatch(line, /--force/, "a refused landing hands over no forced removal");
+	assert.doesNotMatch(line, /proves/, "a refused landing claims no proof");
 });
 
 void test("a dirty epic review's Notice names the bare removal, because Archon keeps a worktree with uncommitted changes", () => {

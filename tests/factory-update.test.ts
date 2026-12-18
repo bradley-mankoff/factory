@@ -430,8 +430,10 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 			[
 				{ folder: managersFolder(mac), args: "update --extensions" },
 				{ folder: runsFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
 			],
-			"both folders are refreshed in order, each with exactly update --extensions so pinned versions do not move",
+			"both folders' extensions and then both model catalogs are refreshed in order, each with exactly update --extensions or update --models so pinned versions do not move",
 		);
 		assert.match(result.stdout, patternFor(managersFolder(mac)), "the output names the Managers' folder");
 		assert.match(result.stdout, patternFor(runsFolder(mac)), "the output names the Runs' folder");
@@ -442,7 +444,7 @@ void test("factory update --extensions refreshes the Managers' folder and, with 
 	}
 });
 
-void test("with a Run in flight, factory update --extensions refreshes the Managers and leaves the Runs alone, saying so", () => {
+void test("with a Run in flight, factory update --extensions refreshes the Managers, leaves the Runs' extensions alone saying so, and still refreshes the model catalogs", () => {
 	const mac = makeMac({});
 	const releases = releasesRoot();
 
@@ -455,8 +457,12 @@ void test("with a Run in flight, factory update --extensions refreshes the Manag
 
 		assert.deepEqual(
 			piCalls(mac),
-			[{ folder: managersFolder(mac), args: "update --extensions" }],
-			"the Managers' folder is refreshed but the Runs' folder is never touched while a Run is in flight",
+			[
+				{ folder: managersFolder(mac), args: "update --extensions" },
+				{ folder: managersFolder(mac), args: "update --models" },
+				{ folder: runsFolder(mac), args: "update --models" },
+			],
+			"the Managers' folder is refreshed, the Runs' extensions are never touched while a Run is in flight, and both model catalogs still refresh because that rewrite interrupts no session",
 		);
 		assert.match(result.stdout, /Runs' extensions: skipped/, "the output says plainly that the Runs were skipped");
 		assert.match(result.stdout, /abc123/, "the output names the Run in flight");
@@ -478,9 +484,14 @@ void test("factory update --extensions works from any folder", () => {
 		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"], outside);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.deepEqual(
-			piCalls(mac).map((call) => call.folder),
-			[managersFolder(mac), runsFolder(mac)],
-			"outside any repo both folders are still refreshed, Managers first",
+			piCalls(mac).map((call) => `${call.folder} ${call.args}`),
+			[
+				`${managersFolder(mac)} update --extensions`,
+				`${runsFolder(mac)} update --extensions`,
+				`${managersFolder(mac)} update --models`,
+				`${runsFolder(mac)} update --models`,
+			],
+			"outside any repo both folders are still refreshed, Managers first, model catalogs last",
 		);
 	} finally {
 		cleanUp(mac, releases);
