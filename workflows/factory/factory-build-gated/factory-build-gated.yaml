@@ -80,7 +80,7 @@ nodes:
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
         printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
         out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
-      elif out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      elif out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 
   # The work node's checks (flows/work) ran when its agent tried to finish. When it finished
@@ -172,7 +172,7 @@ nodes:
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
-      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       printf '%s\n' "$out"
       exit $status
 
@@ -213,7 +213,7 @@ nodes:
   # Its `held` note names what it holds, which the gate quotes.
   - id: land-hold
     depends_on: [recheck]
-    bash: '"$HOME/.local/share/factory/bin/land" --hold'
+    bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 
   # The Human judges taste and fit from the video and never runs anything, so the gate
   # carries a video of the change working.
@@ -283,7 +283,7 @@ nodes:
   - id: land
     depends_on: [taste]
     when: "$taste.output.decision == 'approve'"
-    bash: '"$HOME/.local/share/factory/bin/land"'
+    bash: 'FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"'
 
   # A clean landing needs no Project Manager judgment, so this node reads the Bead's labels,
   # comments the Run's record on the Bead and closes it, before any Notice exists (fac-enj).

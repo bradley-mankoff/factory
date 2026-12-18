@@ -105,7 +105,7 @@ nodes:
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if out=$("$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      if out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 
@@ -244,7 +244,7 @@ nodes:
         printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
         exit 0
       fi
-      out=$("$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       if [ $status -eq 0 ]; then r=PASSED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
@@ -391,11 +391,15 @@ nodes:
   # `factory land` gives its bin/land call this Run's folder, so bin/land reads
   # that record where it stands there, and its squash check then skips on the
   # same tree-and-command match the recheck skipped on, instead of checking
-  # the joined tree a second time (fac-as77.44.3).
+  # the joined tree a second time (fac-as77.44.3). It also exports
+  # FULL_CHECK_NODE=land-epic, which `factory land` passes through to its bin/land
+  # call, so a squash check that waits or ends there records this node in its
+  # full-check-events (fac-as77.73.1).
   - id: land-epic
     depends_on: [approve-epic, record-verdict]
     bash: |
       export FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      export FULL_CHECK_NODE=land-epic
       export FULL_CHECK_PASSED_FILE=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       base_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
