@@ -1168,6 +1168,11 @@ void test("a fresh epic review approving a new head lands an Epic again after it
 		writeFileSync(join(mac.epicWorktree, "epic-again.txt"), "more Epic work\n");
 		git(mac.epicWorktree, "add", "epic-again.txt");
 		git(mac.epicWorktree, "commit", "-qm", "more Epic work");
+		// Pushed, as a reviewed Epic's branch is: bin/epic-ready now refuses a landing
+		// whose Epic branch tips differ, unpushed commits included (fac-as77.75). The
+		// branch was reset onto the develop the first landing moved to above, so the
+		// push force-updates origin's copy of this scratch branch to that new head.
+		git(mac.epicWorktree, "push", "-qf", "origin", epicBranch);
 		mac.approveEpicReview();
 
 		const result = mac.run(["land", epic]);
@@ -1239,7 +1244,11 @@ void test("factory land keeps the EM's worktree when it holds an untracked file,
 	}
 });
 
-void test("factory land keeps the EM's worktree when it holds a commit origin does not have, names it, and still closes the Epic and its tab", () => {
+void test("factory land refuses an Epic branch holding a commit origin does not have, and the EM's worktree stands with its commit", () => {
+	// The kept-worktree landing this test used to prove is now stopped earlier, at
+	// the gate that reads before any branch moves: bin/epic-ready fails when the
+	// Epic branch's local and origin tips differ (fac-as77.75), so an unpushed
+	// commit is pushed first and reviewed, never landed holding work origin lacks.
 	const mac = makeMac();
 
 	try {
@@ -1251,10 +1260,11 @@ void test("factory land keeps the EM's worktree when it holds a commit origin do
 
 		const result = mac.run(["land", epic]);
 
-		assertKeptWorktreeLanding(mac, result, before);
-		assert.equal(fileAt(mac, "develop", "epic-extra.txt"), "the unpushed commit's work\n", "the landed work reached develop");
-		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree is kept");
-		assert.match(result.stdout, /commit origin does not have: Epic work, unpushed/, "the output names the unpushed commit the worktree holds");
+		assert.notEqual(result.status, 0, "the unpushed Epic branch does not land");
+		assert.match(result.stderr, /push or pull/, "the refusal says to make the Epic branch's two tips match");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+		assert.ok(existsSync(join(mac.epicWorktree, "epic-extra.txt")), "the EM's worktree is kept with its commit");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

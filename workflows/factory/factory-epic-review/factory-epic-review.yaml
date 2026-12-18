@@ -47,13 +47,21 @@ nodes:
   - id: prompts
     bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-epic-review"'
 
-  # The Epic branch its `epic-branch:` label names, the base branch the Run was started
-  # with ($BASE_BRANCH from --base, not a landing-branch guess), that base's commit
-  # (origin's tip where the repo has an origin, so a stale local branch is never joined
-  # by mistake) and the Epic branch's head, joined with `git merge-tree --write-tree` into the tree the
+  # The Epic branch its `epic-branch:` label names, fetched from origin, the base branch
+  # the Run was started with ($BASE_BRANCH from --base, not a landing-branch guess), that
+  # base's commit (origin's tip where the repo has an origin, so a stale local branch is
+  # never joined by mistake) and the Epic branch's head -- origin's tip, fetched fresh,
+  # never the local branch first: a local Epic branch only behind origin is no failure
+  # and origin's tip is the head, while a local Epic branch holding commits origin lacks
+  # fails this node before any review runs, with one plain sentence naming the branch and
+  # the unpushed commits and saying to push it, and the same sentence as a comment on
+  # the Epic (fac-as77.75). The local branch is the head only where the repo has no
+  # origin remote at all: with an origin, an Epic branch origin does not hold fails
+  # the same way, naming the commits no remote holds. -- joined with
+  # `git merge-tree --write-tree` into the tree the
   # Epic makes once joined with its base. A local commit of that tree, named by no branch,
   # takes this Run's worktree detached, so the checks and both reviews judge the joined
-  # tree; no branch or remote ref moves to make it. The branch this Run's worktree stood
+  # tree; the join itself moves no branch and no remote ref. The branch this Run's worktree stood
   # on when it began is saved beside them, so restore-worktree can put the worktree back
   # on it once the reviews are done: left detached on the joined commit, Archon's
   # completed-Run cleanup would count that commit as unpushed and keep the worktree,
@@ -73,7 +81,29 @@ nodes:
       [ -n "$epic_branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
       resolve_head() { git rev-parse --verify -q "refs/heads/$1" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$1" 2>/dev/null; }
       base_branch=${BASE_BRANCH:-main}
-      epic_head=$(resolve_head "$epic_branch")
+      has_origin=
+      if git remote get-url origin >/dev/null 2>&1; then
+        has_origin=1
+        git fetch -q origin "+refs/heads/$epic_branch:refs/remotes/origin/$epic_branch" 2>/dev/null || true
+      fi
+      local_epic_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_epic_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      if [ -n "$has_origin" ] && [ -n "$local_epic_head" ]; then
+        if [ -n "$origin_epic_head" ]; then
+          unpushed_commits=$(git rev-list "refs/remotes/origin/$epic_branch..refs/heads/$epic_branch" 2>/dev/null || true)
+        else
+          unpushed_commits=$(git rev-list "$local_epic_head" --not --remotes 2>/dev/null || true)
+          [ -n "$unpushed_commits" ] || unpushed_commits=$local_epic_head
+        fi
+        if [ -n "$unpushed_commits" ]; then
+          unpushed_list=$(printf '%s\n' "$unpushed_commits" | awk '{printf "%s%s", sep, $0; sep=", "}')
+          unpushed_sentence="The Epic branch $epic_branch has unpushed commits $unpushed_list that origin does not have, so push $epic_branch to origin before the Epic review can run."
+          bd comments add "$epic_id" "$unpushed_sentence" || true
+          echo "factory-epic-review: $unpushed_sentence" >&2
+          exit 1
+        fi
+      fi
+      epic_head=${origin_epic_head:-$local_epic_head}
       [ -n "$epic_head" ] || { echo "factory-epic-review: $epic_id names Epic branch $epic_branch, which this repo cannot name, so there is nothing to review" >&2; exit 1; }
       base_commit=$(git rev-parse --verify -q "refs/remotes/origin/$base_branch" 2>/dev/null || resolve_head "$base_branch")
       [ -n "$base_commit" ] || { echo "factory-epic-review: $epic_id names base branch $base_branch, which this repo cannot name, so there is nothing to join the Epic with" >&2; exit 1; }
@@ -258,7 +288,10 @@ nodes:
   # which `factory land --onto` reads back to prove which comparison was approved. It
   # labels that saved head only, and fails before any label when the Epic branch head has
   # moved since the reviews judged it, so a commit made during the reviews is never
-  # landed by their approval. A head that moves after this node carries no such label,
+  # landed by their approval. Moved is origin's tip differing from the saved head, or a
+  # local branch holding commits the saved head does not have: a local branch only
+  # behind the saved head, which origin's tip may legitimately be ahead of, has not
+  # moved (fac-as77.75). A head that moves after this node carries no such label,
   # and `factory land` refuses it until a fresh review approves it (fac-mre8.28). A fresh
   # approval also takes the `landing-used` mark off, as a fresh landing Ask does, so an
   # Epic another landing already spent can land again on this head. Once both labels
@@ -275,8 +308,13 @@ nodes:
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
-      current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null)
-      [ "$current_head" = "$reviewed_head" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
+      local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      moved=
+      if [ -n "$origin_head" ] && [ "$origin_head" != "$reviewed_head" ]; then moved=1; fi
+      if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$reviewed_head" 2>/dev/null; then moved=1; fi
+      if [ -z "$local_head" ] && [ -z "$origin_head" ]; then moved=1; fi
+      [ -z "$moved" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
       base_branch=$("$artifact" epic-target)
       bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$reviewed_head" || exit $?
@@ -289,8 +327,8 @@ nodes:
   # reviews have read the joined tree: with its HEAD at a commit no remote holds,
   # Archon's completed-Run cleanup keeps the worktree as unpushed work and bin/finish
   # drops its removal line for a detached HEAD, leaking the worktree after every
-  # review. Back on its starting branch its HEAD is the Epic head Archon found, as
-  # before the join. It runs with `trigger_rule: all_done` after approve-epic and the
+  # review. Back on its starting branch its HEAD is where Archon found that branch,
+  # as before the join. It runs with `trigger_rule: all_done` after approve-epic and the
   # withheld nodes, so it runs on every ending that reached the reviews, approval,
   # withheld, moved head, failed recheck and failed git-config alike, and stands
   # record-verdict and tell-project-manager down on a restored worktree. A Run that
@@ -322,9 +360,11 @@ nodes:
   # Archon refuses to splice a failed or skipped node's output, which is exactly the
   # endings this node exists for, and never the approval labels, which an earlier Run
   # on the same head and base may have left standing. Which ending it records comes
-  # from that state alone: the `approved` note for an approval in this Run, the
-  # branch's head against the saved head for a move, recheck-result for the check after
-  # the reviews, and no recheck-result at all for a git-config failure before it.
+  # from that state alone: the `approved` note for an approval in this Run, origin's
+  # tip and any local commits beyond the saved head for a move (a local branch only
+  # behind the saved origin head has not moved, as approve-epic reckons it),
+  # recheck-result for the check after the reviews, and no recheck-result at all for
+  # a git-config failure before it.
   - id: record-verdict
     depends_on: [restore-worktree, approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
@@ -336,10 +376,20 @@ nodes:
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       recheck_result=$("$artifact" recheck-result)
-      current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      # The head the branch moved to: origin's tip when origin is the one that moved
+      # from the reviewed head, else the local tip. Preferring origin outright would
+      # name the reviewed head itself when only the local branch moved.
+      current_head=${origin_head:-$local_head}
+      if [ -n "$origin_head" ] && [ "$origin_head" = "$reviewed_head" ] && [ -n "$local_head" ]; then current_head=$local_head; fi
+      moved=
+      if [ -n "$origin_head" ] && [ "$origin_head" != "$reviewed_head" ]; then moved=1; fi
+      if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$reviewed_head" 2>/dev/null; then moved=1; fi
+      if [ -z "$local_head" ] && [ -z "$origin_head" ]; then moved=1; fi
       if [ -s "$ARTIFACTS_DIR/approved" ]; then
         conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
-      elif [ "$current_head" != "$reviewed_head" ]; then
+      elif [ -n "$moved" ]; then
         conclusion="Both reviews approved the joined tree, but the Epic branch moved since the reviews approved head $reviewed_head (it now stands at ${current_head:-no commit git can name}), so that approval labels nothing; a fresh epic review must approve the new head."
       elif [ "$recheck_result" = "FAILED" ]; then
         conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."

@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -73,6 +73,48 @@ const makeRepo = (): Repo => {
 	return { dir, repo, epic, child, run };
 };
 
+/** Runs git in the repo, handing back its trimmed output. */
+const git = (repo: string, args: Array<string>): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+
+/**
+ * Gives the repo a bare origin and the Epic branch the label names, pushed to it and
+ * then left with its local tip equal to origin's tip, one commit ahead of it, or one
+ * commit behind it, standing on the Epic branch: the ground an Epic Manager runs
+ * epic-ready from. Returns the Epic branch's local tip and origin's tip, the two the
+ * check compares (fac-as77.75).
+ */
+const epicBranchOnOrigin = (repo: Repo, epicId: string, localTipAgainstOrigin: "equal" | "ahead" | "behind") => {
+	const branch = "the-epic-branch";
+	writeFileSync(join(repo.repo, "start.txt"), "the starting tree\n");
+	git(repo.repo, ["add", "start.txt"]);
+	git(repo.repo, ["commit", "-qm", "start"]);
+	git(repo.repo, ["checkout", "-q", "-b", branch]);
+	writeFileSync(join(repo.repo, "epic.txt"), "the Epic's work\n");
+	git(repo.repo, ["add", "epic.txt"]);
+	git(repo.repo, ["commit", "-qm", "Epic work"]);
+	const remote = join(repo.dir, "remote.git");
+	execFileSync("git", ["init", "-q", "--bare", remote]);
+	git(repo.repo, ["remote", "add", "origin", remote]);
+	git(repo.repo, ["push", "-q", "origin", "main", branch]);
+	bd(repo.repo, ["label", "add", epicId, `epic-branch:${branch}`]);
+
+	if (localTipAgainstOrigin !== "equal") {
+		writeFileSync(join(repo.repo, "more.txt"), "more Epic work\n");
+		git(repo.repo, ["add", "more.txt"]);
+		git(repo.repo, ["commit", "-qm", "More Epic work"]);
+
+		if (localTipAgainstOrigin === "behind") {
+			git(repo.repo, ["push", "-q", "origin", branch]);
+			git(repo.repo, ["reset", "-q", "--hard", "HEAD~1"]);
+		}
+	}
+
+	return {
+		local: git(repo.repo, ["rev-parse", `refs/heads/${branch}`]),
+		origin: git(remote, ["rev-parse", `refs/heads/${branch}`]),
+	};
+};
+
 /** Runs a test's body on its own scratch repo, then removes it. */
 const onRepo = (body: (repo: Repo) => void): void => {
 	const repo = makeRepo();
@@ -89,6 +131,54 @@ void test("epic-ready passes for an Epic whose children are all closed or carry 
 		const epicId = repo.epic();
 		repo.child(epicId, "the finished piece", { status: "closed" });
 		repo.child(epicId, "the steps after landing", { labels: ["after-landing"] });
+
+		const result = repo.run(epicId);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, new RegExp(`${epicId}.*ready to land`));
+	});
+});
+
+void test("epic-ready fails with one plain sentence when the Epic branch's local tip stands behind origin's tip", () => {
+	onRepo((repo) => {
+		const epicId = repo.epic();
+		repo.child(epicId, "the finished piece", { status: "closed" });
+		const { local, origin } = epicBranchOnOrigin(repo, epicId, "behind");
+
+		const result = repo.run(epicId);
+
+		assert.notEqual(result.status, 0, "a stale local Epic branch is not ready");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the failure is one sentence on one line");
+		assert.match(result.stderr, /the-epic-branch/, "the sentence names the Epic branch");
+		assert.ok(result.stderr.includes(local), "the sentence names the local tip");
+		assert.ok(result.stderr.includes(origin), "the sentence names origin's tip");
+		assert.match(result.stderr, /push or pull/, "the sentence says to make the two tips match");
+	});
+});
+
+void test("epic-ready fails with one plain sentence when the Epic branch's local tip stands ahead of origin's tip", () => {
+	onRepo((repo) => {
+		const epicId = repo.epic();
+		repo.child(epicId, "the finished piece", { status: "closed" });
+		const { local, origin } = epicBranchOnOrigin(repo, epicId, "ahead");
+
+		const result = repo.run(epicId);
+
+		assert.notEqual(result.status, 0, "an unpushed Epic branch is not ready");
+		assert.equal(result.stderr.trim().split("\n").length, 1, "the failure is one sentence on one line");
+		assert.match(result.stderr, /the-epic-branch/, "the sentence names the Epic branch");
+		assert.ok(result.stderr.includes(local), "the sentence names the local tip");
+		assert.ok(result.stderr.includes(origin), "the sentence names origin's tip");
+		assert.match(result.stderr, /push or pull/, "the sentence says to make the two tips match");
+	});
+});
+
+void test("epic-ready passes when the Epic branch's local tip and origin's tip match", () => {
+	onRepo((repo) => {
+		const epicId = repo.epic();
+		repo.child(epicId, "the finished piece", { status: "closed" });
+		const { local, origin } = epicBranchOnOrigin(repo, epicId, "equal");
+		assert.equal(local, origin, "the setup leaves the two tips matching");
 
 		const result = repo.run(epicId);
 

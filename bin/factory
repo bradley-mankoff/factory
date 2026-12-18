@@ -133,7 +133,9 @@ waits on the Epic or any Bead under it, naming each such Bead and its Ask kind a
 unused, so the Manager settles the question first. Before any git command moves a branch it
 runs bin/epic-ready, the check an Epic Manager runs before its ready-to-land Notice, and
 refuses by name each child still in the way — by id, title and status — leaving the approval
-unused, so a landing never half happens at the Epic's close (fac-as77.70.1). No landing Ask is put to the Human for an Epic:
+unused, so a landing never half happens at the Epic's close; it likewise fails in one
+plain sentence when the Epic branch's local tip and origin's tip differ (fac-as77.70.1,
+fac-as77.75). No landing Ask is put to the Human for an Epic:
 each piece's demo approval already approved that piece. An approval lands once: a
 landing that happened marks it used (the `landing-used` label), so the same approval
 never lands twice, and a fresh epic review of a new head is the next approval. With
@@ -146,10 +148,10 @@ refused here first); where that target is main, the
 landing also leaves a one-line accumulated event for the GM through bin/tell-pm
 --accumulated, so the GM meets it with the person's next message rather than being woken
 for it, and a landing on develop leaves none until a promotion moves the work onto main
-(fac-as77.31.5), and, the landing having happened, the main checkout is
-fast-forwarded to the target and the project's AFTER_LAND command, when its
-`.archon/.env` names one, runs there in the background logging to a file the output
-names (fac-mre8.39);
+(fac-as77.31.5), and, the landing having happened, whichever worktree of the repo
+stands on the target is fast-forwarded to it and, when that worktree was the main
+checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
+there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
 afterwards a landing that happened closes the Epic Bead with the landing as its
 reason (the pull request, or the squash onto the target), so no hand close is left
 for the Project Manager, and it closes the Epic Manager's tab through herdr and
@@ -4303,9 +4305,10 @@ def require_epic_ready(repo, epic):
     cannot disagree about whether anything under the Epic still blocks closing
     it. It runs before any git command moves a branch and before the epic
     review's approval is spent: a failure forwards the check's own lines naming
-    each blocking child by id, title and status, and leaves the approval unused,
-    so the same approval lands the Epic once those children are settled
-    (fac-as77.70.1).
+    each blocking child by id, title and status — or its one sentence when the
+    Epic branch's local and origin tips differ — and leaves the approval unused,
+    so the same approval lands the Epic once those children are settled and
+    the two tips match again (fac-as77.70.1, fac-as77.75).
     """
     try:
         done = subprocess.run(

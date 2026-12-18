@@ -460,12 +460,18 @@ what it holds, which the gate quotes.
 
 `factory-epic-review` takes an Epic id, because the Run reviews a whole Epic branch, not one Bead's
 commits on a branch of its own. `epic-target` resolves the Epic branch from its `epic-branch:` label,
-the base branch the Run was started with (`$BASE_BRANCH` from `--base`) and that base's commit
-(origin's tip where the repo has an origin, so a stale local branch is never joined by mistake), and
-the Epic branch's head, then joins the base commit and the Epic head with `git merge-tree
---write-tree`, makes a local commit of the joined tree that no branch names, and stands the Run's
-worktree on it detached, so the checks and both reviews judge the tree the Epic makes once joined
-with its base; no branch or remote ref moves. It writes the branch, base, base commit, Epic head
+fetches that branch from origin and takes origin's tip as the Epic head, the base branch the Run
+was started with (`$BASE_BRANCH` from `--base`) and that base's commit (origin's tip where the repo
+has an origin, so a stale local branch is never joined by mistake), then joins the base commit
+and the Epic head with `git merge-tree --write-tree`, makes a local commit of the joined tree
+that no branch names, and stands the Run's worktree on it detached, so the checks and both
+reviews judge the tree the Epic makes once joined with its base; the join itself moves no branch
+and no remote ref. A local Epic branch only behind origin is no failure, and one holding
+commits origin lacks fails the node before any review runs, with one plain sentence naming the
+branch and the unpushed commits and saying to push, commented on the Epic in the same words
+(fac-as77.75). The local branch is the head only where the repo has no origin remote at all:
+with an origin, an Epic branch origin does not hold fails the same way, naming the commits no
+remote holds. It writes the branch, base, base commit, Epic head
 and joined tree to the Run's artifacts for the verdict nodes and prints all of it for the
 reviews' prompts. A branch the repo cannot name fails the node, and a join that conflicts records
 the failure on the Epic naming the base commit, the Epic head and the conflicting paths, approves
@@ -473,7 +479,9 @@ nothing and fails the node before any review. `approve-epic` runs only after bot
 and the check passes again: it labels the Epic `epic-review-approved:<head>` with the head
 `epic-target` saved for the reviews and `epic-review-approved-on:<base branch>:<head>` naming the
 head and its base together for `factory land --onto` to read back, and fails when the Epic branch
-head has moved since, so a commit made during the reviews is never landed by their approval; it
+head has moved since — origin's tip differing from the saved head, or a local branch holding
+commits the saved head does not have, a local branch only behind it not counting as moved
+(fac-as77.75) — so a commit made during the reviews is never landed by their approval; it
 takes the `landing-used` mark of an earlier landing off as a fresh landing Ask does, so
 `factory land <epic id>` can prove the head it lands is the head that was reviewed, against the
 base it was reviewed against, and refuses any other; once both labels stand it also leaves an
@@ -531,7 +539,29 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
       [ -n "$epic_branch" ] || { echo "factory-epic-review: $epic_id names no Epic branch, so there is nothing to review" >&2; exit 1; }
       resolve_head() { git rev-parse --verify -q "refs/heads/$1" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$1" 2>/dev/null; }
       base_branch=${BASE_BRANCH:-main}
-      epic_head=$(resolve_head "$epic_branch")
+      has_origin=
+      if git remote get-url origin >/dev/null 2>&1; then
+        has_origin=1
+        git fetch -q origin "+refs/heads/$epic_branch:refs/remotes/origin/$epic_branch" 2>/dev/null || true
+      fi
+      local_epic_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_epic_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      if [ -n "$has_origin" ] && [ -n "$local_epic_head" ]; then
+        if [ -n "$origin_epic_head" ]; then
+          unpushed_commits=$(git rev-list "refs/remotes/origin/$epic_branch..refs/heads/$epic_branch" 2>/dev/null || true)
+        else
+          unpushed_commits=$(git rev-list "$local_epic_head" --not --remotes 2>/dev/null || true)
+          [ -n "$unpushed_commits" ] || unpushed_commits=$local_epic_head
+        fi
+        if [ -n "$unpushed_commits" ]; then
+          unpushed_list=$(printf '%s\n' "$unpushed_commits" | awk '{printf "%s%s", sep, $0; sep=", "}')
+          unpushed_sentence="The Epic branch $epic_branch has unpushed commits $unpushed_list that origin does not have, so push $epic_branch to origin before the Epic review can run."
+          bd comments add "$epic_id" "$unpushed_sentence" || true
+          echo "factory-epic-review: $unpushed_sentence" >&2
+          exit 1
+        fi
+      fi
+      epic_head=${origin_epic_head:-$local_epic_head}
       [ -n "$epic_head" ] || { echo "factory-epic-review: $epic_id names Epic branch $epic_branch, which this repo cannot name, so there is nothing to review" >&2; exit 1; }
       base_commit=$(git rev-parse --verify -q "refs/remotes/origin/$base_branch" 2>/dev/null || resolve_head "$base_branch")
       [ -n "$base_commit" ] || { echo "factory-epic-review: $epic_id names base branch $base_branch, which this repo cannot name, so there is nothing to join the Epic with" >&2; exit 1; }
@@ -566,8 +596,13 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
-      current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null)
-      [ "$current_head" = "$reviewed_head" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
+      local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      moved=
+      if [ -n "$origin_head" ] && [ "$origin_head" != "$reviewed_head" ]; then moved=1; fi
+      if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$reviewed_head" 2>/dev/null; then moved=1; fi
+      if [ -z "$local_head" ] && [ -z "$origin_head" ]; then moved=1; fi
+      [ -z "$moved" ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
       base_branch=$("$artifact" epic-target)
       bd label remove "$epic_id" landing-used || true
       bd label add "$epic_id" "epic-review-approved:$reviewed_head" || exit $?
@@ -598,10 +633,20 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       recheck_result=$("$artifact" recheck-result)
-      current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+      origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+      # The head the branch moved to: origin's tip when origin is the one that moved
+      # from the reviewed head, else the local tip. Preferring origin outright would
+      # name the reviewed head itself when only the local branch moved.
+      current_head=${origin_head:-$local_head}
+      if [ -n "$origin_head" ] && [ "$origin_head" = "$reviewed_head" ] && [ -n "$local_head" ]; then current_head=$local_head; fi
+      moved=
+      if [ -n "$origin_head" ] && [ "$origin_head" != "$reviewed_head" ]; then moved=1; fi
+      if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$reviewed_head" 2>/dev/null; then moved=1; fi
+      if [ -z "$local_head" ] && [ -z "$origin_head" ]; then moved=1; fi
       if [ -s "$ARTIFACTS_DIR/approved" ]; then
         conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
-      elif [ "$current_head" != "$reviewed_head" ]; then
+      elif [ -n "$moved" ]; then
         conclusion="Both reviews approved the joined tree, but the Epic branch moved since the reviews approved head $reviewed_head (it now stands at ${current_head:-no commit git can name}), so that approval labels nothing; a fresh epic review must approve the new head."
       elif [ "$recheck_result" = "FAILED" ]; then
         conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed."
