@@ -226,7 +226,9 @@ for bead in beads:
 	return 1
 }
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
-# then refuse, so a failure reads as one message instead of a bare exit.
+# then refuse, so a failure reads as one message instead of a bare exit. For the check
+# below the output already ends with bin/full-check's line naming the file holding the
+# check's whole output, so the refusal names that file too (fac-as77.67.1).
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
@@ -508,9 +510,12 @@ squash)
 	# Run's artifacts through bin/full-check-record, the one holder of that record's name,
 	# format and match, which this landing asks here, and the squash tree is that tree
 	# exactly when the base has not moved since the recheck that passed it
-	# (fac-as77.44.3). `factory land` places the record its caller names into the folder it
-	# gives this landing for its note through the same helper, so an epic review landing
-	# through it skips on the same match. Any other squash — the base moved, so
+	# (fac-as77.44.3). `factory land` places a record its caller names into the folder it
+	# gives this landing for its note through the same helper, unless that folder is
+	# already the record's own folder — as it is for an epic review landing, where
+	# `factory land` gives this landing the Run's folder the record already stands in,
+	# so this landing reads the record where it stands. Either way an epic review
+	# landing through it skips on the same match. Any other squash — the base moved, so
 	# its tree differs, or no check passed this tree and command here — is checked in full
 	# below, so nothing lands unchecked; a gate inside the project's check therefore still
 	# runs on every tree that can land.
