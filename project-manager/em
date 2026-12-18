@@ -1,9 +1,12 @@
 #!/bin/sh
 # Opens an Epic Manager for one Epic: a new tab in the project's herdr space, labelled
-# "<Epic title> · <epic id>" so the person can tell its Epics apart in the sidebar (an
-# id-only label was unreadable there), with the title capped at 40 characters so the
-# label stays usable, while the pane inside keeps the bin/pm-pane machine name routing
-# uses. A Manager is started in it by project-manager/start as an EM (fac-as77.1.3).
+# with the Epic's short name -- two to four words stored on the Epic Bead's metadata
+# under short_name -- and nothing else, so the person can tell its Epics apart in the
+# tab strip and the sidebar at a glance, with no Epic id and no title cut off
+# mid-word. An Epic with no short name yet falls back to the first whole words of
+# its title, at most four. The pane inside keeps the bin/pm-pane machine name
+# routing uses, unchanged. A Manager is started in it by project-manager/start as
+# an EM (fac-as77.1.3).
 #
 #   em <epic id> [--branch <name>]
 #
@@ -140,6 +143,12 @@ try:
     title = str(bead.get("title", "")) if isinstance(bead, dict) else ""
     issue_type = str(bead.get("issue_type", "")) if isinstance(bead, dict) else ""
     labels = bead.get("labels", []) if isinstance(bead, dict) else []
+    metadata = bead.get("metadata", {}) if isinstance(bead, dict) else {}
+    short_name = ""
+    if isinstance(metadata, dict):
+        raw_short_name = metadata.get("short_name", "")
+        if isinstance(raw_short_name, str):
+            short_name = " ".join(raw_short_name.split())
 except Exception:
     sys.exit(1)
 branch = ""
@@ -149,6 +158,7 @@ for label in labels if isinstance(labels, list) else []:
 print(title)
 print(branch)
 print(issue_type)
+print(short_name)
 ') || {
 	echo "em: bd named no Epic $epic in $project" >&2
 	exit 1
@@ -156,6 +166,7 @@ print(issue_type)
 title=$(printf '%s\n' "$parsed" | sed -n '1p')
 labelled_branch=$(printf '%s\n' "$parsed" | sed -n '2p')
 issue_type=$(printf '%s\n' "$parsed" | sed -n '3p')
+short_name=$(printf '%s\n' "$parsed" | sed -n '4p')
 [ "$issue_type" = epic ] || {
 	echo "em: $epic is not an Epic in $project (bd calls it ${issue_type:-unnamed}), so no Epic Manager can open for it" >&2
 	exit 1
@@ -444,20 +455,22 @@ fi
 	exit 1
 }
 
-# The new tab in the project's space, labelled with the Epic's title and id so the
-# person can read which Epic each EM leads in the sidebar: herdr creates tabs at the
-# end, so each EM stands after the PM and the EMs before it. The title is capped at 40
-# characters, counted as characters rather than bytes so a title with accented or
-# wide letters is cut whole, because a full long title makes the label too wide to
-# read; the pane inside the tab is named separately by start through bin/pm-pane, so
-# routing keeps its machine name whatever this label reads. It takes no focus, as
-# factory new's open_manager opens a Manager, so the person's screen stays where they
-# were typing (fac-as77.1.9).
-tab_title=$(printf '%s' "$title" | python3 -c 'import sys; print(sys.stdin.read()[:40].strip(), end="")')
-if [ -n "$tab_title" ]; then
-	tab_label="$tab_title · $epic"
+# The new tab in the project's space, labelled with the Epic's short name and
+# nothing else, so the person can read which Epic each EM leads in the tab strip
+# and the sidebar at a glance: herdr creates tabs at the end, so each EM stands
+# after the PM and the EMs before it. An Epic with no short_name yet falls back
+# to the first whole words of its title, at most four and never cut mid-word;
+# the Epic id is never added, not even as a last resort where the title has no
+# words: bd refuses an Epic whose title is empty or all whitespace, so the
+# fallback always has words to show, and the id label this replaced stays gone.
+# The pane inside the tab is named separately by start through bin/pm-pane, so
+# routing keeps its machine name whatever this label reads. It takes no focus,
+# as factory new's open_manager opens a Manager, so the person's screen stays
+# where they were typing (fac-as77.1.9).
+if [ -n "$short_name" ]; then
+	tab_label=$short_name
 else
-	tab_label=$epic
+	tab_label=$(printf '%s' "$title" | python3 -c 'import sys; print(" ".join(sys.stdin.read().split()[:4]), end="")')
 fi
 created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
 	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2

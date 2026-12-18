@@ -421,6 +421,24 @@ void test("gm outside herdr prints one line and exits nonzero while the GM runs 
   assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), ["pane list"]);
 });
 
+void test("the GM's start does not rename its tab PM", () => {
+  // Only a Project Manager's tab reads PM (fac-as77.56.2): the GM starts through its own
+  // launcher, which renames the pane gm and leaves the tab herdr numbered as it was.
+  const h = makeHarness();
+
+  const result = h.run(path.join(repoRoot, "project-manager", "gm"), {
+    cwd: h.repo,
+    env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1" },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(h.readLaunch(result.capture).env.FACTORY_PM_AGENT, "gm");
+  assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+    "pane list",
+    "pane rename w1:p1 gm",
+  ]);
+});
+
 void test("gm restarts in its own pane as today when the name is on its own pane", () => {
   const h = makeHarness();
 

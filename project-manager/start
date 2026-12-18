@@ -38,7 +38,8 @@
 # in, and exports that name as FACTORY_PM_AGENT, so a Run started from here names the
 # Project Manager that started it. A Project Manager runs in that checkout: typed in a
 # linked worktree, that worktree is its project, with its own pane and sessions
-# (fac-uf8d.1). An EM is the exception: it leads its Epic's worktree.
+# (fac-uf8d.1). Its tab reads PM beside that pane name (fac-as77.56.2). An EM is the
+# exception: it leads its Epic's worktree, and its tab keeps the name em gave it.
 factory=$(cd "$(dirname "$0")/.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
@@ -376,6 +377,20 @@ export PI_HERDR_DING_HOLD_COMMAND
 
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
+fi
+
+# A Project Manager's tab reads PM, so it stands apart from the Epic Managers' tabs at a
+# glance (fac-as77.56.2): herdr numbers a tab "1" until something names it, and the pane
+# name pm-<folder> is the machine name Notices and the helpers use, kept beside the tab
+# label rather than in it. An Epic Manager's start leaves its tab alone, because em
+# labelled that tab with the Epic's name when it opened it; the GM never reaches here, as
+# project-manager/gm is its own launcher. The tab is the one HERDR_TAB_ID names, the same
+# tab the blocked mark renames, so a waiting mark still goes in front of PM. Asking herdr
+# pane list for this pane's tab was passed over: it would couple a start to a second herdr
+# answer format for no gain, when HERDR_TAB_ID already names the tab. A herdr that fails or
+# is missing changes nothing, as with the pane rename above.
+if [ -z "$em_epic" ] && [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_TAB_ID:-}" ]; then
+	herdr tab rename "$HERDR_TAB_ID" PM >/dev/null 2>&1 || true
 fi
 
 # A Manager started in a repo the one list of projects does not name is added to it
