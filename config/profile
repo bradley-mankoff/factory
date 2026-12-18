@@ -76,7 +76,7 @@ PROJECTS_DIR=$HOME/Projects
 
 # The add-ons for this Mac: the Factory's own add-ons, and the vetted extensions and
 # plugins beside them. Default: none ticked, so installing the Factory changes nothing
-# outside the Factory's folders until the person opts in (fac-amz.5, fac-0r6.2). Set them
+# outside the Factory's folders but the GM's login job and grants file until the person opts in (fac-amz.5, fac-0r6.2). Set them
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
 # checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
 # names none, and setup writes the person's ticks here, so the two agree once setup runs.
@@ -93,7 +93,10 @@ PROJECTS_DIR=$HOME/Projects
 # and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
 # path of this Mac's Tailscale address to it, so the phone reaches the page from
 # anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
-# `archon-bar` is recorded here for its own installer, which install.sh neither builds nor writes.
+# `archon-bar` is recorded here for its own installer, which install.sh
+# neither builds nor writes. One login job needs no tick here: install.sh always
+# writes factory.gm, which starts the GM's pane at login on every Mac, because the GM
+# runs whenever the Mac is on (fac-as77.31.4).
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
@@ -118,9 +121,12 @@ PHONE=none
 
 # Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
 # and into that folder alone. Default: none, so a fresh Mac runs its Managers on the core
-# alone: the Needed group, the Factory skills, the four Manager extensions and herdr's pi
+# alone: the Needed group, the Factory skills, the nine Manager extensions and herdr's pi
 # integration. A Mac whose Managers keep packages of their own names them here, working
-# like RUN_PACKAGES above. Hand-edited; no setup step writes it.
+# like RUN_PACKAGES above. A Manager loads a package's skills only from a local path, an
+# npm: source or a git:github.com/<owner>/<repo> source: a package named in any other form
+# still loads its extensions in the Managers, but its skills do not load. Hand-edited; no
+# setup step writes it.
 PM_PACKAGES=
 
 # Extra pi extension files the Project Managers' pi folder loads, as a space-separated list of

@@ -14,6 +14,8 @@ reads it from there instead of from a label.
     factory answer <ask> <words>                                   record the Human's answer
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
+    factory out-of-work --project <repo>                           has this project run out of work?
+    factory stuck "<what the project waits on>"                    tell the GM this project is stuck outside itself
     factory land <epic id>                                         land an approved Epic
     factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
@@ -56,9 +58,14 @@ and no label: the gate waits in Archon's queue already and is answered there wit
 id, and a label would make `factory asks` read a second, stale copy of it.
 
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
-in full in the pane: the pane is the only way the Human sees it. It tells no other program
-and starts none, so a Profile that still names retired keys
-changes nothing. The Ask's comment also records the pane that asked it, from the caller's
+in full in the pane: the pane is the only way the Human sees it in full. It also leaves a
+one-line real-time event in the GM's Notice file through bin/tell-pm, naming the project
+and the new question, so the GM hears of it between the person's messages to it rather
+than only when the person next asks (fac-as77.31.4). That event is attempted only after
+the Ask is recorded, so its failure is a warning, not the command's failure: the command
+still prints that the question must be shown in full in the pane and ends well, so a
+Manager seeing it never retries into a duplicate Ask. A Profile that still names retired
+keys changes nothing there either. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
 recorded, and such an Ask is read as the project's Project Manager's.
@@ -90,6 +97,21 @@ line (fac-oa9). A project whose .archon/.env names no FACTORY_PM_AGENT, and whos
 records no asker, still records the answer, because the answer in state is what the
 Project Manager's status check finds, and reports the Notice it could not leave.
 
+`factory answer --gm [--reason <why>] <ask> <words>` is the GM's form of the same
+command, for a decision the person has granted it: the grants are one kind of
+decision per line in `grants` in the GM's state folder
+(`~/.local/state/factory/gm/`), which the GM changes only on the person's word, and
+a new install's list is empty. The GM-marked form is accepted only on a standing
+grant for the Ask's kind — today spec approval, for a spec-review Ask — and
+refuses, writing nothing, when the list names none. It records the answer as the
+GM's, on the standing grant, in the Bead comment and in the Notice to the pane
+that asked, and `factory asks` shows such an answered Ask as the GM's, so a
+Manager or a screen tells it from the person's own answer. Every GM decision is
+also appended to `decided` beside the grants: one line with what was decided,
+when, why — the reason given, or the standing grant itself — and the undo where
+one exists, reopening the Ask. A GM-marked answer is a Bead Ask's answer only:
+the GM answers no Human gate under a grant (fac-as77.31.7).
+
 `factory land <epic id>` lands a finished Epic on the project's landing branch (its
 `FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
 one, else main; bin/landing-branch is the one reader, and a landing branch the Profile
@@ -120,7 +142,11 @@ with the landing titled "Epic <id>: <title>, landed by Archon Run <run id>" (lan
 factory land where no Run lands it) in its pull request and squash commit — a Bead's
 landing, which passes no title, keeps its current one (fac-as77.70.1) —
 the way the project lands, so protected targets still apply (and, under --onto, are
-refused here first) and, the landing having happened, the main checkout is
+refused here first); where that target is main, the
+landing also leaves a one-line accumulated event for the GM through bin/tell-pm
+--accumulated, so the GM meets it with the person's next message rather than being woken
+for it, and a landing on develop leaves none until a promotion moves the work onto main
+(fac-as77.31.5), and, the landing having happened, the main checkout is
 fast-forwarded to the target and the project's AFTER_LAND command, when its
 `.archon/.env` names one, runs there in the background logging to a file the output
 names (fac-mre8.39);
@@ -143,8 +169,9 @@ landing closes nothing and leaves the Epic open, as it left everything else stan
 `factory land --promote` moves develop onto main the same way, after its own landing
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
-with no develop, and one approval promotes once, the way an Epic approval lands once.
-A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+with no develop, and one approval promotes once, the way an Epic approval lands once. A
+promotion that happened leaves the same one-line accumulated event for the GM, naming the
+Epics it carried (fac-as77.31.5). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
 words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -248,6 +275,24 @@ inside the budget and leaves the rest for the next — instead of running past
 pi-herdr-ding's 2-second kill on the arrival turn and sounding without ever reading
 presence (fac-as77.37.4).
 
+`factory out-of-work --project <repo>` is machinery for the check at the end of each
+Project Manager turn, which project-manager/out-of-work.ts runs: it reads the project's
+Beads the way the status check does — any Bead in progress is work building, and
+`bd ready --exclude-type=spike,epic` is work ready to start — and when neither exists it
+leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project.
+It writes the project's folder in gm.out-of-work beside the GM's Notice file once that
+line is sent, and sends nothing while the mark stands; a check that finds work again
+takes the mark away, so the next run-out sends again: once per run-out, not every turn.
+A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
+because a check that cannot see the state must not claim a project ran out of work on
+a guess (fac-as77.31.6).
+
+`factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
+real-time line in the GM's Notice file naming the project and what it waits on. Sending
+it is the Project Manager's judgment — a sign-in only the person can do, the other Mac,
+another project's release — so no script decides it and the command only carries the
+line: it ends nonzero and tells the GM nothing when tell-pm cannot leave the line, so
+the Project Manager sees the block still waits to be sent (fac-as77.31.6).
 `factory gm-send "<line>" [files or folders...]` sends one line, and any files or folders
 named after it, to the other Mac's GM (fac-as77.48.1; files in fac-as77.48.2): the two-
 computer link of fac-as77.48, beside the single-Mac Factory above, which needs no peer and
@@ -463,10 +508,35 @@ FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.
 SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
+# The mark that a project already sent the GM its out-of-work line for the run-out it is
+# in, beside the GM's Notice file: one project folder a line, so the end-of-turn check
+# sends once per run-out and a check that finds work again clears the project's line
+# (fac-as77.31.6).
+GM_OUT_OF_WORK = os.path.join(FACTORY_ROOT, "notices", "gm.out-of-work")
+# The GM's own state folder, beside its councils: `grants` is the one short list
+# of the kinds of decision the person has granted the GM, one kind a line, which
+# the GM changes only on the person's word, and `decided` beside it holds one
+# receipt line for every decision the GM makes under a grant (fac-as77.31.7).
+# A new install's grants list is empty: install creates the file empty, and a
+# missing file reads as no grants at all.
+GM_STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "factory", "gm")
+GM_GRANTS = os.path.join(GM_STATE_DIR, "grants")
+GM_DECIDED = os.path.join(GM_STATE_DIR, "decided")
+# The one standing grant there is today, spec approval, and the standing grant each
+# kind of Ask can be answered under, by the kind's name on the grants list: a
+# spec-review Ask is answered under spec approval, and an Ask of any other kind has
+# no grant to stand on (fac-as77.31.7).
+SPEC_APPROVAL_GRANT = "spec approval"
+GM_GRANTS_BY_KIND = {"spec-review": SPEC_APPROVAL_GRANT}
+# How a GM-marked answer opens on the Bead, as "The Human's answer" opens the
+# person's: `factory asks` reads a GM answer back by this opening and the grant
+# it names, so an answered Ask shows as the GM's rather than the person's.
+GM_ANSWER_PREFIX = "The GM's answer, "
 USAGE = (
-    "usage: factory ask <bead id> <kind> <question> | factory answer <ask> <words> "
+    "usage: factory ask <bead id> <kind> <question> | factory answer [--gm [--reason <why>]] <ask> <words> "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
+    "| factory out-of-work --project <repo> | factory stuck <words> "
     "| factory roadmap [--json] "
     "| factory floor [<priority>|none] "
     "| factory spaces [--close] "
@@ -785,6 +855,66 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
+def tell_gm(line, accumulated=False):
+    """Leaves one dated line for the GM through bin/tell-pm, or says why not.
+
+    The line goes with --known, the pane name its caller derived rather than typed by
+    hand, like every other Notice this command leaves: tell-pm dates it and flattens
+    it to the one line the Notice reader delivers. With accumulated, the line goes to
+    the GM's second file instead (gm.accumulated, fac-as77.31.5), never to its Notice
+    file, so no Notice reader delivers it and the GM is handed it when the person next
+    sends it a message. True when the line is left; on failure tell-pm's own words are
+    passed on and False comes back, so each caller decides what the failure means for
+    the work it already did (fac-as77.31.6).
+    """
+    flags = ["--known", "--accumulated"] if accumulated else ["--known"]
+    told = subprocess.run(
+        [os.path.join(BIN, "tell-pm"), *flags, "gm", line], capture_output=True, text=True
+    )
+    if told.returncode != 0:
+        sys.stderr.write(told.stderr)
+        return False
+    return True
+
+
+def tell_gm_of_new_ask(record):
+    """Leaves the one-line real-time event for a new Ask in the GM's Notice file.
+
+    The line goes through bin/tell-pm with --known, the pane name its caller derived
+    rather than typed by hand, like every other Notice this command leaves: tell-pm dates
+    it and flattens a question over several lines to the one line the Notice reader
+    delivers. It runs only after the Ask is recorded, so a failure here is a warning,
+    never the command's failure: `factory ask` ends well and still prints that the
+    question must be shown in full in the pane, so a Manager seeing the warning never
+    retries into a duplicate Ask. The GM still meets the question on a fresh read of
+    the board when the person next talks to it.
+    """
+    notice = (
+        f"New question waiting on the person in {record['project']} "
+        f"({record['bead']}, {record['kind']}): {record['question']}"
+    )
+    if not tell_gm(notice):
+        sys.stderr.write(
+            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
+            "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
+        )
+
+
+def tell_gm_of_work_reaching_main(line):
+    """Leaves one accumulated line for the GM saying work reached main in a project.
+
+    The line goes through bin/tell-pm with --known and --accumulated, so it is dated and
+    kept in the GM's second file beside its Notice file (gm.accumulated), never in the
+    Notice file itself: no Notice reader delivers it, and the GM is handed it when the
+    person next sends it a message (fac-as77.31.5). It runs only after the landing
+    happened, so a failure here is a warning, never the landing command's failure: the
+    work is already on main, and failing would invite a retry on an approval already spent.
+    """
+    if not tell_gm(line, accumulated=True):
+        sys.stderr.write(
+            f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
+            "so the GM has not heard of it yet\n"
+        )
 def sending_mac():
     """This Mac's name as the other Mac's GM will read it in its Notice: the hostname.
 
@@ -976,7 +1106,9 @@ def ask(argv):
         # A fresh landing Ask starts unused: whatever an earlier approval landed is
         # history, and this Ask's answer must be asked for again (fac-as77.1.5).
         bd_write(bead, "label", "remove", bead, LANDING_USED)
-    # The pane is the only way the Human sees this Ask, and the line says so plainly.
+    # The GM hears of the new question at once, between the person's messages to it.
+    tell_gm_of_new_ask(record)
+    # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
     delivery = "show the question in full in the pane."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
@@ -1140,23 +1272,32 @@ def project_asks(repo):
             if bead["id"] in seen:
                 continue
             seen.add(bead["id"])
-            fields, readable, _index = latest_ask_fields(repo, bead["id"])
+            fields, readable, index = latest_ask_fields(repo, bead["id"])
             if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
                 continue
             if fields:
-                found.append(
-                    {
-                        "project": project,
-                        "kind": fields["kind"],
-                        "bead": bead["id"],
-                        "status": status,
-                        "question": fields["question"],
-                        "how_to_answer": fields["how_to_answer"],
-                        "asked": fields["asked"],
-                        "asking_pane": fields.get("asking_pane") or manager_pane,
-                    }
-                )
+                entry = {
+                    "project": project,
+                    "kind": fields["kind"],
+                    "bead": bead["id"],
+                    "status": status,
+                    "question": fields["question"],
+                    "how_to_answer": fields["how_to_answer"],
+                    "asked": fields["asked"],
+                    "asking_pane": fields.get("asking_pane") or manager_pane,
+                }
+                # A GM-marked answer after the Ask shows the Ask as the GM's,
+                # on its standing grant, in both forms of the list; the
+                # person's own answer carries neither field (fac-as77.31.7).
+                if index is not None:
+                    comments = bd_json("-C", repo, "comments", bead["id"], "--json")
+                    if isinstance(comments, list):
+                        grant = gm_grant_of_answers(comments[index + 1 :])
+                        if grant:
+                            entry["answered_by"] = "gm"
+                            entry["grant"] = grant
+                found.append(entry)
     return found
 
 
@@ -1298,6 +1439,8 @@ def asks(argv):
         heading = f"{ask['project']}  {ask['bead']}  {ask['kind']}  {ask['status']}  asked {ask['asked']}"
         if ask.get("asking_pane"):
             heading += f"  asked by {ask['asking_pane']}"
+        if ask.get("answered_by") == "gm":
+            heading += f"  answered by the GM on the standing grant {ask.get('grant', '')}".rstrip()
         print(heading)
         for line in ask["question"].split("\n"):
             print(f"  {line}")
@@ -1767,6 +1910,130 @@ def quiet(argv):
         )
 
 
+def out_of_work_marks():
+    """The project folders gm.out-of-work marks as already told, one folder a line.
+    A mark file no one can read marks none, so the next check sends rather than
+    stays silent on a guess the other way (fac-as77.31.6)."""
+    try:
+        with open(GM_OUT_OF_WORK) as handle:
+            return [marked for marked in handle.read().splitlines() if marked]
+    except OSError:
+        return []
+
+
+def out_of_work_told(repo):
+    """Whether this run-out already sent the GM its out-of-work line: the project's
+    folder stands in gm.out-of-work beside the GM's Notice file (fac-as77.31.6)."""
+    return repo in out_of_work_marks()
+
+
+def mark_out_of_work_told(repo):
+    """Writes this run-out's mark, once the GM's line is safely left, so the next
+    turn's check sends nothing new."""
+    if out_of_work_told(repo):
+        return
+    os.makedirs(os.path.dirname(GM_OUT_OF_WORK), exist_ok=True)
+    with open(GM_OUT_OF_WORK, "a") as handle:
+        handle.write(repo + "\n")
+
+
+def clear_out_of_work_told(repo):
+    """Takes this run-out's mark away when a check finds work again, so the next
+    run-out sends a fresh line. An empty mark file is removed whole."""
+    marked = out_of_work_marks()
+    if repo not in marked:
+        return
+    remaining = [folder for folder in marked if folder != repo]
+    if remaining:
+        with open(GM_OUT_OF_WORK, "w") as handle:
+            handle.write("\n".join(remaining) + "\n")
+    else:
+        try:
+            os.unlink(GM_OUT_OF_WORK)
+        except OSError:
+            pass
+
+
+def project_out_of_work(repo):
+    """Whether the project has run out of work, or None when bd could not answer.
+
+    Two script reads of the project's Beads, never a model call: a Bead in progress
+    is work building — claimed work of any kind counts, a Decision waiting on the
+    Human or a wayfinding spike included, so the check stays silent while any of it
+    stands — and `bd ready --exclude-type=spike,epic`, the status check's own read,
+    is work ready to start. Out of work is both lists empty, both read completely;
+    a read that fails or answers with something other than its list is None, never
+    an empty list (fac-as77.31.6).
+    """
+    building = bd_json("-C", repo, "list", "--status=in_progress", "--json", "--limit", "0")
+    if not isinstance(building, list):
+        return None
+    if building:
+        return False
+    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "0")
+    if not isinstance(ready, list):
+        return None
+    return not ready
+
+
+def out_of_work(argv):
+    """Sends the GM one out-of-work line for this run-out, and no second one.
+
+    It takes the project folder as --project, with ~ and a link resolved, the way
+    `factory quiet` does, and reads the project's state from there. Work found
+    clears the run-out's mark and sends nothing; no work sends one line and writes
+    the mark, unless the mark already stands, when it sends nothing. A read that
+    cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
+    leave ends nonzero with no mark written, so the next turn's check tries again:
+    the caller is a Project Manager's turn-end script, which ignores the answer,
+    and a person running it by hand sees why nothing was sent (fac-as77.31.6).
+    """
+    project = None
+    while argv:
+        if argv[0] == "--project":
+            if len(argv) < 2:
+                sys.exit(f"factory: --project needs the repo to ask about\n{USAGE}")
+            project = argv[1]
+            argv = argv[2:]
+        else:
+            sys.exit(f"factory: out-of-work does not take '{argv[0]}'\n{USAGE}")
+    if project is None:
+        sys.exit(f"factory: out-of-work needs --project <repo>\n{USAGE}")
+    repo = os.path.realpath(os.path.expanduser(project))
+    name = project_name(repo)
+    is_out_of_work = project_out_of_work(repo)
+    if is_out_of_work is None:
+        sys.exit(f"factory: out-of-work could not read {name}'s ready or building work")
+    if not is_out_of_work:
+        clear_out_of_work_told(repo)
+        return
+    if out_of_work_told(repo):
+        return
+    if not tell_gm(f"{name} is out of work: nothing ready and nothing building"):
+        sys.exit(f"factory: out-of-work could not tell gm that {name} is out of work")
+    mark_out_of_work_told(repo)
+
+
+def stuck(argv):
+    """Sends the GM one stuck line for the project this command runs in.
+
+    The words are what the project waits on outside itself, in the Project
+    Manager's judgment, given as one quoted line the way `factory ask` takes its
+    question; the rest of the words still make the one block named. The project is
+    the folder the command runs in, named the way its Asks name it. A line
+    tell-pm cannot leave ends nonzero with tell-pm's words passed on, and nothing
+    claims the GM was told, so the Project Manager can send it again
+    (fac-as77.31.6)."""
+    if not argv:
+        sys.exit(f"factory: stuck needs what the project waits on\n{USAGE}")
+    words = " ".join(argv)
+    name = project_name(os.getcwd())
+    line = f"{name} is stuck: {words}"
+    if not tell_gm(line):
+        sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
+    print(f"factory: {line}; the GM has been told.")
+
+
 def due_moment(stamp):
     """The moment a root Bead's due date names, or None when it names none or no date.
 
@@ -2077,18 +2344,92 @@ def roadmap(argv):
             print(f"{entry['project']}: {entry['note']}")
 
 
-def answer_comment(text):
-    """The Human's answer as the Bead records it, dated, for every kind of Ask."""
-    return f"The Human's answer, {datetime.now().strftime('%Y-%m-%d %H:%M')}: {text}"
+def gm_grants():
+    """The kinds of decision the person has granted the GM, one a line in `grants`.
+
+    A grants list no one can read — a new install's before install made it, say —
+    grants nothing: the GM has no standing to decide, and a GM-marked answer is
+    refused rather than taken on trust (fac-as77.31.7).
+    """
+    try:
+        with open(GM_GRANTS) as handle:
+            return [line.strip() for line in handle.read().splitlines() if line.strip()]
+    except OSError:
+        return []
 
 
-def record_answer(bead, words):
-    """Writes the Human's answer into state: the dated comment, then the label swap.
+def on_the_standing_grant(grant):
+    """How an answer names the standing grant it stood on, in the Bead, the Decided
+    list and the Notice to the asking pane (fac-as77.31.7)."""
+    return f'on the standing grant "{grant}"'
+
+
+def answer_comment(text, grant=None):
+    """An answer as the Bead records it, dated, for every kind of Ask.
+
+    The person's answer opens "The Human's answer"; a GM-marked answer opens
+    "The GM's answer" and names the standing grant it stood on, so the Bead
+    itself tells the two from each other (fac-as77.31.7).
+    """
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if grant:
+        return f"{GM_ANSWER_PREFIX}{stamp}, {on_the_standing_grant(grant)}: {text}"
+    return f"The Human's answer, {stamp}: {text}"
+
+
+def record_gm_decision(bead, kind, words, grant, reason):
+    """Appends one GM decision to the Decided list beside the grants.
+
+    One line carries what was decided, when, why — the reason the GM gave, or the
+    standing grant itself when it gave none — and the undo where one exists:
+    reopening the Ask, which for a Spec approval puts the spec-review Ask back
+    to the person. The answer is already on the Bead when this runs, so a list
+    that cannot be written warns and changes nothing else (fac-as77.31.7).
+    """
+    def one_line(text):
+        return " ".join(str(text).split())
+
+    why = f"{one_line(reason)} ({on_the_standing_grant(grant)})" if reason else on_the_standing_grant(grant)
+    line = (
+        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}; "
+        f"what: GM answered {kind} Ask {bead} in {project_name(os.getcwd())}: {one_line(words)}; "
+        f"why: {why}; undo: reopen the {kind} Ask on {bead}\n"
+    )
+    try:
+        os.makedirs(GM_STATE_DIR, exist_ok=True)
+        with open(GM_DECIDED, "a") as handle:
+            handle.write(line)
+    except OSError as failure:
+        sys.stderr.write(
+            f"factory: warning: recorded the GM's answer on {bead}, but the Decided list "
+            f"at {GM_DECIDED} could not be written: {failure}\n"
+        )
+
+
+def gm_grant_of_answers(comments):
+    """The standing grant words of a GM-marked answer among later comments, or None.
+
+    `factory asks` reads an answered Ask's showing from the answer comment that
+    follows its Ask: a GM-marked one opens with GM_ANSWER_PREFIX and names its
+    grant, and that grant is what the list shows; one naming none reads as spec
+    approval, the only grant there is today (fac-as77.31.7).
+    """
+    for comment in comments:
+        text = comment_text(comment)
+        if text.startswith(GM_ANSWER_PREFIX):
+            named = re.search(r'on the standing grant "([^"]+)"', text)
+            return named.group(1) if named else SPEC_APPROVAL_GRANT
+    return None
+
+
+def record_answer(bead, words, grant=None):
+    """Writes an answer into state: the dated comment, then the label swap.
 
     The answer goes on the Bead before the label moves, so an Ask labelled answered always
-    carries the words its status promises.
+    carries the words its status promises. A grant names a GM-marked answer, recorded
+    as the GM's on that standing grant rather than as the person's.
     """
-    bd_write(bead, "comments", "add", bead, answer_comment(words))
+    bd_write(bead, "comments", "add", bead, answer_comment(words, grant))
     bd_write(bead, "label", "remove", bead, LABEL)
     bd_write(bead, "label", "add", bead, ANSWERED)
 
@@ -2355,7 +2696,7 @@ def answer_manager(bead, asking_pane, repo):
     return pane, main, MANAGER_START
 
 
-def tell_asking_pane(bead, words, asking_pane):
+def tell_asking_pane(bead, words, asking_pane, grant=None):
     """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
@@ -2376,6 +2717,8 @@ def tell_asking_pane(bead, words, asking_pane):
     the Bead — state first, as it was written — and the command ends well saying no
     Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
     started) is reported as that failure, non-zero, never as no Manager running.
+    A grant names a GM-marked answer: the Notice and this command's lines then
+    say the GM answered on that standing grant, never the Human (fac-as77.31.7).
     """
     repo = os.getcwd()
     project = project_name(repo)
@@ -2384,11 +2727,14 @@ def tell_asking_pane(bead, words, asking_pane):
     # as every answer was; only a pane with no running Manager needs one started, and
     # answer_manager says which one that is.
     pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    # How the record is named in this command's own lines: the person's answer as
+    # ever, or the GM's on its standing grant, so no line here calls a GM decision
+    # the Human's (fac-as77.31.7).
+    recorded = f"recorded the GM's answer on {bead}" if grant else f"recorded the Human's answer on {bead}"
+    if grant:
+        recorded += f" {on_the_standing_grant(grant)}"
     if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
-        print(
-            f"factory: recorded the Human's answer on {bead}; {pane} is the asking pane "
-            "itself, so no Notice was left."
-        )
+        print(f"factory: {recorded}; {pane} is the asking pane itself, so no Notice was left.")
         return
     started = False
     no_manager = False
@@ -2410,21 +2756,25 @@ def tell_asking_pane(bead, words, asking_pane):
     except ManagerNotStarted:
         no_manager = True
     if no_manager:
-        print(f"factory: recorded the Human's answer on {bead}, but no Manager is running to act on it.")
+        print(f"factory: {recorded}, but no Manager is running to act on it.")
         return
     # --known: the pane above came from the Ask's record or the project's .env, recorded
     # state rather than a name typed at send time, so tell-pm leaves the Notice without
     # its hand-typed-name check (fac-mre8.26).
     tell_pm = os.path.join(BIN, "tell-pm")
-    notice = f"The Human answered Ask {bead} in {project}: {words}"
+    notice = (
+        f"The GM answered Ask {bead} in {project} {on_the_standing_grant(grant)}: {words}"
+        if grant
+        else f"The Human answered Ask {bead} in {project}: {words}"
+    )
     told = subprocess.run([tell_pm, "--known", pane, notice], capture_output=True, text=True)
     if told.returncode != 0:
         sys.stderr.write(told.stderr)
-        sys.exit(f"factory: recorded the Human's answer on {bead}, but bin/tell-pm could not tell {pane}")
+        sys.exit(f"factory: {recorded}, but bin/tell-pm could not tell {pane}")
     if started:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}; started {pane}.")
+        print(f"factory: {recorded} and told {pane}; started {pane}.")
     else:
-        print(f"factory: recorded the Human's answer on {bead} and told {pane}.")
+        print(f"factory: {recorded} and told {pane}.")
 
 
 def login_shell_path():
@@ -2543,7 +2893,27 @@ def answer(argv):
     is refused and nothing is written, so a late relay or a second tap changes nothing.
     A gate's answer goes to Archon, whose queue is its state; a Bead id names no Run, so an
     answer to a Bead that begins with "approve" or "reject" still goes to the Bead.
+
+    The GM-marked form (--gm, with its --reason when the GM gives one) answers
+    only an open Bead Ask on a standing grant for its kind, records the answer
+    as the GM's on that grant, and appends the decision to the Decided list;
+    see the module docstring (fac-as77.31.7).
     """
+    # The GM's flags stand before the Ask, so the words themselves stay untouched:
+    # --gm marks the answer as the GM's, --reason gives the why its Decided line
+    # carries, and either flag makes the answer GM-marked.
+    gm = False
+    gm_reason = None
+    while argv and argv[0] in ("--gm", "--reason"):
+        if argv[0] == "--gm":
+            gm = True
+            argv = argv[1:]
+        else:
+            if len(argv) < 2:
+                sys.exit(f"factory: --reason needs the why after it\n{USAGE}")
+            gm = True
+            gm_reason = argv[1].strip() or None
+            argv = argv[2:]
     if len(argv) < 2:
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{USAGE}")
     ask_id, *words = argv
@@ -2561,6 +2931,8 @@ def answer(argv):
         if isinstance(item, dict):
             if not is_human_gate(item):
                 sys.exit(f"factory: Run {ask_id} waits on something other than a Human gate, so nothing was answered")
+            if gm:
+                sys.exit(f"factory: the GM answers no Human gate under a grant, so nothing was recorded for {ask_id}")
             answer_gate(ask_id, words)
             return
         if isinstance(waiting, dict) and waiting.get("ok"):
@@ -2576,6 +2948,24 @@ def answer(argv):
     # The asking pane is read before the answer is written, from the Ask as it was put in.
     fields, _readable, _index = latest_ask_fields(os.getcwd(), ask_id)
     asking_pane = fields.get("asking_pane") or None if fields else None
+    # A GM-marked answer stands only on a standing grant for this Ask's kind, read
+    # from the grants list the person keeps: without one the command refuses
+    # before anything is written, so no Manager can mistake an ungranted GM
+    # decision for the person's answer (fac-as77.31.7).
+    grant = None
+    if gm:
+        kind = fields.get("kind") if fields else None
+        grant = GM_GRANTS_BY_KIND.get(kind)
+        if not grant:
+            sys.exit(
+                f"factory: the GM has no standing grant to answer a {kind or 'unknown kind'} Ask, "
+                f"so nothing was recorded for {ask_id}"
+            )
+        if grant not in gm_grants():
+            sys.exit(
+                f'factory: the GM cannot answer {ask_id}: the grants list names no "{grant}" '
+                "standing grant, so nothing was recorded"
+            )
     # A landing answered with a plain no goes back to the Epic Manager, not to the Project
     # Manager who put the landing Ask: the Epic Manager reworks what the Human's words name
     # (fac-as77.1.5). A landing Ask on the project's root Bead is a promotion, which has no
@@ -2593,8 +2983,10 @@ def answer(argv):
         is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
     if landing_rejection and not is_the_root_bead:
         asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
-    record_answer(ask_id, joined)
-    tell_asking_pane(ask_id, joined, asking_pane)
+    record_answer(ask_id, joined, grant)
+    if grant:
+        record_gm_decision(ask_id, fields.get("kind"), joined, grant, gm_reason)
+    tell_asking_pane(ask_id, joined, asking_pane, grant)
 
 
 def run_command(args, cwd):
@@ -4269,6 +4661,8 @@ def land_epic(epic, onto=None):
         sys.exit(
             f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
         )
+    if target == "main":
+        tell_gm_of_work_reaching_main(f"Work reached main in {project}: {epic} landed on main ({reason})")
     print(
         f"factory: landed {epic} on {target} ({reason}), {outcome}, "
         f"and removed its worktree at {worktree}."
@@ -4356,7 +4750,7 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed, _landing_note = run_bin_land(
+        landed, landing_note = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
     finally:
@@ -4370,6 +4764,10 @@ def land_promote():
     label_bead(main, root_id, LANDING_USED)
     for epic_id, _title in carried:
         label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
+    carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
+    tell_gm_of_work_reaching_main(
+        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing_note or 'promoted by factory land --promote'})"
+    )
     print(f"factory: promoted develop onto main for {project}.")
 
 
@@ -4747,6 +5145,10 @@ def main(argv):
         asks(rest)
     elif verb == "quiet":
         quiet(rest)
+    elif verb == "out-of-work":
+        out_of_work(rest)
+    elif verb == "stuck":
+        stuck(rest)
     elif verb == "land":
         land(rest)
     elif verb == "roadmap":

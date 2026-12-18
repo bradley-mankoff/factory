@@ -24,7 +24,11 @@
 # job that starts Archon's web page at login, and `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2). Project Managers
+# writes nothing outside the Factory's folders but one job since fac-as77.31.4: factory.gm,
+# which starts the GM's pane at login on every Mac with no setting naming it, because
+# the GM runs whenever the Mac is on, and the GM grants file
+# (`~/.local/state/factory/gm/grants`), which every install touches with no setting
+# naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
 # ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
@@ -165,8 +169,9 @@ ensure_homebrew_env() {
 }
 
 # Whether the Profile names one add-on. Every step install takes outside the Factory's
-# folders runs only when the Profile names its add-on, so a neutral Profile's install
-# writes nothing outside them (fac-amz.5, fac-0r6.2). FACTORY_ADDONS holds the Factory's
+# folders runs only when the Profile names its add-on, except the GM's login job and
+# grants file, which every install writes with no setting naming them, so a neutral
+# Profile's install writes nothing else outside them (fac-amz.5, fac-0r6.2, fac-as77.31.4, fac-as77.31.7). FACTORY_ADDONS holds the Factory's
 # own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
 # the person's ticks there. An unset list, from a Profile written before the key existed,
 # names nothing, so such a Mac keeps the core alone until its person opts in.
@@ -563,7 +568,7 @@ install_bridge() {
 # helper looks: a tool the helper already finds, on PATH or in a Mac's tool folders, is left
 # alone, so both Macs keep the build fac-1vm6.1 put in ~/.local/bin and no network is spent;
 # otherwise uv installs it into the Factory's own tools folder, which the helper searches even
-# when a Run's shell has launchd's bare PATH, so a neutral Profile's install still writes
+# when a Run's shell has launchd's bare PATH, so that step still writes
 # nothing outside the Factory's folders (fac-amz.5). Re-running converges: a tool already in
 # place is left alone. A Mac without uv, or a failed install, is reported without stopping the
 # rest, and a Run there reviews from the diff alone.
@@ -639,7 +644,7 @@ install_manager_archon_skill() {
 	rmdir "$pm_dir/.claude" 2>/dev/null || true
 	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
 	# answered only with factory answer, never with archon approve, respond or answer,
-	# with one line why. The Project Manager's instructions keep the authoritative rule;
+	# with one line why. The Epic Manager's file, em.md, keeps the authoritative rule;
 	# the stamp sits after the frontmatter block, never before it: pi's parseFrontmatter
 	# reads frontmatter only at the top of the file, so a stamp on top loads the skill
 	# with no name (fac-2oty). The stamp is the reminder where the wrong verb would
@@ -890,6 +895,13 @@ install_factory() {
 		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
 	fi
 	touch "$config/projects"
+	# The GM's grants list (fac-as77.31.7): the kinds of decision the person has granted
+	# the GM, one a line in its state folder beside its councils. A new install's list
+	# is empty, so touch makes the file when it is missing and leaves a list the person
+	# already granted byte for byte as it was; the Decided list beside it is made by
+	# the first GM decision itself.
+	mkdir -p "$HOME/.local/state/factory/gm"
+	touch "$HOME/.local/state/factory/gm/grants"
 	install_versions
 	install_code_review_graph
 	# The wrapper on PATH points Archon at the Profile's Archon home and Workflow library.
@@ -1040,8 +1052,10 @@ WRAPPER
 	# The web search a Manager's agents use (fac-691). It is an npm package from another author,
 	# so it is installed here by its pinned source rather than through pi_packages.
 	pi_install "$pm_dir" "npm:$web_search"
-	# The Factory skills, linked from their one installed copy, so a Manager reads the
-	# planning, engineering and record-demo skills and no second copy exists. A dangling link
+	# The Factory skills, linked from their one installed copy, so each Manager reads its
+	# own role's skills from there (bin/manager-skills prints them for
+	# project-manager/start and project-manager/gm to name with --skill) and no second
+	# copy exists. A dangling link
 	# to a skill the repo no longer ships is removed first, so a dropped skill does not
 	# linger.
 	for link in "$pm_dir/skills"/*; do
@@ -1076,15 +1090,17 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The eight extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The nine extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
 	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
-	# session activity store (fac-0r6.5), the model-roles block that warns at a Manager's
-	# start and refuses its prompts while a Factory role has no model (fac-as77.29.3) and
-	# the Ask reminder that sends a Manager back to put a question-only ending in as an
-	# Ask (fac-mre8.36), linked from the installed project-manager/ folder so this one
-	# folder holds them and start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups model-roles ask-reminder; do
+	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
+	# by telling the GM when its project runs out of work (fac-as77.31.6), the
+	# model-roles block that warns at a Manager's start and refuses its prompts while
+	# a Factory role has no model (fac-as77.29.3), and the Ask reminder that sends a
+	# Manager back to put a question-only ending in as an Ask (fac-mre8.36),
+	# linked from the installed project-manager/ folder so this one folder holds them and
+	# start passes no extension paths of its own.
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -1281,6 +1297,9 @@ WRAPPER
 	# The hub page's server at login, only where the Profile names the hub add-on, with
 	# its Tailscale forwarding where the Profile names Tailscale serving (fac-ook.2).
 	if addon_on hub; then publish_hub; fi
+	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
+	# the Mac is on, so unlike the jobs above this one is no add-on's to tick (fac-as77.31.4).
+	gm_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -1469,6 +1488,38 @@ board_job() {
 PLIST
 )
 	login_job factory.bdui "$new"
+}
+
+# The GM's pane, as its own launchd job started at login on every Mac, with no setting
+# naming it (fac-as77.31.4). The job runs bin/gm-login, which opens the GM's herdr pane
+# in the Profile's projects folder and starts project-manager/gm in it, opening nothing
+# when a GM already runs; running the GM launcher under launchd itself would exec pi
+# with no pane. Loading the job runs bin/gm-login today, so the GM is up from this
+# install, and login_job reloading only when the plist text changes leaves a running
+# GM alone at a later install. AbandonProcessGroup is load-bearing: when a job dies,
+# launchd kills every process still in the job's process group, and bin/gm-login
+# starts the herdr server itself in the background on a Mac with no factory.herdr job.
+# Without the key that server — and the GM's pane with it — dies the moment gm-login
+# exits, which is exactly the neutral-Profile Mac this job exists for. A Mac running
+# factory.herdr is unaffected either way: that job owns its server.
+gm_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.gm</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/gm-login</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.gm "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at

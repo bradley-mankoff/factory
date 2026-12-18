@@ -47,6 +47,7 @@ function makeHarness(options: Options = {}) {
 	let project = path.join(root, "Projects", "radio-silence");
 	const herdrLog = path.join(root, "herdr.log");
 	const noticeFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.md");
+	const accumulatedFile = path.join(home, ".local", "share", "factory", "notices", "gm.accumulated");
 	const heldFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.held");
 	const statusFile = path.join(home, ".local", "share", "factory", "notices", "pm-radio-silence.status");
 	fs.mkdirSync(home, { recursive: true });
@@ -131,7 +132,7 @@ exit 0
 	/** What the command reported: its exit code, what it printed and its error output. */
 	type RunResult = { status: number | null; stdout: string; stderr: string };
 
-	function run(line: string, folder = project): RunResult {
+	function run(line: string, folder = project, sender?: string): RunResult {
 		// No inherited HERDR_ variables reach the command: a Run started from a Project
 		// Manager's pane inherits that pane's id, and report-pm calls herdr itself (fac-v8yg).
 		// The test's own HERDR_ control variables for the stub are added back below.
@@ -143,6 +144,10 @@ exit 0
 
 		// A runner that sets PYTHONDONTWRITEBYTECODE would hide a bytecode cache this command writes itself.
 		delete base.PYTHONDONTWRITEBYTECODE;
+		// The sending Manager is named per run, so a runner pane's own name never leaks in.
+		delete base.FACTORY_PM_AGENT;
+
+		if (sender) {base.FACTORY_PM_AGENT = sender;}
 
 		const result = spawnSync(command, [folder, line], {
 			cwd: home,
@@ -170,7 +175,10 @@ exit 0
 	/** The reports kept for the pane's next session: one dated line a report, beside the Notice file. */
 	const held = (): Array<string> => linesOf(heldFile);
 
-	return { root, project, run, calls, notices, held, scratchBin: scratchBin ?? "" };
+	/** The copies kept for the GM's second file: one dated line a request between Project Managers. */
+	const accumulated = (): Array<string> => linesOf(accumulatedFile);
+
+	return { root, project, run, calls, notices, held, accumulated, scratchBin: scratchBin ?? "" };
 }
 
 void test("a report to a project whose Project Manager is running is left at once, with no pane opened", () => {
@@ -182,6 +190,51 @@ void test("a report to a project whose Project Manager is running is left at onc
 	assert.deepEqual(h.calls(), ["pane list"], "herdr is only asked which panes run");
 	assert.equal(h.notices().length, 1);
 	assert.match(h.notices()[0], /Run 50ae54e5 for Bead fac-61f ended merged\.$/);
+});
+
+void test("a report left for a running Project Manager also saves one dated copy in the GM's accumulated file, naming who asked whom", () => {
+	const h = makeHarness({ panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }] });
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.notices().length, 1, "the report itself is left as a Notice for its Manager");
+	assert.equal(h.accumulated().length, 1, "one copy waits for the GM in its second file");
+	assert.match(h.accumulated()[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+});
+
+void test("a report the GM itself sends to a Project Manager saves no accumulated copy for the GM", () => {
+	// The GM passes the person's words on with report-pm in the very turn the person spoke,
+	// so a copy kept for its next turn would only repeat its own errand back to it
+	// (fac-as77.31.5).
+	const h = makeHarness({ panes: [{ label: "pm-radio-silence", agent: "pi", pane_id: "w3:p1" }] });
+
+	const result = h.run("From the GM, on the person's word: get to work", h.project, "gm");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.notices().length, 1, "the report is still left for its Manager");
+	assert.deepEqual(h.accumulated(), [], "nothing waits for the GM");
+});
+
+void test("a report kept below the priority floor also saves its copy in the GM's accumulated file", () => {
+	const h = makeHarness({ floor: "P2", rootPriority: 3 });
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.held().length, 1, "the report is kept for its Manager's next session");
+	assert.equal(h.accumulated().length, 1, "and its copy waits for the GM");
+	assert.match(h.accumulated()[0], /pm-calc asked radio-silence: The board export is broken in radio-silence\.$/);
+});
+
+void test("a report whose Project Manager does not start saves no accumulated copy, because nothing was left", () => {
+	const h = makeHarness({ waitExit: 1 });
+
+	const result = h.run("The board export is broken in radio-silence.", h.project, "pm-calc");
+
+	assert.notEqual(result.status, 0);
+	assert.deepEqual(h.notices(), [], "no Notice is left");
+	assert.deepEqual(h.accumulated(), [], "no copy waits for the GM either");
 });
 
 void test("a report to a project below the priority floor with no running Project Manager opens nothing, is kept, and says it waits until the project is next woken", () => {

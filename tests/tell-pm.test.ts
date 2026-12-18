@@ -109,12 +109,14 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 
 	const noticeFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.md`);
 
+	const accumulatedFile = (pane: string) => path.join(home, ".local", "share", "factory", "notices", `${pane}.accumulated`);
+
 	const noticeLines = (pane: string): Array<string> =>
 		fs.readFileSync(noticeFile(pane), "utf8").split("\n").filter(Boolean);
 
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");
 
-	return { root, home, runTellPm, runWorkflowNotice, noticeFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
+	return { root, home, runTellPm, runWorkflowNotice, noticeFile, accumulatedFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
 }
 
 void test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
@@ -150,6 +152,51 @@ void test("tell-pm refuses --held without --known and keeps nothing", () => {
 	const heldFile = path.join(harness.home, ".local", "share", "factory", "notices", "pm-factory.held");
 	assert.equal(fs.existsSync(heldFile), false, "no report is kept");
 	assert.equal(fs.existsSync(harness.noticeFile("pm-factory")), false, "no Notice is left either");
+});
+
+void test("tell-pm --known --accumulated leaves one dated line in the GM's second file and no Notice", () => {
+	// Work reaching main and requests between Project Managers wait for the GM in a second
+	// file beside its Notice file (gm.accumulated): the Factory's own helpers pass --known
+	// and --accumulated there, so the line is kept for the person's next message to the GM
+	// rather than delivered as a Notice (fac-as77.31.5).
+	const harness = makeHarness();
+
+	const result = harness.runTellPm("gm", "Work reached main in calc: fac-9 landed on main (squashed onto main and pushed it).", {}, harness.home, ["--known", "--accumulated"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	const accumulated = harness.accumulatedFile("gm");
+	const lines = fs.readFileSync(accumulated, "utf8").split("\n").filter(Boolean);
+	assert.equal(lines.length, 1, "one accumulated line is kept");
+	assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in calc: fac-9 landed on main \(squashed onto main and pushed it\)\.$/);
+	assert.equal(fs.existsSync(harness.noticeFile("gm")), false, "no Notice is left in the GM's Notice file");
+});
+
+void test("tell-pm refuses --accumulated without --known and keeps nothing", () => {
+	const harness = makeHarness();
+	harness.managerUsed("gm");
+
+	const result = harness.runTellPm("gm", "Work reached main in calc: fac-9 landed on main.", {}, harness.home, ["--accumulated"]);
+
+	assert.notEqual(result.status, 0, "--accumulated without --known is refused");
+	assert.match(result.stderr, /--accumulated/, "the refusal names the flag");
+	assert.match(result.stderr, /--known/, "the refusal names the flag it must go with");
+	const accumulated = harness.accumulatedFile("gm");
+	assert.equal(fs.existsSync(accumulated), false, "no event is kept");
+	assert.equal(fs.existsSync(harness.noticeFile("gm")), false, "no Notice is left either");
+});
+
+void test("tell-pm refuses --held and --accumulated together and keeps nothing", () => {
+	const harness = makeHarness();
+
+	const result = harness.runTellPm("gm", "Work reached main in calc: fac-9 landed on main.", {}, harness.home, ["--known", "--held", "--accumulated"]);
+
+	assert.notEqual(result.status, 0, "a line cannot be kept both ways");
+	assert.match(result.stderr, /--held/, "the refusal names the flags");
+	assert.match(result.stderr, /--accumulated/, "the refusal names the flags");
+	const accumulated = harness.accumulatedFile("gm");
+	assert.equal(fs.existsSync(accumulated), false, "no event is kept");
+	const held = path.join(harness.home, ".local", "share", "factory", "notices", "gm.held");
+	assert.equal(fs.existsSync(held), false, "no held report is kept either");
 });
 
 void test("tell-pm names the Notice file after the pane it is given, not the folder it runs in", () => {
