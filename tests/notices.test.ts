@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 // The pi fixture comes first, so its file-end stop of live sessions is registered before
 // the scratch helper's file-end removal: sessions stop before their folders are removed.
 import { isRecord, isString, sleep, startPi } from "./fixtures/notices-pi.ts";
@@ -315,7 +316,7 @@ function makeGmFactory(machine: Machine) {
 	const repoRoot = path.join(import.meta.dirname, "..");
 	const factory = path.join(machine.dir, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/missing-roles-query.ts", "project-manager/notices.ts", "project-manager/shared.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/missing-roles-query.ts", "project-manager/notices.ts", "project-manager/shared.md", "project-manager/skill-args.sh"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -397,14 +398,11 @@ void test("a GM Notice written while the person is talking to the GM waits for t
 	}
 });
 
-void test("accumulated GM events wake no turn and ride no Notice turn, but reach the GM emptied with the person's next message", async (t) => {
-	// Work reaching main and requests between Project Managers wait in the GM's second file
-	// (gm.accumulated, the file project-manager/gm exports as FACTORY_ACCUMULATED_FILE)
-	// until the person next sends the GM a message: they are not Notices, so no Notice
-	// turn carries them and they start no turn of their own, and the turn the person's
-	// message starts is handed them and empties the file (fac-as77.31.5). This drives a
-	// real pi GM started through project-manager/gm in a scratch Factory, so a broken link
-	// between the GM's start and the file it is handed fails here.
+/** A real GM session started through project-manager/gm, with the two accumulated lines
+ * already waiting in the GM's second file (gm.accumulated, the file project-manager/gm
+ * exports as FACTORY_ACCUMULATED_FILE): work reaching main and a request one Project
+ * Manager sent another (fac-as77.31.5). */
+function startGmWithAccumulated(t: TestContext) {
 	const machine = makeMachine();
 	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
 	const { factory, stubBin } = makeGmFactory(machine);
@@ -415,13 +413,33 @@ void test("accumulated GM events wake no turn and ride no Notice turn, but reach
 	fs.writeFileSync(accumulatedFile, `${workLine}\n${requestLine}\n`);
 	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
 
+	return { machine, pi, accumulatedFile, workLine, requestLine };
+}
+
+void test("accumulated GM events alone start no turn", async (t) => {
+	// Accumulated events are not Notices, so they wake nothing: no turn of their own
+	// starts while they wait in gm.accumulated (fac-as77.31.5). This drives a real pi
+	// GM started through project-manager/gm in a scratch Factory, so a broken link
+	// between the GM's start and the file fails here.
+	const { machine, pi } = startGmWithAccumulated(t);
+
 	try {
 		await pi.ready();
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 0, "the accumulated lines alone start no turn");
+	} finally {
+		await pi.stop();
+	}
+});
 
-		// A real-time Notice still wakes the GM between the person's messages, but its turn
-		// is no message from the person, so the accumulated lines stay waiting.
+void test("a GM Notice turn is not handed the accumulated events, which still wait", async (t) => {
+	// A real-time Notice still wakes the GM between the person's messages, but its turn
+	// is no message from the person, so the accumulated lines stay waiting in their
+	// file, handed to no turn (fac-as77.31.5).
+	const { machine, pi, accumulatedFile, workLine, requestLine } = startGmWithAccumulated(t);
+
+	try {
+		await pi.ready();
 		const noticeLine = "2026-12-14 09:10 New question waiting on the person in calc (fac-10, decision): Should the total round up?";
 		writeNotice(machine, noticeLine);
 		const [noticeTurn] = await waitForRequests(machine.log, 1);
@@ -430,10 +448,20 @@ void test("accumulated GM events wake no turn and ride no Notice turn, but reach
 		assert.ok(!conversation(noticeTurn).includes(requestLine), "the Notice turn was not handed the accumulated request line");
 		assert.equal(fs.readFileSync(accumulatedFile, "utf8"), `${workLine}\n${requestLine}\n`, "the file still waits after a Notice turn");
 		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+});
 
-		// The person's next message starts a turn handed both lines, and the file is emptied.
+void test("the person's next message hands the GM the accumulated events and empties their file", async (t) => {
+	// The turn the person's next message starts is handed both accumulated lines, and
+	// the file is emptied as they are handed over, so they arrive once (fac-as77.31.5).
+	const { machine, pi, accumulatedFile, workLine, requestLine } = startGmWithAccumulated(t);
+
+	try {
+		await pi.ready();
 		await pi.request({ type: "prompt", message: "what needs me?" });
-		const [, personTurn] = await waitForRequests(machine.log, 2);
+		const [personTurn] = await waitForRequests(machine.log, 1);
 		assert.ok(conversation(personTurn).includes(workLine), `the person's turn was handed the work line: ${conversation(personTurn)}`);
 		assert.ok(conversation(personTurn).includes(requestLine), `the person's turn was handed the request line: ${conversation(personTurn)}`);
 

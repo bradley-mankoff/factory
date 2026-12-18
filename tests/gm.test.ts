@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the gm command, run with stand-ins for pi and herdr on PATH. The stand-ins
@@ -214,17 +215,13 @@ const everyManagerSkill = [
   "wayfinder",
 ];
 
-/** The paths pi is started with a --skill for, as the launcher names them. */
-const loadedSkillPaths = (args: Array<string>): Array<string> =>
-  args.flatMap((arg, i) => (arg === "--skill" && args[i + 1] ? [args[i + 1]] : []));
-
 /** A scratch Factory folder holding the files gm reads and a Managers' pi folder whose skills/
  * holds every skill a Manager can load, so a start runs from the scratch folder and nothing is
  * written into the real checkout (fac-as77.31.2). */
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
   const factory = path.join(h.root, "factory-copy");
 
-  for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/shared.md"]) {
+  for (const file of ["GLOSSARY.md", "bin/manager-skills", "bin/pm-find-manager", "project-manager/gm", "project-manager/gm.md", "project-manager/shared.md", "project-manager/skill-args.sh"]) {
     const source = path.join(repoRoot, file);
     const copy = path.join(factory, file);
     fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -367,14 +364,6 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
   assert.equal(launch.env.PI_SKIP_VERSION_CHECK, "1");
 });
 
-const writeSkill = (folder: string, name: string): string => {
-  const skillFile = path.join(folder, "SKILL.md");
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(skillFile, `---\nname: ${name}\ndescription: a working-folder skill\n---\n`);
-
-  return folder;
-};
-
 void test("the GM loads only gm-council, setup and report-factory-fault, and pi discovers no others", () => {
   const h = makeHarness();
   const factory = scratchFactory(h);
@@ -455,16 +444,15 @@ void test("the GM still loads the working folder's own skills, and passes no pla
   );
 });
 
-void test("the GM still loads the skills a pi package ships", () => {
+void test("the GM still loads the skills a pi package ships, from a local, an npm and a git package", () => {
   const h = makeHarness();
   const factory = scratchFactory(h);
   const pmAgent = path.join(factory, "pm-agent");
   const pkgRoot = path.join(h.root, "local-pkg");
-  const pkgSkill = path.join(pkgRoot, "skills", "pkg-skill", "SKILL.md");
-  fs.mkdirSync(path.dirname(pkgSkill), { recursive: true });
-  fs.writeFileSync(pkgSkill, "---\nname: pkg-skill\ndescription: a package skill\n---\n");
-  fs.writeFileSync(path.join(pkgRoot, "package.json"), `${JSON.stringify({ name: "local-pkg", pi: { skills: ["./skills"] } })}\n`);
-  fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot] })}\n`);
+  const localSkill = writePackage(pkgRoot, "local-skill");
+  const npmSkill = writePackage(path.join(pmAgent, "npm", "node_modules", "npm-pkg"), "npm-skill");
+  const gitSkill = writePackage(path.join(pmAgent, "git", "github.com", "acme", "git-pkg"), "git-skill");
+  fs.writeFileSync(path.join(pmAgent, "settings.json"), `${JSON.stringify({ packages: [pkgRoot, "npm:npm-pkg@1.0.0", "git:github.com/acme/git-pkg@v1"] })}\n`);
   const result = h.run(path.join(factory, "project-manager", "gm"), { cwd: h.repo });
 
   assert.equal(result.status, 0, result.stderr);
@@ -474,9 +462,11 @@ void test("the GM still loads the skills a pi package ships", () => {
     loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
     [
       ...["gm-council", "report-factory-fault", "setup"].map((name) => path.join(skillsFolder, name)),
-      pkgSkill,
+      localSkill,
+      npmSkill,
+      gitSkill,
     ].map((skill) => fs.realpathSync(skill)).sort(),
-    "the package's shipped skill loads beside gm-council, setup and report-factory-fault, and no other role's skill does",
+    "each package's shipped skill loads beside gm-council, setup and report-factory-fault, and no other role's skill does",
   );
 });
 

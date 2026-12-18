@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { loadedSkillPaths, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is the em command, run with stand-ins for herdr, pi, bd and Archon on PATH and a
@@ -451,6 +452,7 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 		"project-manager/em",
 		"project-manager/em.md",
 		"project-manager/shared.md",
+		"project-manager/skill-args.sh",
 		"project-manager/start",
 		"project-manager/status-check.md",
 	]);
@@ -1086,10 +1088,6 @@ void test("the EM's environment carries the Epic branch, the Epic id, the linked
 /** Every skill a Manager can load, by the name pi loads it under: the Factory's ten and Archon's archon-cli. */
 const everyManagerSkill = ["archon-cli", "codebase-design", "gm-council", "grilling", "record-demo", "report-factory-fault", "setup", "tdd", "to-beads", "to-spec", "wayfinder"];
 
-/** The paths pi is started with a --skill for, as the launcher names them. */
-const loadedSkillPaths = (args: Array<string>): Array<string> =>
-	args.flatMap((arg, i) => (arg === "--skill" && args[i + 1] ? [args[i + 1]] : []));
-
 void test("an Epic Manager loads only its own role's skills from the Managers' pi folder, and pi discovers no others", () => {
 	const h = makeHarness();
 
@@ -1127,9 +1125,7 @@ void test("an Epic Manager still loads the project's own skills from its worktre
 	}
 
 	git(h.repo, "checkout", "-q", "develop");
-	const beadsSkill = path.join(h.repo, ".agents", "skills", "beads");
-	fs.mkdirSync(beadsSkill, { recursive: true });
-	fs.writeFileSync(path.join(beadsSkill, "SKILL.md"), "---\nname: beads\ndescription: the project's beads skill\n---\n");
+	writeSkill(path.join(h.repo, ".agents", "skills", "beads"), "beads");
 	git(h.repo, "add", ".agents/skills/beads/SKILL.md");
 	git(h.repo, "commit", "-q", "-m", "the project's beads skill");
 	git(h.repo, "push", "-q", "origin", "develop");
@@ -1147,6 +1143,37 @@ void test("an Epic Manager still loads the project's own skills from its worktre
 			path.join(h.worktree, ".agents", "skills", "beads"),
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the worktree's beads skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
+	);
+});
+
+void test("an Epic Manager still loads the skills a pi package ships, from a local package named by a relative path", () => {
+	const h = makeHarness();
+
+	for (const name of everyManagerSkill) {
+		const dir = path.join(h.factory, "pm-agent", "skills", name);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+	}
+
+	// The Managers' settings name the package by a path relative to the folder
+	// whose settings name it, as a person's own local package stands in them.
+	const pkgRoot = path.join(h.factory, "local-pkg");
+	const pkgSkill = path.join(writeSkill(path.join(pkgRoot, "skills", "pkg-skill"), "pkg-skill"), "SKILL.md");
+	fs.writeFileSync(path.join(pkgRoot, "package.json"), `${JSON.stringify({ name: "local-pkg", pi: { skills: ["./skills"] } })}\n`);
+	fs.writeFileSync(path.join(h.factory, "pm-agent", "settings.json"), `${JSON.stringify({ packages: ["../local-pkg"] })}\n`);
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = readLaunch(result.capture);
+	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		[
+			...["archon-cli", "record-demo", "report-factory-fault", "tdd"].map((name) => path.join(skillsFolder, name)),
+			pkgSkill,
+		].map((skill) => fs.realpathSync(skill)).sort(),
+		"the package's shipped skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
 	);
 });
 

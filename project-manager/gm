@@ -150,37 +150,11 @@ if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	herdr pane rename "$HERDR_PANE_ID" "$pane" >/dev/null 2>&1 || true
 fi
 
-# Skills (fac-as77.31.2): pi starts with --no-skills, so it discovers no skill, and
-# with --skill for each skill the GM loads: gm-council, setup and
-# report-factory-fault, from the Managers' shared pi folder, where install links
-# every skill a Manager can load. Folder entries no role owns, a Mac's own skills
-# from PM_SKILLS_DIR, still load. The person's shared skills folder is named the
-# same way, skipping every name a Factory skill or archon-cli owns, so a shared
-# skill such as plain-voice still loads while another role's Factory skill never
-# arrives from there either. Only folders are named: a plain file in a skills folder
-# (a LICENSE) is not a skill, and pi warns on every one passed to it.
-#
-# --no-skills turned off pi's discovery everywhere, including places this role filter
-# was never meant to reach, so the other places pi loads skills from are named here
-# too, in every Manager: the working folder's own skills (each .agents/skills folder
-# up to a repo root, and its .pi/skills), skipping any name a Factory skill or
-# archon-cli owns, and the skills a pi package ships. bin/manager-skills prints
-# every one of those paths, one a line from the lowest precedence to the highest,
-# and the loop below puts each in front of what is already there, so pi meets a
-# nearer skill before a farther one and a shared one before a package's, the order
-# its own discovery used. The alternative passed over, a pi folder per role, would
-# split the Managers' one folder of sessions, login and settings for the same loading.
-# A folder with no such helper (a checkout with no install behind it) simply
-# names none, and a start must go on without them.
-if [ -x "$factory/bin/manager-skills" ]; then
-	while IFS= read -r skill; do
-		[ -n "$skill" ] || continue
-		set -- --skill "$skill" "$@"
-	done <<EOF
-$("$factory/bin/manager-skills" "$PI_CODING_AGENT_DIR" "$PWD" "$HOME" gm 2>/dev/null || true)
-EOF
-fi
-set -- --no-skills "$@"
+# Skills (fac-as77.31.2): project-manager/skill-args.sh names each skill the
+# GM loads with --skill.
+skill_role=gm
+. "$factory/project-manager/skill-args.sh"
+
 # The pid record an install reads before removing a bundled Claude Code copy from this
 # folder (fac-as77.68.1): named by this launcher's pid and written just before the exec
 # below, which keeps the pid, so the running pi is the pid the record names. Real pi
