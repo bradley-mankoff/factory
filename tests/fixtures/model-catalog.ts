@@ -1,8 +1,8 @@
 /**
- * The checked shape of a parsed model catalog store, shared by the tests that read a
- * store back (fac-as77.52): a catalog parse that only checks the top level would let a
- * store pi could never read pass, so every provider entry and model id is checked here
- * once, where both tests read it the same way.
+ * The checked shape of a parsed model catalog store, imported by the model catalog
+ * tests so they read a store back the same way (fac-as77.52): a catalog parse that
+ * only checks the top level would let a store pi could never read pass, so every
+ * provider entry and model id is checked here once.
  */
 
 /** A guard that checks a value is a string before the test reads it as one. */
