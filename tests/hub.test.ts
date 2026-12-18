@@ -430,6 +430,8 @@ type PageElement = {
 	rows: number;
 	href: string;
 	disabled: boolean;
+	/** A checkbox's checked state, as the page sets and reads it. */
+	checked: boolean;
 	onclick: (() => Promise<void>) | null;
 	onchange: (() => Promise<void>) | null;
 	/** A search box's handler, as the bar page sets it and a test fires it by typing. */
@@ -534,6 +536,7 @@ const pageElement = (tagName = "div"): PageElement => {
 			element.attrs["href"] = value;
 		},
 		disabled: false,
+		checked: false,
 		onclick: null,
 		onchange: null,
 		oninput: null,
@@ -3948,17 +3951,118 @@ const programSnapshot = (marker: string): string => JSON.stringify({
 	sections: [{ kind: "notice", text: marker }],
 });
 
+/** One bar's settings program under the scratch Mac's bin folder: the `<source>-config` a settings window hands its changes to. */
+const configProgramPathOf = (machine: Mac, source: string): string => join(machine.home, ".local", "bin", `${source}-config`);
+
+/** Where a stand-in settings program records the document a save handed it, under the scratch Mac's bars folder. */
+const configSetLogOf = (machine: Mac, source: string): string => join(barsFolderOf(machine), `${source}-config-set.log`);
+
+/** The usage-bar paths a Usage test touches, backed up as one restore. */
+const usageBarsBackupOf = (machine: Mac): Array<SavedFile> =>
+	backupFiles([
+		snapshotPathOf(machine, "usage-bar"),
+		wantedPathOf(machine, "usage-bar"),
+		programPathOf(machine, "usage-bar"),
+		configProgramPathOf(machine, "usage-bar"),
+		configSetLogOf(machine, "usage-bar"),
+	]);
+
+/**
+ * A stand-in settings program under the scratch Mac: `get` prints the document named,
+ * and `set` records what it was handed to the log named and prints that document back —
+ * or, with a refusal named, prints that program's one refusal sentence and exits 1.
+ */
+const writeConfigProgram = (machine: Mac, source: string, getText: string, setLogPath: string, refusal?: string): string => {
+	const path = configProgramPathOf(machine, source);
+	const printed = `cat <<'CONFIG_JSON'\n${getText}\nCONFIG_JSON`;
+
+	const onSet = refusal === undefined
+		? `cat > '${setLogPath}'\n${printed}`
+		: `cat > /dev/null\nprintf '%s\\n' '${JSON.stringify({ schema: "bar-config/1", error: { field: "refreshSeconds", text: refusal } })}'\nexit 1`;
+
+	mkdirSync(join(machine.home, ".local", "bin"), { recursive: true });
+
+	writeFileSync(path, `#!/bin/sh\nif [ "$1" = "get" ]; then\n${printed}\nexit 0\nfi\nif [ "$1" = "set" ]; then\n${onSet}\nexit 0\nfi\nexit 1\n`, { mode: 0o755 });
+
+	return path;
+};
+
+/** The document a settings save hands a bar's settings program: its schema and the new values, by field id. */
+type SavedSettings = { schema: string; values: Record<string, JsonValue> };
+
+/** A guard that checks a parsed settings document before the test reads it. */
+function isSavedSettings(value: unknown): value is SavedSettings {
+	return isRecord(value) && isText(value.schema) && isRecord(value.values) && Object.values(value.values).every(isJsonValue);
+}
+
+/** The settings document a stand-in settings program was handed by a save, parsed once at that boundary. */
+const savedSettingsOf = (machine: Mac, source: string): SavedSettings => {
+	const parsed: unknown = JSON.parse(readFileSync(configSetLogOf(machine, source), "utf8"));
+
+	if (!isSavedSettings(parsed)) {
+		throw new Error("the settings program was handed no settings document");
+	}
+
+	return parsed;
+};
+
+/** A fixed usage-bar snapshot as usage-bar writes it: each signed-in account's windows, percents and reset instants, from now so the ticking resets read the same on any day. */
+const usageSnapshotText = (): string => {
+	const now = Date.now();
+	// A second and a half past each named instant, so the ticking wording still floors to the named minutes when the page is drawn a moment later.
+	const at = (milliseconds: number): string => new Date(now + milliseconds + 1500).toISOString();
+
+	return JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "usage-bar",
+		title: "Usage",
+		generatedAt: new Date(now).toISOString(),
+		refreshSeconds: 60,
+		label: { text: "11% \u00b7 93%", color: "red" },
+		sections: [
+			{
+				kind: "meters", id: "claude", title: "Claude", subtitle: "Max plan",
+				items: [
+					{ id: "five_hour", name: "5 Hour", fraction: 0.11, value: { text: "11% used", value: 11, unit: "%", color: "green" }, resetsAt: at(3 * 3_600_000 + 12 * 60_000) },
+					{ id: "weekly", name: "Weekly", fraction: 0.93, value: { text: "93% used", value: 93, unit: "%", color: "red" }, resetsAt: at(6 * 86_400_000 + 3 * 3_600_000) },
+				],
+			},
+			{
+				kind: "meters", id: "opencode-go", title: "OpenCode Go",
+				items: [
+					{ id: "rolling", name: "5 Hour", fraction: 0.04, value: { text: "4% used", value: 4, unit: "%", color: "green" }, resetsAt: at(90 * 60_000) },
+				],
+			},
+			{
+				kind: "meters", id: "codex:codex-a", title: "Codex", subtitle: "seat@example.com",
+				items: [
+					{ id: "five_hour", name: "5 Hour", fraction: 0.62, value: { text: "62% used", value: 62, unit: "%", color: "orange" }, resetsAt: at(2 * 3_600_000) },
+				],
+			},
+			{
+				kind: "meters", id: "openrouter", title: "OpenRouter", subtitle: "credits",
+				items: [
+					{ id: "balance", name: "Balance", fraction: 0.28, value: { text: "$16.21 left of $20.00", value: 16.21, color: "green" } },
+				],
+			},
+			{ kind: "links", items: [{ id: "openai-status", title: "OpenAI status", url: "https://status.openai.com" }] },
+		],
+	});
+};
+
 /**
  * The Memory page's own script run against the stand-in browser document: the
  * elements it writes to, its fetch of its data handing back whatever `data`
  * holds when it asks, and its refresh interval captured so a test can fire
  * the next poll the way the phone's own timer does.
  */
-const runBarPage = async (body: string, data: () => BarData): Promise<{
+const runBarPage = async (body: string, data: () => BarData, options?: { pathname?: string; hub?: Awaited<ReturnType<typeof start>> }): Promise<{
 	byId: (id: string) => PageElement;
 	snapshot: PageElement;
 	/** Every address the page asked its server for, in order. */
 	asked: Array<string>;
+	/** Every request the page sent its server, with its method, headers and body as text. */
+	sent: Array<{ path: string; method: string; headers: Record<string, string>; body: string }>;
 	refreshPage: () => Promise<void>;
 }> => {
 	const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(body);
@@ -3966,16 +4070,37 @@ const runBarPage = async (body: string, data: () => BarData): Promise<{
 	const byId = elementsById();
 
 	const asked: Array<string> = [];
+	const sent: Array<{ path: string; method: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
 
 	const sandbox = {
-		location: { pathname: "/memory/" },
+		location: { pathname: options?.pathname ?? "/memory/" },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
 			getElementById: byId,
 		},
-		fetch: async (askedAddress: string) => {
+		fetch: async (askedAddress: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
 			asked.push(askedAddress);
+			sent.push({ path: askedAddress, method: init?.method ?? "GET", headers: init?.headers ?? {}, body: init?.body ?? "" });
+			const hub = options?.hub;
+
+			if (hub) {
+				const reply = await hub.ask(askedAddress, init?.method ?? "GET", init?.body, init?.headers ?? {});
+
+				return {
+					ok: reply.status >= 200 && reply.status < 300,
+					status: reply.status,
+					json: async () => {
+						const parsed: unknown = JSON.parse(reply.body);
+
+						if (!isJsonValue(parsed)) {
+							throw new Error("the hub server did not answer with JSON data");
+						}
+
+						return parsed;
+					},
+				};
+			}
 
 			return { ok: true, status: 200, json: async () => data() };
 		},
@@ -3996,6 +4121,7 @@ const runBarPage = async (body: string, data: () => BarData): Promise<{
 		byId,
 		snapshot: byId("snapshot"),
 		asked,
+		sent,
 		refreshPage: async () => {
 			await captured();
 			await tick();
@@ -4022,6 +4148,34 @@ const memoryPageOver = async (hub: Awaited<ReturnType<typeof start>>) => {
 	const page = await runBarPage(shell.body, () => data);
 
 	return { data, page };
+};
+
+/** The element under a root carrying the attribute named with the value named, failing the test when none does. */
+const elementWithAttribute = (root: PageElement, name: string, value: string): PageElement => {
+	const found = walkPage(root).find((each) => each.attrs[name] === value);
+	assert.ok(found, `an element with ${name}=${value} shows`);
+
+	return found;
+};
+
+/** The button under a root whose own text is exactly the words named, failing the test when none does. */
+const buttonWithText = (root: PageElement, text: string): PageElement => {
+	const found = walkPage(root).find((each) => each.tagName === "button" && each.textContent === text);
+	assert.ok(found, `a button carrying ${text} shows`);
+
+	return found;
+};
+
+/**
+ * The Usage page's shell and rendered page over the real hub server: the page asks
+ * the server it was served by for its snapshot and its settings, as a browser does,
+ * so a save it sends runs the stand-in settings program under the scratch Mac.
+ */
+const usagePageOver = async (hub: Awaited<ReturnType<typeof start>>) => {
+	const shell = await hub.ask("/usage/");
+	const page = await runBarPage(shell.body, () => { throw new Error("the Usage page asks its own server for its data"); }, { pathname: "/usage/", hub });
+
+	return { shell, page };
 };
 
 void test("the Memory page shows a fixed memory-bar snapshot: each memory figure, total CPU and the process list", async (t) => {
@@ -4450,4 +4604,257 @@ void test("every page path works under the Tailscale /hub/ mount", async (t) => 
 	assert.equal(new URL("memory/", "http://hub.test/hub/").pathname, "/hub/memory/", "from Main, Memory's relative address stays under /hub/");
 	assert.equal(new URL("../memory/", "http://hub.test/hub/memory/").pathname, "/hub/memory/", "from Memory, its own relative address stays under /hub/");
 	assert.equal(new URL("../", "http://hub.test/hub/memory/").pathname, "/hub/", "and Main's does");
+});
+
+void test("the Usage page shows a fixed usage-bar snapshot: each account's windows, percents and reset times", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", usageSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { shell, page } = await usagePageOver(hub);
+	assert.equal(shell.status, 200, "the Usage page answers");
+	assert.deepEqual(page.asked, ["/usage/data.json"], "the page asks its server for the usage-bar snapshot by a name relative to its own address");
+	const shown = page.snapshot.textContent;
+
+	const expected = [
+		"11% \u00b7 93%", "Claude", "Max plan", "5 Hour", "11% used", "resets in 3h12m", "Weekly", "93% used", "resets in 6d3h",
+		"OpenCode Go", "4% used", "resets in 1h30m", "Codex", "seat@example.com", "62% used", "resets in 2h0m",
+		"OpenRouter", "credits", "$16.21 left of $20.00", "OpenAI status",
+	];
+
+	for (const text of expected) {
+		assert.ok(shown.includes(text), `the Usage page shows ${text}`);
+	}
+
+	assert.ok(shown.indexOf("Claude") < shown.indexOf("OpenCode Go"), "Claude's windows stand before OpenCode Go's, in the snapshot's order");
+	assert.ok(shown.indexOf("OpenCode Go") < shown.indexOf("Codex"), "OpenCode Go's stand before Codex's");
+	assert.ok(shown.indexOf("Codex") < shown.indexOf("OpenRouter"), "and Codex's before OpenRouter's balance");
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-green").length > 0, "a meter's green colour word is drawn as a colour");
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-orange").length > 0, "and its orange one is");
+	assert.ok(withClassPart(page.snapshot, "snapshot-color-red").length > 0, "and its red one is");
+	const data = barDataOf((await hub.ask("/usage/data.json")).body);
+	assert.equal(data.title, "Usage", "the Usage page's data names the page");
+	assert.deepEqual(data.pages, [
+		{ title: "Main", href: "../", current: false },
+		{ title: "Usage", href: "../usage/", current: true },
+	], "the sidebar's Usage entry sits under the page's own path, as data.json does");
+	const sidebar = page.byId("sidebar");
+	assert.equal(anchorWithText(sidebar, "Main").href, "http://hub.test/", "Main resolves one step up from the Usage page");
+	assert.equal(anchorWithText(sidebar, "Usage").href, "http://hub.test/usage/", "and Usage resolves to the Usage page itself");
+	const wanted = wantedPathOf(machine, "usage-bar");
+	assert.ok(existsSync(wanted), "opening the Usage page touches usage-bar.wanted, so the bar refreshes while someone looks");
+	assert.ok(Date.now() - statSync(wanted).mtimeMs < 5000, "and the touch is fresh");
+});
+
+void test("no usage shows on the main page", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", usageSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const shown = [page.counts, page.globalSection, page.projects, page.byId("sidebar")].map((each) => each.textContent).join("\n");
+
+	for (const text of ["11% used", "93% used", "$16.21 left of $20.00"]) {
+		assert.equal(shown.includes(text), false, `the main page shows no usage: not ${text}`);
+	}
+});
+
+void test("the Usage page carries no settings icon when this Mac has no usage-bar settings program", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", usageSnapshotText());
+	rmSync(configProgramPathOf(machine, "usage-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const shell = await hub.ask("/usage/");
+	assert.equal(shell.status, 200, "the Usage page answers");
+	assert.doesNotMatch(shell.body, /id="settings-button"/, "and no settings icon stands on it, there being no settings program to hand changes to");
+});
+
+void test("the Usage page's settings window shows each setting with its allowed choices", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", barFixture("usage-bar"));
+	writeConfigProgram(machine, "usage-bar", barFixture("usage-bar-settings"), configSetLogOf(machine, "usage-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { shell, page } = await usagePageOver(hub);
+	assert.match(shell.body, /id="settings-button"/, "the Usage page carries its settings icon where this Mac has a settings program");
+	const settingsButton = page.byId("settings-button");
+	assert.ok(settingsButton.onclick, "the settings icon opens the settings window");
+	const settingsWindow = page.byId("settings-window");
+	assert.equal(settingsWindow.hidden, true, "the settings window starts closed");
+	await settingsButton.onclick();
+	await tick();
+	assert.equal(settingsWindow.hidden, false, "tapping the icon opens the settings window");
+	assert.ok(page.asked.includes("/usage/settings.json"), "and the window asks the server for usage-bar's settings by a name relative to the page's own address");
+	const shown = settingsWindow.textContent;
+
+	const expected = [
+		"Usage Bar Settings", "Providers", "Providers shown", "The providers whose cards the Popup shows, in order.",
+		"Provider in the Label", "Show unavailable providers", "Usage", "Refresh every", "seconds", "Link cards",
+		"Home page", "Chains", "Chain", "Claude Work move threshold", "Codex A move threshold",
+	];
+
+	for (const text of expected) {
+		assert.ok(shown.includes(text), `the settings window shows ${text}`);
+	}
+
+	const providers = elementWithAttribute(settingsWindow, "data-field", "providers");
+	const providerRows = walkPage(providers).filter((each) => each.attrs["data-choice"] !== undefined);
+	assert.deepEqual(providerRows.map((each) => each.attrs["data-choice"]), ["claude", "opencode-go", "codex", "openrouter"], "Providers shown offers each provider the settings program allows, in the order they stand");
+	assert.equal(walkPage(providers).filter((each) => each.tagName === "input" && each.checked).length, 4, "and each of those providers stands ticked, as the settings say");
+	const labelProvider = elementWithAttribute(settingsWindow, "data-field", "labelProvider");
+	const labelSelect = walkPage(labelProvider).find((each) => each.tagName === "select");
+	assert.ok(labelSelect, "Provider in the Label is a choice the person picks");
+	assert.deepEqual(Array.from(labelSelect.children).map((each) => each.textContent), ["Claude", "OpenCode Go", "Codex", "OpenRouter"], "and its allowed choices are the providers");
+	assert.equal(labelSelect.value, "claude", "with the settings' own provider standing chosen");
+	const toggle = elementWithAttribute(settingsWindow, "data-field", "showUnavailable");
+	const toggleInput = walkPage(toggle).find((each) => each.tagName === "input");
+	assert.ok(toggleInput, "Show unavailable providers is a toggle");
+	assert.equal(toggleInput.checked, false, "standing as the settings say, unticked");
+	const refresh = elementWithAttribute(settingsWindow, "data-field", "refreshSeconds");
+	const refreshInput = walkPage(refresh).find((each) => each.tagName === "input");
+	assert.ok(refreshInput, "Refresh every is a number the person types");
+	assert.equal(refreshInput.attrs.min, "60", "between the settings' own minimum");
+	assert.equal(refreshInput.attrs.max, "3600", "and its maximum");
+	assert.equal(refreshInput.attrs.step, "60", "in its own steps");
+	assert.equal(refreshInput.value, "300", "standing at the settings' own interval");
+	const homepage = elementWithAttribute(settingsWindow, "data-field", "homepage");
+	const homepageInput = walkPage(homepage).find((each) => each.tagName === "input");
+	assert.ok(homepageInput, "Home page is a text the person types");
+	assert.equal(homepageInput.value, "https://example.com", "standing at the settings' own address");
+	const links = elementWithAttribute(settingsWindow, "data-field", "links");
+	assert.deepEqual(
+		walkPage(links).filter((each) => each.tagName === "input").map((each) => each.value),
+		["OpenRouter", "https://openrouter.ai/activity", "Claude", "https://claude.ai"],
+		"each link card stands with its title and address, as the settings say",
+	);
+	const chain = elementWithAttribute(settingsWindow, "data-field", "chain");
+	const chainSelects = walkPage(chain).filter((each) => each.tagName === "select");
+	assert.ok(chainSelects.length > 0, "a Chains-like entry offers its choices too");
+	assert.deepEqual(Array.from(chainSelects[0]?.children ?? []).map((each) => each.textContent), ["Claude Opus 5.5", "GPT 6.1 Sol"], "its Model choices are the settings' own");
+});
+
+void test("the Usage page's settings window saves a change through the settings program, carrying the page's key", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", barFixture("usage-bar"));
+	writeConfigProgram(machine, "usage-bar", barFixture("usage-bar-settings"), configSetLogOf(machine, "usage-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { shell, page } = await usagePageOver(hub);
+	const settingsWindow = page.byId("settings-window");
+	await page.byId("settings-button").onclick?.();
+	await tick();
+	const providers = elementWithAttribute(settingsWindow, "data-field", "providers");
+	// The one change: Claude stands second among the providers shown.
+	const claudeRow = elementWithAttribute(providers, "data-choice", "claude");
+	await buttonWithText(claudeRow, "Move down").onclick?.();
+	await buttonWithText(settingsWindow, "Save settings").onclick?.();
+	await tick();
+	assert.ok(settingsWindow.textContent.includes("Settings saved."), "the window says the settings program saved the change");
+	const savedSettings = savedSettingsOf(machine, "usage-bar");
+	assert.equal(savedSettings.schema, "bar-config/1", "the settings program was handed a bar-config/1 document");
+	assert.deepEqual(savedSettings.values.providers, ["opencode-go", "claude", "codex", "openrouter"], "called with the providers in their new order");
+	assert.equal(savedSettings.values.labelProvider, "claude", "and the Label provider it read");
+	assert.equal(savedSettings.values.showUnavailable, false, "and the toggle it read");
+	assert.equal(savedSettings.values.refreshSeconds, 300, "and the refresh interval as a number");
+	assert.deepEqual(savedSettings.values.links, [
+		{ title: "OpenRouter", url: "https://openrouter.ai/activity" },
+		{ title: "Claude", url: "https://claude.ai" },
+	], "and the link cards it read");
+	assert.equal(savedSettings.values.homepage, "https://example.com", "and the text it read");
+	assert.deepEqual(savedSettings.values.chain, [
+		{ model: "claude-bridge/claude-opus-5-5", thinking: "high", seats: ["codex-a", "codex-b"], fast: true, percent: 80 },
+		{ model: "gpt-6.1-sol", thinking: "medium", seats: ["codex-a"], fast: false, percent: 20 },
+	], "and the Chains-like entries it read, each field under its own kind");
+	assert.equal(savedSettings.values["moveThreshold.claudeWork"], 95, "and a grouped number field under its dotted id");
+	const post = page.sent.find((each) => each.method === "POST");
+	assert.ok(post, "the save was sent to the server");
+	assert.equal(post.path, "/usage/settings", "at the settings address under the page's own path");
+	assert.equal(post.headers["X-Hub-Key"], pageKey(shell.body), "carrying the key the page was served with, exactly as answering an Ask does");
+});
+
+void test("a settings save without the person's key or identity changes nothing", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", usageSnapshotText());
+	writeConfigProgram(machine, "usage-bar", barFixture("usage-bar-settings"), configSetLogOf(machine, "usage-bar"));
+	rmSync(configSetLogOf(machine, "usage-bar"), { force: true });
+	const hub = await start();
+	t.after(hub.stop);
+
+	const payload = JSON.stringify({ values: { labelProvider: "codex" } });
+	const noKey = await hub.ask("/usage/settings", "POST", payload, { "Content-Type": "application/json" });
+	assert.equal(noKey.status, 403, "without the person's key the save is refused");
+	assert.match(noKey.body, /only the person can change settings/, "and the refusal says only the person can change settings from this page");
+	assert.equal(existsSync(configSetLogOf(machine, "usage-bar")), false, "and the settings program was never called, so nothing changed");
+
+	const shell = await hub.ask("/usage/");
+
+	const forwarded = await hub.ask("/usage/settings", "POST", payload, {
+		"Content-Type": "application/json",
+		"X-Hub-Key": pageKey(shell.body),
+		"X-Forwarded-For": "203.0.113.1",
+	});
+
+	assert.equal(forwarded.status, 403, "with the key but arriving forwarded with no identity stamped on it, the save is refused");
+	assert.equal(existsSync(configSetLogOf(machine, "usage-bar")), false, "and still the settings program was never called, so nothing changed");
+});
+
+void test("the settings window shows the settings program's refusal, in its own sentence, and stays open", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", barFixture("usage-bar"));
+	const refusal = "The setting \"refreshSeconds\" must step by 60 seconds from 60.";
+	writeConfigProgram(machine, "usage-bar", barFixture("usage-bar-settings"), configSetLogOf(machine, "usage-bar"), refusal);
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await usagePageOver(hub);
+	const settingsWindow = page.byId("settings-window");
+	await page.byId("settings-button").onclick?.();
+	await tick();
+	const refresh = elementWithAttribute(settingsWindow, "data-field", "refreshSeconds");
+	const refreshInput = walkPage(refresh).find((each) => each.tagName === "input");
+	assert.ok(refreshInput, "Refresh every is a number the person types");
+	refreshInput.value = "90";
+	await buttonWithText(settingsWindow, "Save settings").onclick?.();
+	await tick();
+	assert.equal(settingsWindow.hidden, false, "the settings window stays open after a refused save");
+	assert.ok(settingsWindow.textContent.includes(refusal), "and it shows the settings program's refusal sentence where the person is looking");
+});
+
+void test("a settings program that prints no settings shows one plain line in the window, never an error", async (t) => {
+	const machine = scratchMac();
+	const saved = usageBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "usage-bar", barFixture("usage-bar"));
+	writeConfigProgram(machine, "usage-bar", "", configSetLogOf(machine, "usage-bar"));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await usagePageOver(hub);
+	const settingsWindow = page.byId("settings-window");
+	await page.byId("settings-button").onclick?.();
+	await tick();
+	assert.equal(settingsWindow.textContent.trim(), "Usage settings are not available right now.", "the window shows one plain line naming this page's settings");
+	assert.doesNotMatch(settingsWindow.textContent, /error|traceback/i, "never an error");
 });
