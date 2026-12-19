@@ -48,7 +48,11 @@
 # --known is for the Factory's own helpers, which pass a pane name they derived
 # from recorded state rather than one typed at send time: bin/finish and the
 # gated Workflow's gate Notice pass the pane a Run started from
-# (FACTORY_PM_AGENT, named by bin/pm-pane when the Manager started), bin/factory
+# (FACTORY_PM_AGENT, named by bin/pm-pane when the Manager started), except a
+# rejected gated Run whose Epic's running Epic Owner bin/finish names through
+# bin/pm-pane instead, and a rejected gate `factory answer` records, whose
+# Epic's running Epic Owner bin/factory names the same way instead of the pane
+# the Run started from (fac-as77.81.4); bin/factory otherwise
 # passes the pane recorded on an Ask or named in the project's .archon/.env,
 # and bin/report-pm passes the pane it found and waited for through bin/pm-pane.
 # A Run-sent Notice must still land for a pane whose Manager has not started

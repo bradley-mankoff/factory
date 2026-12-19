@@ -92,6 +92,20 @@
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
 # names the gate's answer.
 #
+# A rejected gated Run is the one ending whose Notice may not go to the pane the Run
+# started from (fac-as77.81.4): the Human's rejection needs judgment about the rework,
+# so when the Run's Bead sits in an Epic whose Epic Owner pane is running, the Notice
+# goes to that Owner instead and the Epic Manager hears nothing until the Owner tells
+# it the next step. The `rejected` note is the marker, not the Workflow's name, so a
+# person's own gated Workflow that leaves that note routes the same way; `factory answer`
+# sends its gate Notice to the same Owner pane when it records the rejection, so neither
+# Notice reaches the Epic Manager. bin/finish resolves the Epic the way bin/tell-pm
+# does, names the Owner pane through bin/pm-pane, and asks bin/pm-find-manager
+# whether it runs; any failure to resolve the Epic, name the pane or ask leaves the
+# Notice with the pane the Run started from, as every other ending does, approved
+# gates included. An Epic with no Owner running likewise keeps that pane, so Epics
+# opened before Owners existed finish the old way.
+#
 # It leaves the line with bin/tell-pm, which appends it dated to the Project Manager's
 # Notice file, and prints it for the Run's log. The notes are the interface: a node's own
 # output cannot be read back after it fails, because Archon refuses to splice it.
@@ -224,6 +238,50 @@ closed() {
 	esac
 }
 
+# main_checkout and resolve_epic: the two reads bin/tell-pm makes to name the panes of
+# a project's main checkout and of the Epic holding a Bead, copied here for the one
+# ending addressed by Epic rather than by pane. They are not put behind bin/tell-pm's
+# Epic-id form, because that form turns an Epic Manager's own Notice to its Project
+# Manager when no Owner runs, while a rejected Run with no Owner running keeps the
+# pane it started from, as it always has.
+main_checkout() {
+	checkout=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+	main_dir=$(git -C "$checkout" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	[ -n "$main_dir" ] || main_dir=$checkout
+	(cd "$main_dir" && pwd -P)
+}
+
+resolve_epic() {
+	command -v bd >/dev/null 2>&1 || return 1
+	main_dir=$(main_checkout) || main_dir=$PWD
+	current=$1
+	hops=0
+	while [ "$hops" -lt 10 ]; do
+		json=$(cd "$main_dir" && bd show "$current" --json 2>/dev/null) || return 1
+		parsed=$(printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    if not isinstance(bead, dict):
+        raise ValueError
+    print(str(bead.get("issue_type", "")))
+    print(str(bead.get("parent") or ""))
+except Exception:
+    sys.exit(1)
+') || return 1
+		[ "$(printf '%s\n' "$parsed" | sed -n '1p')" = epic ] && {
+			printf '%s\n' "$current"
+			return 0
+		}
+		parent=$(printf '%s\n' "$parsed" | sed -n '2p')
+		[ -n "$parent" ] || return 1
+		current=$parent
+		hops=$((hops + 1))
+	done
+	return 1
+}
+
 landing=$(note landing)
 held=$(note held)
 rejected=$(note rejected)
@@ -234,6 +292,7 @@ bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
 landed=
 nothing_unlanded=
+rejected_ending=
 
 if [ "$workflow" = factory-research ]; then
 	# A research Run commits nothing to its branch: its answer is the findings file in
@@ -276,6 +335,7 @@ else
 		# the landing, so `landing` and `held` are the notes bin/land wrote before the gate
 		# and would report a landing that never happened. A Human may reject without words.
 		how="was rejected at the gate and did not land"
+		rejected_ending=1
 		[ -z "$rejected" ] || how="$how: $rejected"
 	elif [ -n "$withheld" ]; then
 		# A withheld review ends the Run before the landing, and its node comments the
@@ -424,8 +484,25 @@ fi
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"
+# Where the Notice goes: the pane the Run started from, except a rejected gated Run
+# whose Epic's Owner is running, whose Notice goes to that Owner instead
+# (fac-as77.81.4, see the header). When the Epic cannot be resolved, the Owner pane
+# cannot be named, or herdr cannot be asked whether the Owner runs, the starter
+# pane keeps the Notice.
+notice_pane=$pane
+if [ -n "$rejected_ending" ]; then
+	epic=$(resolve_epic "$bead" 2>/dev/null) || epic=
+	if [ -n "$epic" ]; then
+		main_dir=$(main_checkout) || main_dir=$PWD
+		owner_pane=$("$here/pm-pane" "$main_dir" "$epic" eo 2>/dev/null) || owner_pane=
+		if [ -n "$owner_pane" ] && "$here/pm-find-manager" "$owner_pane" >/dev/null 2>&1; then
+			notice_pane=$owner_pane
+		fi
+	fi
+fi
 # --known: the pane is the one this Run started from, named by bin/pm-pane when
-# its Manager started, never typed by hand at send time; tell-pm's hand-check
-# would refuse a Manager who has not started yet, and a Run-sent Notice must
-# still land for that pane (fac-mre8.26).
-"$here/tell-pm" --known "$pane" "$notice"
+# its Manager started, or the running Epic Owner pane above where a rejected
+# gate's Notice goes to the Owner instead; never typed by hand at send time;
+# tell-pm's hand-check would refuse a Manager who has not started yet, and a
+# Run-sent Notice must still land for that pane (fac-mre8.26).
+"$here/tell-pm" --known "$notice_pane" "$notice"

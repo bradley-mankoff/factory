@@ -2767,14 +2767,18 @@ def answer_manager(bead, asking_pane, repo):
     return pane, main, MANAGER_START
 
 
-def tell_asking_pane(bead, words, asking_pane, grant=None):
-    """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
+def tell_asking_pane(bead, words, notice_pane, grant=None):
+    """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask, or for
+    another pane a caller names instead, as a rejected gate's Owner pane.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
     pane is the one the Ask records asking it, so an Epic Manager's answer reaches its own
     pane wherever the Human answered it; an Ask with no recorded asker falls back to the
     project's Project Manager, as every answer did before asking panes were recorded
-    (fac-as77.1.1). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
+    (fac-as77.1.1). A caller may name another pane instead where the answer's routing
+    sends it elsewhere, as a rejected gate whose Epic's Owner is running does; this
+    function then leaves its Notice in that pane and nothing in the asking pane
+    (fac-as77.81.4). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
     itself: a Notice would arrive after its turn describing a thing it has already done
     (fac-oa9), so the command leaves none and says so in its one line.
 
@@ -2797,7 +2801,7 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
     # Project Manager where the Ask records none. A Manager running there is told there,
     # as every answer was; only a pane with no running Manager needs one started, and
     # answer_manager says which one that is.
-    pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    pane = notice_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     # How the record is named in this command's own lines: the person's answer as
     # ever, or the GM's on its standing grant, so no line here calls a GM decision
     # the Human's (fac-as77.31.7).
@@ -2805,13 +2809,13 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
     if grant:
         recorded += f" {on_the_standing_grant(grant)}"
     if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
-        print(f"factory: {recorded}; {pane} is the asking pane itself, so no Notice was left.")
+        print(f"factory: {recorded}; {pane} is the pane this command runs in, so no Notice was left.")
         return
     started = False
     no_manager = False
     try:
         if not (pane and manager_running(pane)):
-            pane, folder, command = answer_manager(bead, asking_pane, repo)
+            pane, folder, command = answer_manager(bead, notice_pane, repo)
             if not pane:
                 raise ManagerNotStarted("no Manager pane was named")
             if not manager_running(pane):
@@ -2822,7 +2826,7 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
         # every answer left it, for the pane as it stood — resolved through
         # answer_manager only where no pane was recorded or named at all.
         if not pane:
-            pane, _, _ = answer_manager(bead, asking_pane, repo)
+            pane, _, _ = answer_manager(bead, notice_pane, repo)
             no_manager = not pane
     except ManagerNotStarted:
         no_manager = True
@@ -2921,9 +2925,36 @@ def adopt_person_path():
     os.environ["PATH"] = ":".join(ordered)
 
 
+def running_epic_owner_pane(repo, bead):
+    """The pane of the Epic Owner running for a Bead's Epic, or None when none runs.
+
+    The lookup bin/finish makes for a rejected gated Run's Notice: resolve the Epic holding
+    the Bead up its parent chain, name its Owner pane through bin/pm-pane with eo, and ask
+    bin/pm-find-manager through manager_running whether that pane runs. bd failing to
+    resolve the Epic, bin/pm-pane failing to name the pane and herdr failing to answer
+    all give None, so the caller keeps the pane it started from, as every other ending
+    does (fac-as77.81.4).
+    """
+    main = main_checkout(repo)
+    epic = epic_of_bead(main, bead)
+    if not epic or not epic.get("id"):
+        return None
+    owner_pane = pane_named_by_pm_pane(main, str(epic["id"]), "eo")
+    if not owner_pane:
+        return None
+    try:
+        return owner_pane if manager_running(owner_pane) else None
+    except HerdrUnreadable:
+        return None
+
+
 def answer_gate(run, words):
     """Answers a Human gate in Archon, records it on the Run's Bead, tells the pane the Run
-    started from unless the command runs in that pane itself.
+    started from unless the command runs in that pane itself. A rejected gate whose Epic's
+    Owner is running tells that Owner instead, and the Epic Manager that started the Run
+    hears nothing until its Owner tells it the next step, as bin/finish's ending Notice for
+    that Run does; an approval, and an Epic with no Owner running, keep the pane the Run
+    started from (fac-as77.81.4).
 
     Archon's queue is the gate's state, so the answer reaches it first: `approve`, or `reject`
     with the Human's words as the reason its rework reads. The Run resumes in the background
@@ -2952,7 +2983,12 @@ def answer_gate(run, words):
         sys.stderr.write(result.stderr)
         sys.exit(f"factory: archon could not {decision} Run {run}, so nothing was recorded")
     bd_write(bead, "comments", "add", bead, answer_comment(answer))
-    tell_asking_pane(bead, answer, asking_pane)
+    notice_pane = asking_pane
+    if decision == REJECT:
+        owner_pane = running_epic_owner_pane(repo, bead)
+        if owner_pane:
+            notice_pane = owner_pane
+    tell_asking_pane(bead, answer, notice_pane)
 
 
 def answer(argv):

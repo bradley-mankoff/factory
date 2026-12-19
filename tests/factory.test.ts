@@ -2415,6 +2415,158 @@ void test("factory answer rejects a gate with the Human's words as Archon's reas
 	}
 });
 
+void test("factory answer leaves a rejected gate's Notice in its Epic Owner's pane and nothing in its Epic Manager's, when the Owner runs", () => {
+	// The Human rejects from a screen or the phone, so factory answer is the first place the
+	// rejection is told: with a running Epic Owner it goes there, as the Run's ending Notice
+	// from bin/finish does, and the Epic Manager that started the Run hears nothing until its
+	// Owner tells it the next step (fac-as77.81.4). The EM started this Run from its own pane.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {},
+				show: {
+					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
+					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
+				},
+			},
+		});
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
+			},
+		});
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+				{ label: "eo-calc-fac-9", agent: "pi", pane_id: "w1:p10" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "reject", "The", "title", "is", "too", "big"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("eo-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: rejected gate Run run-a: The title is too big$/,
+			"the Epic Owner reads the rejection and its words",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["eo-calc-fac-9.md"],
+			"the Epic Manager's Notice file is untouched",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer leaves an approved gate's Notice in its Epic Manager's pane even when its Epic Owner runs", () => {
+	// An approval needs no judgment about rework, so it goes to the Epic Manager that started
+	// the Run, as it always has, and the running Owner gets no copy (fac-as77.81.4).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {},
+				show: {
+					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
+					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
+				},
+			},
+		});
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
+			},
+		});
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+				{ label: "eo-calc-fac-9", agent: "pi", pane_id: "w1:p10" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("em-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: approved gate Run run-a$/,
+			"the Epic Manager reads the approval",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["em-calc-fac-9.md"],
+			"the Epic Owner gets no copy of an approved gate's Notice",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer leaves a rejected gate's Notice in its Epic Manager's pane when no Epic Owner runs", () => {
+	// An Epic opened before Owners existed has no running Owner, so its rejected gate's Notice
+	// keeps the routing it always had: the pane the Run started from, its Epic Manager, which
+	// decides the rework as it did before Owners existed (fac-as77.81.4).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {},
+				show: {
+					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
+					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
+				},
+			},
+		});
+		mac.archon({
+			[repo]: {
+				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
+			},
+		});
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "reject", "The", "title", "is", "too", "big"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("em-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: rejected gate Run run-a: The title is too big$/,
+			"the Epic Manager reads the rejection and its words",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["em-calc-fac-9.md"],
+			"no Owner runs, so no Owner pane gets the Notice",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory answer refuses a gate Archon no longer lists and runs no approve or reject", () => {
 	// A gate is done when Archon no longer lists it, so a late or repeated answer is
 	// refused and writes nothing (fac-3mz.3).
