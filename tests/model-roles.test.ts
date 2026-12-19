@@ -742,7 +742,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
 		copyInto(path.join(repoRoot, file), path.join(factory, file));
 	}
 
