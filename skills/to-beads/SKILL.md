@@ -28,7 +28,7 @@ The Human is the person who owns the project. An Epic is a parent Bead holding o
 
    When a slice fails one limit, fix the slice now, by merging or splitting. Do not leave it for a later Bead to clean up.
 
-   A Bead whose Project Manager has steps after its Run lands — installing it, a live check, a live config change, starting a dependent Bead — carries the `after-landing` label, so its Run leaves it open for those steps. Every other Bead a build Run lands, the Run closes itself with its Run record as a comment, and what is left for the Project Manager is removing the worktree and taking up the next Bead.
+   A Bead whose Epic Manager has steps after its Run lands — installing it, a live check, a live config change, starting a dependent Bead — carries the `after-landing` label, so its Run leaves it open for those steps. Every other Bead a build Run lands, the Run closes itself with its Run record as a comment, and what is left for the Epic Manager is removing the worktree and taking up the next Bead.
 
    Each Bead a person judges by looking at it — a screen, a page, or a message or text a person reads — carries the `demo` label, so the person sees that piece before it lands and the Epic Manager starts the gated build for exactly those Beads. The label is never for data, numbers, schemas or internal tools: the checks and reviews judge those, and a video of them gives the person nothing to decide.
 

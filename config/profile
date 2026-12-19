@@ -184,16 +184,18 @@ PRIORITY_FLOOR=
 # Hand-edited; no setup step writes it.
 GM_PEER=
 
-# Whether a Spec waits for the person's review before the Project Manager splits it into
-# Beads. Default: ask, the shipped value below, so a stranger's Specs wait as they always
-# have. Hand-edited; no setup step writes it.
+# Whether a Spec waits for the person's review before the planner splits it into Beads.
+# Default: ask, the shipped value below, so a stranger's Specs wait as they always have.
+# Hand-edited; no setup step writes it.
 #   ask   put every Spec to the person as a spec-review Ask and wait for their approval
-#   auto  let the Project Manager go straight on: write the Spec, say in its pane that it
-#         did, name the Epic where it can be read, and split the Spec into Beads with no Ask
-# Grilling is unchanged either way. A project chooses for itself with SPEC_REVIEW in its
-# .archon/.env, and that value wins over this Mac's; start exports the resolved value to
-# the Manager's shell as FACTORY_SPEC_REVIEW, ask when neither file names it or the value
-# either file names is neither ask nor auto.
+#   auto  let the planner go straight on: write the Spec, say in its pane that it did,
+#         name the Epic where it can be read, and split the Spec into Beads with no Ask
+#   self  approve your own Spec and put a spec-review Ask to the person only when
+#         you want the person's judgment
+# Grilling is unchanged under any of the three values. A project chooses for itself with
+# SPEC_REVIEW in its .archon/.env, and that value wins over this Mac's; start exports the
+# resolved value to the Manager's shell as FACTORY_SPEC_REVIEW, ask when neither file
+# names it or the value either file names is neither ask, auto nor self.
 SPEC_REVIEW=ask
 
 # The branches no landing may move, per repo: entries of <repo>:<branch>,<branch>, or a

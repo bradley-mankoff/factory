@@ -160,15 +160,19 @@ void test("the instructions say how the GM reads the board each time it is promp
 
 void test("the instructions say PMs plan and EMs build", () => {
   const words = text();
-  assert.match(words, /opens an Epic Manager for each Epic/, "a PM opens an Epic Manager for each Epic");
-  assert.match(words, /Epic Manager builds its one Epic/, "an Epic Manager builds its one Epic");
+  assert.match(words, /opens each Epic with `em <epic id>`/, "a PM opens each Epic with em <epic id>");
+  assert.match(words, /routes new work in the project/, "a PM routes new work in its project (fac-as77.81.7)");
+  assert.match(words, /Epic Manager builds it/, "an Epic Manager builds its one Epic");
   assert.doesNotMatch(words, /never starts a building Run itself/, "the GM file carries no building rule of the PM's own");
 });
 
-void test("its board reads EM panes beside PM panes", () => {
-  const words = text();
-  assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
+void test("its board reads PM, Epic Owner and EM panes, an owned Epic's Owner and Epic Manager in one tab (fac-as77.81.7)", () => {
+  const words = boardText();
+  assert.match(words, /Epic Manager panes named `em-\*`/, "its board reads the EM panes named em-*");
+  assert.match(words, /Epic Owner panes named `eo-\*`/, "its board reads the Epic Owner panes named eo-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
+  assert.match(words, /below it in that same tab/, "an Epic with an Owner puts its Epic Manager below its Owner in the one tab");
+  assert.doesNotMatch(words, /each Epic Manager its own `em-\*` pane beside its project's PM pane/, "an owned Epic's Epic Manager is no longer described as beside the PM pane");
 });
 
 void test("the instructions explain the Factory and what each factory command does", () => {
@@ -279,7 +283,7 @@ void test("the GM routes an idea, question or problem that names no project to t
   assert.match(mayDo, /say in one line where you sent it and why/i, "it says in one line where it sent the idea and why");
   assert.match(mayDo, /hand the person's words to that project's Manager with `report-pm <project folder> "<their words>"`, unchanged/i, "it hands the person's words to that Manager with report-pm, unchanged");
   assert.match(mayDo, /still decide nothing for a Manager/i, "it still decides nothing for a Manager");
-  assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
+  assert.match(mayDo, /Epic Owner grills, specs and plans/i, "the Epic Owner grills, specs and plans (fac-as77.81.7)");
 });
 
 void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {
@@ -450,6 +454,13 @@ void test("the toy cases carry a fixture Epic that keeps every answer and passes
   assert.match(dropped, /`bd comments add <epic>/, "Case 10 comments the reasons on the Epic");
   assert.match(dropped, /records no answer/, "Case 10 records no answer");
   assert.doesNotMatch(dropped, /second checker|second comment/i, "Case 10 carries no dedup rule: nothing on the board marks a Spec already checked, so a revised Spec cannot be told from the failed one that way");
+});
+
+void test("the GM's How you speak says its words go to Mac-wide matters it owns, a rundown of every project comes only on a status check the person asks for, and no line calls a project's Runs still running or done (fac-as77.81.1)", () => {
+  const howYouSpeak = howYouSpeakText();
+  assert.match(howYouSpeak, /Your words go to the Mac-wide matters you own: the roadmap and its priorities, dispatch proposals, routing, and project admin the person asked for\./, "the GM's own words cover the Mac-wide matters it owns");
+  assert.match(howYouSpeak, /A rundown gathering every project's state is yours only when the person asks for a status check/, "a rundown across projects comes only when the person asks for a status check");
+  assert.match(howYouSpeak, /send the person no line calling a project's Runs still running or done/, "the GM sends no still-running or done line about a project's Runs");
 });
 
 void test("when the person reverses a GM decision, the GM narrows that grant with the person's words", () => {
