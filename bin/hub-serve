@@ -151,7 +151,27 @@ icon: its window draws the bar-config/1 document that program's `get` prints
 through this server, and a save, accepted only from the person exactly as
 answering an Ask is, hands the new values to that program's `set`, which
 checks them and refuses a bad one in its own sentence; this server never
-writes a Bar's settings file (fac-as77.24.3). Page paths sit under the
+writes a Bar's settings file (fac-as77.24.3). The Runs page
+(fac-as77.24.5) draws archon-bar's snapshot regrouped before that renderer
+sees it: every live Run under its project, then the Manager pane that
+started it, waiting Runs first in their group, chosen only from the item's
+tags — workflow, epic and bead on its title line, node and model as its
+detail — never from its title, and a tag the Run lacks left out. Each
+Run row stands in a capped row (36rem in hub.css), so its title and its
+times stay close at the left of a wide page. What
+archon-bar wrote for a Run's times, subtitle and opened children stands as
+written: a struck step's title struck through and greyed with its line in
+the primary colour, a step's detail on its title line, dropped below its
+title when the two do not fit together and cut with an ellipsis only when
+it is too wide even on a line of its own, a failed try opening to its own
+steps (bar-kit v0.3.0 and v0.4.0). The page acts on no Run: a Run item's
+own actions are dropped,
+and the one link added is the Factory's own join — a waiting Run whose id
+an open Ask waits on links to that Ask's block on the main page, under the
+anchor its block carries there. That link alone is marked the server's own
+(serverLink), and the server takes that mark out of every snapshot it serves
+before adding its own, so a relative address a snapshot itself wrote is plain
+text on every Bar page and opens nowhere. Page paths sit under the
 page's own path, as data.json does, so the Tailscale forward under /hub/
 keeps working on the phone.
 
@@ -1788,12 +1808,13 @@ def change_priority_floor(payload):
 
 # The Bar pages the sidebar can open (fac-as77.24.1): each page's Source in
 # ~/.local/state/bars/, the path segment it answers under this page's own
-# path, and its name in the sidebar. Memory is first and Usage follows
-# (fac-as77.24.3); Runs joins this list when its Bead lands, and the renderer
-# and snapshot reading below already serve any of them.
+# path, and its name in the sidebar. Memory is first, Usage follows
+# (fac-as77.24.3), and Runs joins them last (fac-as77.24.5): its page is
+# regrouped from its tags below before the one renderer draws it.
 BAR_PAGES = (
     {"source": "memory-bar", "path": "memory", "title": "Memory"},
     {"source": "usage-bar", "path": "usage", "title": "Usage"},
+    {"source": "archon-bar", "path": "runs", "title": "Runs"},
 )
 _BAR_PROGRAM_CACHE = {}
 _BAR_PROGRAM_ATTEMPTS = {}
@@ -1976,9 +1997,156 @@ def bar_snapshot(page):
     return None, f"{page['title']} is not available right now."
 
 
+def open_ask_run_ids():
+    """The Run ids an open Ask waits on, from the main page's own cached build.
+
+    The Asks are page_data's: every open Ask in full, at the project level and
+    under its Epic Manager alike, so the Runs page joins a waiting Run to the
+    same question the main page shows, never to a second reading of Asks. A
+    build that cannot be read names no Runs: the Runs page then shows its Runs
+    without the link rather than failing over a join.
+    """
+    try:
+        data = page_data()
+    except Exception:
+        return set()
+    run_ids = set()
+    projects = data.get("projects") if isinstance(data, dict) else None
+    for project in projects or []:
+        if not isinstance(project, dict):
+            continue
+        asks = list(project.get("asks") or [])
+        for manager in project.get("epic_managers") or []:
+            if isinstance(manager, dict):
+                asks.extend(manager.get("asks") or [])
+        for ask in asks:
+            if isinstance(ask, dict):
+                run_id = text_or_none(ask.get("run"))
+                if run_id is not None:
+                    run_ids.add(run_id)
+    return run_ids
+
+
+def without_server_link_marks(value):
+    """A snapshot with every serverLink mark taken out, wherever it stood.
+
+    The Bar Snapshot page opens a relative address only on a link this server
+    itself joined and marked (runs_snapshot's waiting Run link to its Ask),
+    because a relative address inside this server's own paths opens there
+    beside the bars' https addresses. A snapshot file is a bar's words, so a
+    mark already standing in one is never the server's: bar_page_data takes
+    every such mark out of the copy it hands over, and the only marks left
+    standing in what a page receives are the ones this server adds afterwards
+    in this same pass. What a bar wrote otherwise stands as written.
+    """
+    if isinstance(value, dict):
+        return {key: without_server_link_marks(item) for key, item in value.items() if key != "serverLink"}
+    if isinstance(value, list):
+        return [without_server_link_marks(item) for item in value]
+    return value
+
+
+def runs_snapshot(snapshot):
+    """archon-bar's snapshot regrouped for the Runs page (fac-as77.24.5).
+
+    Every live Run is a group item in the snapshot's waiting and working
+    sections. The page reads only its tags, never its title: project and pane
+    group it (a project section, then the Manager pane that started it),
+    workflow, epic and bead stand on its title line, and node and model as its
+    detail. A tag the Run lacks is left out, as archon-bar left it out, and a
+    Run naming no project stands under Unknown project with a plain Run title
+    rather than failing the page. Waiting Runs stand first in their group,
+    keeping the snapshot's order among themselves and among the working Runs.
+    A Run item's own times, waiting time, subtitle, struck mark and children
+    ride along as written, so its opened steps draw as archon-bar wrote them;
+    its actions do not, because the page acts on no Run. The one join the
+    Factory adds is what only it knows: a waiting Run whose id an open Ask
+    waits on gains one link, marked serverLink as this server's own, to that
+    Ask's block on the main page, under ask-<run id> — the anchor askBlock
+    puts on a gate Ask's block and on no other Ask's. Sections that are not
+    the waiting or working Runs — a notice, say, or a groups section under
+    any other id — stand as written after the Runs, and the snapshot's
+    title becomes Runs, this page's own name, where
+    archon-bar's title is Archon. The Asks are read only when a waiting Run
+    stands to be joined, so a snapshot with none waiting never waits on a
+    page build.
+    """
+    if not isinstance(snapshot, dict):
+        return snapshot
+    grouped = {}
+    has_waiting_run = False
+    others = []
+    for section in snapshot.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        if section.get("kind") != "groups" or section.get("id") not in ("waiting", "working"):
+            others.append(section)
+            continue
+        waiting = section.get("id") == "waiting"
+        for item in section.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+            key = (text_or_none(tags.get("project")) or "", text_or_none(tags.get("pane")) or "")
+            run_id = text_or_none(item.get("id"))
+            grouped.setdefault(key, []).append((waiting, run_id, item, tags))
+            if waiting and run_id is not None:
+                has_waiting_run = True
+    ask_runs = open_ask_run_ids() if has_waiting_run else set()
+    sections = []
+    for number, key in enumerate(sorted(grouped, key=lambda group: (name_order(group[0]), name_order(group[1])))):
+        entries = sorted(grouped[key], key=lambda entry: 0 if entry[0] else 1)
+        items = []
+        for waiting, run_id, item, tags in entries:
+            shown = dict(item)
+            title_parts = [text_or_none(tags.get(name)) for name in ("workflow", "epic", "bead")]
+            shown["title"] = " \u00b7 ".join(part for part in title_parts if part is not None) or "Run"
+            detail_parts = [text_or_none(tags.get(name)) for name in ("node", "model")]
+            detail = " \u00b7 ".join(part for part in detail_parts if part is not None)
+            if detail:
+                shown["detail"] = detail
+            else:
+                shown.pop("detail", None)
+            actions = []
+            if waiting and run_id is not None and run_id in ask_runs:
+                actions.append({
+                    "id": "open-ask",
+                    "label": "Answer its question on the main page",
+                    "kind": "link",
+                    "serverLink": True,
+                    "url": f"../#ask-{run_id}",
+                })
+            shown["actions"] = actions
+            items.append(shown)
+        section = {
+            "kind": "groups",
+            "id": f"runs-{number}",
+            "title": key[0] or "Unknown project",
+            "items": items,
+        }
+        if key[1]:
+            section["subtitle"] = key[1]
+        sections.append(section)
+    result = dict(snapshot)
+    result["title"] = "Runs"
+    result["sections"] = sections + others
+    return result
+
+
 def bar_page_data(page):
-    """One bar page's data: its sidebar, its snapshot, and its plain line when it has none."""
+    """One bar page's data: its sidebar, its snapshot, and its plain line when it has none.
+
+    The Runs page's snapshot is regrouped from its tags before it is handed
+    over (fac-as77.24.5); every other page's snapshot is drawn as its bar
+    wrote it. Either way every serverLink mark the snapshot file carried is
+    taken out first (without_server_link_marks), so the only marked link a
+    page can receive is the one this server adds itself in runs_snapshot.
+    """
     snapshot, message = bar_snapshot(page)
+    if snapshot is not None:
+        snapshot = without_server_link_marks(snapshot)
+    if snapshot is not None and page["source"] == "archon-bar":
+        snapshot = runs_snapshot(snapshot)
     return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
 
 
@@ -3002,6 +3170,13 @@ function askBlock(projectName, ask, parent, position) {
   if (!entry) {
     const block = document.createElement('div');
     block.className = 'ask';
+    // Its anchor, ask-<run id>, on a gate Ask only: the Runs page links a
+    // waiting Run to this block by that same name, spelled the same way in
+    // runs_snapshot server-side, so the person lands on the one question
+    // that Run waits on. An Ask that is no gate carries no anchor — nothing
+    // links to it, and the Bead every Ask names would give two Asks on one
+    // Bead the same id.
+    if (ask.run) {block.setAttribute('id', 'ask-' + ask.run);}
     const message = document.createElement('p');
     message.className = 'ask-message';
     block.appendChild(message);
@@ -3317,6 +3492,34 @@ function render(data) {
     if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); }
   }
 }
+// The block the page's own address names, scrolled into view once it stands.
+// A browser's own jump to a fragment happens while the document
+// is still parsing, and this page's Ask blocks exist only after its data
+// arrives, so that jump finds nothing and the person lands at the top. The
+// Runs page links a waiting Run to its gate Ask's block by that fragment
+// (fac-as77.24.5), so the page itself opens every section holding the named
+// block and scrolls the block into view — after the first render, or on a
+// later poll if that first data held no such block yet. Once landed it
+// never scrolls again: the person may have scrolled away by then, and the
+// five-second refresh must not wrench the page back.
+let hashTargetHandled = false;
+function showHashTarget() {
+  if (hashTargetHandled) {return;}
+  const hash = location.hash || '';
+  if (hash.length < 2) {return;}
+  let id = hash.slice(1);
+  try {id = decodeURIComponent(id);} catch (error) {}
+  const target = document.getElementById(id);
+  if (!target) {return;}
+  hashTargetHandled = true;
+  const parentOf = (element) => element.parentNode || element.parent;
+  let ancestor = parentOf(target);
+  while (ancestor) {
+    if (String(ancestor.tagName || '').toLowerCase() === 'details') {ancestor.open = true;}
+    ancestor = parentOf(ancestor);
+  }
+  if (typeof target.scrollIntoView === 'function') {target.scrollIntoView();}
+}
 async function load() {
   try {
     // The data address is built from this page's own address, slash-ended, never
@@ -3328,6 +3531,7 @@ async function load() {
     // for /data.json there.
     const answer = await fetch(pagePrefix() + 'data.json');
     render(await answer.json());
+    showHashTarget();
   } catch (error) {
     document.getElementById('counts').textContent = 'Could not load the Factory’s data.';
   }
@@ -3397,8 +3601,17 @@ function makeElement(tag, className, text) {
 function valueSpan(value, baseClass) {
   return makeElement('span', baseClass + valueClass(value), displayedText(value));
 }
-function openableLink(url, className) {
-  const safe = typeof url === 'string' && /^https?:\/\//i.test(url);
+function openableLink(url, className, serverLink) {
+  // A bars' https address opens, as it always has. A relative address inside
+  // this server's own paths opens only on a link this server itself joined
+  // into the snapshot and marked serverLink (a waiting Run's link to its Ask
+  // on the main page, fac-as77.24.5): the server takes that mark out of every
+  // snapshot it serves before adding its own, so a marked link in what a page
+  // receives is the server's own, and a relative address a snapshot itself
+  // wrote stays plain text. A protocol-relative //host address is another
+  // host's, and opens nothing, marked or not.
+  const relative = typeof url === 'string' && (url.startsWith('../') || url.startsWith('./') || url.startsWith('#') || /^\/(?![\/])/.test(url));
+  const safe = typeof url === 'string' && (/^https?:\/\//i.test(url) || (serverLink === true && relative));
   const element = document.createElement(safe ? 'a' : 'span');
   element.className = className;
   if (safe) {element.href = url;}
@@ -3479,11 +3692,34 @@ function renderList(section, container, sectionIndex) {
   if (section.note) {container.appendChild(makeElement('div', 'snapshot-note', section.note));}
 }
 function groupItem(item, container) {
-  const box = makeElement('div', 'snapshot-group-item');
+  // Every group row carries capped-row (hub.css): its title and its values
+  // stay within 36rem at the left of a wide page, so the eye follows a row
+  // from its left column to its right instead of crossing the whole page.
+  const box = makeElement('div', 'snapshot-group-item capped-row');
   const head = makeElement('div', 'snapshot-group-head');
   const titles = makeElement('span', 'snapshot-group-titles');
-  titles.appendChild(makeElement('span', 'snapshot-group-title', item.title || ''));
-  if (item.subtitle) {titles.appendChild(makeElement('span', 'snapshot-group-subtitle', ' ' + item.subtitle));}
+  // A struck item's title alone is struck through and greyed (bar-kit v0.3.0,
+  // its line in the primary colour from v0.4.0); a missing struck means not
+  // struck, and the mark never reaches the item's children below.
+  const title = makeElement('span', 'snapshot-group-title' + (item.struck === true ? ' snapshot-group-title-struck' : ''));
+  // Each part of the title, split at its ' · ' separators, stands in its
+  // own span with white-space: nowrap (hub.css), the separators standing
+  // between the parts as plain spans of their own, so a line can break
+  // only between parts: a Bead id never splits inside the word or after
+  // its hyphen at a phone width, whatever the Epic short name beside it,
+  // and a part carrying spaces of its own (an Epic short name) stays whole.
+  String(item.title || '').split(' · ').forEach((part, index) => {
+    if (index > 0) {title.appendChild(makeElement('span', '', ' · '));}
+    title.appendChild(makeElement('span', 'snapshot-group-title-part', part));
+  });
+  titles.appendChild(title);
+  // A detail stands on the title line right after the title, in the subtitle's
+  // small secondary style on one truncated line (bar-kit v0.4.0); the title
+  // keeps its full width first, so the detail is what gives way: it stands
+  // beside the title when both fit together, drops below the title when
+  // they do not (the titles line wraps), and is cut with an ellipsis only
+  // when it is too wide even on a line of its own (hub.css's group rules).
+  if (typeof item.detail === 'string' && item.detail) {titles.appendChild(makeElement('span', 'snapshot-group-detail', item.detail));}
   head.appendChild(titles);
   const values = makeElement('span', 'snapshot-group-values');
   if (item.value) {values.appendChild(valueSpan(item.value, 'snapshot-group-value'));}
@@ -3493,9 +3729,12 @@ function groupItem(item, container) {
   }
   head.appendChild(values);
   box.appendChild(head);
+  // A subtitle keeps its own line under the title line (bar-kit v0.4.0), so a
+  // detail on the title line never crowds it; both stand as written.
+  if (item.subtitle) {box.appendChild(makeElement('div', 'snapshot-group-subtitle', item.subtitle));}
   for (const action of item.actions || []) {
     if (action.kind === 'link' && action.url) {
-      const link = openableLink(action.url, 'snapshot-link snapshot-action');
+      const link = openableLink(action.url, 'snapshot-link snapshot-action', action.serverLink === true);
       link.textContent = action.label || '';
       box.appendChild(link);
     }

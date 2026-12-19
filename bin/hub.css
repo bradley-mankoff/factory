@@ -197,9 +197,17 @@ summary select, summary button { font-size: var(--font-size-1); margin-left: var
 .snapshot-align-right { text-align: right; }
 .snapshot-align-center { text-align: center; }
 .snapshot-search { font-size: var(--font-size-1); width: 100%; box-sizing: border-box; margin: var(--size-1) 0; padding: var(--size-2); }
+/* A row kept within an eye's follow from its left column to its right: capped at 36rem and standing at the left of a wide page, never stretched. Every group row on every Bar page carries it, because the one renderer gives it to each group item it draws; the main page's Manager rows can share it later. */
+.capped-row { max-width: 36rem; }
 .snapshot-group-item { padding: var(--size-1) 0; }
 .snapshot-group-head { display: flex; justify-content: space-between; gap: var(--size-3); }
-.snapshot-group-title { font-weight: var(--font-weight-6); }
+/* The title keeps its width first, so the detail is what gives way: the titles line wraps, a title at most the line's width is drawn as one nowrap part per ' · '-separated piece (the renderer puts each part in a .snapshot-group-title-part span, the separators between them), so a line breaks only between parts and a Bead id sits whole on one line at a phone width whatever the Epic short name beside it; and the detail shrinks far sooner than the title — dropped below the title when the two do not fit together, and cut with an ellipsis only when it is too wide even on a line of its own. */
+.snapshot-group-titles { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-2); min-width: 0; flex: 1; }
+.snapshot-group-title { font-weight: var(--font-weight-6); flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.snapshot-group-title-part { white-space: nowrap; }
+.snapshot-group-title-struck { color: var(--muted); text-decoration-line: line-through; text-decoration-color: var(--ink); }
+.snapshot-group-detail { color: var(--muted); font-size: var(--font-size-fluid-0); flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snapshot-group-values { flex: none; }
 .snapshot-group-subtitle { color: var(--muted); font-size: var(--font-size-fluid-0); }
 .snapshot-group-value { font-variant-numeric: tabular-nums; }
 .snapshot-waiting { display: block; text-align: right; color: var(--muted); font-size: var(--font-size-fluid-0); }
