@@ -63,6 +63,7 @@ type Row = {
 
 type Mac = {
 	dir: string;
+	home: string;
 	main: string;
 	git: (args: Array<string>, cwd?: string) => string;
 	/** Adds a linked worktree on a new branch cut from main, and returns its folder. */
@@ -192,7 +193,7 @@ cat "$ARCHON_FIXTURE"
 		return found;
 	};
 
-	return { dir, main, git, worktree, runs, prs, report, rows, row };
+	return { dir, home, main, git, worktree, runs, prs, report, rows, row };
 }
 
 /** Squashes a worktree branch into `target` in the main checkout, then pushes it, the way
@@ -581,7 +582,7 @@ void test("the same branch with a merged pull request and its work squashed into
 	assert.equal(row.content, "landed");
 	assert.equal(row.verdict, "DEAD");
 	assert.match(row.reason, /pull request #21/, "the reason names the proof");
-	assert.equal(row.command, "archon complete --force factory-build-1795000000021");
+	assert.equal(row.command, `git worktree remove --force ${row.path}`, "no Archon Run made this worktree, so git removes it");
 });
 
 void test("a pull request whose base is develop is judged against develop", () => {
@@ -740,6 +741,34 @@ void test("the --json report carries the pull request state and the reason, and 
 	assert.match(line, /reason=/, "the text row names the reason");
 });
 
+void test("a clean landed Epic Manager worktree no Archon Run made reads DEAD with the git removal command, and running it removes the worktree", () => {
+	const mac = makeMac();
+	// An Epic Manager's worktree, made by em with git under the Factory's epics folder
+	// rather than by Archon: Archon holds no isolation environment for it, so
+	// `archon complete` answers "no active isolation environment" and removes nothing.
+	const wt = join(mac.home, ".local", "share", "factory", "epics", "repo", "fac-9");
+	mkdirSync(join(wt, ".."), { recursive: true });
+	mac.git(["worktree", "add", "-q", "-b", "fac-9-epic-work", wt]);
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "epic work"], wt);
+	mac.git(["push", "-q", "-u", "origin", "fac-9-epic-work"], wt);
+	squashInto(mac, "main", "fac-9-epic-work");
+	mac.runs([]);
+	mac.prs({ "fac-9-epic-work": [{ number: 41, state: "MERGED", base: "main" }] });
+
+	const row = mac.row(wt);
+	assert.equal(row.verdict, "DEAD");
+	assert.equal(row.content, "landed");
+	assert.equal(row.command, `git worktree remove --force ${row.path}`, "the DEAD row gives the git removal command");
+	assert.match(row.reason, /no Archon environment/, "the reason names why git removes it");
+	assert.doesNotMatch(row.command, /archon complete/, "no Archon command is offered for a worktree Archon never made");
+
+	// The offered command is the proof: running it removes the worktree.
+	execFileSync("/bin/sh", ["-c", row.command], { cwd: mac.main });
+	const left = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: mac.main, encoding: "utf8" });
+	assert.doesNotMatch(left, /fac-9-epic-work/);
+});
+
 void test("an adopted Run's dead worktree removes the path with git before archon complete closes its record", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("factory-build-1795000000029");
@@ -790,7 +819,7 @@ void test("a DEAD archon/ worktree carries --force so the status check removes i
 	);
 });
 
-void test("a DEAD worktree not cut by Archon carries --force and waits for the Human", () => {
+void test("a DEAD worktree not cut by Archon carries the git removal and waits for the Human", () => {
 	const mac = makeMac();
 	const wt = mac.worktree("hand-made-branch");
 	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
@@ -804,7 +833,7 @@ void test("a DEAD worktree not cut by Archon carries --force and waits for the H
 	assert.equal(row.verdict, "DEAD");
 	assert.match(row.reason, /waits for the Human/, "the DEAD non-Archon row says it waits for the Human");
 	assert.doesNotMatch(row.reason, /without asking/, "it does not go without asking");
-	assert.equal(row.command, "archon complete --force hand-made-branch", "the non-Archon row carries --force like every DEAD row");
+	assert.equal(row.command, `git worktree remove --force ${row.path}`, "the non-Archon row is removed by git, with --force like every DEAD row");
 });
 
 void test("an adopted archon/ worktree keeps the git removal before its forced complete", () => {

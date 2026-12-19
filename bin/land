@@ -46,6 +46,12 @@
 #                 $ARGUMENTS, its pull request body and commit saying so. A Run that
 #                 lacks $WORKFLOW_ID keeps the refusal it always had.
 #
+# Deleting the merged branch on origin is tidying after a pull-request landing, not part
+# of it: it is tried after the landing note is written, and when origin refuses it the
+# branch is left standing there, one plain sentence says so carrying git's own reason
+# for refusing the deletion, and the landing still
+# succeeds and goes on to the checkout update below (fac-as77.77).
+#
 # After a landing that happened (never a held one), the worktree of the repo that
 # stands on the target branch is fast-forwarded to the landed commit when it is
 # clean and the fast-forward is possible, and left alone with one plain sentence
@@ -510,9 +516,26 @@ pull-request)
 	else
 		gh_pr "$origin_name" merge --squash "$url"
 	fi
-	if [ -z "$keep_branch" ]; then git push -q origin --delete "$branch"; fi
 	note landing "merged pull request $url into $base"
 	printf 'merged pull request %s into %s\n' "$url" "$base"
+	# The landing note stands before the merged branch is deleted on origin: deleting it is
+	# tidying after the merge, so a refusal there (a network loss to GitHub, as on
+	# 2026-12-18) leaves the branch on origin, says so in one plain sentence carrying git's
+	# own reason — its `remote:` line where origin refused, else its last error line, so a
+	# network loss and a branch-protection refusal do not read alike — and never turns a
+	# landing that happened into a failed one; the checkout update still runs (fac-as77.77).
+	if [ -z "$keep_branch" ]; then
+		if ! delete_out=$(git push -q origin --delete "$branch" 2>&1); then
+			delete_reason=$(printf '%s\n' "$delete_out" | awk '/^remote:/{line=$0} END{print line}')
+			[ -n "$delete_reason" ] || delete_reason=$(printf '%s\n' "$delete_out" | awk 'NF{line=$0} END{print line}')
+			delete_reason=$(printf '%s' "$delete_reason" | sed 's/[[:space:]]*$//; s/\.$//')
+			if [ -n "$delete_reason" ]; then
+				printf 'The merged branch %s was left on origin because deleting it failed: %s.\n' "$branch" "$delete_reason"
+			else
+				printf 'The merged branch %s was left on origin because deleting it failed.\n' "$branch"
+			fi
+		fi
+	fi
 	update_landed_worktree
 	;;
 squash)
