@@ -274,6 +274,33 @@ void test("the Spec names the shared file and the Epic Manager file as the homes
 	assert.match(spec, /Rules about writing and choosing Workflows live in the project's AGENTS\.md, the `archon-cli` skill in the Managers' pi folder \(`~\/\.local\/share\/factory\/pm-agent\/skills\/archon-cli\/`\) and the Epic Manager's file \(`project-manager\/em\.md`\)\./, "the Spec names archon-cli and the Epic Manager file as the homes of the Workflow rules");
 });
 
+void test("the shared file says every Manager speaks to the Human only about what it owns, with no still-running or done lines about another agent's work (fac-as77.81.1)", () => {
+	const text = flat(shared());
+	assert.match(text, /Speak to the Human only about what you own/, "the shared rule: speak to the Human only about what you own");
+	assert.match(text, /work another agent owns is that agent's to report/, "work another agent owns is that agent's to report");
+	assert.match(text, /No line to the Human calls another agent's work still running or done\./, "no line to the Human calls another agent's work still running or done");
+});
+
+void test("the Project Manager file says its words to the Human are this project's planning, and a rundown of Epic Managers' building comes only on a status check the Human asks for (fac-as77.81.1)", () => {
+	const text = flat(pm());
+	assert.match(text, /You speak to the Human about this project's planning: its Ideas, Specs and Beads/, "the Project Manager's own words cover this project's planning");
+	assert.match(text, /send no line calling their Runs still running or done/, "the Project Manager sends no still-running or done line about Epic Managers' building");
+	assert.match(text, /a rundown gathering that building up comes only when the Human asks for a status check/, "a rundown of lower building comes only when the Human asks for a status check");
+});
+
+void test("the Epic Manager file says its words to the Human stay inside its own Epic, with no still-running or done lines about other work (fac-as77.81.1)", () => {
+	const text = flat(em());
+	assert.match(text, /Your words to the Human stay inside this Epic: its Beads' gates and the choices a landed Run leaves you\./, "the Epic Manager's own words stay inside its Epic");
+	assert.match(text, /get no line from you calling it still running or done/, "the Epic Manager sends no still-running or done line about another Epic's or its Project Manager's work");
+});
+
+void test("the Spec states the who-speaks-about-what rule for the Project Manager and the GM (fac-as77.81.1)", () => {
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /Each Manager speaks to the Human only about what it owns/, "the Spec states that each Manager speaks to the Human only about what it owns");
+	assert.match(spec, /no Manager sends "still running" or "done" lines about work another agent owns/, "the Spec states the still-running and done line ban");
+	assert.match(spec, /the Project Manager sums up its project, and the GM every project, only when the Human asks for a status check/, "the Spec states the status-check limit on both summaries");
+});
+
 void test("each rule that more than one role needs is stated once, in the shared file", () => {
 	assert.match(flat(shared()), /--no-inherit-labels/, "the no-inherit-labels rule for Beads is in shared.md");
 	assert.doesNotMatch(flat(pm()), /--no-inherit-labels/, "the Project Manager file does not repeat the no-inherit-labels rule");

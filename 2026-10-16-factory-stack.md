@@ -40,7 +40,7 @@ Words this Factory does not use, because they belonged to the earlier one: Boss,
 - **The pane shows as blocked while an Ask is open**, and Heeler alerts the phone.
 - **The Human answers in the pane**, from the Mac or from the phone through Heeler. The Project Manager records the answer with `factory answer` before acting on it.
 - **A gate's demo video is named by its private link**, which any screen that shows text can play. The Human judges taste and fit from the video alone; approving it approves the landing. A piece's demo yes approves that piece — that piece alone, landing on its Epic branch — and no later question asks the Human about the Epic it belongs to (fac-mre8.28).
-- **Messages to the Human**: only what the Human needs. That means grilling an Idea, Decisions, Human gates, and starting or stopping the Factory. The Factory sends no acknowledgements, "started" notices or "done" reports.
+- **Messages to the Human**: only what the Human needs. That means grilling an Idea, Decisions, Human gates, and starting or stopping the Factory. The Factory sends no acknowledgements, "started" notices or "done" reports. Each Manager speaks to the Human only about what it owns, and no Manager sends "still running" or "done" lines about work another agent owns; the Project Manager sums up its project, and the GM every project, only when the Human asks for a status check (fac-as77.81.1).
 
 ### 2. Project Managers (one per project)
 

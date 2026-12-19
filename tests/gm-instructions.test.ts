@@ -452,6 +452,13 @@ void test("the toy cases carry a fixture Epic that keeps every answer and passes
   assert.doesNotMatch(dropped, /second checker|second comment/i, "Case 10 carries no dedup rule: nothing on the board marks a Spec already checked, so a revised Spec cannot be told from the failed one that way");
 });
 
+void test("the GM's How you speak says its words go to Mac-wide matters it owns, a rundown of every project comes only on a status check the person asks for, and no line calls a project's Runs still running or done (fac-as77.81.1)", () => {
+  const howYouSpeak = howYouSpeakText();
+  assert.match(howYouSpeak, /Your words go to the Mac-wide matters you own: the roadmap and its priorities, dispatch proposals, routing, and project admin the person asked for\./, "the GM's own words cover the Mac-wide matters it owns");
+  assert.match(howYouSpeak, /A rundown gathering every project's state is yours only when the person asks for a status check/, "a rundown across projects comes only when the person asks for a status check");
+  assert.match(howYouSpeak, /send the person no line calling a project's Runs still running or done/, "the GM sends no still-running or done line about a project's Runs");
+});
+
 void test("when the person reverses a GM decision, the GM narrows that grant with the person's words", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /reverses a decision you made under a grant[^.]*narrow that grant with the person's words/s, "a reversal narrows the grant in the person's words");
