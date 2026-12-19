@@ -48,7 +48,10 @@ list too, so the Human can tap it wherever the list is shown. Its JSON form is w
 screens such as archon-bar read, so they never reimplement the list. A listed folder that
 is gone, or a project with no Asks, contributes nothing and does not fail the command; a
 project whose Beads or Archon cannot be read is reported and skipped, so one broken
-project never hides the rest.
+project never hides the rest. A listed folder with no Beads is named in one plain
+sentence, `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's
+error, and `factory asks --project <folder>` pointed at such a folder prints nothing
+and ends well, because a folder outside any project has no Asks (fac-as77.78).
 
 `factory ask` writes the comment first and the label second. When bd refuses the Bead (a
 mistyped id, a folder with no Beads) the command ends with a factory: line naming the Bead
@@ -211,7 +214,9 @@ then the paused and retired ones set apart under their own headings, then any li
 project that has no roadmap entry, with its reason. --json prints the same entries as
 data, in the same order, for the GM to read. A listed folder that is missing, a
 project whose Beads cannot be read, or one with no root Bead is named with its reason
-and does not fail the command, so one broken project never hides the rest. When this
+and does not fail the command, so one broken project never hides the rest; a listed
+folder with no Beads carries the reason that it is not a Factory project yet (it has
+no Beads), in place of bd's error (fac-as77.78). When this
 Mac's Profile names a priority floor, the text form draws a line between the last
 project at or above the floor and the first below it in each group, and the JSON form
 says for each project, as `at_or_above_floor`, whether it is at or above the floor: a
@@ -297,7 +302,9 @@ line is sent, and sends nothing while the mark stands; a check that finds work a
 takes the mark away, so the next run-out sends again: once per run-out, not every turn.
 A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
 because a check that cannot see the state must not claim a project ran out of work on
-a guess (fac-as77.31.6).
+a guess (fac-as77.31.6). Pointed at a folder with no Beads it prints nothing and ends
+well, making no bd call: a folder outside any project has no ready or building work,
+so the per-turn check stays silent there (fac-as77.78).
 
 `factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
 real-time line in the GM's Notice file naming the project and what it waits on. Sending
@@ -387,6 +394,9 @@ EPIC_REVIEW_APPROVED_ON = "epic-review-approved-on:"
 CARRIED_ON_DEVELOP = "carried-on-develop"
 # The label naming a project's root Bead, the Epic standing for the project itself.
 ROOT_LABEL = "project-root"
+# The reason a listed folder with no Beads carries, in place of bd's error, in both
+# `factory asks` and the roadmap entry (fac-as77.78).
+NO_BEADS_NOTE = "is not a Factory project yet (it has no Beads)"
 # The words a landing Ask's answer opens with to read as a plain yes or a plain no, in the
 # Human's own words rather than one strict word (fac-as77.14). "not" alone reads as no, so
 # "not yet" needs no phrase of its own; the yes phrases are needed because their first word
@@ -1427,6 +1437,10 @@ def asks(argv):
             argv = argv[2:]
         else:
             sys.exit(f"factory: asks does not take '{argv[0]}'\n{USAGE}")
+    if wanted is not None and not_a_project(os.path.realpath(os.path.expanduser(wanted))):
+        # A folder outside any project has no Asks: print nothing and end well, so
+        # the per-turn blocked-mark check stays silent there (fac-as77.78).
+        return
     repos = listed_repos()
     if wanted is not None:
         # The projects file can list linked checkouts beside main checkouts, so a
@@ -1436,6 +1450,10 @@ def asks(argv):
         repos = [repo for repo in repos if same_repo(wanted, repo) or same_repo(main, repo)]
     found = []
     for reader, group in repo_groups(repos):
+        if not_a_project(reader):
+            # One plain sentence instead of bd's error; the other projects still list.
+            print(f"{reader} {NO_BEADS_NOTE}", file=sys.stderr)
+            continue
         # Checkouts sharing one Beads database are read once, through the group's
         # reader — its main checkout when listed, else its first listed checkout,
         # by bin/beads-groups' rule — and each Ask is listed under the checkout
@@ -1505,6 +1523,19 @@ def has_beads_project(repo):
         return True
     main = main_checkout(repo)
     return main != repo and os.path.isdir(os.path.join(main, ".beads"))
+
+
+def not_a_project(repo):
+    """True when the folder exists and holds no Beads project (fac-as77.78).
+
+    A folder outside every project has no Asks and no work, so the readers that name one
+    project answer for it themselves — silently for the per-turn checks, in one plain
+    sentence for the others — instead of letting bd print its no-Beads error. A linked
+    worktree resolves to its main checkout's Beads through has_beads_project, so a
+    worktree of a project is never one. A folder that is gone is not answered for here:
+    its readers keep the refusals they already give.
+    """
+    return os.path.isdir(repo) and not has_beads_project(repo)
 
 
 def bead_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
@@ -2004,7 +2035,9 @@ def out_of_work(argv):
     cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
     leave ends nonzero with no mark written, so the next turn's check tries again:
     the caller is a Project Manager's turn-end script, which ignores the answer,
-    and a person running it by hand sees why nothing was sent (fac-as77.31.6).
+    and a person running it by hand sees why nothing was sent (fac-as77.31.6). A folder
+    with no Beads is no project and has no work: it prints nothing, makes no bd call
+    and ends well, so the per-turn check stays silent there (fac-as77.78).
     """
     project = None
     while argv:
@@ -2018,6 +2051,10 @@ def out_of_work(argv):
     if project is None:
         sys.exit(f"factory: out-of-work needs --project <repo>\n{USAGE}")
     repo = os.path.realpath(os.path.expanduser(project))
+    if not_a_project(repo):
+        # A folder outside any project has no ready or building work: print nothing
+        # and end well, so the per-turn check stays silent there (fac-as77.78).
+        return
     name = project_name(repo)
     is_out_of_work = project_out_of_work(repo)
     if is_out_of_work is None:
@@ -2115,6 +2152,13 @@ def project_roadmap(repo):
     the rest. It only reads: setting priorities and dates stays with Beads and the GM.
     """
     project = project_name(repo)
+    if not_a_project(repo):
+        # One plain sentence instead of bd's error, as the note this entry carries.
+        return {
+            "project": project,
+            "state": "unreadable",
+            "note": NO_BEADS_NOTE,
+        }
     roots = root_beads(repo)
     if roots is None:
         print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)

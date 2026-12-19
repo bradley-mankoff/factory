@@ -289,7 +289,8 @@ fi
 # glance (fac-as77.56.2): herdr numbers a tab "1" until something names it, and the pane
 # name pm-<folder> is the machine name Notices and the helpers use, kept beside the tab
 # label rather than in it. An Epic Manager's start leaves its tab alone, because em
-# labelled that tab with the Epic's name when it opened it; the GM never reaches here, as
+# labelled that tab already when it opened it -- with the Epic's short name, or only
+# its Epic id where it has none yet; the GM never reaches here, as
 # project-manager/gm is its own launcher. The tab is the one HERDR_TAB_ID names, the same
 # tab the blocked mark renames, so a waiting mark still goes in front of PM. Asking herdr
 # pane list for this pane's tab was passed over: it would couple a start to a second herdr
@@ -358,12 +359,21 @@ fi
 . "$factory/project-manager/skill-args.sh"
 
 # Each Manager reads the shared rules file, its own role's file and the glossary, and
-# nothing else of the Managers' instructions (fac-as77.31.1): a Project Manager reads
+# nothing else of the Managers' instructions, except the not-a-project section below
+# (fac-as77.31.1, fac-as77.78): a Project Manager reads
 # project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
 # `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads. The
 # arguments are built from the back, each step putting what comes earlier in front of
 # what is already there, so both exec pi through the one call below and only the role
 # file differs.
+#
+# A Project Manager started in a git repo with no Beads leads no project (fac-as77.78):
+# the folder is no Factory project, so after its role file it also reads
+# project-manager/not-a-project.md, which tells it to say so once and point to plain pi,
+# and to set the folder up only when the person asks. A linked worktree resolves to its
+# main checkout's Beads, the way factory's readers resolve it, so only a folder with
+# neither is given the section. An Epic Manager leads an Epic's Beads by definition and
+# never reads it.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
 if [ -n "$em_epic" ]; then
 	em_instructions=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
@@ -375,6 +385,12 @@ print(text, end="")
 ' "$factory/project-manager/em.md") || exit 1
 	set -- --append-system-prompt "$em_instructions" "$@"
 else
+	# Prepended before the role file below, so the section stands after it in pi's
+	# prompt: built from the back like every step here, what is put in front first
+	# ends up behind what is put in front next.
+	if [ ! -d .beads ] && { [ -z "$main_checkout" ] || [ ! -d "$main_checkout/.beads" ]; }; then
+		set -- --append-system-prompt "$factory/project-manager/not-a-project.md" "$@"
+	fi
 	set -- --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 fi
 set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shared.md" "$@"

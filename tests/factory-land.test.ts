@@ -331,6 +331,11 @@ if (args[1] === "create") {
 	);
 
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	// The scratch repo stands for a Factory project, so it carries a .beads folder as a
+	// real project does: without one, `factory asks --project` treats the folder as no
+	// project at all and prints nothing (fac-as77.78). The stand-in bd above holds the
+	// Beads state in its own file, so the folder itself stays empty.
+	mkdirSync(join(repo, ".beads"), { recursive: true });
 	git(repo, "config", "user.name", "Factory Test");
 	git(repo, "config", "user.email", "factory-test@example.invalid");
 	writeFileSync(join(repo, "README.md"), "the starting tree\n");
