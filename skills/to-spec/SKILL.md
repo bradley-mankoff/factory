@@ -1,10 +1,10 @@
 ---
 name: to-spec
-description: Turn the grilling conversation about an Idea into a Spec and store it as the description of the Epic the grilling opened in Beads, with no further interview. Use when grilling an Idea has finished and the shared understanding is ready to write down, or when asked to write a spec, a PRD or the Epic for an Idea or a conversation.
+description: Turn the grilling conversation about an Idea into a Spec and store it as the description of the Epic the grilling ran on in Beads, with no further interview. Use when grilling an Idea has finished and the shared understanding is ready to write down, or when asked to write a spec, a PRD or the Epic for an Idea or a conversation.
 license: MIT. Adapted from Matt Pocock's to-spec skill, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
-Run this skill once grilling has made an Idea clear. Turn what the conversation already settled, and what you know of the code, into a Spec, and store the Spec as the description of the Epic the grilling opened. Do not interview the Human again: write down what you already know.
+Run this skill once grilling has made an Idea clear. Turn what the conversation already settled, and what you know of the code, into a Spec, and store the Spec as the description of the Epic the grilling ran on. Do not interview the Human again: write down what you already know.
 
 The Human is the person who owns the project. An Idea is a few plain sentences from the Human about what the project should do; a Spec is its written version. An Epic is a parent Bead in the project's Beads (`bd`), holding one Spec and the Beads made from it. If `bd` finds no Beads database in the repo, ask the Human before running `bd init --role maintainer`: `bd` infers `contributor` in a repo that has an `upstream` remote (a fork), and `bd ready` would read the empty contributor planning store instead of the project's own Beads (fac-3zx). For everything in the project's own domain, use the words of the project's `GLOSSARY.md` (older projects call it `CONTEXT.md`), if it has one.
 
@@ -14,7 +14,7 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
 
 2. Sketch the seams at which the work will be tested. Prefer existing seams to new ones, and the highest seam possible. If a new seam is needed, propose it at the highest point you can. The fewer seams across the codebase, the better; the ideal number is one. Choose the seams yourself; do not ask the Human about them. Use the `tdd` and `codebase-design` skills for where seams go and what to test at them.
 
-3. Write the Spec into the Epic's description with the template below, passing the text on standard input. Grilling opened that Epic under the project's root Bead, so this writes into it rather than making another:
+3. Write the Spec into the Epic's description with the template below, passing the text on standard input. That is the Epic grilling ran on, whether grilling opened it under the project's root Bead or the caller handed it over (an Epic Owner's own Epic), so this writes into it rather than making another:
 
    ```bash
    bd update <epic id> --stdin <<'SPEC'
@@ -22,7 +22,7 @@ The Human is the person who owns the project. An Idea is a few plain sentences f
    SPEC
    ```
 
-   When this skill makes a new Epic instead, as it does for each Spec in a Map's Destination, open it under the project's root Bead: find the Epic labelled `project-root` with no parent (from `bd list --all --label project-root --json`, the labelled Epic that has no `parent`; a Bead made under the root by hand can inherit the root's label, and it is not the root), then `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Spec in a few words>" --stdin`, the Spec in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change.
+   When this skill makes a new Epic instead, as a Project Manager planning an Epic with no Owner does for each Spec in a Map's Destination (an Epic Owner asks its Project Manager for each such Epic by Notice instead, and makes none itself), open it under the project's root Bead: find the Epic labelled `project-root` with no parent (from `bd list --all --label project-root --json`, the labelled Epic that has no `parent`; a Bead made under the root by hand can inherit the root's label, and it is not the root), then `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Spec in a few words>" --stdin`, the Spec in a quoted heredoc. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change.
 
    Whichever Epic received the Spec, also give it its short name with `bd update <epic id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title. An Epic Manager's tab shows that short name and nothing else, so a name the person recognises at a glance is what lets them tell their Epics apart.
 

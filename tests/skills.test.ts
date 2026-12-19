@@ -144,6 +144,26 @@ void test("the grilling skill opens the Idea's Epic before the first round", () 
 	assert.match(line, /before the first round/);
 });
 
+void test("the grilling skill opens a new Epic only when the caller was handed none, and has an Epic Owner grill on its own Epic (fac-as77.81.11)", () => {
+	const text = installedSkill("grilling").replaceAll(/\s+/g, " ");
+	assert.match(text, /An Epic Owner grills on its own Epic, and any caller handed an Epic grills on that Epic and opens no other/, "an Owner grills on its own Epic and a caller handed an Epic opens no other");
+	assert.match(text, /Only when no Epic was handed over, as when a Project Manager plans an Epic with no Owner, open the Idea's Epic/, "a new Epic opens only when none was handed over");
+	assert.ok(text.indexOf("An Epic Owner grills on its own Epic") < text.indexOf("bd create --type=epic"), "the Owner's own Epic is named before the command that opens a new one");
+});
+
+void test("the to-spec skill names the Epic grilling ran on, whether opened or handed over (fac-as77.81.11)", () => {
+	const text = installedSkill("to-spec").replaceAll(/\s+/g, " ");
+	assert.match(text, /the Epic grilling ran on, whether grilling opened it under the project's root Bead or the caller handed it over/, "step 3 names the Epic grilling ran on, opened or handed over");
+	assert.doesNotMatch(text, /Grilling opened that Epic|the Epic the grilling opened/, "no sentence says grilling always opened the Epic");
+});
+
+void test("the Factory map describes to-spec as writing into the Epic grilling ran on (fac-as77.81.11)", () => {
+	const line = readFileSync(join(repoRoot, "map", "paths.txt"), "utf8").split("\n").find((each) => /^\s+to-spec\//.test(each));
+	assert.ok(line, "map/paths.txt lists the to-spec skill");
+	assert.match(line, /Write a Spec into the Epic grilling ran on/, "the map names the Epic grilling ran on");
+	assert.doesNotMatch(line, /grilling opened/, "the map no longer says grilling always opened the Epic");
+});
+
 void test("the grilling skill puts each round on the Epic with factory ask", () => {
 	assert.match(lineContaining(installedSkill("grilling"), "factory ask"), /factory ask <epic id> grilling/);
 });
@@ -157,16 +177,22 @@ void test("the grilling skill records the round's answer with factory answer", (
 	assert.match(lineContaining(installedSkill("grilling"), "factory answer"), /factory answer <epic id>/);
 });
 
-void test("the to-spec skill writes the Spec into the Epic the grilling opened", () => {
+void test("the to-spec skill writes the Spec into the Epic the grilling ran on", () => {
 	const text = installedSkill("to-spec");
 	const line = lineContaining(text, "Write the Spec into the Epic's description");
 	assert.match(line, /rather than making another/);
 });
 
+void test("the wayfinder skill makes an Epic Owner's own Epic the Map and has it ask the Project Manager by Notice for each Spec's Epic (fac-as77.81.11)", () => {
+	const text = installedSkill("wayfinder").replaceAll(/\s+/g, " ");
+	assert.match(text, /An Epic Owner makes no new Epic for the Map: the Owner's own Epic becomes the Map/, "an Owner's own Epic becomes the Map");
+	assert.match(text, /for each Spec the Map settles, the Owner asks its Project Manager by Notice to create that Epic under the root Bead and open its Owner with `em <epic id>`/, "each Spec's Epic is asked of the Project Manager by Notice");
+});
+
 void test("every Epic the to-spec skill makes opens under the project's root Bead", () => {
 	// Wayfinding ends by writing each Spec in the Destination with to-spec, which makes
 	// one Epic per Spec under the project's root Bead (fac-3s1x.3), so the roadmap tree
-	// stays whole. The grilling path still writes into the Epic grilling opened.
+	// stays whole. The grilling path still writes into the Epic grilling ran on.
 	const text = installedSkill("to-spec");
 	const makes = text.split("\n").filter((each) => each.includes("bd create --type=epic"));
 	assert.ok(makes.length > 0, "to-spec names the Epic it makes for a Map's Spec");

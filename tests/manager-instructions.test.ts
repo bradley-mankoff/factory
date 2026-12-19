@@ -299,6 +299,18 @@ void test("the Project Manager file's Opening an Epic Manager section says every
 	assert.match(opening, /same step as its `bd create`/, "such an Epic gets its short name in the same step as its bd create");
 });
 
+void test("the Epic Owner file makes a too-big Idea's own Epic the Map and asks its Project Manager by Notice for each Spec's Epic, and the Project Manager file creates it and runs em on that Notice (fac-as77.81.11)", () => {
+	const owner = flat(eo());
+	assert.match(owner, /on this Epic: open no other Epic for it/, "the Owner grills on its own Epic and opens no other");
+	assert.match(owner, /this Epic itself becomes the Map, and you make no other Epic/, "the Owner's own Epic becomes the Map");
+	assert.match(owner, /For each Spec the Map settles, ask your Project Manager by Notice to create that Epic under the root Bead and open its Owner with `em`/, "each Spec's Epic is asked of the Project Manager by Notice");
+
+	const manager = flat(pm());
+	const answering = manager.slice(manager.indexOf("## Answering an Epic Owner's Notice for a Spec's Epic"), manager.indexOf("## Opening an Epic Manager"));
+	assert.match(answering, /for each Spec the Map settles that Owner sends you a Notice/, "the Project Manager hears of each settled Spec by Notice");
+	assert.match(answering, /create that Epic under the root Bead with its short name, then run `em <epic id>`/, "the Project Manager creates the Epic and runs em on it");
+});
+
 void test("the Epic Manager file carries the decides-nothing rule in place of the old settle-it-yourself escalation rule (fac-as77.81.7)", () => {
 	const text = flat(em());
 	assert.match(text, /You decide nothing/, "the Epic Manager decides nothing");
