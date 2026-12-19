@@ -20,8 +20,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { createServer as createHttpServer, request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
-import { networkInterfaces } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -466,6 +467,9 @@ type PageElement = {
 	disabled: boolean;
 	/** A checkbox's checked state, as the page sets and reads it. */
 	checked: boolean;
+	/** How many times the page scrolled this element into view, as a browser's scrollIntoView goes on record here. */
+	scrolls: number;
+	scrollIntoView: () => void;
 	onclick: (() => Promise<void>) | null;
 	onchange: (() => Promise<void>) | null;
 	/** A search box's handler, as the bar page sets it and a test fires it by typing. */
@@ -560,6 +564,10 @@ const pageElement = (tagName = "div"): PageElement => {
 			if (name === "href") {rawHref = value;}
 		},
 		focused: false,
+		scrolls: 0,
+		scrollIntoView() {
+			element.scrolls++;
+		},
 		value: "",
 		rows: 2,
 		get href() {
@@ -1411,14 +1419,14 @@ void test("every page the hub server serves links the one shared stylesheet and 
 
 	const addresses = new Set<string>();
 
-	for (const path of ["/", "/memory/", "/usage/"]) {
+	for (const path of ["/", "/memory/", "/usage/", "/runs/"]) {
 		const answer = await hub.ask(path);
 		assert.equal(answer.status, 200, `${path} answers`);
 		assert.doesNotMatch(answer.body, /<style[\s>]/i, `${path} carries no inline style block of its own`);
 		addresses.add(stylesheetAddressOf(hub, path, answer.body).pathname);
 	}
 
-	assert.deepEqual([...addresses], ["/style.css"], "Main, Memory and Usage all link the one shared stylesheet, each address resolved at its own page");
+	assert.deepEqual([...addresses], ["/style.css"], "Main, Memory, Usage and Runs all link the one shared stylesheet, each address resolved at its own page");
 });
 
 void test("the hub server serves the shared stylesheet itself, built on Open Props tokens and naming no address on another host", async (t) => {
@@ -1821,12 +1829,12 @@ void test("a write to the hub server is refused", async (t) => {
  * under a parent whose summary starts with a prefix: a project's first child, an
  * Epic Manager's first child, a Bead's first child.
  */
-const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }): Promise<{
+const runPage = async (body: string, data: () => HubData, postReply?: () => { status: number; message: string }, hash = ""): Promise<{
 	counts: PageElement;
 	globalSection: PageElement;
 	projects: PageElement;
-	/** The element the page writes to under the id named, made once per id as a browser's document holds one element per id. */
-	byId: (id: string) => PageElement;
+	/** The element the page writes to under the id named, made once per id as a browser's document holds one element per id; null for an Ask anchor no block carries yet, as a browser's document holds none then. */
+	byId: (id: string) => PageElement | null;
 	sectionUnder: (parent: PageElement, prefix: string) => PageElement;
 	refreshPage: () => Promise<void>;
 	/** Every POST the page sent to be answered: its address, headers and body as text. */
@@ -1837,7 +1845,14 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	const counts = pageElement();
 	const globalSection = pageElement();
 	const projects = pageElement();
-	const byId = elementsById([["counts", counts], ["global", globalSection], ["projects", projects]]);
+	const registeredById = elementsById([["counts", counts], ["global", globalSection], ["projects", projects]]);
+
+	// As a browser's document does, getElementById finds an element the page itself marked with its id and put on the page (an Ask block's anchor), not only the page's own standing elements; one with no such mark anywhere is made once, as those standing elements are — except an Ask anchor, which a browser's document simply does not hold until its block stands, so it answers null there.
+	const findMarked = (root: PageElement, id: string): PageElement | undefined =>
+		root.attrs["id"] === id ? root : Array.from(root.children).map((child) => findMarked(child, id)).find((each) => each !== undefined);
+
+	const byId = (id: string): PageElement | null =>
+		findMarked(counts, id) ?? findMarked(globalSection, id) ?? findMarked(projects, id) ?? (id.startsWith("ask-") ? null : registeredById(id));
 
 	const sentToServer: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
 	let refresh: (() => Promise<void>) | undefined;
@@ -1858,7 +1873,7 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	};
 
 	const sandbox = {
-		location: { pathname: "/" },
+		location: { pathname: "/", hash },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
 			getElementById: byId,
@@ -4492,6 +4507,70 @@ void test("the renderer draws bar-kit's archon-bar example: its groups, notice a
 	assert.equal(anchorWithText(page.snapshot, "Factory status page").href, "https://example.invalid/status", "a links section draws its address");
 	assert.equal(anchorWithText(page.snapshot, "Open this Run").href, "https://example.invalid/runs/run-example-waiting", "a group item's link action is offered, the one action kind the page offers");
 	assert.doesNotMatch(shown, /Approve and land the change/, "a button action is not offered on the page, where no bar stands behind it");
+	// bar-kit v0.4.0: a group item's detail stands on its title line, right after the title, in the subtitle's small secondary style; a subtitle keeps its own line under the title.
+	const detail = withClassPart(page.snapshot, "snapshot-group-detail").find((each) => each.textContent.includes("Muse Spark \u00b7 max"));
+	assert.ok(detail, "the build step's detail is drawn on its title line");
+	const subtitle = withClassPart(page.snapshot, "snapshot-group-subtitle").find((each) => each.textContent.includes("Approve landing the change?"));
+	assert.ok(subtitle, "the waiting Run's subtitle is drawn");
+	assert.ok(subtitle.parent?.className.split(" ").includes("snapshot-group-item"), "and the subtitle stands on its own line under the title line, not on it");
+	// bar-kit v0.3.0/0.4.0: a struck item's title alone is struck through and greyed, its line in the primary colour; its neighbours are not struck.
+	const struckTitles = withClassPart(page.snapshot, "snapshot-group-title-struck");
+	assert.equal(struckTitles.length, 1, "only the one struck step's title carries the struck mark");
+	assert.equal(struckTitles[0]?.textContent, "review", "and it is the review step the example marks struck");
+	assert.equal(withClassPart(page.snapshot, "snapshot-group-title").filter((each) => each.textContent === "work" && each.className.split(" ").includes("snapshot-group-title-struck")).length, 0, "no other step's title is struck");
+	const sheet = await stylesheetOf(hub, "/", (await hub.ask("/")).body);
+	assert.match(sheet.body, /\.snapshot-group-detail \{[^}]*color: var\(--muted\)[^}]*flex-shrink: 1000[^}]*text-overflow: ellipsis/, "a detail is drawn in the subtitle's small secondary style, shrinks far sooner than any title beside it, and is cut with an ellipsis only when it is too wide even on a line of its own");
+	assert.match(sheet.body, /\.snapshot-group-titles \{[^}]*flex-wrap: wrap/, "the titles line wraps, so a detail that does not fit beside its title drops below the title instead of taking its width");
+	assert.match(sheet.body, /\.snapshot-group-title \{[^}]*max-width: 100%/, "a group title takes at most the line's width");
+	assert.match(sheet.body, /\.snapshot-group-title-part \{[^}]*white-space: nowrap/, "and each part of a group title, split at its separators, is drawn on one line, so a line breaks only between parts and never inside a Bead id or after its hyphen");
+	assert.doesNotMatch(sheet.body, /\.snapshot-group-title \{[^}]*overflow-wrap: anywhere/, "and a group title never breaks inside a word, so a Bead id at a phone width sits whole on one line");
+	assert.match(sheet.body, /\.snapshot-group-title-struck \{[^}]*color: var\(--muted\)[^}]*text-decoration-line: line-through[^}]*text-decoration-color: var\(--ink\)/, "a struck title is greyed in the secondary colour with its strikethrough line in the primary colour");
+});
+
+void test("a snapshot's relative address is plain text on a bar page, even wearing the server's own link mark", async (t) => {
+	const machine = scratchMac();
+	const saved = barsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "memory-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "memory-bar",
+		title: "Memory",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		sections: [
+			{
+				kind: "groups", id: "working",
+				items: [{
+					id: "run-1", title: "Run one",
+					actions: [
+						{ id: "relative", label: "Relative group link", kind: "link", url: "../relative/" },
+						{ id: "forged", label: "Forged joined link", kind: "link", url: "../#ask-run-1", serverLink: true },
+						{ id: "https", label: "Https group link", kind: "link", url: "https://example.invalid/group" },
+					],
+				}],
+			},
+			{
+				kind: "links", id: "links",
+				items: [
+					{ id: "relative-link", title: "Relative links link", url: "/relative/" },
+					{ id: "https-link", title: "Https links link", url: "https://example.invalid/links" },
+				],
+			},
+		],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await memoryPageOver(hub);
+	const shown = page.snapshot.textContent;
+
+	for (const label of ["Relative group link", "Forged joined link", "Relative links link"]) {
+		assert.ok(shown.includes(label), `the page still shows ${label} as text`);
+		assert.equal(walkPage(page.snapshot).some((each) => each.tagName === "a" && each.textContent === label), false, `and ${label} is no link: a relative address opens only where this server itself joined it`);
+	}
+
+	assert.equal(anchorWithText(page.snapshot, "Https group link").href, "https://example.invalid/group", "an https group link still opens, as bars' links always have");
+	assert.equal(anchorWithText(page.snapshot, "Https links link").href, "https://example.invalid/links", "and so does an https links link");
 });
 
 void test("the renderer draws bar-kit's usage-bar example: its meters and figures, with the green and orange colour words", async (t) => {
@@ -5353,4 +5432,517 @@ void test("a settings program that prints no settings shows one plain line in th
 	await tick();
 	assert.equal(settingsWindow.textContent.trim(), "Usage settings are not available right now.", "the window shows one plain line naming this page's settings");
 	assert.doesNotMatch(settingsWindow.textContent, /error|traceback/i, "never an error");
+});
+
+/** The archon-bar paths a Runs test touches, backed up as one restore. */
+const archonBarsBackupOf = (machine: Mac): Array<SavedFile> =>
+	backupFiles([
+		snapshotPathOf(machine, "archon-bar"),
+		wantedPathOf(machine, "archon-bar"),
+		programPathOf(machine, "archon-bar"),
+		configProgramPathOf(machine, "archon-bar"),
+		join(barsFolderOf(machine), "archon-bar-program.log"),
+	]);
+
+/**
+ * A fixed archon-bar snapshot for the Runs page (fac-as77.24.5): a working section written before the waiting one, and every Run's title saying something the tags do not, so a page reading a title instead of the tags cannot pass. Five Runs across three projects and four Manager panes: alpha under its Epic Manager (one waiting, one working) and its Project Manager, beta with no bead or model tag, and gamma's waiting Run \u2014 by default the scratch Mac's first gated Run, or the waiting Run and question a caller names so its own fresh Ask joins to it.
+ */
+const runsSnapshotText = (waitingRun = "run-gate-1", waitingQuestion = gateQuestion1): string =>
+	JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "archon-bar",
+		title: "Archon",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		label: { text: "5" },
+		sections: [
+			{
+				kind: "groups", id: "working",
+				items: [
+					{
+						id: "run-alpha-working", title: "WRONG TITLE alpha working", value: { text: "4m" },
+						tags: { project: "alpha", pane: "em-alpha-fac-99", bead: "fac-alpha-2", epic: "Alpha epic", workflow: "factory-build", node: "work", model: "Muse Spark \u00b7 max" },
+						actions: [{ id: "open-run", label: "Open this Run", kind: "link", url: "https://example.invalid/runs/run-alpha-working" }],
+						children: [{ id: "work", title: "work", detail: "Muse Spark \u00b7 max", value: { text: "4m" } }],
+					},
+					{
+						id: "run-alpha-pm", title: "WRONG TITLE alpha pm", value: { text: "7m" },
+						tags: { project: "alpha", pane: "pm-alpha", bead: "fac-alpha-1", workflow: "factory-build", node: "checks", model: "DeepSeek V4.1 Flash \u00b7 high" },
+					},
+					{
+						id: "run-beta-working", title: "WRONG TITLE beta working", value: { text: "2m" },
+						tags: { project: "beta", pane: "pm-beta", workflow: "factory-build", node: "checks" },
+					},
+				],
+			},
+			{
+				kind: "groups", id: "waiting", title: "Waiting on you",
+				items: [
+					{
+						id: "run-alpha-waiting", title: "WRONG TITLE alpha waiting", subtitle: "Should the alpha Epic land?", value: { text: "9m" }, waiting: { text: "2m" },
+						tags: { project: "alpha", pane: "em-alpha-fac-99", bead: "fac-alpha-9", epic: "Alpha epic", workflow: "factory-build-gated", node: "ask-human", model: "Claude Opus 5.5 \u00b7 high" },
+						children: [{ id: "work", title: "work", value: { text: "8m" } }],
+					},
+					{
+						id: waitingRun, title: "WRONG TITLE gamma waiting", subtitle: waitingQuestion, value: { text: "12m" }, waiting: { text: "3m" },
+						tags: { project: "gamma", pane: "pm-gamma", bead: "fac-gamma-1", epic: "Status pages", workflow: "factory-build-gated", node: "ask-human", model: "Claude Opus 5.5 \u00b7 high" },
+						children: [{ id: "work", title: "work", value: { text: "11m" } }],
+					},
+				],
+			},
+			{ kind: "notice", text: "Could not read one Run's nodes.", color: "red" },
+		],
+	});
+
+/** The Runs page's shell and rendered page over the real hub server: the page asks the server it was served by for its snapshot, as a browser does. */
+const runsPageOver = async (hub: Awaited<ReturnType<typeof start>>) => {
+	const shell = await hub.ask("/runs/");
+	const page = await runBarPage(shell.body, () => { throw new Error("the Runs page asks its own server for its data"); }, { pathname: "/runs/", hub });
+
+	return { shell, page };
+};
+
+void test("the Runs page shows a fixed archon-bar snapshot grouped by project then Manager pane, waiting Runs first, each showing its workflow, epic, bead, node and model from the tags", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { shell, page } = await runsPageOver(hub);
+	assert.equal(shell.status, 200, "the Runs page answers");
+	assert.deepEqual(page.asked, ["/runs/data.json"], "the page asks its server for the archon-bar snapshot by a name relative to its own address");
+	assert.equal((await hub.ask("/runs")).headers.location, "runs/", "and the bare /runs address redirects to the relative runs/, so its links stay inside the mount it was reached through");
+	const data = barDataOf((await hub.ask("/runs/data.json")).body);
+	assert.equal(data.title, "Runs", "the Runs page's data names the page");
+	assert.equal(page.byId("page-title").textContent, "Runs", "and the heading the page draws names the Runs page, not the snapshot's own title");
+	assert.deepEqual(data.pages, [
+		{ title: "Main", href: "../", current: false },
+		{ title: "Runs", href: "../runs/", current: true },
+	], "the sidebar's Runs entry sits under the page's own path, as data.json does");
+	const wanted = wantedPathOf(machine, "archon-bar");
+	assert.ok(existsSync(wanted), "opening the Runs page touches archon-bar.wanted, so the bar refreshes while someone looks");
+	assert.ok(Date.now() - statSync(wanted).mtimeMs < 5000, "and the touch is fresh");
+	// Grouped by project, then by the Manager pane that started each Run.
+	assert.deepEqual(withClassPart(page.snapshot, "snapshot-section-title").map((each) => each.textContent), ["alpha", "alpha", "beta", "gamma"], "the Runs stand under their projects in name order, one section per Manager pane");
+	assert.deepEqual(withClassPart(page.snapshot, "snapshot-section-subtitle").map((each) => each.textContent), ["em-alpha-fac-99", "pm-alpha", "pm-beta", "pm-gamma"], "and under the Manager pane that started them, in name order within each project");
+	const shown = page.snapshot.textContent;
+	// Waiting first within alpha's Epic Manager group: the waiting Run's bead stands before the working Run's, though the snapshot wrote the working section first.
+	assert.ok(shown.indexOf("fac-alpha-9") < shown.indexOf("fac-alpha-2"), "the waiting Run stands before the working Run under the same Manager pane");
+	assert.ok(shown.indexOf("fac-alpha-2") < shown.indexOf("fac-alpha-1"), "and the Epic Manager's Runs stand before the Project Manager's");
+	// Each Run shows its workflow, epic, bead, node and model from its tags, in that grouping, and never its snapshot title.
+	const runTitles = withClassPart(page.snapshot, "snapshot-group-title").map((each) => each.textContent).filter((text) => text.includes("factory-build"));
+	assert.deepEqual(runTitles, [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+		"factory-build \u00b7 fac-alpha-1",
+		"factory-build",
+		"factory-build-gated \u00b7 Status pages \u00b7 fac-gamma-1",
+	], "each Run's title line is its workflow, epic and bead from the tags, in the grouped order");
+
+	for (const text of ["work \u00b7 Muse Spark \u00b7 max", "checks \u00b7 DeepSeek V4.1 Flash \u00b7 high", "ask-human \u00b7 Claude Opus 5.5 \u00b7 high", "waiting 2m", "waiting 3m", "Should the alpha Epic land?", "Could not read one Run's nodes."]) {
+		assert.ok(shown.includes(text), `the Runs page shows ${text}`);
+	}
+
+	assert.doesNotMatch(shown, /WRONG TITLE/, "no Run item's snapshot title is read or shown");
+	assert.equal(walkPage(page.snapshot).some((each) => each.tagName === "a" && each.textContent.includes("Open this Run")), false, "a snapshot link action is not offered: the page acts on no Run");
+});
+
+void test("each Run row on the Runs page carries the capped row class, so its left and right columns stay close on a wide screen", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { shell, page } = await runsPageOver(hub);
+	const rows = withClassPart(page.snapshot, "snapshot-group-item");
+	assert.ok(rows.length > 0, "the Runs page draws its Run rows");
+	assert.ok(rows.every((each) => each.className.split(" ").includes("capped-row")), "every row container carries the capped-row class, standing at the left of a wide page rather than stretched across it");
+	const sheet = await stylesheetOf(hub, "/runs/", shell.body);
+	assert.match(sheet.body, /\.capped-row \{[^}]*max-width: 36rem/, "and the shared stylesheet caps a capped row at 36rem, about an eye's easy follow from its left column to its right");
+	assert.match(sheet.body, /Every group row on every Bar page carries it/, "and the stylesheet's comment on the capped row names where it applies: every group row on every Bar page, not only the Runs page's rows");
+	assert.doesNotMatch(sheet.body, /The Runs page's Run rows carry it/, "and it no longer says the Runs page's rows are the only ones that carry it");
+});
+
+/** One drawn Run row's phone-width measurement, as the headless Chrome script prints it. */
+type PhoneWidthRow = { beadRects: number; detailScrollWidth: number; detailText: string; detailTop: number; detailWidth: number; epic: string; parts: Array<{ rects: number; text: string }>; title: string; titleHeight: number; titleTop: number; titleWidth: number };
+
+/** A guard that checks one title part in a phone-width measurement before the test reads it. */
+function isPhoneWidthPart(value: unknown): value is { rects: number; text: string } {
+	return isRecord(value) && isNumber(value["rects"]) && isText(value["text"]);
+}
+
+/** A guard that checks one drawn Run row in a phone-width measurement before the test reads it. */
+function isPhoneWidthRow(value: unknown): value is PhoneWidthRow {
+	return (
+		isRecord(value) &&
+		isNumber(value["beadRects"]) &&
+		isNumber(value["detailScrollWidth"]) &&
+		isText(value["detailText"]) &&
+		isNumber(value["detailTop"]) &&
+		isNumber(value["detailWidth"]) &&
+		isText(value["epic"]) &&
+		isText(value["title"]) &&
+		isNumber(value["titleHeight"]) &&
+		isNumber(value["titleTop"]) &&
+		isNumber(value["titleWidth"]) &&
+		Array.isArray(value["parts"]) &&
+		value["parts"].every(isPhoneWidthPart)
+	);
+}
+
+/** A guard that checks the phone-width measurements the headless Chrome script prints before the test reads their numbers. */
+function isPhoneWidthMeasure(value: unknown): value is { rows: Array<PhoneWidthRow> } {
+	return isRecord(value) && Array.isArray(value["rows"]) && value["rows"].every(isPhoneWidthRow);
+}
+
+void test("at a 375 pixel phone width, every part of a Run title sits whole on one line for short and long Epic short names, its Bead id never split, its detail giving way", async (t) => {
+	// The reviewer's check, kept as a test: the stand-in page does no layout, so the Runs page is drawn in the installed Chrome at the iPhone 13 mini width the Human asked demos to use, and each title part's own line boxes are read back. Chrome breaks a line after a hyphen, so a Bead id split there only when the Epic short name beside it left it no room; the rows below span that short name from one word to four. A Mac with no installed Chrome or no Factory demo tools has no browser to draw with, so the test stands down there rather than failing for a missing tool.
+	const demoModules = join(homedir(), ".local", "share", "factory", "demo", "node_modules");
+	const playwrightCore = join(demoModules, "playwright-core", "index.mjs");
+
+	if (!existsSync(playwrightCore) || !existsSync("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")) {return t.skip("this Mac has no installed Chrome and Factory demo tools to draw the Runs page at a phone width");}
+
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "archon-bar",
+		title: "Archon",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		label: { text: "1" },
+		sections: [{
+			kind: "groups", id: "waiting", title: "Waiting on you",
+			items: ["X", "Runs", "Status pages", "The status pages sidebar"].map((epic, index) => ({
+				id: `run-phone-width-${index}`, title: "WRONG TITLE", subtitle: "Should the status pages Epic land?", value: { text: "12m" }, waiting: { text: "3m" },
+				tags: { project: "gamma", pane: "pm-gamma", bead: "fac-as77.24.5", epic, workflow: "factory-build-gated", node: "ask-human", model: "Claude Opus 5.5 \u00b7 high" },
+			})),
+		}],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const folder = scratchDir("factory-hub-phone-width-");
+	const script = join(folder, "measure.mjs");
+	writeFileSync(script, [
+		"const { chromium } = await import(process.env.HUB_PLAYWRIGHT_CORE);",
+		"const browser = await chromium.launch({ channel: 'chrome', headless: true, timeout: 120_000 });",
+		"try {",
+		"\tconst page = await browser.newPage({ viewport: { width: 375, height: 812 } });",
+		"\tawait page.goto(process.env.HUB_RUNS_URL, { timeout: 120_000 });",
+		"\tawait page.waitForFunction(() => Array.from(document.querySelectorAll('.snapshot-group-title')).some((each) => each.textContent.includes('fac-as77.24.5')), undefined, { timeout: 120_000 });",
+		"\tconst measured = await page.evaluate(() => {",
+		"\t\tconst bead = 'fac-as77.24.5';",
+		"\t\tconst rows = Array.from(document.querySelectorAll('.snapshot-group-title')).map((title) => {",
+		"\t\t\tconst detail = title.parentElement.querySelector('.snapshot-group-detail');",
+		"\t\t\tlet beadRects = 0;",
+		"\t\t\tconst walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);",
+		"\t\t\tlet textNode = walker.nextNode();",
+		"\t\t\twhile (textNode) {",
+		"\t\t\t\tconst beadAt = textNode.textContent.indexOf(bead);",
+		"\t\t\t\tif (beadAt >= 0) {const range = document.createRange(); range.setStart(textNode, beadAt); range.setEnd(textNode, beadAt + bead.length); beadRects = range.getClientRects().length; break;}",
+		"\t\t\t\ttextNode = walker.nextNode();",
+		"\t\t\t}",
+		"\t\t\tconst titleBox = title.getBoundingClientRect();",
+		"\t\t\tconst detailBox = detail ? detail.getBoundingClientRect() : null;",
+		"\t\t\treturn {",
+		"\t\t\t\ttitle: title.textContent, epic: title.textContent.split(' \\u00b7 ')[1] || '', beadRects,",
+		"\t\t\t\tparts: Array.from(title.querySelectorAll('.snapshot-group-title-part')).map((part) => ({text: part.textContent, rects: part.getClientRects().length})),",
+		"\t\t\t\ttitleWidth: titleBox.width, titleHeight: titleBox.height, titleTop: titleBox.top,",
+		"\t\t\t\tdetailWidth: detailBox ? detailBox.width : 0, detailTop: detailBox ? detailBox.top : 0,",
+		"\t\t\t\tdetailScrollWidth: detail ? detail.scrollWidth : 0,",
+		"\t\t\t\tdetailText: detail ? detail.textContent : '',",
+		"\t\t\t};",
+		"\t\t});",
+		"\t\treturn {rows};",
+		"\t});",
+		"\tconsole.log(JSON.stringify(measured));",
+		"} finally {",
+		"\tawait browser.close();",
+		"}",
+		"",
+	].join("\n"));
+
+	const drawn = spawnSync(process.execPath, [script], {
+		encoding: "utf8",
+		timeout: 120_000,
+		env: { ...process.env, HUB_PLAYWRIGHT_CORE: pathToFileURL(playwrightCore).href, HUB_RUNS_URL: `http://127.0.0.1:${hub.port}/runs/` },
+	});
+
+	assert.equal(drawn.status, 0, `headless Chrome draws the Runs page at 375 pixels: ${drawn.stderr || drawn.stdout}`);
+
+	const measured: unknown = JSON.parse(drawn.stdout.trim());
+
+	assert.ok(isPhoneWidthMeasure(measured), `headless Chrome measures the drawn Run row: ${drawn.stdout.trim()}`);
+
+	assert.deepEqual(measured.rows.map((row) => row.title), ["factory-build-gated \u00b7 X \u00b7 fac-as77.24.5", "factory-build-gated \u00b7 Runs \u00b7 fac-as77.24.5", "factory-build-gated \u00b7 Status pages \u00b7 fac-as77.24.5", "factory-build-gated \u00b7 The status pages sidebar \u00b7 fac-as77.24.5"], "headless Chrome draws one waiting Run for each Epic short name, from one word to four");
+	assert.deepEqual(measured.rows.map((row) => row.parts.map((part) => part.text)), [["factory-build-gated", "X", "fac-as77.24.5"], ["factory-build-gated", "Runs", "fac-as77.24.5"], ["factory-build-gated", "Status pages", "fac-as77.24.5"], ["factory-build-gated", "The status pages sidebar", "fac-as77.24.5"]], "and each row's title parts stand as the workflow, Epic short name and Bead id its tags named");
+
+	for (const row of measured.rows) {
+		assert.equal(row.beadRects, 1, `its Bead id sits whole on one line at a 375 pixel phone width when the Epic short name is "${row.epic}", never split inside the word or after its hyphen`);
+
+		for (const part of row.parts) {
+			assert.equal(part.rects, 1, `and its title part "${part.text}" sits whole on one line, so the line breaks only between parts`);
+		}
+	}
+
+	const measuredRow = measured.rows.find((row) => row.epic === "Status pages");
+	assert.ok(measuredRow, "the Status pages row stands among the drawn rows");
+
+	assert.equal(measuredRow.detailText, "ask-human \u00b7 Claude Opus 5.5 \u00b7 high", "the row drawn is the waiting Run, its node and model standing as its detail");
+
+	assert.ok(measuredRow.titleWidth > measuredRow.detailWidth, "the title keeps its width first, wider than the detail that stands beside or below it");
+
+	assert.ok(measuredRow.detailTop >= measuredRow.titleTop + measuredRow.titleHeight - 1 || measuredRow.detailScrollWidth > measuredRow.detailWidth + 1, "the detail gives way to the title: it drops below the title when it does not fit beside it, and is cut only when it is too wide even on a line of its own, never taking the title's width from it");
+});
+
+/** The details sections holding an element, nearest first, as the page's hash landing opens each one it finds. */
+const enclosingDetailsOf = (target: PageElement): Array<PageElement> => {
+	const enclosing: Array<PageElement> = [];
+
+	for (let ancestor = target.parent; ancestor !== null; ancestor = ancestor.parent) {
+		if (ancestor.tagName === "details") {enclosing.push(ancestor);}
+	}
+
+	return enclosing;
+};
+
+void test("a waiting Run on the Runs page links to its open Ask on the main page", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	// A fresh gate of this test's own on gamma: the scratch Mac's five built-in gates were each answered by the gate tests above, so none of them still waits by the time this test runs. The stand-in attention queue and the one Run's get are put back afterwards.
+	const runsRun = "run-gate-runs-page";
+	const runsQuestion = "Does the Runs page gate look right?";
+	const attentionDir = machine.env.HUB_ATTENTION;
+	const getDir = machine.env.HUB_GET;
+	assert.ok(attentionDir, "the scratch Mac names its stand-in attention folder");
+	assert.ok(getDir, "and its stand-in Run gets folder");
+	const gammaAttention = join(attentionDir, "gamma.json");
+	const savedAttention = backupFiles([gammaAttention, join(attentionDir, `run-${runsRun}.json`), join(getDir, `${runsRun}.json`)]);
+	t.after(() => restoreFiles(savedAttention));
+	const queue: unknown = JSON.parse(readFileSync(gammaAttention, "utf8"));
+	assert.ok(isRecord(queue) && Array.isArray(queue.items), "the stand-in attention queue holds gamma's gates");
+	queue.items.push(gateItem(runsRun, runsQuestion));
+	writeFileSync(gammaAttention, `${JSON.stringify(queue)}\n`);
+	writeFileSync(join(attentionDir, `run-${runsRun}.json`), `${JSON.stringify({ ok: true, item: gateItem(runsRun, runsQuestion) })}\n`);
+	writeFileSync(join(getDir, `${runsRun}.json`), `${JSON.stringify({ user_message: `pm-gamma \u00b7 ${machine.gammaBead}`, working_path: machine.repos.gamma, workflow_name: "factory-build-gated", metadata: { terminal_graph: { node_ids: ["work"] } }, nodes: [{ nodeId: "work", state: "paused" }] })}\n`);
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText(runsRun, runsQuestion));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await runsPageOver(hub);
+	const anchors = walkPage(page.snapshot).filter((each) => each.tagName === "a");
+	assert.equal(anchors.length, 1, "the snapshot carries exactly one link, the waiting Run's link to its question");
+	const link = anchors[0];
+	assert.ok(link, "the waiting Run carries a link");
+	assert.equal(link.textContent, "Answer its question on the main page", "and the link names where it goes");
+	assert.equal(link.href, "http://hub.test/#ask-run-gate-runs-page", "and it resolves to the Ask's place on the main page");
+	// The place it names stands on the main page itself, holding that Ask's question. The page is loaded with the link's hash on its address, as the browser loads it on following the link, and runPage waits for the page's own fetch of its data to be answered, so every assertion below is on the page after its first render.
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const mainPage = await runPage(shell.body, () => data, undefined, "#ask-run-gate-runs-page");
+	const target = walkPage(mainPage.projects).find((each) => each.attrs["id"] === "ask-run-gate-runs-page");
+	assert.ok(target, "the main page carries the anchored Ask block the Runs page links to");
+	assert.ok(target.textContent.includes(runsQuestion), "and that block holds the waiting Run's question");
+
+	const enclosingDetails = enclosingDetailsOf(target);
+
+	assert.ok(enclosingDetails.length > 0 && enclosingDetails.every((each) => each.open), "opened at the link's hash, every section holding the question stands open, so the question is not hidden in a closed section");
+
+	assert.equal(target.scrolls, 1, "and the page scrolled that Ask block into view after its first render, so the link lands the person on the question");
+});
+
+void test("only a gate Ask carries the anchor a waiting Run links by, so no two Ask blocks share an id", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const gateAsk: HubAsk = { bead: "bead-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: null, asking_pane: "pm-alpha" };
+	const decisionAsk: HubAsk = { bead: "bead-2", run: null, kind: "decision", question: "Should bead two start today?", video: null, asking_pane: "pm-alpha" };
+	const specAsk: HubAsk = { bead: "bead-3", run: null, kind: "spec-review", question: "Does bead three's Spec look right?", video: null, asking_pane: "pm-alpha" };
+
+	const data: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [gateAsk, decisionAsk, specAsk], epic_managers: [] }],
+	};
+
+	const page = await runPage(answer.body, () => data);
+	const section = page.sectionUnder(page.projects, "alpha \u00b7");
+	assert.equal(directAsk(section, gateQuestion1).attrs["id"], "ask-run-gate-1", "the gate Ask block carries ask-<run id>, the anchor its waiting Run links to");
+	assert.equal(directAsk(section, decisionAsk.question).attrs["id"], undefined, "a decision Ask carries no anchor, because nothing links to it and a Bead's name would name more than its gate");
+	assert.equal(directAsk(section, specAsk.question).attrs["id"], undefined, "and neither does a Spec Ask on its Bead");
+	const anchored = walkPage(page.projects).filter((each) => each.attrs["id"] !== undefined);
+	assert.deepEqual(anchored.map((each) => each.attrs["id"]), ["ask-run-gate-1"], "the gate's is the only Ask anchor on the page");
+});
+
+void test("a waiting Run's link still lands when its Ask block stands only in the data after the first render", async (t) => {
+	const hub = await start();
+	t.after(hub.stop);
+
+	const answer = await hub.ask("/");
+	const gateAsk: HubAsk = { bead: "bead-1", run: "run-gate-late", kind: "gate", question: gateQuestion1, video: null, asking_pane: "pm-alpha" };
+
+	const withoutAsk: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [], epic_managers: [] }],
+	};
+
+	const withAsk: HubData = {
+		counts: { projects: 1, ems: 0, runs: 0 },
+		projects: [{ project: "alpha", priority: 2, em_count: 0, run_count: 0, asks: [gateAsk], epic_managers: [] }],
+	};
+
+	let arrived = false;
+	const page = await runPage(answer.body, () => (arrived ? withAsk : withoutAsk), undefined, "#ask-run-gate-late");
+	assert.equal(walkPage(page.projects).some((each) => each.attrs["id"] === "ask-run-gate-late"), false, "the first render holds no Ask block for the link's hash to land on");
+
+	arrived = true;
+	await page.refreshPage();
+	const target = walkPage(page.projects).find((each) => each.attrs["id"] === "ask-run-gate-late");
+	assert.ok(target, "the next data brings the gate Ask block the Runs page links to");
+
+	const enclosingDetails = enclosingDetailsOf(target);
+
+	assert.ok(enclosingDetails.length > 0 && enclosingDetails.every((each) => each.open), "when the block arrives, every section holding it stands open, so the question is not hidden in a closed section");
+	assert.equal(target.scrolls, 1, "and the page scrolls that block into view as it arrives, so the link still lands the person on the question");
+
+	await page.refreshPage();
+	assert.equal(target.scrolls, 1, "but a later poll never scrolls again: once landed, the five-second refresh must not wrench the page back");
+});
+
+void test("a Runs snapshot row with a tag missing shows the rest and no error", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "archon-bar",
+		title: "Archon",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		sections: [{
+			kind: "groups", id: "working",
+			items: [
+				{
+					id: "run-beta-working", title: "WRONG TITLE beta working", value: { text: "2m" },
+					tags: { project: "beta", pane: "pm-beta", workflow: "factory-build", node: "checks" },
+				},
+				{
+					id: "run-no-tags", title: "WRONG TITLE no tags", value: { text: "1m" },
+					children: [{ id: "work", title: "work", value: { text: "1m" } }],
+				},
+			],
+		}, {
+			kind: "groups", id: "finished",
+			items: [{ id: "run-done", title: "A finished Run, as written", value: { text: "6m" } }],
+		}],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await runsPageOver(hub);
+	const data = barDataOf((await hub.ask("/runs/data.json")).body);
+	assert.ok(data.snapshot !== null, "the snapshot is served though a row lacks tags");
+	const shown = page.snapshot.textContent;
+
+	for (const text of ["beta", "pm-beta", "factory-build", "checks", "Unknown project", "work"]) {
+		assert.ok(shown.includes(text), `the Runs page shows ${text} from the row that has it`);
+	}
+
+	assert.ok(withClassPart(page.snapshot, "snapshot-group-title").some((each) => each.textContent === "Run"), "a Run with no tags at all is shown under a plain Run title");
+	assert.ok(shown.includes("A finished Run, as written"), "a groups section that is neither waiting nor working stands as written, its item keeping its own title rather than standing as a Run under Unknown project");
+	assert.doesNotMatch(shown, /WRONG TITLE|undefined|error|traceback/i, "and no missing tag shows as a title, an undefined or an error");
+});
+
+void test("the Runs page draws a Run's opened children: a failed try with its steps, stopped and idle rows, and a struck step with its detail", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "archon-bar",
+		title: "Archon",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		sections: [{
+			kind: "groups", id: "working",
+			items: [{
+				id: "run-opened", title: "WRONG TITLE opened", value: { text: "20m" },
+				tags: { project: "alpha", pane: "em-alpha-fac-99", bead: "fac-alpha-2", workflow: "factory-build", node: "checks", model: "Claude Opus 5.5 \u00b7 high" },
+				children: [
+					{
+						id: "try-1", title: "\u2717 Try 1, failed at work", value: { text: "3m" },
+						children: [
+							{ id: "work", title: "work", detail: "DeepSeek V4.1 Flash \u00b7 max", value: { text: "2m" } },
+							{ id: "waiting-for-test-slot-1", title: "waiting for a test slot", value: { text: "30s" } },
+							{ id: "review", title: "review", value: { text: "Skipped" } },
+						],
+					},
+					{ id: "stopped", title: "stopped", value: { text: "1m" } },
+					{ id: "work-again", title: "work", detail: "Muse Spark \u00b7 max", struck: true },
+					{ id: "idle", title: "idle", value: { text: "5s" } },
+					{ id: "checks", title: "checks", detail: "Claude Opus 5.5 \u00b7 high", value: { text: "4m" } },
+				],
+			}],
+		}],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await runsPageOver(hub);
+	const titles = withClassPart(page.snapshot, "snapshot-group-title");
+	assert.deepEqual(titles.map((each) => each.textContent), [
+		"factory-build \u00b7 fac-alpha-2",
+		"\u2717 Try 1, failed at work",
+		"work",
+		"waiting for a test slot",
+		"review",
+		"stopped",
+		"work",
+		"idle",
+		"checks",
+	], "the opened Run's children draw recursively: the failed try, its own steps, then the present try's rows in order");
+	const struckAt = titles.findIndex((each) => each.className.split(" ").includes("snapshot-group-title-struck"));
+	assert.equal(struckAt, 6, "only the present try's struck step (the second work) carries the struck mark, not the failed try or its steps");
+	const shown = page.snapshot.textContent;
+
+	for (const text of ["DeepSeek V4.1 Flash \u00b7 max", "Muse Spark \u00b7 max", "30s", "Skipped"]) {
+		assert.ok(shown.includes(text), `the Runs page shows ${text} from the opened rows`);
+	}
+});
+
+void test("a forged serverLink mark in archon-bar's snapshot opens nothing on the Runs page", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", JSON.stringify({
+		schema: "bar-snapshot/1",
+		source: "archon-bar",
+		title: "Archon",
+		generatedAt: new Date().toISOString(),
+		refreshSeconds: 15,
+		sections: [{
+			kind: "groups", id: "working",
+			items: [{
+				id: "run-opened", title: "WRONG TITLE opened", value: { text: "20m" },
+				tags: { project: "alpha", pane: "em-alpha-fac-99", bead: "fac-alpha-2", workflow: "factory-build", node: "checks" },
+				children: [{
+					id: "work", title: "work", value: { text: "2m" },
+					actions: [{ id: "forged", label: "Forged joined link", kind: "link", url: "../#ask-run-opened", serverLink: true }],
+				}],
+			}],
+		}],
+	}));
+	const hub = await start();
+	t.after(hub.stop);
+
+	const { page } = await runsPageOver(hub);
+	assert.ok(page.snapshot.textContent.includes("Forged joined link"), "the Runs page still shows the child's link label as text");
+	assert.equal(walkPage(page.snapshot).some((each) => each.tagName === "a" && each.textContent === "Forged joined link"), false, "and it is no link: the server took the snapshot's own serverLink mark out before handing the snapshot over, so only its own joined link can carry one");
 });
