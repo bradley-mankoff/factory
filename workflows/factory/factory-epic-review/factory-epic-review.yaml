@@ -432,7 +432,8 @@ nodes:
   # `factory:` prefix, is left in the `landing` note bin/finish reads; that last line
   # names the landing's reason, the outcome and every step left for the Project
   # Manager — the merged branch left on origin included — so the Notice carries them
-  # all (fac-as77.77). `factory land`
+  # all and the Project Manager finishes those steps from the Notice (fac-as77.77).
+  # `factory land`
   # gives its bin/land call this Run's artifacts folder, so a failing squash check there
   # saves its whole output as `squash-check-output` in this Run's artifacts, at the path
   # its refusal names (fac-as77.67.2). When bin/land refuses the landing, this node

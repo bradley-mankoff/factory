@@ -154,8 +154,8 @@ stands on the target is fast-forwarded to it and, when that worktree was the mai
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
 afterwards a landing that happened closes the Epic Bead with the landing as its
-reason (the pull request, or the squash onto the target), so no hand close is left
-for the Project Manager, and it closes the Epic Manager's tab through herdr and
+reason (the pull request, or the squash onto the target), and it closes the Epic
+Manager's tab through herdr and
 removes its worktree only when the worktree holds nothing the landing did not
 take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
@@ -167,6 +167,7 @@ marking the approval used, the develop label, closing or commenting the Epic, cl
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
 step as left for the Project Manager, and the landing still ends well (fac-as77.77).
+The Project Manager finishes the steps that line names from the Notice.
 When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
@@ -4516,12 +4517,17 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
         # Captured so the steps bin/land left after the landing can ride into
         # `factory land`'s last line; passed through below, so the caller still
         # reads the landing as bin/land told it (fac-as77.77).
+        # errors="replace", because bin/land prints a failing check's own output, which
+        # can hold bytes that are not UTF-8: decoding them strictly would crash here,
+        # before the refusal is recorded, and the finally below would then delete the
+        # folder holding squash-check-output that the refusal keeps (fac-as77.77.2).
         done = subprocess.run(
             land_args,
             cwd=worktree,
             env=env,
             capture_output=True,
             text=True,
+            errors="replace",
         )
         sys.stdout.write(done.stdout or "")
         sys.stdout.flush()
@@ -4564,36 +4570,53 @@ def close_em_tab(main, epic):
 
     The tab is the one whose pane carries the Epic Manager's name, found in the one
     `herdr pane list` its launcher reads panes from. A tab already gone is no failure:
-    the Epic has landed either way, and the line says so.
+    the Epic has landed either way, and the line says so. Returns True when the tab or
+    pane was closed or was already gone, and False when no herdr was found, herdr's pane
+    list could not be read, or herdr refused the close, so the caller names closing the
+    tab as a step left (fac-as77.77.2). A pane list that cannot be read is not a tab
+    already gone: herdr may hold the tab open still, so it is a failure like a refused
+    close, never evidence the tab stands closed.
     """
     pane = em_pane_name(main, epic)
     herdr = find_herdr()
     if not herdr:
         print(f"factory: no herdr was found, so the Epic Manager's tab ({pane}) was not closed.")
-        return
+        return False
+    panes = None
     try:
         listed = subprocess.run([herdr, "pane", "list"], capture_output=True, text=True)
-        data = json.loads(listed.stdout) if listed.returncode == 0 else None
+        if listed.returncode == 0:
+            data = json.loads(listed.stdout)
+            result = data.get("result") if isinstance(data, dict) else None
+            listed_panes = result.get("panes") if isinstance(result, dict) else None
+            if not isinstance(listed_panes, list):
+                listed_panes = data.get("panes") if isinstance(data, dict) else None
+            if isinstance(listed_panes, list):
+                panes = listed_panes
     except (OSError, ValueError):
-        data = None
-    result = data.get("result") if isinstance(data, dict) else None
-    panes = result.get("panes") if isinstance(result, dict) else None
-    if not isinstance(panes, list):
-        panes = data.get("panes") if isinstance(data, dict) else []
+        panes = None
+    if panes is None:
+        print(f"factory: herdr's pane list could not be read, so the Epic Manager's tab ({pane}) was not closed.")
+        return False
     tab = pane_id = None
     for entry in panes:
         if isinstance(entry, dict) and entry.get("label") == pane:
             tab = entry.get("tab_id")
             pane_id = entry.get("pane_id")
             break
-    if tab:
-        subprocess.run([herdr, "tab", "close", str(tab)], capture_output=True, text=True)
-        print(f"factory: closed the Epic Manager's tab {tab} ({pane}).")
-    elif pane_id:
-        subprocess.run([herdr, "pane", "close", str(pane_id)], capture_output=True, text=True)
-        print(f"factory: closed the Epic Manager's pane {pane_id} ({pane}).")
-    else:
-        print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
+    if tab or pane_id:
+        kind, target = ("tab", tab) if tab else ("pane", pane_id)
+        try:
+            closed = subprocess.run([herdr, kind, "close", str(target)], capture_output=True, text=True)
+        except OSError:
+            closed = None
+        if closed is not None and closed.returncode == 0:
+            print(f"factory: closed the Epic Manager's {kind} {target} ({pane}).")
+            return True
+        print(f"factory: closing the Epic Manager's {kind} {target} ({pane}) failed, so the {kind} stands open.")
+        return False
+    print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
+    return True
 
 
 def unsaved_files_in(worktree):
@@ -4701,7 +4724,8 @@ def land_epic(epic, onto=None):
     (fac-as77.77). The command's last line is the one the epic review's land-epic node
     keeps for bin/finish, so that line names the landing's reason, the outcome, the
     worktree's fate and every step left -- the merged branch left on origin included --
-    and the Run's Notice carries them all (fac-as77.77).
+    and the Run's Notice carries them all, from which the Project Manager finishes
+    those steps (fac-as77.77).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4788,7 +4812,7 @@ def land_epic(epic, onto=None):
     if target == "develop" and not label_bead(main, epic, CARRIED_ON_DEVELOP):
         left_steps.append(f"marking {epic} carried-on-develop failed")
     # ...and the Epic itself is done: close it with the landing as its reason, the pull
-    # request or the squash bin/land named, so the Project Manager needs no hand close.
+    # request or the squash bin/land named.
     # A landing bin/land did not name still closes it, naming where it landed.
     reason = landing_note or f"landed on {target} by factory land"
     # An Epic whose every open child waits only for its after-landing steps cannot be
@@ -4819,7 +4843,8 @@ def land_epic(epic, onto=None):
         outcome = f"left the Epic Bead {epic} open"
     else:
         outcome = "closed the Epic Bead"
-    close_em_tab(main, epic)
+    if not close_em_tab(main, epic):
+        left_steps.append("closing the Epic Manager's tab failed")
     # The landing took the Epic branch as landed; anything still only in this worktree
     # must not be deleted with it: the worktree stands and the landing's one sentence
     # names it and what it holds, for a person or a Manager to look before removing it
