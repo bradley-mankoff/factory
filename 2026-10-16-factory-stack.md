@@ -20,7 +20,7 @@ The judgment lives in models, not in code. A Project Manager leads each project:
 - **Project Manager**: the agent that leads one project.
 - **Idea**: a few plain sentences from the Human about what a project should do.
 - **Spec**: the written, domain-modelled version of an Idea, in the project's own words. A Spec is stored as the description of an Epic, not as a file in the project repo, so specs do not pile up as documents.
-- **Epic**: a parent Bead holding one Spec and the Beads made from it.
+- **Epic**: a parent Bead holding one Spec and the Beads made from it. Every Epic carries a short name of two to four words from the moment it is made, set with `bd update <epic id> --set-metadata short_name="..."` and stored on the Epic Bead's metadata under the key `short_name`, which its Epic Manager's tab shows and nothing else; an Epic with none yet shows only its id in its tab and its Runs in archon-bar (fac-as77.79.1).
 - **Bead**: one unit of work in Beads, shaped like a ticket in Matt Pocock's `to-tickets` skill. A Bead is a thin vertical slice that can be shown working on its own. It is sized to fit one fresh context window, and it names the Beads that block it. The `to-beads` instructions set a minimum size as well as a maximum, so every Bead is worth a Workflow of its own.
 - **Human gate**: a node in a Workflow that waits for the Human's answer.
 - **Agent**: a model session with its own instructions, tools and lifetime. Each Project Manager and the session that each AI node of a Run runs are all agents (the Human, 2026-10-19). The agent in an AI node is named by its kind: the work agent, the spec review agent, the standards review agent, the demo agent, the scout.

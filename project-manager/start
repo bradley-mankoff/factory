@@ -289,7 +289,8 @@ fi
 # glance (fac-as77.56.2): herdr numbers a tab "1" until something names it, and the pane
 # name pm-<folder> is the machine name Notices and the helpers use, kept beside the tab
 # label rather than in it. An Epic Manager's start leaves its tab alone, because em
-# labelled that tab with the Epic's name when it opened it; the GM never reaches here, as
+# labelled that tab already when it opened it -- with the Epic's short name, or only
+# its Epic id where it has none yet; the GM never reaches here, as
 # project-manager/gm is its own launcher. The tab is the one HERDR_TAB_ID names, the same
 # tab the blocked mark renames, so a waiting mark still goes in front of PM. Asking herdr
 # pane list for this pane's tab was passed over: it would couple a start to a second herdr

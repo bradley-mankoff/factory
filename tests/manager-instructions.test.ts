@@ -198,6 +198,20 @@ void test("the Project Manager file says the never-start-a-building-Run rule, it
 	assert.doesNotMatch(research, /never start a building Run/, "Research Workflows does not restate the rule");
 });
 
+void test("the Project Manager file's Opening an Epic Manager section says every Epic carries a short name, in the skills' words, in the same step as its bd create outside grilling, to-spec and wayfinder", () => {
+	const text = flat(pm());
+	const opening = text.slice(text.indexOf("Opening an Epic Manager"), text.indexOf("## Landing an Epic"));
+	assert.match(opening, /every Epic carries a short name/i, "the rule is that every Epic carries a short name");
+	assert.match(opening, /bd update <epic id> --set-metadata short_name="\.\.\."/, "the short name is set with bd update --set-metadata short_name");
+	assert.match(
+		opening,
+		/two to four words in the project's own words, naming what the Epic is about rather than restating its title/,
+		"the words match the three skills' sentence: two to four words in the project's own words, naming what the Epic is about rather than restating its title",
+	);
+	assert.match(opening, /made outside grilling, to-spec or wayfinder/, "an Epic made outside grilling, to-spec or wayfinder is named");
+	assert.match(opening, /same step as its `bd create`/, "such an Epic gets its short name in the same step as its bd create");
+});
+
 void test("the Epic Manager file carries the escalation rule", () => {
 	const text = flat(em());
 	assert.match(text, /settle anything that leaves the Spec's promises unchanged/i, "the escalation rule: settle what leaves the Spec's promises unchanged");

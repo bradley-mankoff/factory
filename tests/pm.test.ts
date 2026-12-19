@@ -940,7 +940,7 @@ void test("in a herdr pane, a Project Manager's start renames its tab PM while i
 });
 
 void test("an Epic Manager's start does not rename its tab PM", () => {
-	// An Epic Manager's tab already reads the Epic's name, opened by project-manager/em:
+	// An Epic Manager's tab already reads the Epic's short name (or only its id, where it has none), opened by project-manager/em:
 	// a start that leads an Epic (FACTORY_EM_EPIC set, as em starts one) leaves that tab
 	// alone and keeps only the pane rename (fac-as77.56.2).
 	const h = makeHarness();
