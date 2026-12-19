@@ -44,8 +44,9 @@
 # in, and exports that name as FACTORY_PM_AGENT, so a Run started from here names the
 # Project Manager that started it. A Project Manager runs in that checkout: typed in a
 # linked worktree, that worktree is its project, with its own pane and sessions
-# (fac-uf8d.1). Its tab reads PM beside that pane name (fac-as77.56.2). An EM is the
-# exception: it leads its Epic's worktree, and its tab keeps the name em gave it.
+# (fac-uf8d.1). Its tab reads PM beside that pane name (fac-as77.56.2). An EM and an
+# Epic Owner are the exceptions: each leads its Epic's worktree under its own
+# eo-/em-<project>-<epic id> pane name, and their tab keeps the name em gave it.
 factory=$(cd "$(dirname "$0")/.." && pwd)
 
 # The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
@@ -54,13 +55,23 @@ factory=$(cd "$(dirname "$0")/.." && pwd)
 pi=$factory/commands/pi
 [ -x "$pi" ] || pi=pi
 
-# An Epic Manager start, as project-manager/em starts one in a new tab: FACTORY_EM_EPIC
-# names the Epic it leads and FACTORY_PM_BRANCH its branch. Captured here, before the
-# Profile and the project's .env are read, so neither file can choose or lose them.
-# Reading EM_MODEL below, the EM starts on the em role's Chain (by default) and leads
-# its worktree (fac-as77.1.3).
+# An Epic Manager start, as project-manager/em starts one in a pane below its Epic
+# Owner: FACTORY_EM_EPIC names the Epic it leads and FACTORY_PM_BRANCH its branch. An
+# Epic Owner start, as em starts one in a new tab's top pane: FACTORY_EO_EPIC names the
+# Epic it owns, on the same branch. Both are captured here, before the Profile and the
+# project's .env are read, so neither file can choose or lose them, and both names are
+# taken back out of the environment until the role below puts the one this start leads
+# back, so no file the start reads can smuggle in the other role's Epic. Reading
+# EM_MODEL below, the EM starts on the em role's Chain (by default) and leads its
+# worktree (fac-as77.1.3); the Owner starts on the pm role's Chain, as the Project
+# Manager does, and leads the same worktree (fac-as77.81.2).
 em_epic=${FACTORY_EM_EPIC:-}
-em_branch=${FACTORY_PM_BRANCH:-}
+eo_epic=${FACTORY_EO_EPIC:-}
+# The Epic either lead role leads, the Epic Manager's where both names somehow stand:
+# the checks below that treat the two roles alike read this one name.
+lead_epic=${em_epic:-$eo_epic}
+lead_branch=${FACTORY_PM_BRANCH:-}
+unset FACTORY_EM_EPIC FACTORY_EO_EPIC
 
 # `update --extensions` typed at this launcher refreshes nothing (fac-as77.66.1):
 # the refresh every Manager and every Run shares moved to the factory family, where
@@ -157,6 +168,8 @@ unset SPEC_REVIEW mac_spec_review project_spec_review
 # rule, its project the main checkout's: this worktree's folder is the Epic id.
 if [ -n "$em_epic" ]; then
 	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$em_epic")
+elif [ -n "$eo_epic" ]; then
+	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$eo_epic" eo)
 else
 	pane=$("$factory/bin/pm-pane" "$PWD")
 fi
@@ -192,6 +205,8 @@ if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/nu
 	fi
 	if [ -n "$em_epic" ]; then
 		manager_role="the Epic Manager for this Epic"
+	elif [ -n "$eo_epic" ]; then
+		manager_role="the Epic Owner for this Epic"
 	else
 		manager_role="the Project Manager for this checkout"
 	fi
@@ -217,14 +232,20 @@ fi
 if [ -n "$em_epic" ]; then
 	PM_MODEL=$EM_MODEL
 	export FACTORY_EM_EPIC=$em_epic PM_MODEL
+elif [ -n "$eo_epic" ]; then
+	# The Owner runs on the pm role's Chain (fac-as77.81.2): PM_MODEL already names it
+	# from the Profile or the pm default above, so only its Epic is exported here, and
+	# no EM_MODEL fallback ever reaches it.
+	export FACTORY_EO_EPIC=$eo_epic
 fi
 
-# The branch an EM leads, which the archon wrapper adds to each Run as --base (fac-02k).
-# It is taken once, here, so a later cd in the pane cannot change which branch the Runs
-# start from and land on. A Project Manager names no branch: its Runs take the project's
-# default, and a branch a stale shell still exports never reaches them.
-if [ -n "$em_epic" ]; then
-	FACTORY_PM_BRANCH=${em_branch:-$(git branch --show-current)}
+# The branch an EM leads, and the Epic Owner leads beside it in the same worktree,
+# which the archon wrapper adds to each Run as --base (fac-02k). It is taken once,
+# here, so a later cd in the pane cannot change which branch the Runs start from and
+# land on. A Project Manager names no branch: its Runs take the project's default, and
+# a branch a stale shell still exports never reaches them.
+if [ -n "$lead_epic" ]; then
+	FACTORY_PM_BRANCH=${lead_branch:-$(git branch --show-current)}
 	export FACTORY_PM_BRANCH
 else
 	unset FACTORY_PM_BRANCH
@@ -296,19 +317,19 @@ fi
 # pane list for this pane's tab was passed over: it would couple a start to a second herdr
 # answer format for no gain, when HERDR_TAB_ID already names the tab. A herdr that fails or
 # is missing changes nothing, as with the pane rename above.
-if [ -z "$em_epic" ] && [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_TAB_ID:-}" ]; then
+if [ -z "$lead_epic" ] && [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_TAB_ID:-}" ]; then
 	herdr tab rename "$HERDR_TAB_ID" PM >/dev/null 2>&1 || true
 fi
 
 # A Manager started in a repo the one list of projects does not name is added to it
 # (fac-v18t): the same one line setup_project writes, the folder's real path, never
 # twice, so the project's Asks reach factory asks from the Manager's first question.
-# An EM adds the main checkout, the folder factory asks --project resolves its worktree
-# to. Only a repo with Beads belongs on the list, and a list that cannot be written
-# never stops the Manager. A Project Manager adds the checkout it runs in.
+# An EM and an Epic Owner add the main checkout, the folder factory asks --project
+# resolves its worktree to. Only a repo with Beads belongs on the list, and a list that
+# cannot be written never stops the Manager. A Project Manager adds the checkout it runs in.
 if [ -d .beads ]; then
 	register_repo=$PWD
-	if [ -n "$em_epic" ]; then
+	if [ -n "$lead_epic" ]; then
 		[ -n "$main_checkout" ] && register_repo=$main_checkout
 	fi
 	register_repo=$(cd "$register_repo" 2>/dev/null && pwd -P 2>/dev/null) || register_repo=
@@ -318,11 +339,11 @@ if [ -d .beads ]; then
 	fi
 fi
 
-# Archon finds the project of a Run started in an EM's worktree only through the repo's
-# main checkout, so that checkout registers before any Run starts here (fac-qpv.6.5). A
-# Project Manager registers nothing. A registration that fails must not stop the
-# Manager, whose planning needs no Archon; its Runs say so when they cannot start.
-if [ -n "$em_epic" ]; then
+# Archon finds the project of a Run started in an EM's or an Epic Owner's worktree only
+# through the repo's main checkout, so that checkout registers before any Run starts
+# here (fac-qpv.6.5). A Project Manager registers nothing. A registration that fails
+# must not stop the Manager, whose planning needs no Archon; its Runs say so when they cannot start.
+if [ -n "$lead_epic" ]; then
 	"$factory/bin/archon-register" "$PWD" || true
 fi
 
@@ -350,7 +371,9 @@ done
 # Skills (fac-as77.31.2): project-manager/skill-args.sh names each skill this
 # role loads with --skill. It is sourced here, before the prompt files below
 # are put in front of the arguments, so the skills stand after the glossary
-# and before any message.
+# and before any message. An Epic Owner loads the Project Manager's planning
+# skills (fac-as77.81.2): it plans, so it takes the pm role's skills with the
+# pm role's Chain, and no new role is named in the Chains file for it.
 if [ -n "$em_epic" ]; then
 	skill_role=em
 else
@@ -362,7 +385,9 @@ fi
 # nothing else of the Managers' instructions, except the not-a-project section below
 # (fac-as77.31.1, fac-as77.78): a Project Manager reads
 # project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
-# `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads. The
+# `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads, and
+# an Epic Owner reads project-manager/eo.md the same way, sharing the common file
+# before it (fac-as77.81.2). The
 # arguments are built from the back, each step putting what comes earlier in front of
 # what is already there, so both exec pi through the one call below and only the role
 # file differs.
@@ -372,18 +397,25 @@ fi
 # project-manager/not-a-project.md, which tells it to say so once and point to plain pi,
 # and to set the folder up only when the person asks. A linked worktree resolves to its
 # main checkout's Beads, the way factory's readers resolve it, so only a folder with
-# neither is given the section. An Epic Manager leads an Epic's Beads by definition and
-# never reads it.
+# neither is given the section. An Epic Manager and an Epic Owner lead an Epic's Beads
+# by definition and never read it.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
-if [ -n "$em_epic" ]; then
-	em_instructions=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
+if [ -n "$lead_epic" ]; then
+	# Both lead roles fill the same two placeholders in their own file, so the one
+	# filling below serves either: only the file differs, by the role that leads.
+	if [ -n "$em_epic" ]; then
+		role_file=em.md
+	else
+		role_file=eo.md
+	fi
+	lead_instructions=$(LEAD_EPIC=$lead_epic LEAD_BRANCH=$FACTORY_PM_BRANCH python3 -c '
 import os, sys
 text = open(sys.argv[1], encoding="utf8").read()
-text = text.replace("<epic id>", os.environ["FACTORY_EM_EPIC"])
-text = text.replace("<branch>", os.environ["FACTORY_EM_BRANCH"])
+text = text.replace("<epic id>", os.environ["LEAD_EPIC"])
+text = text.replace("<branch>", os.environ["LEAD_BRANCH"])
 print(text, end="")
-' "$factory/project-manager/em.md") || exit 1
-	set -- --append-system-prompt "$em_instructions" "$@"
+' "$factory/project-manager/$role_file") || exit 1
+	set -- --append-system-prompt "$lead_instructions" "$@"
 else
 	# Prepended before the role file below, so the section stands after it in pi's
 	# prompt: built from the back like every step here, what is put in front first

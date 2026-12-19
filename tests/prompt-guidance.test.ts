@@ -773,9 +773,9 @@ void test("the EM preamble sends its Project Manager a Notice in three cases, by
 	assert.match(flat, /Whoever owns what an answer would change gets the question/);
 });
 
-void test("the Project Manager's opening says it opens an EM per Epic, the Epic Manager starts its Runs, and it writes Specs, Beads, the glossary and ADRs — without Workflows, the never-start rule or its exceptions, which Opening an Epic Manager states once", () => {
+void test("the Project Manager's opening says it opens an Epic with em, starting its Epic Owner who starts its Epic Manager, and it writes Specs, Beads, the glossary and ADRs — without Workflows, the never-start rule or its exceptions, which Opening an Epic Manager states once", () => {
 	const opening = instructions.split("## When a session starts")[0].replaceAll(/\s+/g, " ");
-	assert.match(opening, /open an EM per Epic with `em <epic id>`/);
+	assert.match(opening, /open an Epic with `em <epic id>`: a new Epic starts its Epic Owner in a new tab to plan that Epic, and the Owner starts its Epic Manager below it to build that Epic/);
 	assert.match(opening, /The Epic Manager starts and reads the Runs that build its Epic's Beads/);
 	assert.match(opening, /You write Specs, Beads, the project's `GLOSSARY\.md` and its ADRs\./);
 	assert.doesNotMatch(opening, /Workflows, the project's `GLOSSARY\.md`/, "writing Workflows is the Epic Manager's work, not the Project Manager's");
@@ -812,9 +812,9 @@ void test("the EM preamble states the Epic-to-Project-Manager Notice form explic
 	assert.match(flat, /The same form from your Project Manager's pane reaches you/, "the preamble says the same form from the Project Manager reaches this Epic Manager");
 });
 
-void test("the Project Manager's instructions say it opens an EM per Epic with em and never starts a building Run itself, apart from the background research Run and factory-epic-review", () => {
+void test("the Project Manager's instructions say it opens an Epic with em and never starts a building Run itself, apart from the background research Run and factory-epic-review", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
-	assert.match(flat, /open an EM per Epic with `em <epic id>`/);
+	assert.match(flat, /open an Epic with `em <epic id>`/);
 	assert.match(flat, /never start a building Run yourself, on any Mac/);
 	assert.match(flat, /The exceptions are a background research Run \(`factory-research`\), which only reads/);
 	assert.match(flat, /which reviews the finished Epic as one change and lands it and builds nothing/);

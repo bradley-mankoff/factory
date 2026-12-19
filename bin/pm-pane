@@ -12,13 +12,16 @@
 # use the same name for the project's .archon/.env and the pane they open. One script, so
 # the rule cannot drift: a Run's last node must name a pane that was really renamed.
 #
-#   pm-pane <folder> [epic id]
+#   pm-pane <folder> [epic id] [em|eo]
 #
 # With an Epic id it prints the Epic Manager's pane name instead: em-<project>-<epic id>,
 # the project's part taken from the name above without its pm- and the Epic id sanitized
 # the same way, stopping at the same 32 characters. A long project shortens its part and
 # keeps the Epic's end, which is the part that tells EMs apart; an Epic id so long that
-# no project part fits takes the hashed form hashed_name below.
+# no project part fits takes the hashed form hashed_name below. Naming eo as the third
+# argument prints the Epic Owner's pane name in the same form, eo-<project>-<epic id>:
+# the Owner and the Epic Manager of one Epic sit in one tab beside each other, each
+# under its own name, so a Notice or a running-pane check never mixes the two up.
 path=${1%/}
 [ -n "$path" ] || path=/
 if [ -d "$path" ]; then
@@ -36,21 +39,27 @@ hashed_name() {
 repo=$(basename "$path")
 repo_s=$(sanitize "$repo")
 full="pm-$repo_s"
-# With an Epic id the name is the EM's: em-<project>-<epic id>, its project part the
-# Project Manager name's without pm-, so one rule names both panes.
+# With an Epic id the name is the EM's, or the Epic Owner's where eo is named third:
+# <role>-<project>-<epic id>, its project part the Project Manager name's without pm-,
+# so one rule names every pane of an Epic.
 epic=${2:-}
 if [ -n "$epic" ]; then
+	role=${3:-em}
+	case "$role" in
+		em | eo) ;;
+		*) role=em ;;
+	esac
 	project_part=${full#pm-}
 	epic_s=$(sanitize "$epic")
-	emfull="em-$project_part-$epic_s"
-	if [ "${#emfull}" -le 32 ]; then
-		printf '%s\n' "$emfull"
+	role_full="$role-$project_part-$epic_s"
+	if [ "${#role_full}" -le 32 ]; then
+		printf '%s\n' "$role_full"
 	else
-		project_keep=$((32 - 4 - ${#epic_s}))
+		project_keep=$((32 - ${#role} - 2 - ${#epic_s}))
 		if [ "$project_keep" -ge 1 ]; then
-			printf 'em-%s-%s\n' "$(printf '%s' "$project_part" | cut -c1-$project_keep)" "$epic_s"
+			printf '%s-%s-%s\n' "$role" "$(printf '%s' "$project_part" | cut -c1-$project_keep)" "$epic_s"
 		else
-			hashed_name "$emfull" "$emfull"
+			hashed_name "$role_full" "$role_full"
 		fi
 	fi
 elif [ "${#full}" -le 32 ]; then

@@ -102,6 +102,7 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
 	printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
 	printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
+	printf 'env.FACTORY_EO_EPIC=%s\\n' "\${FACTORY_EO_EPIC-<unset>}"
 	printf 'env.FACTORY_PM_AGENT=%s\\n' "\${FACTORY_PM_AGENT-<unset>}"
 	printf 'env.WORKSPACE=%s\\n' "\${WORKSPACE-<unset>}"
 	printf 'env.FACTORY_PM_BRANCH=%s\\n' "\${FACTORY_PM_BRANCH-<unset>}"
@@ -160,6 +161,9 @@ exit 0
 	// A Run an EM started carries the Epic it leads: start would take this test's PM for
 	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
 	delete baseEnv.FACTORY_EM_EPIC;
+	// Likewise a Run an Epic Owner started carries its Epic: start would take this test's
+	// Manager for that Owner, so the test reads a start of its own (fac-as77.81.2).
+	delete baseEnv.FACTORY_EO_EPIC;
 	// The calling shell's live Archon home and Notice file are a Manager's launch
 	// settings, not this test's: start exports the Archon home it inherits when the
 	// Profile names none and registers an Epic's repo there, so the child carries
@@ -272,7 +276,7 @@ const everyManagerSkill = [
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/eo.md", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -957,6 +961,83 @@ void test("an Epic Manager's start does not rename its tab PM", () => {
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",
 		"pane rename w1:p1 em-repo-fac-123",
+	]);
+});
+
+void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts on the pm Chain with the shared file and the Owner's file, and renames no tab", () => {
+	// The Epic Owner runs on the same Chain as the Project Manager (the pm role), in its
+	// Epic's worktree, under its own pane name from bin/pm-pane, reading the common
+	// Manager file and its own Owner file and nothing else (fac-as77.81.2). Its tab was
+	// labelled for its Epic when em opened it, so its start renames no tab PM, as an
+	// Epic Manager's start leaves its tab alone.
+	const h = makeHarness({ shippedSettings: true });
+
+	const result = h.run(path.join(repoRoot, "project-manager", "start"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_TAB_ID: "w1:t1", FACTORY_EO_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.equal(launch.env.FACTORY_PM_AGENT, "eo-repo-fac-123", "the pane keeps the Epic Owner name bin/pm-pane gives it");
+	assert.equal(launch.env.FACTORY_EO_EPIC, "fac-123", "the Owner's shell carries the Epic it owns");
+	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "an Owner is no Epic Manager: no EM Epic reaches its shell");
+	assert.equal(launch.env.FACTORY_PM_BRANCH, "main", "the branch of the checkout it stands in reaches its shell, as an EM's does");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/pm"], "the Owner starts on the pm role's Chain");
+	const sharedAt = launch.args.indexOf(path.join(repoRoot, "project-manager", "shared.md"));
+	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
+	const eoFile = launch.args[sharedAt + 2] ?? "";
+	assert.match(eoFile, /Epic Owner for Epic fac-123/, "the Owner file naming the Epic follows the shared file");
+	assert.match(eoFile, /on its branch, main/, "the Owner file names the branch it stands on, filled in for its <branch> placeholder");
+	assert.doesNotMatch(eoFile, /<epic id>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
+	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em.md")), "the Owner is given neither the Project Manager file nor the Epic Manager file");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"pane rename w1:p1 eo-repo-fac-123",
+	], "the Owner's start renames its pane and no tab");
+	assert.ok(archonCalls(h.archonLog).some((line) => line.includes("workflow run factory-register")), "the Owner's start registers its repo with Archon, as an EM's does, since it stands in a worktree");
+});
+
+void test("an Epic Owner loads the Project Manager's skills from the Managers' pi folder, and pi discovers no others", () => {
+	const h = makeHarness();
+	const factory = scratchFactory(h);
+
+	const result = h.run(path.join(factory, "project-manager", "start"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", FACTORY_EO_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	const launch = h.readLaunch(result.capture);
+	assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
+	const skillsFolder = path.join(factory, "pm-agent", "skills");
+	assert.deepEqual(
+		loadedSkillPaths(launch.args).map((skill) => fs.realpathSync(skill)).sort(),
+		["codebase-design", "grilling", "report-factory-fault", "to-beads", "to-spec", "wayfinder"]
+			.map((name) => fs.realpathSync(path.join(skillsFolder, name)))
+			.sort(),
+		"the Epic Owner's skills are the Project Manager's planning skills, and no archon-cli, tdd or record-demo",
+	);
+});
+
+void test("an Epic Owner start in a second pane says where the running Owner is before the jump", () => {
+	const h = makeHarness();
+
+	const panes = JSON.stringify([
+		{ label: "eo-repo-fac-123", agent: "pi", pane_id: "w9:p7", workspace_id: "w9", tab_id: "w9:t2" },
+	]);
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"), {
+		env: { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_PANES: panes, FACTORY_EO_EPIC: "fac-123" },
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts when the Epic Owner is already running");
+	assert.equal(result.stdout.trim(), "start: the Epic Owner for this Epic is already running as eo-repo-fac-123 in herdr workspace w9, tab w9:t2. Closing this pane and jumping there.");
+	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
+		"pane list",
+		"sleep 3",
+		"workspace focus w9",
+		"tab focus w9:t2",
+		"pane close w1:p1",
 	]);
 });
 

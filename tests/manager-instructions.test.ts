@@ -2,9 +2,11 @@
  * Each Manager reads one shared rules file and its own role's file, nothing
  * inherited, except the not-a-project section below (fac-as77.31.1,
  * fac-as77.78): project-manager/shared.md holds the rules all
- * three Managers follow, project-manager/instructions.md holds only the
- * Project Manager's planning work, project-manager/em.md holds only the Epic
- * Manager's building work (the old em-preamble.md folded into it),
+ * Managers follow, project-manager/instructions.md holds only the
+ * Project Manager's planning work, project-manager/eo.md holds only the Epic
+ * Owner's planning work for one Epic (fac-as77.81.2), project-manager/em.md
+ * holds only the Epic Manager's building work (the old em-preamble.md folded
+ * into it),
  * project-manager/gm.md holds only the GM's Mac-wide work, and
  * project-manager/not-a-project.md is the section a Project Manager also
  * reads, after its role file, only in a repo with no Beads (fac-as77.78).
@@ -23,6 +25,7 @@ const read = (name: string): string => readFileSync(join(root, "project-manager"
 const shared = (): string => read("shared.md");
 const pm = (): string => read("instructions.md");
 const em = (): string => read("em.md");
+const eo = (): string => read("eo.md");
 const gm = (): string => read("gm.md");
 const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
@@ -56,13 +59,14 @@ const wordRuns = (text: string): Set<string> => {
 /** The role files a Manager reads, with the name each check gives them, read fresh for the check. */
 const roleFiles = (): Array<[string, string]> => [
 	["instructions.md (Project Manager)", pm()],
+	["eo.md (Epic Owner)", eo()],
 	["em.md (Epic Manager)", em()],
 	["gm.md (GM)", gm()],
 	["not-a-project.md (Project Manager, a repo with no Beads)", notAProject()],
 ];
 
-void test("the shared file, the three role files and the not-a-project section exist, and em-preamble.md is gone", () => {
-	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md", "not-a-project.md"]) {
+void test("the shared file, the role files and the not-a-project section exist, and em-preamble.md is gone", () => {
+	for (const name of ["shared.md", "instructions.md", "eo.md", "em.md", "gm.md", "not-a-project.md"]) {
 		assert.equal(existsSync(join(root, "project-manager", name)), true, `project-manager/${name} exists`);
 	}
 
@@ -73,7 +77,7 @@ void test("the shared file, the three role files and the not-a-project section e
 	);
 });
 
-void test("the shared file holds the rules all three Managers follow", () => {
+void test("the shared file holds the rules all Managers follow", () => {
 	const text = flat(shared());
 	assert.match(text, /factory ask/, "reaching the person: factory ask puts the question on the Bead or Epic");
 	assert.match(text, /factory answer/, "reaching the person: factory answer records the answer");
@@ -129,6 +133,17 @@ void test("the not-a-project section says once that the folder is no project, po
 	assert.match(text, /bd init --stealth --non-interactive --skip-agents/, "the stealth init is named exactly");
 	assert.match(text, /ordinary Beads/, "ordinary Beads otherwise");
 	assert.match(text, /scripts\/install\.sh <folder>/, "the project setup is scripts/install.sh on the folder");
+});
+
+void test("the Epic Owner file holds only its planning work for one Epic (fac-as77.81.2)", () => {
+	const text = flat(eo());
+	assert.match(text, /Grill the Human/, "the Epic Owner grills the Human about the Idea");
+	assert.match(text, /Write the Spec/, "the Epic Owner writes the Spec");
+	assert.match(text, /Check overlap before splitting/, "the Epic Owner checks overlap with every other open Epic before splitting");
+	assert.match(text, /Split the Spec into Beads/, "the Epic Owner splits the Spec into Beads once the overlap check passes");
+	assert.match(text, /running `em <epic id>` in this pane/, "the Epic Owner starts its Epic Manager with the one em command in its own pane");
+	assert.match(text, /## Landing the Epic/, "the Epic Owner lands the Epic when its Epic Manager reports it ready");
+	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
 });
 
 void test("the Epic Manager file holds only building work", () => {
