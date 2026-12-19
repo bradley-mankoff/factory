@@ -171,9 +171,20 @@ an open Ask waits on links to that Ask's block on the main page, under the
 anchor its block carries there. That link alone is marked the server's own
 (serverLink), and the server takes that mark out of every snapshot it serves
 before adding its own, so a relative address a snapshot itself wrote is plain
-text on every Bar page and opens nowhere. Page paths sit under the
-page's own path, as data.json does, so the Tailscale forward under /hub/
-keeps working on the phone.
+text on every Bar page and opens nowhere. An information icon on each Epic
+Manager section, each project section and the top of the main page opens
+that page filtered by the project and Manager pane its snapshot rows carry
+(fac-as77.24.2): a tap, not a hover, because phones have no hover. The icon
+stands only where this Mac can serve the Runs page, and names its project
+and pane in the page's address — an Epic Manager's both, a project's alone,
+the top icon neither, so every Run stands — and this server keeps only the
+Runs whose tags match, handing the page the filter it named so the page
+shows it under its heading with a tap that removes it and opens every Run
+again. On a filtered page the snapshot's label is recounted from the Runs
+kept, the plain mark with their count or the plain mark alone when none
+are kept, so it never names Runs the filter left out. Page paths sit
+under the page's own path, as data.json does, so the Tailscale forward
+under /hub/ keeps working on the phone.
 
 Every page it serves — Main and each Bar page — links the one shared
 stylesheet, bin/hub.css beside this server (fac-as77.24.8): Open Props 1.7.23
@@ -214,7 +225,7 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 # The one stylesheet every page links, and the licence of the Open Props
@@ -2046,8 +2057,14 @@ def without_server_link_marks(value):
     return value
 
 
-def runs_snapshot(snapshot):
-    """archon-bar's snapshot regrouped for the Runs page (fac-as77.24.5).
+# The Runs filter's field names (fac-as77.24.2): as the page's address spells
+# them and as a Run's tags carry them — the project and Manager pane whose
+# Runs a filtered page keeps.
+RUNS_FILTER_NAMES = ("project", "pane")
+
+
+def runs_snapshot(snapshot, runs_filter=None):
+    """archon-bar's snapshot regrouped for the Runs page (fac-as77.24.5), filtered when the page's address named a filter (fac-as77.24.2).
 
     Every live Run is a group item in the snapshot's waiting and working
     sections. The page reads only its tags, never its title: project and pane
@@ -2070,6 +2087,18 @@ def runs_snapshot(snapshot):
     archon-bar's title is Archon. The Asks are read only when a waiting Run
     stands to be joined, so a snapshot with none waiting never waits on a
     page build.
+
+    A filter naming a project, a Manager pane, or both keeps only the Runs
+    whose tags name that project or pane: an Epic Manager icon names both,
+    a project icon the project alone, and the icon at the top of the main
+    page names neither, so every Run stands. A Run the filter leaves out
+    stands nowhere on the filtered page, and the other sections stand as
+    written still, they being no Runs. The snapshot's label is recounted
+    here from the Runs kept, in archon-bar's own form — the plain mark with
+    their count, or the plain mark alone, drawing no count, when no Run is
+    kept — so a filtered page's label never names Runs the filter left out
+    above the Runs that stand. A page with no filter keeps the label as
+    archon-bar wrote it.
     """
     if not isinstance(snapshot, dict):
         return snapshot
@@ -2087,7 +2116,10 @@ def runs_snapshot(snapshot):
             if not isinstance(item, dict):
                 continue
             tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
-            key = (text_or_none(tags.get("project")) or "", text_or_none(tags.get("pane")) or "")
+            tag_values = {name: text_or_none(tags.get(name)) for name in RUNS_FILTER_NAMES}
+            if runs_filter and any(runs_filter.get(name) and tag_values[name] != runs_filter[name] for name in RUNS_FILTER_NAMES):
+                continue
+            key = (tag_values["project"] or "", tag_values["pane"] or "")
             run_id = text_or_none(item.get("id"))
             grouped.setdefault(key, []).append((waiting, run_id, item, tags))
             if waiting and run_id is not None:
@@ -2130,24 +2162,54 @@ def runs_snapshot(snapshot):
     result = dict(snapshot)
     result["title"] = "Runs"
     result["sections"] = sections + others
+    if runs_filter:
+        kept = sum(len(entries) for entries in grouped.values())
+        label = dict(result.get("label")) if isinstance(result.get("label"), dict) else {}
+        label["text"] = f"\u25b6 {kept}" if kept else "\u25b6"
+        result["label"] = label
     return result
 
 
-def bar_page_data(page):
+def runs_filter_from_query(query):
+    """The Runs filter a page address names: its project and Manager pane, each when named.
+
+    The information icons on the main page open the Runs page with these
+    query names (fac-as77.24.2): a project icon names the project alone, an
+    Epic Manager icon both, and the icon at the top of the page neither, so
+    an address naming neither is no filter at all. A name given empty, or
+    given twice, is its first value as written.
+    """
+    named = parse_qs(query or "", keep_blank_values=True)
+    found = {}
+    for name in RUNS_FILTER_NAMES:
+        values = named.get(name) or []
+        if values and values[0]:
+            found[name] = values[0]
+    return found or None
+
+
+def bar_page_data(page, runs_filter=None):
     """One bar page's data: its sidebar, its snapshot, and its plain line when it has none.
 
     The Runs page's snapshot is regrouped from its tags before it is handed
-    over (fac-as77.24.5); every other page's snapshot is drawn as its bar
-    wrote it. Either way every serverLink mark the snapshot file carried is
-    taken out first (without_server_link_marks), so the only marked link a
-    page can receive is the one this server adds itself in runs_snapshot.
+    over (fac-as77.24.5) and filtered to the Runs the filter its address
+    named keeps (fac-as77.24.2), and its data carries that filter — the
+    project and pane named, or none — so the page shows the filter and how
+    to remove it; every other page's snapshot is drawn as its bar wrote it
+    and carries no filter. Either way every serverLink mark the snapshot
+    file carried is taken out first (without_server_link_marks), so the only
+    marked link a page can receive is the one this server adds itself in
+    runs_snapshot.
     """
     snapshot, message = bar_snapshot(page)
     if snapshot is not None:
         snapshot = without_server_link_marks(snapshot)
-    if snapshot is not None and page["source"] == "archon-bar":
-        snapshot = runs_snapshot(snapshot)
-    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message}
+    shown_filter = None
+    if page["source"] == "archon-bar":
+        shown_filter = runs_filter
+        if snapshot is not None:
+            snapshot = runs_snapshot(snapshot, runs_filter)
+    return {"title": page["title"], "pages": sidebar_pages("../", page["path"]), "snapshot": snapshot, "message": message, "filter": shown_filter}
 
 
 def activity_db_path():
@@ -2671,6 +2733,44 @@ async function sendGoAll(entry) {
 async function sendFloor(entry, floor) {
   await postAction(entry, 'floor', { floor },
     'The floor change could not be sent. Try again.', 'The floor change was refused.');
+}
+// The information icon that opens the Runs page (fac-as77.24.2): one on an
+// Epic Manager section, one on each project section and one at the top of
+// the page (in the global section), each a tap rather than a hover, a phone
+// having no hover. It stands only where this Mac can serve the Runs page —
+// the sidebar's Runs entry, whose address it opens — and names what it
+// filters by, the project and Manager pane archon-bar's snapshot rows carry:
+// an Epic Manager icon its project and pane, a project icon its project
+// alone, and the top icon neither, so every Run stands. The icon is kept
+// across refreshes like a header's other controls, so a poll neither
+// duplicates it nor drops it; its click stops there, as a header control's
+// does, so tapping it opens the Runs page rather than toggling the section
+// it sits in. The link itself is never stopped: the tap follows it.
+const runsInfoIcons = new Map();
+function runsPageHref(data) {
+  const pages = data && Array.isArray(data.pages) ? data.pages : [];
+  const runs = pages.find((page) => page && page.title === 'Runs' && typeof page.href === 'string');
+  return runs ? runs.href : null;
+}
+function runsInfoIcon(key, header, runsHref, project, pane) {
+  let link = runsInfoIcons.get(key);
+  if (!runsHref) {
+    if (link) {link.remove(); runsInfoIcons.delete(key);}
+    return;
+  }
+  const named = [['project', project], ['pane', pane]].filter((pair) => pair[1]);
+  const href = named.length ? runsHref + '?' + named.map((pair) => pair[0] + '=' + encodeURIComponent(pair[1])).join('&') : runsHref;
+  const label = named.length ? 'Runs for ' + named.map((pair) => pair[1]).join(' \u00b7 ') : 'All Runs';
+  if (!link) {
+    link = document.createElement('a');
+    link.className = 'runs-info-icon';
+    link.textContent = '\u24d8';
+    link.onclick = (event) => { if (event && event.stopPropagation) {event.stopPropagation();} };
+    runsInfoIcons.set(key, link);
+  }
+  link.href = href;
+  link.setAttribute('aria-label', label);
+  if ((link.parentNode || link.parent) !== header) {header.appendChild(link);}
 }
 // One project's header controls, beside its name and counts: its priority
 // choice (P0 to P4, showing its priority now, changed with one tap) and its
@@ -3264,7 +3364,9 @@ function clearAsks(shown) {
 // across refreshes, like an Ask block, so a refusal's message stays beside
 // them through the next poll and a choice open in the control is not dropped.
 // Showing them sends nothing: only tapping the go calls sendGoAll, and only
-// changing the control calls sendFloor.
+// changing the control calls sendFloor. The Runs page's information icon
+// stands here too (fac-as77.24.2), opening every Run: beside the go, kept
+// across refreshes with the controls above.
 let globalEntry = null;
 function renderGlobal(data, container) {
   if (!container) { return; }
@@ -3296,6 +3398,8 @@ function renderGlobal(data, container) {
   }
   globalEntry.control.value =
     data.priority_floor === null || data.priority_floor === undefined ? '' : String(data.priority_floor);
+  const runsHref = runsPageHref(data);
+  runsInfoIcon('global\0runs', container, runsHref, null, null);
 }
 // A count with the word that agrees with it: '1 project', '2 projects'.
 function counted(count, word) {
@@ -3413,6 +3517,7 @@ function render(data) {
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.ems, 'Epic Manager') + ' · ' +
     counted(data.counts.runs, 'Run') + ' in motion';
   const main = document.getElementById('projects');
+  const runsHref = runsPageHref(data);
   const shown = new Set();
   const shownAsks = new Set();
   let projectPosition = 0;
@@ -3426,6 +3531,9 @@ function render(data) {
     // project's counts follow the controls: name, priority, go, counts.
     const projectEntry = section(project.project, main, project.project + ' · ', projectPosition++);
     const controls = projectControls(project.project, projectEntry.header, project.priority);
+    // The project's information icon (fac-as77.24.2): every Run of this
+    // project, under all its Manager panes, and no other project's.
+    runsInfoIcon(project.project + '\0runs', projectEntry.header, runsHref, project.project, null);
     controls.counts.textContent = ' · ' + counted(project.em_count, 'EM') + ' · ' + counted(project.run_count, 'Run');
     // New to the project means new at its own level or under any of its Epic
     // Managers: opening only the Epic Manager section would leave its Ask
@@ -3452,6 +3560,9 @@ function render(data) {
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
       const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + emPosition++);
+      // That Epic Manager's information icon (fac-as77.24.2): only the Runs
+      // its pane started, named by its project and its pane label.
+      runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.label);
       openForNewAsks(emKey, emEntry, project.project, em.asks || []);
       const emManagerShown = managerBlock(emKey, emEntry.section, em.manager, 1);
       let emAskPosition = emManagerShown ? 1 : 0;
@@ -3489,7 +3600,7 @@ function render(data) {
   }
   clearAsks(shownAsks);
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runsInfoIcons.delete(key + '\0runs'); }
   }
 }
 // The block the page's own address names, scrolled into view once it stands.
@@ -3566,6 +3677,7 @@ BAR_PAGE = r"""<!DOCTYPE html>
 <div id="content">
 __SETTINGS_BUTTON__
 <h1 id="page-title">__BAR_TITLE__</h1>
+<div id="runs-filter"></div>
 <main id="snapshot">Loading…</main>
 <div id="settings-window" class="settings-window" hidden></div>
 </div>
@@ -3812,8 +3924,28 @@ const PAGE_TITLE = '__BAR_TITLE__';
 function unavailableLine() {
   return PAGE_TITLE + ' is not available right now.';
 }
+// The filter the Runs page's address named (fac-as77.24.2), shown where the
+// person opened it from: the project and Manager pane it keeps only those
+// Runs for, with a tap that removes it and opens every Run again. No filter
+// — every other Bar page, and the Runs page opened plain — shows nothing.
+// The removal names this page itself (../runs/), so it stays inside
+// whatever mount the page was reached through.
+function renderRunsFilter(filter) {
+  const container = document.getElementById('runs-filter');
+  if (!container) {return;}
+  container.textContent = '';
+  container.className = '';
+  if (!filter || (!filter.project && !filter.pane)) {return;}
+  const shown = [filter.project, filter.pane].filter(Boolean).join(' \u00b7 ');
+  container.className = 'runs-filter';
+  container.appendChild(makeElement('span', 'runs-filter-label', 'Showing only ' + shown + ' Runs'));
+  const clear = makeElement('a', 'runs-filter-clear', 'Show all Runs');
+  clear.href = '../runs/';
+  container.appendChild(clear);
+}
 function renderBarData(data) {
   renderSidebar(data.pages);
+  renderRunsFilter(data.filter);
   if (!data.snapshot) {
     const container = document.getElementById('snapshot');
     if (container) {
@@ -3826,7 +3958,10 @@ function renderBarData(data) {
 }
 async function loadBar() {
   try {
-    const answer = await fetch(pagePrefix() + 'data.json');
+    // The page's own query rides along, so a filtered Runs page asks for
+    // its filtered snapshot (fac-as77.24.2); a page opened plain asks as it
+    // always did, location.search being empty there.
+    const answer = await fetch(pagePrefix() + 'data.json' + (location.search || ''));
     renderBarData(await answer.json());
   } catch (error) {
     const container = document.getElementById('snapshot');
@@ -4103,7 +4238,8 @@ class Hub(BaseHTTPRequestHandler):
         """Says nothing: the page asks every few seconds, and a log line each time is noise."""
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        parsed = urlsplit(self.path)
+        path = parsed.path
         if path == "/":
             self.answer(200, "text/html; charset=utf-8", PAGE.replace("__HUB_ACTION_KEY__", ACTION_KEY).encode())
         elif path == "/data.json":
@@ -4132,15 +4268,17 @@ class Hub(BaseHTTPRequestHandler):
                     served = True
                     break
                 if path == f"/{page['path']}/data.json":
-                    self.answer(200, "application/json", json.dumps(bar_page_data(page)).encode())
+                    self.answer(200, "application/json", json.dumps(bar_page_data(page, runs_filter_from_query(parsed.query))).encode())
                     served = True
                     break
                 if path == f"/{page['path']}":
                     # Without its trailing slash the page's relative links would
                     # resolve outside the mount it was reached through (under
                     # /hub/, to /), so send the browser to the relative
-                    # <page>/, which stays inside it.
-                    self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", f"{page['path']}/"),))
+                    # <page>/, which stays inside it, carrying any filter the
+                    # bare address named (fac-as77.24.2) with it.
+                    location = f"{page['path']}/" + (f"?{parsed.query}" if parsed.query else "")
+                    self.answer(301, "text/plain; charset=utf-8", b"", headers=(("Location", location),))
                     served = True
                     break
                 if path == f"/{page['path']}/":

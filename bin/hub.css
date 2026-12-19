@@ -181,6 +181,12 @@ details details details { margin-left: var(--size-4); }
 #global { margin: var(--size-2) 0 var(--size-3); }
 #global button, #global select { font-size: var(--font-size-1); margin-left: var(--size-2); }
 summary select, summary button { font-size: var(--font-size-1); margin-left: var(--size-2); }
+/* The information icon that opens the filtered Runs page (fac-as77.24.2), on a section heading and at the top of the main page alike: a tap target beside the heading's words, set off by a thumb's gap. */
+.runs-info-icon { margin-left: var(--size-2); text-decoration: none; }
+#global .runs-info-icon { margin-left: var(--size-3); }
+/* The filter a filtered Runs page shows (fac-as77.24.2): what it keeps only, and the tap that removes it, on one line under the heading. */
+.runs-filter { margin: var(--size-2) 0 var(--size-3); }
+.runs-filter-clear { margin-left: var(--size-2); }
 .snapshot-section { border-top: var(--border-size-1) solid var(--line); padding: var(--size-2) 0; }
 .snapshot-section-title { font-weight: var(--font-weight-7); font-size: var(--font-size-fluid-1); }
 .snapshot-section-subtitle { color: var(--muted); margin-top: var(--size-1); }

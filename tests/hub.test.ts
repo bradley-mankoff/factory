@@ -4008,8 +4008,8 @@ void test("changing the priority floor from the page writes the Profile the way 
 	assert.equal(cleared.priority_floor, null, "and the next data carries no floor");
 });
 
-/** The data the Memory page's endpoint answers (fac-as77.24.1): the sidebar's pages, the snapshot it draws, or the one plain line when it cannot be read. */
-type BarData = { title: string; pages: Array<HubPageLink>; snapshot: JsonRecord | null; message: string | null };
+/** The data the Memory page's endpoint answers (fac-as77.24.1): the sidebar's pages, the snapshot it draws, or the one plain line when it cannot be read. The Runs page's data also carries the filter its address named (fac-as77.24.2): the project and Manager pane it shows only those Runs for, or none when every Run stands. */
+type BarData = { title: string; pages: Array<HubPageLink>; snapshot: JsonRecord | null; message: string | null; filter?: { project?: string; pane?: string } | null };
 
 /** A guard that checks the Memory page's data body before the test reads it. */
 function isBarData(value: unknown): value is BarData {
@@ -4019,7 +4019,8 @@ function isBarData(value: unknown): value is BarData {
 		Array.isArray(value.pages) &&
 		value.pages.every(isHubPageLink) &&
 		(value.snapshot === null || isRecord(value.snapshot)) &&
-		(value.message === null || isText(value.message))
+		(value.message === null || isText(value.message)) &&
+		(value.filter === undefined || value.filter === null || (isRecord(value.filter) && (value.filter.project === undefined || isText(value.filter.project)) && (value.filter.pane === undefined || isText(value.filter.pane))))
 	);
 }
 
@@ -4313,7 +4314,7 @@ const managerAnsweredText = (at: string): string => {
  * holds when it asks, and its refresh interval captured so a test can fire
  * the next poll the way the phone's own timer does.
  */
-const runBarPage = async (body: string, data: () => BarData, options?: { pathname?: string; hub?: Awaited<ReturnType<typeof start>> }): Promise<{
+const runBarPage = async (body: string, data: () => BarData, options?: { pathname?: string; search?: string; hub?: Awaited<ReturnType<typeof start>> }): Promise<{
 	byId: (id: string) => PageElement;
 	snapshot: PageElement;
 	/** Every address the page asked its server for, in order. */
@@ -4364,7 +4365,7 @@ const runBarPage = async (body: string, data: () => BarData, options?: { pathnam
 	};
 
 	const sandbox = {
-		location: { pathname: options?.pathname ?? "/memory/" },
+		location: { pathname: options?.pathname ?? "/memory/", search: options?.search ?? "" },
 		document: {
 			createElement: (tag: string) => pageElement(tag),
 			getElementById: byId,
@@ -5502,6 +5503,29 @@ const runsPageOver = async (hub: Awaited<ReturnType<typeof start>>) => {
 	return { shell, page };
 };
 
+/** The information icon under a part of the main page, as a tap target: a link carrying the information mark, failing the test when none stands there. */
+const runsInfoIconIn = (root: PageElement): PageElement => {
+	const found = withClassPart(root, "runs-info-icon").find((each) => each.tagName === "a");
+	assert.ok(found, "an information icon opening the Runs page stands there");
+
+	return found;
+};
+
+/**
+ * A tap on a link to the Runs page, followed the way a browser follows it: the address the link resolved to is asked of the real hub server, and the page served there is run at that address, query and all, so the Runs it shows are the ones that tap opens.
+ */
+const tapRunsLink = async (hub: Awaited<ReturnType<typeof start>>, link: PageElement) => {
+	const url = new URL(link.href);
+	const shell = await hub.ask(`${url.pathname}${url.search}`);
+	assert.equal(shell.status, 200, "the Runs page the tapped link opens answers");
+
+	return runBarPage(shell.body, () => { throw new Error("the Runs page asks its own server for its data"); }, { pathname: "/runs/", search: url.search, hub });
+};
+
+/** The Run titles the Runs page over the fixed snapshot draws, in the order it draws them: the group titles carrying a factory-build workflow, which every Run in the fixed snapshot carries and no opened step of theirs does, so the Runs stand picked out from their steps. */
+const runsShownOn = (page: Awaited<ReturnType<typeof runBarPage>>): Array<string> =>
+	withClassPart(page.snapshot, "snapshot-group-title").map((each) => each.textContent).filter((text) => text.includes("factory-build"));
+
 void test("the Runs page shows a fixed archon-bar snapshot grouped by project then Manager pane, waiting Runs first, each showing its workflow, epic, bead, node and model from the tags", async (t) => {
 	const machine = scratchMac();
 	const saved = archonBarsBackupOf(machine);
@@ -5532,7 +5556,7 @@ void test("the Runs page shows a fixed archon-bar snapshot grouped by project th
 	assert.ok(shown.indexOf("fac-alpha-9") < shown.indexOf("fac-alpha-2"), "the waiting Run stands before the working Run under the same Manager pane");
 	assert.ok(shown.indexOf("fac-alpha-2") < shown.indexOf("fac-alpha-1"), "and the Epic Manager's Runs stand before the Project Manager's");
 	// Each Run shows its workflow, epic, bead, node and model from its tags, in that grouping, and never its snapshot title.
-	const runTitles = withClassPart(page.snapshot, "snapshot-group-title").map((each) => each.textContent).filter((text) => text.includes("factory-build"));
+	const runTitles = runsShownOn(page);
 	assert.deepEqual(runTitles, [
 		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
 		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
@@ -5945,4 +5969,163 @@ void test("a forged serverLink mark in archon-bar's snapshot opens nothing on th
 	const { page } = await runsPageOver(hub);
 	assert.ok(page.snapshot.textContent.includes("Forged joined link"), "the Runs page still shows the child's link label as text");
 	assert.equal(walkPage(page.snapshot).some((each) => each.tagName === "a" && each.textContent === "Forged joined link"), false, "and it is no link: the server took the snapshot's own serverLink mark out before handing the snapshot over, so only its own joined link can carry one");
+});
+
+void test("tapping the information icon on an Epic Manager section finds only that Manager's Runs on the Runs page, with the filter shown", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const emSection = page.sectionUnder(alphaSection, "Alpha Epic Title \u00b7");
+	const header = emSection.children[0];
+	assert.ok(header, "the Epic Manager section carries its heading");
+	const icon = runsInfoIconIn(header);
+	assert.equal(icon.href, "http://hub.test/runs/?project=alpha&pane=em-alpha-fac-99", "the icon opens the Runs page for alpha under that Epic Manager's pane, the project and pane its snapshot rows carry");
+	assert.equal(icon.attrs["aria-label"], "Runs for alpha \u00b7 em-alpha-fac-99", "and the icon names those Runs for a reader who cannot see the mark");
+
+	const runsPage = await tapRunsLink(hub, icon);
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-section-title").map((each) => each.textContent), ["alpha"], "only that Manager's project stands on the filtered Runs page");
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-section-subtitle").map((each) => each.textContent), ["em-alpha-fac-99"], "and only that Manager pane stands under it");
+	assert.deepEqual(runsShownOn(runsPage), [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+	], "and only that Manager's waiting and working Runs stand there, waiting first");
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-label").map((each) => each.textContent), ["\u25b6 2"], "and the label above them counts only those Runs, in archon-bar's own form, not every Run in the snapshot");
+
+	for (const text of ["fac-alpha-1", "fac-gamma-1", "pm-alpha", "pm-beta", "pm-gamma", "beta", "gamma"]) {
+		assert.equal(runsPage.snapshot.textContent.includes(text), false, `no other Manager's or project's Run shows: not ${text}`);
+	}
+
+	const filter = runsPage.byId("runs-filter");
+	assert.ok(filter.textContent.includes("alpha"), "the filter the tap set stands shown on the Runs page, naming its project");
+	assert.ok(filter.textContent.includes("em-alpha-fac-99"), "and naming its Manager pane");
+	assert.ok(walkPage(filter).some((each) => each.tagName === "a"), "and the shown filter can be removed from there");
+
+	const filtered = barDataOf((await hub.ask("/runs/data.json?project=alpha&pane=em-alpha-fac-99")).body);
+	assert.deepEqual(filtered.filter, { project: "alpha", pane: "em-alpha-fac-99" }, "the Runs page's data carries the filter its address named, so the page can show it");
+});
+
+void test("tapping the information icon on a project section finds all that project's Runs on the Runs page", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const header = alphaSection.children[0];
+	assert.ok(header, "the project section carries its heading");
+	const icon = runsInfoIconIn(header);
+	assert.equal(icon.href, "http://hub.test/runs/?project=alpha", "the icon opens the Runs page for alpha alone, naming no one Manager pane");
+	assert.equal(icon.attrs["aria-label"], "Runs for alpha", "and the icon names that project's Runs");
+
+	const runsPage = await tapRunsLink(hub, icon);
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-section-title").map((each) => each.textContent), ["alpha", "alpha"], "only alpha's sections stand on the filtered Runs page");
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-section-subtitle").map((each) => each.textContent), ["em-alpha-fac-99", "pm-alpha"], "under every Manager pane of that project");
+	assert.deepEqual(runsShownOn(runsPage), [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+		"factory-build \u00b7 fac-alpha-1",
+	], "and all of that project's Runs stand there, its Epic Manager's and its Project Manager's alike");
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-label").map((each) => each.textContent), ["\u25b6 3"], "and the label above them counts only that project's Runs, in archon-bar's own form, not every Run in the snapshot");
+
+	for (const text of ["fac-gamma-1", "pm-beta", "pm-gamma"]) {
+		assert.equal(runsPage.snapshot.textContent.includes(text), false, `no other project's Run shows: not ${text}`);
+	}
+
+	const filter = runsPage.byId("runs-filter");
+	assert.ok(filter.textContent.includes("alpha"), "the filter the tap set stands shown on the Runs page");
+	assert.equal(filter.textContent.includes("em-alpha-fac-99"), false, "and it names no one pane, so the whole project stands filtered");
+});
+
+void test("a filtered Runs page naming a Manager with no Runs draws the plain mark with no count, above no Runs", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const shell = await hub.ask("/runs/?project=alpha&pane=em-alpha-fac-98");
+	assert.equal(shell.status, 200, "the filtered Runs page answers even when that Manager has no Runs");
+	const runsPage = await runBarPage(shell.body, () => { throw new Error("the Runs page asks its own server for its data"); }, { pathname: "/runs/", search: "?project=alpha&pane=em-alpha-fac-98", hub });
+	assert.deepEqual(runsShownOn(runsPage), [], "no Run stands there");
+	assert.deepEqual(withClassPart(runsPage.snapshot, "snapshot-label").map((each) => each.textContent), ["\u25b6"], "and the label over them is archon-bar's plain mark, with no count naming Runs that are not there");
+	const filter = runsPage.byId("runs-filter");
+	assert.ok(filter.textContent.includes("em-alpha-fac-98"), "and the filter naming that Manager still stands shown, so the empty page says whose Runs are missing");
+});
+
+void test("tapping the information icon at the top of the main page finds every Run on the Runs page", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const icon = runsInfoIconIn(page.globalSection);
+	assert.equal(icon.href, "http://hub.test/runs/", "the icon at the top opens the Runs page with no project or pane named");
+	assert.equal(icon.attrs["aria-label"], "All Runs", "and the icon names every Run");
+
+	const runsPage = await tapRunsLink(hub, icon);
+	assert.deepEqual(runsShownOn(runsPage), [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+		"factory-build \u00b7 fac-alpha-1",
+		"factory-build",
+		"factory-build-gated \u00b7 Status pages \u00b7 fac-gamma-1",
+	], "and every Run in the snapshot stands there");
+	assert.equal(runsPage.byId("runs-filter").textContent, "", "and no filter stands shown, there being none to remove");
+});
+
+void test("removing the filter from the Runs page finds every Run again", async (t) => {
+	const machine = scratchMac();
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", runsSnapshotText());
+	const hub = await start();
+	t.after(hub.stop);
+
+	const data = hubDataOf((await hub.ask("/data.json")).body);
+	const shell = await hub.ask("/");
+	const page = await runPage(shell.body, () => data);
+	const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+	const emSection = page.sectionUnder(alphaSection, "Alpha Epic Title \u00b7");
+	const header = emSection.children[0];
+	assert.ok(header, "the Epic Manager section carries its heading");
+	const filteredPage = await tapRunsLink(hub, runsInfoIconIn(header));
+	assert.deepEqual(runsShownOn(filteredPage), [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+	], "the tap found only that Manager's Runs, as removing its filter must undo");
+
+	const filter = filteredPage.byId("runs-filter");
+	const clear = walkPage(filter).find((each) => each.tagName === "a" && each.textContent === "Show all Runs");
+	assert.ok(clear, "the shown filter carries its removal");
+	assert.equal(clear.href, "http://hub.test/runs/", "and removing it opens the Runs page naming no project or pane");
+	const runsPage = await tapRunsLink(hub, clear);
+	assert.deepEqual(runsShownOn(runsPage), [
+		"factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9",
+		"factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2",
+		"factory-build \u00b7 fac-alpha-1",
+		"factory-build",
+		"factory-build-gated \u00b7 Status pages \u00b7 fac-gamma-1",
+	], "and every Run stands there again");
+	assert.equal(runsPage.byId("runs-filter").textContent, "", "and no filter stands shown any more");
+	const unfiltered = barDataOf((await hub.ask("/runs/data.json")).body);
+	assert.equal(unfiltered.filter ?? null, null, "the unfiltered Runs page's data carries no filter");
 });
