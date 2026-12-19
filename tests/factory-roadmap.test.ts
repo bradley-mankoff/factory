@@ -230,9 +230,10 @@ void test("roadmap names a project with no root, a missing folder and an unreada
 		assert.match(result.stdout, /^missing: listed folder is missing/m, "the missing folder is named");
 		assert.match(
 			result.stdout,
-			/^broken: bd could not read its Beads/m,
-			"the folder with no Beads is named",
+			/^broken: is not a Factory project yet \(it has no Beads\)/m,
+			"the folder with no Beads is named in one plain sentence instead of bd's error (fac-as77.78)",
 		);
+		assert.doesNotMatch(result.stderr, /no Beads database/, "bd's error is not printed for the folder with no Beads");
 	});
 });
 

@@ -1,12 +1,16 @@
 /**
  * Each Manager reads one shared rules file and its own role's file, nothing
- * inherited (fac-as77.31.1): project-manager/shared.md holds the rules all
+ * inherited, except the not-a-project section below (fac-as77.31.1,
+ * fac-as77.78): project-manager/shared.md holds the rules all
  * three Managers follow, project-manager/instructions.md holds only the
  * Project Manager's planning work, project-manager/em.md holds only the Epic
- * Manager's building work (the old em-preamble.md folded into it), and
- * project-manager/gm.md holds only the GM's Mac-wide work. The seam is the
- * guidance text itself, as each role reads it, together with the start tests
- * that prove which files pi is given. Prior art: tests/gm-instructions.test.ts
+ * Manager's building work (the old em-preamble.md folded into it),
+ * project-manager/gm.md holds only the GM's Mac-wide work, and
+ * project-manager/not-a-project.md is the section a Project Manager also
+ * reads, after its role file, only in a repo with no Beads (fac-as77.78).
+ * The seam is the guidance text itself, as each role reads it, together with
+ * the start tests that prove which files pi is given. Prior art:
+ * tests/gm-instructions.test.ts
  * and tests/prompt-guidance.test.ts (text the agent reads).
  */
 import assert from "node:assert/strict";
@@ -20,6 +24,7 @@ const shared = (): string => read("shared.md");
 const pm = (): string => read("instructions.md");
 const em = (): string => read("em.md");
 const gm = (): string => read("gm.md");
+const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
 
 /** One sentence as the file states it, whitespace collapsed, so a rule checked
@@ -48,15 +53,16 @@ const wordRuns = (text: string): Set<string> => {
 	return runs;
 };
 
-/** The three role files with the name each check gives them, read fresh for the check. */
+/** The role files a Manager reads, with the name each check gives them, read fresh for the check. */
 const roleFiles = (): Array<[string, string]> => [
 	["instructions.md (Project Manager)", pm()],
 	["em.md (Epic Manager)", em()],
 	["gm.md (GM)", gm()],
+	["not-a-project.md (Project Manager, a repo with no Beads)", notAProject()],
 ];
 
-void test("the shared file and the three role files exist, and em-preamble.md is gone", () => {
-	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md"]) {
+void test("the shared file, the three role files and the not-a-project section exist, and em-preamble.md is gone", () => {
+	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md", "not-a-project.md"]) {
 		assert.equal(existsSync(join(root, "project-manager", name)), true, `project-manager/${name} exists`);
 	}
 
@@ -107,6 +113,29 @@ void test("the Project Manager file sends the GM a stuck event by factory stuck,
 	assert.match(text, /`factory stuck "<what the project waits on>"`/, "the one named command that sends it is factory stuck");
 	assert.match(text, /check at the end of each of your turns/, "the out-of-work event is sent by the check at the end of each turn, not by the Manager's judgment");
 	assert.match(text, /out of work/, "the automatic event is named out of work");
+});
+
+void test("the Project Manager file says a landing names every step it left in its Notice and the Project Manager finishes those steps from the Notice", () => {
+	const text = flat(pm());
+	assert.doesNotMatch(text, /needs no hand close/, "no sentence promises the landing always closes the Epic, because a step the landing left can include the close itself");
+	assert.match(text, /Any step the landing could not finish is named in the landing's last line, which the Run's Notice carries/, "the landing names any step it left in its Notice");
+	assert.match(text, /finish each step named there from the Notice/, "the Project Manager finishes those steps from the Notice");
+});
+
+void test("the not-a-project section says once that the folder is no project, points to plain pi, puts no Ask and offers no setup, and sets a folder up only when the person asks (fac-as77.78)", () => {
+	const text = flat(notAProject());
+	assert.match(text, /not a Factory project/, "the folder is told plainly that it is not a Factory project");
+	assert.match(text, /first message of the session/, "the person is told in the first message of the session");
+	assert.match(text, /tell the person once/, "the person is told once, not every turn");
+	assert.match(text, /plain pi/, "plain pi is named as the tool for such a folder");
+	assert.match(text, /scouting or one-off work/, "plain pi fits scouting or one-off work there");
+	assert.match(text, /Put no Ask/, "the Manager puts no Ask in such a folder");
+	assert.match(text, /offer no setup/, "the Manager offers no setup unasked");
+	assert.match(text, /Only when the person asks/, "setup waits for the person's own request");
+	assert.match(text, /remote the person does not own alone/, "stealth Beads are for a repo whose remote the person does not own alone");
+	assert.match(text, /bd init --stealth --non-interactive --skip-agents/, "the stealth init is named exactly");
+	assert.match(text, /ordinary Beads/, "ordinary Beads otherwise");
+	assert.match(text, /scripts\/install\.sh <folder>/, "the project setup is scripts/install.sh on the folder");
 });
 
 void test("the Epic Manager file holds only building work", () => {
@@ -196,6 +225,20 @@ void test("the Project Manager file says the never-start-a-building-Run rule, it
 	const research = text.slice(text.indexOf("Research Workflows"));
 	assert.doesNotMatch(research, /exceptions to the rule/, "Research Workflows does not restate the exceptions");
 	assert.doesNotMatch(research, /never start a building Run/, "Research Workflows does not restate the rule");
+});
+
+void test("the Project Manager file's Opening an Epic Manager section says every Epic carries a short name, in the skills' words, in the same step as its bd create outside grilling, to-spec and wayfinder", () => {
+	const text = flat(pm());
+	const opening = text.slice(text.indexOf("Opening an Epic Manager"), text.indexOf("## Landing an Epic"));
+	assert.match(opening, /every Epic carries a short name/i, "the rule is that every Epic carries a short name");
+	assert.match(opening, /bd update <epic id> --set-metadata short_name="\.\.\."/, "the short name is set with bd update --set-metadata short_name");
+	assert.match(
+		opening,
+		/two to four words in the project's own words, naming what the Epic is about rather than restating its title/,
+		"the words match the three skills' sentence: two to four words in the project's own words, naming what the Epic is about rather than restating its title",
+	);
+	assert.match(opening, /made outside grilling, to-spec or wayfinder/, "an Epic made outside grilling, to-spec or wayfinder is named");
+	assert.match(opening, /same step as its `bd create`/, "such an Epic gets its short name in the same step as its bd create");
 });
 
 void test("the Epic Manager file carries the escalation rule", () => {
