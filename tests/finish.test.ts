@@ -587,6 +587,28 @@ void test("an epic review's landed Notice names the direct removal and cites the
 	);
 });
 
+void test("an epic review's landed Notice carries the steps factory land left, from the one last line land-epic kept", () => {
+	// factory land now ends with one last line naming the landing's reason, the outcome and
+	// every step left, because land-epic keeps only that line: bin/finish carries it whole
+	// into the Notice, so the Project Manager reads what is left there, not a bare landing.
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000041");
+	h.note(
+		"landing",
+		"landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Project Manager.\n",
+	);
+
+	const result = h.run("factory-epic-review");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(
+		noticeText(h),
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Project Manager. " +
+			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000041. " +
+			"The landing above proves its content is in its destination.",
+	);
+});
+
 void test("a withheld Run's Notice says to adopt or drop its work, as its Project Manager's answer names, before removing the worktree", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");

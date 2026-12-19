@@ -826,7 +826,10 @@ void test("land-epic passes the check --input check_command gives it to the real
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(checkLog(log), "scoped", "the real landing's squash check ran the scoped check land-epic passed it, never the ambient FACTORY_CHECK");
 		assert.match(result.stdout, /landed fac-9 on main/, "the real factory land landed the Epic");
-		assert.match(readFileSync(join(run.artifacts, "landing"), "utf8"), /landed fac-9 on main/, "the landing note land-epic leaves names the landing");
+		const landingNote = readFileSync(join(run.artifacts, "landing"), "utf8");
+		assert.match(landingNote, /landed fac-9 on main/, "the landing note land-epic leaves names the landing");
+		assert.match(landingNote, /^[^\n]+\n$/, "the landing note is the one last line land-epic keeps, so bin/finish carries that whole line");
+		assert.match(landingNote, /^landed fac-9 on main \(squashed onto main and pushed it\), closed the Epic Bead, and removed its worktree at .+\.\n$/, "that one line names the landing's reason, the outcome and the worktree's fate");
 		assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", "the Epic's work reached main on the bare remote");
 		assert.equal(run.status(), "closed", "the real landing closed the Epic");
 		assert.match(run.closeReason(), /squashed onto main and pushed it/, "the close reason names the squash");
