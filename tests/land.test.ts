@@ -1012,6 +1012,45 @@ void test("under the pull-request landing a Run's work lands on main through a p
 	}
 });
 
+void test("a merged pull request still lands when origin refuses to delete its branch: the landing note stands, one sentence names the branch left on origin, and the checkout standing on the base still fast-forwards", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		// The remote at the edge refuses a branch deletion, as a brief network loss to GitHub did
+		// on 2026-12-18: a pre-receive hook that turns away any update deleting a branch, while
+		// ordinary pushes and the stand-in gh's merge on the bare remote go through.
+		writeFileSync(
+			join(mac.remote, "hooks", "pre-receive"),
+			`#!/bin/sh
+while read -r old new ref; do
+	case $new in
+	0000000000000000000000000000000000000000) echo "branch deletion refused by the test remote" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+			{ mode: 0o755 },
+		);
+		const before = mainHead(mac);
+
+		const result = mac.land();
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n", "the landing note was written before the branch deletion was tried");
+		assert.match(result.stdout, /The merged branch run-1 was left on origin because deleting it failed: remote: branch deletion refused by the test remote\./, "one plain sentence names the branch left on origin and carries git's own reason for refusing the deletion");
+		assert.equal(
+			ref(mac, "run-1"),
+			execFileSync("git", ["-C", mac.run, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+			"the merged branch still stands on origin",
+		);
+		assert.notEqual(ref(mac, "main"), before, "main moved: the merge landed the Run's work");
+		assert.equal(mainHead(mac), ref(mac, "main"), "the main checkout standing on the base still fast-forwarded to the landed target");
+		assert.equal(readFileSync(join(mac.main, "squash.txt"), "utf8"), "landed by the Run, refined\n", "the landed work is in the main checkout");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a Run with no WORKFLOW_ID is refused a pull-request landing, naming the Run its body needs", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
