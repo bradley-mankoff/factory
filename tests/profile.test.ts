@@ -352,6 +352,9 @@ void test("the one shipped Profile explains SPEC_REVIEW beside the other choices
 	const profile = shippedProfile();
 	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");
 	assert.match(profile, /^#\s+auto\s+.*go straight on/m, "it says what auto does");
+	assert.match(profile, /^#\s+self\s+.*approve/m, "it says what self does: the planner approves its own Spec");
+	assert.match(profile, /only when\n#\s+you want the person's judgment/, "under self an Ask goes only when you want the person's judgment");
+	assert.match(profile, /neither ask, auto nor self/, "it names ask, auto and self as the recognised values");
 	assert.match(profile, /\.archon\/\.env/, "it says a project overrides the Mac's value in its .archon/.env");
 });
 

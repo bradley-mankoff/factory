@@ -78,11 +78,13 @@ or the Project Manager does. On a Bead Ask it refuses a Bead that no longer carr
 `waiting-on-human`, so a late relay or a second tap changes nothing; on an open Ask it
 writes the dated answer first and swaps the label second, then leaves a Notice for the
 pane that asked, through bin/tell-pm, the way a Run's ending does: an Epic Manager's Ask is
-answered back to the Epic Manager's pane wherever the Human answers it, and an Ask with no
-recorded asker still goes to the project's Project Manager (fac-as77.1.1). When no Manager
+answered back to the Epic Manager's pane wherever the Human answers it, and an Epic
+Owner's Ask back to the Owner's pane the same way, and an Ask with no recorded asker
+still goes to the project's Project Manager (fac-as77.1.1, fac-as77.81.3). When no Manager
 runs in that pane, the answer starts that Manager the way bin/report-pm does — a Project
-Manager for a pm- pane, the Epic Manager for an em- pane whose Epic is open, otherwise the
-project's Project Manager — waits until it is ready, and only then leaves the Notice, so
+Manager for a pm- pane, the Epic Manager for an em- pane whose Epic is open, the Epic
+Owner for an eo- pane whose Epic is open, otherwise the project's Project Manager —
+waits until it is ready, and only then leaves the Notice, so
 the answer is acted on rather than waiting unread in a file no session reads; it prints
 which Manager it started. When the Manager cannot be started, the answer is still
 recorded, the command ends well, and it prints one plain sentence saying no Manager is
@@ -157,8 +159,9 @@ stands on the target is fast-forwarded to it and, when that worktree was the mai
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
 afterwards a landing that happened closes the Epic Bead with the landing as its
-reason (the pull request, or the squash onto the target), and it closes the Epic
-Manager's tab through herdr and
+reason (the pull request, or the squash onto the target), and it closes the Epic's
+whole tab through herdr — the Epic Owner's pane and the Epic Manager's pane in it
+together, where the Epic has an Owner (fac-as77.81.6) — and
 removes its worktree only when the worktree holds nothing the landing did not
 take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
@@ -169,8 +172,10 @@ reached main either way (fac-as77.71.2, fac-as77.77). Every step after the landi
 marking the approval used, the develop label, closing or commenting the Epic, closing
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
-step as left for the Project Manager, and the landing still ends well (fac-as77.77).
-The Project Manager finishes the steps that line names from the Notice.
+step as left for the Manager that started the review, and the landing still ends well (fac-as77.77).
+The Project Manager finishes the steps that line names from the Notice: bin/finish sends a landed
+review's Notice an Epic Owner started to the Project Manager's pane, whether or not the landing closed
+the Owner's tab, because a failed tab close is one of those steps (fac-as77.81.8).
 When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
@@ -238,15 +243,16 @@ on a new install.
 `factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
 the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
 focused, every pane in it that is not one of herdr's plugin panes is a Factory Manager
-pane (`pm-`, `em-`) whose agent is idle or done, its project has no open Ask and no
+pane (`pm-`, `em-`, `eo-`) whose agent is idle or done, its project has no open Ask and no
 answered Ask not yet acted on, no Run of its project is running or paused, and an Epic
-Manager's Epic is closed. The gm pane, any pane that is not a Factory Manager, and any
-space a check cannot read are KEEP. `--close` closes exactly the CLOSE spaces with
-`herdr workspace close` and prints, for each Manager in a space it closed, the command
-that brings that Manager back (`pm --session <id>` in its project where herdr named
-its session, `pm` in its project otherwise). An Epic Manager with a session comes
-back the same way: a space closes an EM only once its Epic is closed, so `em <epic id>`
-would start fresh work on a finished Epic instead of resuming its conversation.
+Manager's or Epic Owner's Epic is closed (fac-as77.81.6). The gm pane, any pane that is
+not a Factory Manager, and any space a check cannot read are KEEP. `--close` closes
+exactly the CLOSE spaces with `herdr workspace close` and prints, for each Manager in
+a space it closed, the command that brings that Manager back (`pm --session <id>` in
+its project where herdr named its session, `pm` in its project otherwise). An Epic
+Manager or Epic Owner with a session comes back the same way: a space closes an EM or
+an Owner only once its Epic is closed, so `em <epic id>` would start fresh work on a
+finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a Manager's
 pi-herdr-ding hold check asks at a turn's end: has this Manager's own pane a new Ask waiting
@@ -372,7 +378,7 @@ ANSWERED = "answered"
 # Epic's) takes it off (fac-as77.1.5, fac-mre8.28).
 LANDING_USED = "landing-used"
 # The label a Bead carries when its steps follow its landing, so the landing leaves it
-# open for the Project Manager's steps after it (bin/close-bead reads the same label
+# open for the Epic Manager's steps after it (bin/close-bead reads the same label
 # for a Bead's own Run; fac-enj). A landing `factory land` reads it on an Epic's
 # children: every open child carrying it means the Epic itself stays open for them
 # (fac-mre8.49).
@@ -932,7 +938,7 @@ def tell_gm_of_work_reaching_main(line):
     happened, so a failure here is a warning, never the landing command's failure: the
     work is already on main, and failing would invite a retry on an approval already spent.
     True when the line was left, False when it was not, so a caller in `factory land` can
-    name telling the GM among the steps it left for the Project Manager (fac-as77.77).
+    name telling the GM among the steps it left for the Manager that started the review (fac-as77.77).
     """
     if not tell_gm(line, accumulated=True):
         sys.stderr.write(
@@ -1208,24 +1214,19 @@ def main_checkout(folder):
     An EM leads its Epic's linked worktree and names that folder, while
     ~/.config/factory/projects can list a linked checkout beside the main
     checkout itself. So a folder handed to --project resolves to the worktree's
-    main checkout before it is matched,
-    as bin/archon-register resolves one: git lists the main checkout first. A folder that is
-    no repo, and a git that cannot answer, are their own main checkout, so an ordinary
-    project matches as it did.
+    main checkout before it is matched. bin/epic-owner-pane --main-checkout is the
+    one lookup, run in the folder, as bin/tell-pm and bin/finish run it. A folder
+    that is no repo, and a lookup that cannot run, are their own main checkout, so
+    an ordinary project matches as it did.
     """
     folder = os.path.expanduser(folder)
     try:
-        listed = subprocess.run(
-            ["git", "-C", folder, "worktree", "list", "--porcelain"], capture_output=True, text=True
+        found = subprocess.run(
+            [os.path.join(BIN, "epic-owner-pane"), "--main-checkout"], cwd=folder, capture_output=True, text=True
         )
     except OSError:
         return folder
-    if listed.returncode != 0:
-        return folder
-    for line in listed.stdout.splitlines():
-        if line.startswith("worktree "):
-            return line[len("worktree ") :]
-    return folder
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else folder
 
 
 def repo_groups(repos):
@@ -2554,14 +2555,15 @@ def pane_named_by_pm_pane(main, *extra):
     return named.stdout.strip() if named.returncode == 0 else ""
 
 
-def em_pane_name(main, epic):
-    """The Epic Manager's pane name for an Epic, through bin/pm-pane's one rule.
+def epic_pane_name(main, epic, role="em"):
+    """An Epic Manager's or Epic Owner's pane name for an Epic, through bin/pm-pane's one rule.
 
-    A pane name bin/pm-pane cannot print falls back to em-<project>-<epic id>, the name
-    a short project and Epic take there, so a caller naming a tab still names the
-    likeliest one rather than none.
+    role is the pane's role as bin/pm-pane names it third, em or eo (fac-as77.81.3).
+    A pane name bin/pm-pane cannot print is '', never a name built here: a second copy of
+    its rule would lack its 32-character limit, so each caller handles no name as it
+    handles a pane it cannot find.
     """
-    return pane_named_by_pm_pane(main, epic) or f"em-{project_name(main)}-{epic}"
+    return pane_named_by_pm_pane(main, epic, role)
 
 
 # How long an answer waits for a Manager it started to take its pane's Notices, the
@@ -2724,15 +2726,21 @@ def answer_manager(bead, asking_pane, repo):
     em- pane whose Epic is still open — the Epic bd's parent chain records for this Bead,
     whose pane name bin/pm-pane makes is the asking pane — takes that Epic Manager in its
     standing worktree, started as an EM with its Epic and branch exported, the way
-    project-manager/em starts one in a new tab. Every other pane — an em- pane for a
-    closed or unreadable Epic, a gm pane, an Ask with no recorded asker — takes the
-    project's Project Manager instead, named by the project's .archon/.env or, where it
-    names none, by bin/pm-pane's rule for the main checkout.
+    project-manager/em starts one in a new tab. An eo- pane is handled the same way,
+    taking that Epic's Epic Owner in its standing worktree, started as an Owner with
+    FACTORY_EO_EPIC and its branch exported (fac-as77.81.3). Every other pane — an em-
+    or eo- pane for a closed or unreadable Epic, a gm pane, an Ask with no recorded
+    asker — takes the project's Project Manager instead, named by the project's
+    .archon/.env or, where it names none, by bin/pm-pane's rule for the main checkout.
     """
     main = main_checkout(repo)
-    if asking_pane and asking_pane.startswith("em-"):
+    role = manager_kind(asking_pane)
+    if role in ("em", "eo"):
         epic = epic_of_bead(main, bead)
-        if epic and epic.get("status") != "closed" and epic.get("id") and em_pane_name(main, str(epic["id"])) == asking_pane:
+        expected_pane = ""
+        if epic and epic.get("id"):
+            expected_pane = epic_pane_name(main, str(epic["id"]), role)
+        if epic and epic.get("status") != "closed" and epic.get("id") and expected_pane == asking_pane:
             epic_id = str(epic["id"])
             worktree = os.path.join(FACTORY_ROOT, "epics", project_name(main), epic_id)
             if os.path.isdir(worktree):
@@ -2740,11 +2748,11 @@ def answer_manager(bead, asking_pane, repo):
                 if not branch:
                     status, shown = git_at(worktree, "branch", "--show-current")
                     branch = shown if status == 0 else ""
-                command = f"FACTORY_EM_EPIC={epic_id} "
+                command = f"FACTORY_{role.upper()}_EPIC={epic_id} "
                 if branch:
                     command += f"FACTORY_PM_BRANCH={branch} "
                 return asking_pane, worktree, command + MANAGER_START
-    if asking_pane and asking_pane.startswith("pm-"):
+    if role == "pm":
         checkout = checkout_for_pane(listed_repos(), asking_pane)
         if checkout:
             return asking_pane, os.path.realpath(checkout), MANAGER_START
@@ -2758,14 +2766,18 @@ def answer_manager(bead, asking_pane, repo):
     return pane, main, MANAGER_START
 
 
-def tell_asking_pane(bead, words, asking_pane, grant=None):
-    """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask.
+def tell_asking_pane(bead, words, notice_pane, grant=None):
+    """Leaves the Notice a Run's ending leaves, for the pane that asked this Ask, or for
+    another pane a caller names instead, as a rejected gate's Owner pane.
 
     The command runs in the project's folder, as a screen or the Project Manager does. The
     pane is the one the Ask records asking it, so an Epic Manager's answer reaches its own
     pane wherever the Human answered it; an Ask with no recorded asker falls back to the
     project's Project Manager, as every answer did before asking panes were recorded
-    (fac-as77.1.1). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
+    (fac-as77.1.1). A caller may name another pane instead where the answer's routing
+    sends it elsewhere, as a rejected gate whose Epic's Owner is running does; this
+    function then leaves its Notice in that pane and nothing in the asking pane
+    (fac-as77.81.4). A caller whose own FACTORY_PM_AGENT is that pane recorded the answer
     itself: a Notice would arrive after its turn describing a thing it has already done
     (fac-oa9), so the command leaves none and says so in its one line.
 
@@ -2788,7 +2800,7 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
     # Project Manager where the Ask records none. A Manager running there is told there,
     # as every answer was; only a pane with no running Manager needs one started, and
     # answer_manager says which one that is.
-    pane = asking_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
+    pane = notice_pane or file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     # How the record is named in this command's own lines: the person's answer as
     # ever, or the GM's on its standing grant, so no line here calls a GM decision
     # the Human's (fac-as77.31.7).
@@ -2796,13 +2808,13 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
     if grant:
         recorded += f" {on_the_standing_grant(grant)}"
     if pane and os.environ.get("FACTORY_PM_AGENT") == pane:
-        print(f"factory: {recorded}; {pane} is the asking pane itself, so no Notice was left.")
+        print(f"factory: {recorded}; {pane} is the pane this command runs in, so no Notice was left.")
         return
     started = False
     no_manager = False
     try:
         if not (pane and manager_running(pane)):
-            pane, folder, command = answer_manager(bead, asking_pane, repo)
+            pane, folder, command = answer_manager(bead, notice_pane, repo)
             if not pane:
                 raise ManagerNotStarted("no Manager pane was named")
             if not manager_running(pane):
@@ -2813,7 +2825,7 @@ def tell_asking_pane(bead, words, asking_pane, grant=None):
         # every answer left it, for the pane as it stood — resolved through
         # answer_manager only where no pane was recorded or named at all.
         if not pane:
-            pane, _, _ = answer_manager(bead, asking_pane, repo)
+            pane, _, _ = answer_manager(bead, notice_pane, repo)
             no_manager = not pane
     except ManagerNotStarted:
         no_manager = True
@@ -2912,9 +2924,36 @@ def adopt_person_path():
     os.environ["PATH"] = ":".join(ordered)
 
 
+def running_epic_owner_pane(repo, bead):
+    """The pane of the Epic Owner running for a Bead's Epic, or None when none runs.
+
+    The lookup bin/finish makes for a rejected gated Run's Notice, through the one helper
+    both use, bin/epic-owner-pane: it resolves the Epic holding the Bead, names its Owner
+    pane and says whether that pane runs. The helper failing to resolve the Epic or to
+    name the pane, and herdr failing to answer, all give None, so the caller keeps the
+    pane it started from, as every other ending does (fac-as77.81.4).
+    """
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "epic-owner-pane"), bead], cwd=repo, capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    fields = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    if fields.get("pane") and fields.get("state") == "running":
+        return fields["pane"]
+    return None
+
+
 def answer_gate(run, words):
     """Answers a Human gate in Archon, records it on the Run's Bead, tells the pane the Run
-    started from unless the command runs in that pane itself.
+    started from unless the command runs in that pane itself. A rejected gate whose Epic's
+    Owner is running tells that Owner instead, and the Epic Manager that started the Run
+    hears nothing until its Owner tells it the next step, as bin/finish's ending Notice for
+    that Run does; an approval, and an Epic with no Owner running, keep the pane the Run
+    started from (fac-as77.81.4).
 
     Archon's queue is the gate's state, so the answer reaches it first: `approve`, or `reject`
     with the Human's words as the reason its rework reads. The Run resumes in the background
@@ -2943,7 +2982,12 @@ def answer_gate(run, words):
         sys.stderr.write(result.stderr)
         sys.exit(f"factory: archon could not {decision} Run {run}, so nothing was recorded")
     bd_write(bead, "comments", "add", bead, answer_comment(answer))
-    tell_asking_pane(bead, answer, asking_pane)
+    notice_pane = asking_pane
+    if decision == REJECT:
+        owner_pane = running_epic_owner_pane(repo, bead)
+        if owner_pane:
+            notice_pane = owner_pane
+    tell_asking_pane(bead, answer, notice_pane)
 
 
 def answer(argv):
@@ -3044,7 +3088,7 @@ def answer(argv):
         shown_bead = bead_record(os.getcwd(), ask_id)
         is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
     if landing_rejection and not is_the_root_bead:
-        asking_pane = em_pane_name(main_checkout(os.getcwd()), ask_id)
+        asking_pane = epic_pane_name(main_checkout(os.getcwd()), ask_id) or asking_pane
     record_answer(ask_id, joined, grant)
     if grant:
         record_gm_decision(ask_id, fields.get("kind"), joined, grant, gm_reason)
@@ -3155,7 +3199,9 @@ def open_manager(folder, name):
     before its session runs.
     """
     start = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    pane_name = pane_named_by_pm_pane(folder) or f"pm-{name}"
+    pane_name = pane_named_by_pm_pane(folder)
+    if not pane_name:
+        sys.exit(f"factory: the project is made, but bin/pm-pane named no pane for its Project Manager\nStart it by hand: cd {folder} && {start}")
     try:
         start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT)
     except ManagerNotStarted as failure:
@@ -4051,7 +4097,7 @@ def label_bead(repo, bead, label, verb="add"):
     A landing writes these labels in the main checkout it was run from, wherever the
     caller stands, so the repo is named with -C rather than read from the folder. The
     caller decides what a refusal means: after a landing that happened it is one more
-    step left for the Project Manager, never a reason to stop the steps after it
+    step left for the Manager that started the review, never a reason to stop the steps after it
     (fac-as77.77).
     """
     done = subprocess.run(["bd", "-C", repo, "label", verb, bead, label], capture_output=True, text=True)
@@ -4067,7 +4113,7 @@ def close_bead(repo, bead, reason):
 
     The repo is named with -C, the way label_bead names it, so the caller stands
     wherever it stands. The caller decides what a refusal means: after a landing that
-    happened it is one more step left for the Project Manager, never a reason to stop
+    happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "close", bead, "--reason", reason)
@@ -4081,7 +4127,7 @@ def comment_bead(repo, bead, text):
 
     The repo is named with -C, the way close_bead names it, so the caller stands
     wherever it stands. The caller decides what a refusal means: after a landing that
-    happened it is one more step left for the Project Manager, never a reason to stop
+    happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "comments", "add", bead, text)
@@ -4609,22 +4655,31 @@ def find_herdr():
     return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
 
 
-def close_em_tab(main, epic):
-    """Closes the Epic Manager's tab through herdr, or says plainly why it did not.
+def close_epic_tab(main, epic):
+    """Closes the Epic's whole tab through herdr, or says plainly why it did not.
 
-    The tab is the one whose pane carries the Epic Manager's name, found in the one
-    `herdr pane list` its launcher reads panes from. A tab already gone is no failure:
-    the Epic has landed either way, and the line says so. Returns True when the tab or
-    pane was closed or was already gone, and False when no herdr was found, herdr's pane
-    list could not be read, or herdr refused the close, so the caller names closing the
-    tab as a step left (fac-as77.77.2). A pane list that cannot be read is not a tab
-    already gone: herdr may hold the tab open still, so it is a failure like a refused
-    close, never evidence the tab stands closed.
+    The tab is the one whose panes carry the Epic Manager's name and, where the Epic
+    has an Epic Owner, the Epic Owner's name in its top pane, found in the one
+    `herdr pane list` its launcher reads panes from: closing that tab closes both
+    panes with it, so neither Manager is left standing over a landed Epic
+    (fac-as77.81.6). Each distinct tab those panes name is closed once; a pane
+    herdr named no tab for is closed itself, so an Epic Manager alone in herdr's list
+    still closes its tab where it names one, and an Epic opened before Owners existed
+    closes exactly as it did (fac-as77.77.2). A tab already gone is no failure:
+    the Epic has landed either way, and the line says so. Returns True when every tab
+    or pane that stood was closed or was already gone, and False when no herdr was
+    found, herdr's pane list could not be read, or herdr refused a close, so the
+    caller names closing the tab as a step left (fac-as77.77.2). A pane list that
+    cannot be read is not a tab already gone: herdr may hold the tab open still, so
+    it is a failure like a refused close, never evidence the tab stands closed.
     """
-    pane = em_pane_name(main, epic)
+    em_pane = epic_pane_name(main, epic)
+    eo_pane = epic_pane_name(main, epic, "eo")
+    wanted = [pane for pane in (em_pane, eo_pane) if pane]
+    pane_names = ", ".join(wanted) or f"none bin/pm-pane could name for {epic}"
     herdr = find_herdr()
     if not herdr:
-        print(f"factory: no herdr was found, so the Epic Manager's tab ({pane}) was not closed.")
+        print(f"factory: no herdr was found, so the Epic's tab ({pane_names}) was not closed.")
         return False
     panes = None
     try:
@@ -4640,27 +4695,54 @@ def close_em_tab(main, epic):
     except (OSError, ValueError):
         panes = None
     if panes is None:
-        print(f"factory: herdr's pane list could not be read, so the Epic Manager's tab ({pane}) was not closed.")
+        print(f"factory: herdr's pane list could not be read, so the Epic's tab ({pane_names}) was not closed.")
         return False
-    tab = pane_id = None
+    found = {}
     for entry in panes:
-        if isinstance(entry, dict) and entry.get("label") == pane:
-            tab = entry.get("tab_id")
-            pane_id = entry.get("pane_id")
-            break
-    if tab or pane_id:
-        kind, target = ("tab", tab) if tab else ("pane", pane_id)
+        label = entry.get("label") if isinstance(entry, dict) else None
+        if label in wanted and label not in found:
+            found[label] = entry
+    if not found:
+        named = " or ".join(pane for pane in (eo_pane, em_pane) if pane) or f"for {epic} that bin/pm-pane could name"
+        print(f"factory: no running Epic Owner or Epic Manager pane named {named}, so no tab was closed.")
+        return True
+
+    def close_one(kind, target, names):
+        """Closes one pane or tab through herdr, saying plainly whether it closed."""
         try:
             closed = subprocess.run([herdr, kind, "close", str(target)], capture_output=True, text=True)
         except OSError:
             closed = None
         if closed is not None and closed.returncode == 0:
-            print(f"factory: closed the Epic Manager's {kind} {target} ({pane}).")
+            print(f"factory: closed the Epic's {kind} {target} ({names}).")
             return True
-        print(f"factory: closing the Epic Manager's {kind} {target} ({pane}) failed, so the {kind} stands open.")
+        print(f"factory: closing the Epic's {kind} {target} ({names}) failed, so the {kind} stands open.")
         return False
-    print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
-    return True
+
+    closed_all = True
+    # A pane herdr named no tab for closes itself, before any tab close below, so
+    # each pane that stands is closed once and no closed tab is asked to close it again.
+    for label in wanted:
+        entry = found.get(label)
+        if entry is None or entry.get("tab_id"):
+            continue
+        pane_id = entry.get("pane_id")
+        if not pane_id:
+            print(f"factory: closing the Epic's pane ({label}) failed, so the pane stands open.")
+            closed_all = False
+            continue
+        if not close_one("pane", pane_id, label):
+            closed_all = False
+    tabs = {}
+    for label in wanted:
+        entry = found.get(label)
+        tab = entry.get("tab_id") if entry else None
+        if tab:
+            tabs.setdefault(tab, []).append(label)
+    for tab, labels in tabs.items():
+        if not close_one("tab", tab, ", ".join(labels)):
+            closed_all = False
+    return closed_all
 
 
 def unsaved_files_in(worktree):
@@ -4729,12 +4811,12 @@ def print_landing_line(summary, left_steps):
     `factory land`'s last line is the one the epic review's land-epic node keeps
     for bin/finish, so a step the landing could not finish is named here, in
     that line and with the landing's reason and outcome, as left for the
-    Project Manager -- and never turns a landing that happened into a failed
-    command (fac-as77.77).
+    Manager that started the review -- and never turns a landing that happened
+    into a failed command (fac-as77.77).
     """
     if left_steps:
         steps_word = "that step is" if len(left_steps) == 1 else "those steps are"
-        summary += f", but {'; '.join(left_steps)}, so {steps_word} left for the Project Manager"
+        summary += f", but {'; '.join(left_steps)}, so {steps_word} left for the Manager that started the review"
     print(summary + ".")
 
 
@@ -4754,7 +4836,8 @@ def land_epic(epic, onto=None):
     leaving the approval unused. No landing Ask is put to the Human for an Epic
     (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
     through bin/land, and only a landing that happened closes the Epic Bead with the
-    landing as its reason, closes the Epic Manager's tab and removes its worktree
+    landing as its reason, closes the Epic's whole tab (its Epic Owner's and Epic
+    Manager's panes together, where it has an Owner) and removes its worktree
     only when it holds no uncommitted or untracked file and no commit origin does
     not have; holding any, the worktree is kept and named with what it holds in the
     landing's one sentence, the Epic and tab still closed (fac-as77.71.2). When
@@ -4764,12 +4847,12 @@ def land_epic(epic, onto=None):
     after the landing -- marking the approval used, the develop label, closing or
     commenting the Epic, closing the tab, removing the worktree and telling the GM --
     runs even when an earlier one fails; each failed step is named as left for the
-    Project Manager, and the landing still ends well, because it already happened
-    (fac-as77.77). The command's last line is the one the epic review's land-epic node
-    keeps for bin/finish, so that line names the landing's reason, the outcome, the
-    worktree's fate and every step left -- the merged branch left on origin included --
-    and the Run's Notice carries them all, from which the Project Manager finishes
-    those steps (fac-as77.77).
+    Manager that started the review, and the landing still ends well, because it
+    already happened (fac-as77.77). The command's last line is the one the epic
+    review's land-epic node keeps for bin/finish, so that line names the landing's
+    reason, the outcome, the worktree's fate and every step left -- the merged
+    branch left on origin included -- and the Run's Notice carries them all, from
+    which the Manager that started the review finishes those steps (fac-as77.77).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4836,13 +4919,16 @@ def land_epic(epic, onto=None):
     # Read now, before bin/land moves origin's refs, and used after the landing
     # below: commits origin does not have then (fac-as77.71.2).
     unpushed = commits_origin_does_not_have(worktree)
+    # The Run message bin/land reads the Bead from names the Epic Manager's pane before
+    # the Epic; where bin/pm-pane names no pane it is the Epic alone.
+    epic_manager_pane = epic_pane_name(main, epic)
     landed, landing_note, land_left_steps = run_bin_land(
-        worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
+        worktree, target, f"{epic_manager_pane} \u00b7 {epic}" if epic_manager_pane else epic, main, title=landing_title
     )
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
-    # failure is named in the last line as a step left for the Project Manager, and never
+    # failure is named in the last line as a step left for the Manager that started the review, and never
     # turns a landing that happened into a failed command, because the approval is already
     # spent and a retry would land the Epic twice. That last line is the one the epic
     # review's land-epic node keeps for bin/finish, so it carries every step left --
@@ -4863,9 +4949,9 @@ def land_epic(epic, onto=None):
     # closed by this landing: bd refuses to close a parent while a child stands open,
     # and stopping there left the tab and worktree for a hand removal (fac-mre8.49).
     # The landing leaves such an Epic open with a comment naming the children it waits
-    # on, and finishes the rest the same way, so the Project Manager closes the Epic
-    # once those steps are done. Any other open child keeps the close below, and bd's
-    # refusal where it must.
+    # on, and finishes the rest the same way, so the Manager that started the review
+    # closes the Epic once those steps are done. Any other open child keeps the close
+    # below, and bd's refusal where it must.
     waiting = after_landing_children(main, epic)
     waiting_names = ", ".join(waiting) if waiting else ""
     if waiting:
@@ -4887,8 +4973,8 @@ def land_epic(epic, onto=None):
         outcome = f"left the Epic Bead {epic} open"
     else:
         outcome = "closed the Epic Bead"
-    if not close_em_tab(main, epic):
-        left_steps.append("closing the Epic Manager's tab failed")
+    if not close_epic_tab(main, epic):
+        left_steps.append("closing the Epic's tab failed")
     # The landing took the Epic branch as landed; anything still only in this worktree
     # must not be deleted with it: the worktree stands and the landing's one sentence
     # names it and what it holds, for a person or a Manager to look before removing it
@@ -5115,19 +5201,19 @@ def is_plugin_pane(pane):
 
 
 def manager_kind(label):
-    """What a pane label names: `gm`, a Project Manager, an Epic Manager, or None.
+    """What a pane label names: `gm`, `pm`, `em`, `eo`, or None for any other pane.
 
-    A Factory Manager pane is the one its launcher named `pm-<folder>` or
-    `em-<project>-<epic id>`; the gm pane is named plain `gm`. Any other pane -- a
-    shell, the person's own pi -- is none of these and keeps its space.
+    bin/pm-pane --kind is the one reader of the label grammar its launchers name panes by,
+    so none is spelled out here. A pane of no Manager's kind -- a shell, the person's own
+    pi -- is none and keeps its space (fac-as77.81.6).
     """
-    if label == "gm":
-        return "gm"
-    if label.startswith("pm-"):
-        return "pm"
-    if label.startswith("em-"):
-        return "em"
-    return None
+    if not label:
+        return None
+    try:
+        named = subprocess.run([os.path.join(BIN, "pm-pane"), "--kind", label], capture_output=True, text=True)
+    except OSError:
+        return None
+    return (named.stdout.strip() or None) if named.returncode == 0 else None
 
 
 def pane_session_id(pane):
@@ -5154,12 +5240,12 @@ def pane_project(pane):
     (fac-uf8d.2). Where that checkout is not on the list — a linked worktree with no
     Beads of its own is never added — the folder the pane stands in is the checkout
     it leads, and its session lives there, so the folder itself is the project, never
-    its main checkout. An Epic Manager stands in its Epic's linked worktree, so its
-    folder resolves to the main checkout the same way `--project` does. A pane naming
-    no folder anyone can read falls back to the listed project whose bin/pm-pane
-    Project Manager name gives the project part of its Epic Manager label, the
-    longest such part winning, so an Epic Manager whose folder herdr cannot name
-    still finds its project.
+    its main checkout. An Epic Manager or Epic Owner stands in its Epic's linked
+    worktree, so its folder resolves to the main checkout the same way `--project`
+    does. A pane naming no folder anyone can read falls back to the listed project
+    whose bin/pm-pane Project Manager name gives the project part of its em- or eo-
+    label, the longest such part winning, so an Epic Manager or Epic Owner whose
+    folder herdr cannot name still finds its project (fac-as77.81.6).
     """
     label = str(pane.get("label") or "")
     kind = manager_kind(label)
@@ -5178,10 +5264,10 @@ def pane_project(pane):
         # The project part of a Manager label is bin/pm-pane's Project Manager
         # name without its pm-: one rule names both panes.
         pm_name = pane_named_by_pm_pane(repo)
-        project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
+        project_part = pm_name.partition("-")[2]
         if not project_part:
             continue
-        if kind == "em" and label.startswith(f"em-{project_part}-") and len(project_part) > len(best_part):
+        if kind in ("em", "eo") and label.startswith(f"{kind}-{project_part}-") and len(project_part) > len(best_part):
             best, best_part = repo, project_part
     return best
 
@@ -5231,11 +5317,12 @@ def space_project_reason(repo, reason_by_project):
 
 
 def epic_bead(repo, pane):
-    """The Epic an Epic Manager pane leads, read from its Beads, or None.
+    """The Epic an Epic Manager or Epic Owner pane leads, read from its Beads, or None.
 
-    An EM stands in its Epic's worktree, whose folder is the Epic id, so that folder
-    names the Epic first. Where that folder names no Bead, the pane label is
-    matched against the name bin/pm-pane makes for each of the project's Beads.
+    An EM or an Epic Owner stands in its Epic's worktree, whose folder is the Epic id,
+    so that folder names the Epic first. Where that folder names no Bead, the pane
+    label is matched against the name bin/pm-pane makes for each of the project's
+    Beads in that pane's own role (fac-as77.81.6).
     """
     cwd = pane_folder(pane)
     if cwd:
@@ -5245,14 +5332,15 @@ def epic_bead(repo, pane):
         if isinstance(bead, dict) and bead.get("id"):
             return bead
     label = str(pane.get("label") or "")
-    if label.startswith("em-"):
+    role = manager_kind(label)
+    if role in ("em", "eo"):
         listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
         if isinstance(listed, list):
             for bead in listed:
-                # bin/pm-pane's own name for this Bead's Epic Manager is the one
+                # bin/pm-pane's own name for this Bead's pane in its role is the one
                 # rule, truncated and hashed labels included, so the label is
                 # matched against it rather than a second copy of the rule.
-                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"])) == label:
+                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"]), role) == label:
                     return bead
     return None
 
@@ -5299,7 +5387,7 @@ def space_verdict(workspace, panes, reason_by_project):
         reason = space_project_reason(repo, reason_by_project)
         if reason:
             return "KEEP", reason, []
-        if kind == "em":
+        if kind in ("em", "eo"):
             bead = epic_bead(repo, pane)
             if not bead:
                 return "KEEP", f"could not read {pane_label}'s Epic", []
@@ -5324,10 +5412,11 @@ def resume_command(manager):
 
     A Manager resumes its own conversation with `pm --session <id>` where herdr
     named its session, and starts fresh with `pm` in its project where it did not.
-    An Epic Manager comes back the same way, never through `em <epic id>`: a space
-    closes an EM only once its Epic is closed, so `em <epic id>` would start a new
-    EM doing fresh work on a finished Epic (re-cutting its branch when `land` had
-    removed the worktree) and would never resume the EM's own conversation.
+    An Epic Manager or Epic Owner comes back the same way, never through
+    `em <epic id>`: a space closes an EM or an Owner only once its Epic is closed,
+    so `em <epic id>` would start a new EM doing fresh work on a finished Epic
+    (re-cutting its branch when `land` had removed the worktree) and would never
+    resume the Manager's own conversation (fac-as77.81.6).
     """
     if manager["session"]:
         return f"cd {manager['project']} && pm --session {manager['session']}"

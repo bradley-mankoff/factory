@@ -280,7 +280,7 @@ github_step() {
 # what each one does, so the person choosing its model knows which job they are setting.
 role_purpose() {
 	case "$1" in
-	pm) echo "plans the project and starts its Runs" ;;
+	pm) echo "routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too" ;;
 	em) echo "builds one Epic, starting its Runs" ;;
 	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
 	work) echo "builds each Bead" ;;

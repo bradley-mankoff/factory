@@ -172,7 +172,10 @@ const makeMachine = (): Machine => {
 		repo,
 		epicWorktree: (epic: string): string => {
 			const worktree = join(dir, "epics", "repo", epic);
-			execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+
+			if (!existsSync(worktree)) {
+				execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", worktree]);
+			}
 
 			return worktree;
 		},
@@ -239,6 +242,19 @@ const emPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
 		agent_status: "done",
 		cwd: machine.epicWorktree("fac-123"),
 		agent_session: { value: "/sessions/em.jsonl" },
+		...overrides,
+	});
+
+/** An Epic Owner pane for the scratch project's one Epic, in the top pane of the same
+ * tab as its Epic Manager and standing in the same Epic worktree, as project-manager/em
+ * leaves it when an Owner starts the Epic Manager below it (fac-as77.81.6). */
+const eoPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
+	pmPane(machine, {
+		pane_id: "w1:p2",
+		tab_id: "w1:t3",
+		label: "eo-repo-fac-123",
+		cwd: machine.epicWorktree("fac-123"),
+		agent_session: { value: "/sessions/eo.jsonl" },
 		...overrides,
 	});
 
@@ -427,6 +443,50 @@ void test("an Epic Manager whose Epic is closed does not keep the space", () => 
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic is closed");
+});
+
+void test("an Epic Owner and an Epic Manager whose Epic is closed do not keep the space", () => {
+	// An Epic opened with an Owner holds the Owner above its Epic Manager in one tab:
+	// both are Factory Manager panes, so once their Epic is closed the space is tidied
+	// as any other, not kept for a pane spaces did not count as a Manager (fac-as77.81.6).
+	const machine = makeMachine();
+	const em = emPane(machine);
+
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(oneSpace([eoPane(machine), em, sidebarPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic its Owner and Epic Manager lead is closed");
+	assert.doesNotMatch(result.stdout, /KEEP/, "no KEEP line is printed for it");
+});
+
+void test("an Epic Owner whose Epic is still open keeps the space", () => {
+	const machine = makeMachine();
+
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "open" } } });
+	machine.archon({});
+	machine.herdr(oneSpace([eoPane(machine)]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}repo \(w1\).*fac-123.*still open|still open.*fac-123/i, "the reason names the open Epic the Owner leads");
+});
+
+void test("an Epic Owner pane whose folder herdr names cannot be read is read by its label, and its closed Epic does not keep the space", () => {
+	const machine = makeMachine();
+
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
+	machine.archon({});
+	machine.herdr(oneSpace([eoPane(machine, { cwd: "/no-such-folder/epic-worktree" })]));
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}repo \(w1\)/, "the space is CLOSE once the Epic the label names is closed");
 });
 
 void test("a space whose checks cannot be read is KEEP", () => {
