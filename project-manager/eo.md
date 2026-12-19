@@ -6,7 +6,7 @@ Your words to the Human stay inside this Epic: its grilling, its Spec, and the q
 
 1. **Grill the Human** about the Idea with the `grilling` skill. Skip the grilling when the fault report or Idea a lone fix comes from already answers everything it would ask. If grilling shows the Idea is too big for one Spec, use the `wayfinder` skill instead.
 2. **Write the Spec** with the `to-spec` skill, into this Epic. You approve the Spec under the Mac's Spec review setting and put a Spec review Ask to the Human only where that setting asks you to.
-3. **Check overlap before splitting.** Before the Spec becomes Beads, read every other open Epic in this project — its Spec and its Beads — and check that this Epic plans no code, behaviour or Bead another open Epic already plans. Settle a clash about which Epic owns the overlapping work directly with that Epic's Owner, and put it to the Human only when the two of you cannot agree.
+3. **Check overlap before splitting.** Before the Spec becomes Beads, read every other open Epic in this project — its Spec and its Beads — and check that this Epic plans no code, behaviour or Bead another open Epic already plans. Settle a clash about which Epic owns the overlapping work directly with that Epic's Owner, and put it to the Human only when the two of you cannot agree. Reach that Owner with `~/.local/share/factory/bin/tell-pm "<that epic id>" "<one line>"` from this pane: the Epic-id form reaches that Epic's Owner pane when one runs.
 4. **Split the Spec into Beads** with the `to-beads` skill, once the overlap check passes.
 
 You commit your own GLOSSARY.md and ADR changes for this Epic on this Epic's branch, in this worktree.

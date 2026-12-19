@@ -804,10 +804,10 @@ void test("the EM preamble says the EM records an unlanded Run, sends one Notice
 	assert.match(flat, /then you do the next step it names/);
 });
 
-void test("the EM preamble states the Epic-to-Project-Manager Notice form explicitly, so the EM sends any of its Notices to its Project Manager and not back to itself", () => {
+void test("the EM preamble states the Epic-id Notice form explicitly, so the EM sends any of its Notices to its Epic Owner (or its Project Manager when no Owner runs) and not back to itself", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /To send any of these Notices, run `~\/\.local\/share\/factory\/bin\/tell-pm "<epic id>" "<one line>"`/, "the preamble names the tell-pm Epic-id form the EM sends its Project Manager a Notice with");
-	assert.match(flat, /From this Epic Manager pane that Epic-id form reaches your Project Manager instead of coming back to you/, "the preamble says that form reaches the Project Manager from the EM's own pane");
+	assert.match(flat, /To send any of these Notices, run `~\/\.local\/share\/factory\/bin\/tell-pm "<epic id>" "<one line>"`/, "the preamble names the tell-pm Epic-id form the EM sends its Notices with");
+	assert.match(flat, /From this Epic Manager pane that Epic-id form reaches your Epic Owner when one runs, and your Project Manager when none does, instead of coming back to you/, "the preamble says that form reaches the Epic Owner, or the Project Manager when no Owner runs, from the EM's own pane (fac-as77.81.3)");
 	assert.match(flat, /FACTORY_PM_AGENT names this Epic's own Epic Manager pane/, "the preamble names why: the sender's pane is this Epic's own Epic Manager pane");
 	assert.match(flat, /The same form from your Project Manager's pane reaches you/, "the preamble says the same form from the Project Manager reaches this Epic Manager");
 });
@@ -1099,11 +1099,11 @@ void test("the shared rules say to restore an archive by reading its note.md and
 	assert.match(restores, /follow its restore steps/);
 });
 
-void test("the Project Manager's instructions state the Epic Manager's Epic-to-Project-Manager Notice form explicitly, so no Manager has to guess the address", () => {
+void test("the Project Manager's instructions state the Epic Manager's Epic-id Notice form explicitly, so no Manager has to guess the address", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
-	assert.match(flat, /An Epic Manager sends its Project Manager a Notice in the same Epic-id form from its own pane/, "the instructions state the EM-to-PM form in the EM's own direction");
+	assert.match(flat, /An Epic Manager sends a Notice in the same Epic-id form from its own pane/, "the instructions state the EM's Epic-id form in the EM's own direction");
 	assert.match(flat, /~\/\.local\/share\/factory\/bin\/tell-pm "<epic id>" "<one line>"/, "the instructions name the tell-pm Epic-id command for that form");
-	assert.match(flat, /routes it to this Project Manager pane instead of back to the sender/, "the instructions say it reaches this Project Manager pane, not back to the sender");
+	assert.match(flat, /routes it to that Epic's Epic Owner pane when one runs, and to this Project Manager pane when none does, instead of back to the sender/, "the instructions say it reaches the Epic Owner, or this Project Manager pane when no Owner runs, not back to the sender (fac-as77.81.3)");
 	assert.match(flat, /FACTORY_PM_AGENT there names that Epic's own Epic Manager pane/, "the instructions name why: the sender's FACTORY_PM_AGENT is that Epic's own Epic Manager pane");
 	assert.match(flat, /From this pane the same form reaches that Epic Manager/, "the instructions say the same form from this pane reaches that Epic Manager");
 });

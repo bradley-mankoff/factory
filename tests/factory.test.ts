@@ -1702,6 +1702,144 @@ void test("factory answer for an Epic Manager that is not running starts that Ep
 	}
 });
 
+void test("factory answer from the Project Manager's pane leaves the Notice in the asking Epic Owner's file", () => {
+	// The Human answers in the PM's pane, but the Epic Owner asked (it grills
+	// through Asks): the Notice goes back to that eo- pane, and the PM is told
+	// nothing (fac-as77.81.3).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+			},
+		});
+		mac.setEnv({
+			FACTORY_PM_AGENT: "pm-calc",
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "eo-calc-fac-epic", agent: "pi", pane_id: "w1:p2" },
+			]),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("eo-calc-fac-epic").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9 in calc: feed_id wins\.$/,
+			"the asking Epic Owner pane is told",
+		);
+		assert.deepEqual(mac.notices(), ["eo-calc-fac-epic.md"], "only the asking Epic Owner pane's Notice file is written");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for an Epic Owner that is not running starts that Epic Owner when its Epic is open", () => {
+	// The asking pane is eo-calc-fac-epic and fac-9 sits under the open Epic
+	// fac-epic: the Epic Owner is started in its worktree, as an Owner with its
+	// Epic and branch exported, and only then told -- not the Project Manager
+	// (fac-as77.81.3), as an em- pane is handled.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
+		mkdirSync(worktree, { recursive: true });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "eo-calc-fac-epic.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "eo-calc-fac-epic.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.ok(calls.includes(`workspace create --cwd ${worktree} --label fac-epic --no-focus`), "the space opens in the Epic's worktree");
+		assert.ok(
+			calls.some(
+				(call) =>
+					call.startsWith("pane run w9-1 FACTORY_EO_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") &&
+					call.includes("project-manager/start"),
+			),
+			"the Epic Owner starts as its Epic's Owner, on its branch",
+		);
+		assert.match(result.stdout, /started eo-calc-fac-epic/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["eo-calc-fac-epic.md"], "only the Epic Owner is told, once ready");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer for an eo- pane whose Epic is closed starts the project's Project Manager instead", () => {
+	// Starting an Epic Owner for a closed Epic would resume finished work: the
+	// otherwise case, the project's Project Manager, is started and told instead,
+	// as for an em- pane (fac-as77.81.3).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
+		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory answer for an em- pane whose Epic is closed starts the project's Project Manager instead", () => {
 	// Starting an Epic Manager for a closed Epic would resume finished work: the otherwise
 	// case, the project's Project Manager, is started and told instead (fac-mre8.35).
