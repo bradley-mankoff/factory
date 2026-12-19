@@ -53,6 +53,9 @@ function makeHarness(options: { shippedSettings?: boolean; profile?: string; wor
 	fs.mkdirSync(bin, { recursive: true });
 	fs.mkdirSync(repo, { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	// The harness repo is a Factory project: it carries Beads unless a test removes them, so a
+	// start here reads as a project start and the not-a-project section stays out (fac-as77.78).
+	fs.mkdirSync(path.join(repo, ".beads"), { recursive: true });
 	// A branch for a Project Manager to lead, cut from the repo's main checkout the way
 	// Archon cuts a Run's worktree. The main checkout stays on main.
 	const worktree = path.join(root, "worktrees", "build-1");
@@ -269,7 +272,7 @@ const everyManagerSkill = [
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -1102,7 +1105,7 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -1562,9 +1565,54 @@ void test("pm outside herdr prints one line and exits nonzero while the Manager 
 	assert.deepEqual(archonCalls(h.archonLog), [], "a refused outside start registers nothing");
 });
 
+void test("a Manager started in a git repo with no Beads is given the not-a-project section after its instructions (fac-as77.78)", () => {
+	// A folder that is a git repo but no Factory project: start appends the section that tells
+	// the Manager to say so once and point to plain pi, after the role file and before the glossary.
+	const h = makeHarness();
+	fs.rmSync(path.join(h.repo, ".beads"), { recursive: true });
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(h.readLaunch(result.capture).args, [
+		"--model",
+		"test-provider/chosen-model",
+		"--append-system-prompt",
+		path.join(repoRoot, "project-manager", "shared.md"),
+		"--append-system-prompt",
+		path.join(repoRoot, "project-manager", "instructions.md"),
+		"--append-system-prompt",
+		path.join(repoRoot, "project-manager", "not-a-project.md"),
+		"--append-system-prompt",
+		path.join(repoRoot, "GLOSSARY.md"),
+		"--no-skills",
+	], "the not-a-project section follows the Project Manager's instructions and precedes the glossary");
+});
+
+void test("a Manager started in a repo with Beads is not given the not-a-project section (fac-as77.78)", () => {
+	const h = makeHarness();
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	const args = h.readLaunch(result.capture).args;
+	assert.deepEqual(args, launcherArgs, "a project start is exactly the launcher's usual arguments, with no not-a-project section");
+});
+
+void test("a Manager started in a linked worktree of a repo with Beads is not given the not-a-project section (fac-as77.78)", () => {
+	// The worktree holds no .beads of its own, only what is committed; its main checkout's Beads
+	// make it a project folder, as factory's readers resolve it, so no section is appended.
+	const h = makeHarness({ worktree: true });
+
+	const result = h.run(path.join(repoRoot, "project-manager", "start"), { cwd: h.worktree });
+
+	assert.equal(result.status, 0, result.stderr);
+	const args = h.readLaunch(result.capture).args;
+	assert.deepEqual(args, launcherArgs, "the main checkout's Beads cover its linked worktree, so the start is exactly the launcher's usual arguments");
+});
+
 void test("starting a Manager in a repo with Beads the projects list does not name adds its real path to the list once", () => {
 	const h = makeHarness();
-	fs.mkdirSync(path.join(h.repo, ".beads"));
 	const projects = path.join(h.home, ".config", "factory", "projects");
 
 	const first = h.run(path.join(repoRoot, "project-manager", "pm"));
@@ -1586,7 +1634,7 @@ void test("starting a Manager in a repo with Beads the projects list does not na
 
 void test("starting a Manager in a linked worktree adds that worktree, not the main checkout", () => {
 	const h = makeHarness({ worktree: true });
-	fs.mkdirSync(path.join(h.worktree, ".beads"));
+	fs.mkdirSync(path.join(h.worktree, ".beads"), { recursive: true });
 	const projects = path.join(h.home, ".config", "factory", "projects");
 
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"), { cwd: h.worktree });
@@ -1600,7 +1648,6 @@ void test("starting a Manager in a linked worktree adds that worktree, not the m
 
 void test("a projects file that cannot be written leaves the Manager starting as before", () => {
 	const h = makeHarness();
-	fs.mkdirSync(path.join(h.repo, ".beads"));
 	// A folder where the projects file belongs: appending to it fails, so the list keeps
 	// nothing and the start must go on as today.
 	fs.mkdirSync(path.join(h.home, ".config", "factory", "projects"));
@@ -1612,7 +1659,6 @@ void test("a projects file that cannot be written leaves the Manager starting as
 
 void test("an Ask put on the new repo's Beads reaches factory asks from the Manager's first question", () => {
 	const h = makeHarness();
-	fs.mkdirSync(path.join(h.repo, ".beads"));
 	const bin = path.join(h.root, "bin");
 	// A stand-in bd that carries one open Ask on the repo, answered the way the
 	// factory tests' stand-in answers its fixtures.

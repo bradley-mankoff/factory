@@ -359,12 +359,21 @@ fi
 . "$factory/project-manager/skill-args.sh"
 
 # Each Manager reads the shared rules file, its own role's file and the glossary, and
-# nothing else of the Managers' instructions (fac-as77.31.1): a Project Manager reads
+# nothing else of the Managers' instructions, except the not-a-project section below
+# (fac-as77.31.1, fac-as77.78): a Project Manager reads
 # project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
 # `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads. The
 # arguments are built from the back, each step putting what comes earlier in front of
 # what is already there, so both exec pi through the one call below and only the role
 # file differs.
+#
+# A Project Manager started in a git repo with no Beads leads no project (fac-as77.78):
+# the folder is no Factory project, so after its role file it also reads
+# project-manager/not-a-project.md, which tells it to say so once and point to plain pi,
+# and to set the folder up only when the person asks. A linked worktree resolves to its
+# main checkout's Beads, the way factory's readers resolve it, so only a folder with
+# neither is given the section. An Epic Manager leads an Epic's Beads by definition and
+# never reads it.
 set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
 if [ -n "$em_epic" ]; then
 	em_instructions=$(FACTORY_EM_EPIC=$em_epic FACTORY_EM_BRANCH=$FACTORY_PM_BRANCH python3 -c '
@@ -376,6 +385,12 @@ print(text, end="")
 ' "$factory/project-manager/em.md") || exit 1
 	set -- --append-system-prompt "$em_instructions" "$@"
 else
+	# Prepended before the role file below, so the section stands after it in pi's
+	# prompt: built from the back like every step here, what is put in front first
+	# ends up behind what is put in front next.
+	if [ ! -d .beads ] && { [ -z "$main_checkout" ] || [ ! -d "$main_checkout/.beads" ]; }; then
+		set -- --append-system-prompt "$factory/project-manager/not-a-project.md" "$@"
+	fi
 	set -- --append-system-prompt "$factory/project-manager/instructions.md" "$@"
 fi
 set -- --model "$PM_MODEL" --append-system-prompt "$factory/project-manager/shared.md" "$@"
