@@ -109,6 +109,17 @@ const ref = (mac: Mac, branch: string): string =>
 const fileAt = (mac: Mac, branch: string, path: string): string =>
 	execFileSync("git", ["-C", mac.remote, "show", `${branch}:${path}`], { encoding: "utf8" });
 
+/**
+ * The last line of `factory land`'s output, without its `factory:` prefix: the line the
+ * epic review's land-epic node keeps as the landing note bin/finish reads (`tail -1`),
+ * so the Notice a Project Manager gets carries only what this line carries.
+ */
+const lastLandingLine = (stdout: string): string => {
+	const lines = stdout.split("\n").filter((line) => line.length > 0);
+
+	return (lines.at(-1) ?? "").replace(/^factory: /, "");
+};
+
 /** The subject of a branch's tip commit on the remote. */
 const subjectAt = (mac: Mac, branch: string): string =>
 	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
@@ -139,7 +150,7 @@ const waitForFileToHold = (path: string, lines: Array<string>): string => {
  * EM's worktree on that branch, and stand-ins for bd, herdr and archon on PATH. The Profile lands by squash and names the repo, so bin/land
  * reaches the bare remote. */
 const makeMac = (
-	options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string } = {},
+	options: { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string; noHerdr?: boolean } = {},
 ): Mac => {
 	const dir = scratchDir("factory-land-epic-");
 	const home = join(dir, "home");
@@ -214,8 +225,10 @@ if (verb === "show") {
 } else if (verb === "label" && args[1] === "list") {
 	process.stdout.write(JSON.stringify(bead ? bead.labels : []) + "\\n");
 } else if (verb === "label" && args[1] === "add") {
+	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not add the label " + args[3] + "\\n"); process.exit(1); }
 	if (bead && !bead.labels.includes(args[3])) bead.labels.push(args[3]); save();
 } else if (verb === "label" && args[1] === "remove") {
+	if (process.env.BD_FAIL_LABEL === args[3]) { process.stderr.write("bd: could not remove the label " + args[3] + "\\n"); process.exit(1); }
 	if (bead) bead.labels = bead.labels.filter((l) => l !== args[3]); save();
 } else if (verb === "list") {
 	const flag = args.indexOf("--label");
@@ -232,6 +245,7 @@ if (verb === "show") {
 	if (label === "waiting-on-human" && Array.isArray(state.waitingExtras)) rows = rows.concat(state.waitingExtras);
 	process.stdout.write(JSON.stringify(rows) + "\\n");
 } else if (verb === "close") {
+	if (process.env.BD_FAIL_CLOSE === beadId) { process.stderr.write("bd: could not close " + beadId + "\\n"); process.exit(1); }
 	if (!bead) { process.stderr.write("bd: no bead\\n"); process.exit(1); }
 	const reasonAt = args.indexOf("--reason");
 	bead.status = "closed";
@@ -248,17 +262,39 @@ process.exit(0);
 `,
 		{ mode: 0o755 },
 	);
-	writeFileSync(
-		join(bin, "herdr"),
-		`#!/bin/sh
+
+	// With noHerdr, no stand-in herdr stands in bin and the PATH below names none either,
+	// and the scratch HOME holds no ~/.local/bin/herdr for bin/factory's fallback to find.
+	if (!options.noHerdr) {
+		writeFileSync(
+			join(bin, "herdr"),
+			`#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_LOG"
+if [ "$1 $2" = "tab close" ] && [ "$HERDR_FAIL_TAB_CLOSE" = "1" ]; then
+	printf 'herdr: tab close refused\\n' >&2
+	exit 1
+fi
+if [ "$1 $2" = "pane close" ] && [ "$HERDR_FAIL_PANE_CLOSE" = "1" ]; then
+	printf 'herdr: pane close refused\\n' >&2
+	exit 1
+fi
+if [ "$1 $2" = "pane list" ] && [ "$HERDR_FAIL_PANE_LIST" = "1" ]; then
+	printf 'herdr: pane list refused\\n' >&2
+	exit 1
+fi
 if [ "$1 $2" = "pane list" ]; then
-	printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
+	if [ "$HERDR_NO_TAB_ID" = "1" ]; then
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1"}]}}\\n'
+	else
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
+	fi
 fi
 exit 0
 `,
-		{ mode: 0o755 },
-	);
+			{ mode: 0o755 },
+		);
+	}
+
 	writeFileSync(join(bin, "archon"), `#!/bin/sh\nif [ "$1 $2" = "workflow attention" ] && [ "$3" = "--json" ]; then printf '{"items":[]}\\n'; exit 0; fi\nprintf '{"ok":false}\\n'\nexit 1\n`, { mode: 0o755 });
 
 	// GitHub, at the edge, for a pull-request landing: it records each call, opens one
@@ -374,7 +410,9 @@ if (args[1] === "create") {
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,
-		PATH: `${bin}:${process.env.PATH ?? ""}`,
+		// A Mac with no herdr: only the stand-in bin, node's own folder (so the node stand-ins
+		// still run) and the system folders, none of which holds a herdr.
+		PATH: options.noHerdr ? `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` : `${bin}:${process.env.PATH ?? ""}`,
 		SHELL: join(bin, "login-shell"),
 		BD_STATE: stateFile,
 		HERDR_LOG: herdrLog,
@@ -1332,6 +1370,247 @@ void test("with the epic review's approval, factory land lands the Epic branch b
 	}
 });
 
+void test("factory land still closes the Epic and marks its approval used when origin refuses to delete the merged Epic branch", () => {
+	// The merge already happened when the branch delete is refused: the Epic is closed with
+	// the landing as its reason and the approval is marked used, as a landing that deleted
+	// its branch cleanly would leave them (fac-as77.77).
+	const mac = makeMac({ pullRequest: true });
+
+	try {
+		// The remote at the edge refuses a branch deletion, while ordinary pushes and the
+		// stand-in gh's merge on the bare remote go through.
+		writeFileSync(
+			join(mac.remote, "hooks", "pre-receive"),
+			`#!/bin/sh
+while read -r old new ref; do
+	case $new in
+	0000000000000000000000000000000000000000) echo "branch deletion refused by the test remote" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+			{ mode: 0o755 },
+		);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+		const branchHead = ref(mac, epicBranch);
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed by pull request");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.match(mac.bead(epic).close_reason ?? "", /merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/, "the Epic is closed with the landing as its reason");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.match(result.stdout, /The merged branch fac-9-epic-work was left on origin because deleting it failed: remote: branch deletion refused by the test remote\./, "the landing names the branch left on origin and git's own reason");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/, "the last line names the landing's reason, the pull request");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /the merged branch fac-9-epic-work was left on origin because deleting it failed: remote: branch deletion refused by the test remote/, "the last line carries the branch left on origin and git's reason, as the Notice will");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the branch delete as left for the Project Manager");
+		assert.equal(ref(mac, epicBranch), branchHead, "the merged branch still stands on origin");
+		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land still closes the EM tab, removes its clean worktree and marks the approval used when closing the Epic Bead fails, naming the close as left", () => {
+	// The landing happened, so a failed Epic close is a step left for the Project Manager,
+	// never a reason to skip the tab, the worktree or the approval's used mark (fac-as77.77).
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { BD_FAIL_CLOSE: epic } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stands open because bd refused its close");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close")), "herdr is asked to close the EM's tab");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.match(result.stdout, /closing the Epic Bead fac-9 failed/, "the output names the close as the step that failed");
+		assert.match(result.stdout, /left for the Project Manager/, "the output names the failed close as left for the Project Manager");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
+		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the failed close as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land's last line names every step bd refused together, the approval's used mark and the Epic close, with the landing's reason", () => {
+	// bd down after the landing refuses both the approval's used mark and the Epic close:
+	// the one last line the land-epic node keeps must name both left steps, not only the
+	// last one it happened to print, or the Notice hides that the approval stands unused.
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { BD_FAIL_LABEL: "landing-used", BD_FAIL_CLOSE: epic } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval was never marked used");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stands open because bd refused its close");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close")), "herdr is asked to close the EM's tab");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
+		assert.match(lastLine, /marking fac-9's epic review approval used failed/, "the last line names the approval's used mark as left");
+		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names both steps as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land names a failed Epic Manager tab close in its last line as a step left for the Project Manager", () => {
+	// herdr refuses the tab close after a landing that happened: the tab stands open, so
+	// closing it is a step left, named in the last line the land-epic node keeps for the
+	// Notice, and the landing still ends well (fac-as77.77.2).
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { HERDR_FAIL_TAB_CLOSE: "1" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close w1:t9")), "herdr is asked to close the EM's tab");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.doesNotMatch(result.stdout, /closed the Epic Manager's tab/, "the output never claims the refused tab close closed the tab");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /closing the Epic Manager's tab failed/, "the last line names the tab close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the tab close as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land names a failed Epic Manager pane close in its last line as a step left for the Project Manager", () => {
+	// The EM's pane carries no tab id in herdr's list, so herdr is asked to close the
+	// pane itself; when that close is refused the pane stands open and closing it is a
+	// step left, named in the last line, as a refused tab close is (fac-as77.77.2).
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { HERDR_NO_TAB_ID: "1", HERDR_FAIL_PANE_CLOSE: "1" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("pane close w1:p9")), "herdr is asked to close the EM's pane");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.doesNotMatch(result.stdout, /closed the Epic Manager's pane/, "the output never claims the refused pane close closed the pane");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /closing the Epic Manager's tab failed/, "the last line names the pane close as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the pane close as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land names a missing herdr in its last line as a step left for the Project Manager", () => {
+	// No herdr stands on PATH or in the scratch HOME's bin folder: the Epic Manager's tab
+	// cannot be closed, so that step is named in the last line the land-epic node keeps
+	// for the Notice, rather than in a line before it that the Notice never carries
+	// (fac-as77.77.2).
+	const mac = makeMac({ noHerdr: true });
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used");
+		assert.deepEqual(mac.herdrCalls(), [], "no herdr is called, because none was found");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.match(result.stdout, /no herdr was found/, "the output says no herdr was found");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /closing the Epic Manager's tab failed/, "the last line names the unclosed tab as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the unclosed tab as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land names an unreadable herdr pane list in its last line as a step left for the Project Manager", () => {
+	// herdr is found but its pane list cannot be read: that is not a tab already gone,
+	// because herdr may hold the Epic Manager's tab open still, so closing it is a step
+	// left, named in the last line (fac-as77.77.2).
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic], { env: { HERDR_FAIL_PANE_LIST: "1" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(mac.herdrCalls().some((call) => call.startsWith("pane list")), "herdr is asked for its panes");
+		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
+		assert.match(result.stdout, /herdr's pane list could not be read/, "the output says herdr's pane list could not be read");
+		assert.doesNotMatch(result.stdout, /closed the Epic Manager's tab/, "the output never claims a tab was closed");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /closing the Epic Manager's tab failed/, "the last line names the unclosed tab as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the unclosed tab as left for the Project Manager");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto main still tells the GM when it keeps the EM worktree for unsaved work, and its last line names the kept worktree and what it holds", () => {
+	// The work reached main even though the EM's worktree is kept for its untracked file:
+	// the GM is told either way, and the last line names the kept worktree with what it holds.
+	const mac = makeMac({ develop: false });
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "notes.txt"), "the EM's notes\n");
+		mac.approveEpicReview();
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: the Epic branch landed");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		assert.ok(existsSync(join(mac.epicWorktree, "notes.txt")), "the untracked file still stands in the kept worktree");
+		assert.match(mac.accumulated(), /Work reached main in repo: fac-9 landed on main/, "the GM is told the work reached main even though the worktree stands");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
+		assert.match(lastLine, /kept its worktree at .+, which holds untracked file notes\.txt/, "the last line names the kept worktree and what it holds");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a landing that happened closes the Epic Bead with the squash in its reason", () => {
 	const mac = makeMac();
 
@@ -1342,7 +1621,7 @@ void test("a landing that happened closes the Epic Bead with the squash in its r
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const bead = mac.bead(epic);
-		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing, with no hand close left for the PM");
+		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing");
 		assert.match(bead.close_reason ?? "", /squashed onto develop and pushed it/, "the close reason names the squash landing");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
@@ -1467,6 +1746,45 @@ void test("factory land run by hand keeps a failing squash check's whole output 
 	}
 });
 
+void test("factory land run by hand reports a failing squash check whose output is not UTF-8 and keeps the folder holding its whole output", () => {
+	// A failing check can print bytes that are not UTF-8. Decoding bin/land's output
+	// strictly would crash factory land on those bytes and, with the refusal never
+	// recorded, delete the folder holding squash-check-output that a refused landing
+	// keeps standing at the path its refusal names (fac-as77.77.2).
+	const mac = makeMac();
+
+	let keptFolder = "";
+
+	try {
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+		// \377 and \376 are bytes no UTF-8 decoding accepts; printf writes them as-is.
+		const invalidUtf8Check = String.raw`printf 'FAILURE \377\376 invalid bytes\n'; exit 1`;
+
+		// No artifacts folder rides along on a hand run, so the folder holding the
+		// output is one of factory land's own, removed once the landing ends unless
+		// the refusal keeps it standing.
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: invalidUtf8Check } });
+
+		assert.notEqual(result.status, 0, "a failing squash check refuses the landing");
+		const shown = result.stdout + result.stderr;
+		assert.match(shown, /check failed on the squashed tree/, "the refusal says the check failed, with the undecodable bytes replaced rather than crashing factory land");
+		assert.doesNotMatch(shown, /UnicodeDecodeError|Traceback/, "no decoding crash is reported");
+		const named = namedSavedOutput(shown);
+		keptFolder = dirname(named);
+		assert.ok(existsSync(named), "the file named in the refusal still exists after factory land returns, in the folder factory land kept standing");
+		const saved = readFileSync(named, "utf8");
+		assert.match(saved, /FAILURE/, "the saved file holds the failure the check printed");
+		assert.match(saved, /invalid bytes/, "the saved file holds the words after the undecodable bytes");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+	} finally {
+		if (keptFolder) {rmSync(keptFolder, { recursive: true, force: true });}
+
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a landing that happened by pull request closes the Epic Bead with the pull request in its reason", () => {
 	const mac = makeMac({ pullRequest: true });
 
@@ -1477,7 +1795,7 @@ void test("a landing that happened by pull request closes the Epic Bead with the
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		const bead = mac.bead(epic);
-		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing, with no hand close left for the PM");
+		assert.equal(bead.status, "closed", "the Epic Bead is closed by the landing");
 		assert.match(
 			bead.close_reason ?? "",
 			/merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/,
@@ -1805,6 +2123,32 @@ void test("factory land --promote writes one dated work-reached-main line to the
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*\n$/, "one accumulated line names the project, the promotion and the Epic it carried");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote ends with one last line naming the promotion's reason and a step bd refused as left", () => {
+	// The promotion happened, so the approval's used mark failing is a step left, never a
+	// failed promotion: the last line names the reason main moved, the outcome and that step.
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"], { env: { BD_FAIL_LABEL: "landing-used" } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: develop promoted onto it");
+		const lastLine = lastLandingLine(result.stdout);
+		assert.match(lastLine, /promoted develop onto main for repo/, "the last line names the outcome");
+		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
+		assert.match(lastLine, /carrying fac-9/, "the last line names the Epic the promotion carried");
+		assert.match(lastLine, /marking fac-0's promotion approval used failed/, "the last line names the approval's used mark as left");
+		assert.match(lastLine, /left for the Project Manager/, "the last line names the step as left for the Project Manager");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

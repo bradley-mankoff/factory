@@ -855,7 +855,9 @@ void test("the Project Manager's instructions say the epic review Run lands the 
 	assert.match(flat, /runs `factory land <epic id> --onto <landing target>`/);
 	assert.match(flat, /lands the Epic's branch on the base the Run judged/);
 	assert.match(flat, /through `bin\/land`/);
-	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\), so the Epic needs no hand close from you; it then closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\); it then closes the Epic Manager's tab and removes its worktree/);
+	assert.doesNotMatch(flat, /needs no hand close/, "no sentence promises the landing always closes the Epic, because a step the landing left can include the close itself");
+	assert.match(flat, /Any step the landing could not finish is named in the landing's last line, which the Run's Notice carries; finish each step named there from the Notice\./, "the landing names any step it left in its Notice, and the Project Manager finishes those steps from the Notice");
 	assert.match(flat, /You do not run `factory land <epic id>` yourself after a review that lands\./);
 	assert.match(flat, /After a review-only verdict — the Profile protects the base the review judged in `PROTECTED_TARGETS` — the Run lands nothing and its Notice says the reviews approved or withheld, that nothing was landed, and names the base commit, the Epic head and the joined tree\./);
 	assert.match(flat, /refuses a head no epic review approved, saying the review has not approved this head, and lands nothing; with --onto it likewise refuses, in one plain sentence each and leaving the approval unused, a branch the recorded approval did not compare against, a head the approval did not review, and a branch the Profile protects; a refused landing leaves the Epic open/);

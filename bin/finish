@@ -320,7 +320,9 @@ else
 		# direct --force removal with its proof claim. The epic review's land-epic
 		# node leaves `factory land`'s own last line instead, without its `factory:`
 		# prefix ("landed ..."), which factory land prints only after bin/land landed
-		# the Epic, so it earns the same claim. Anything else leaves landed empty, so
+		# the Epic, so it earns the same claim. That last line also names every step
+		# factory land left for the Project Manager, which the Notice then carries
+		# whole (fac-as77.77). Anything else leaves landed empty, so
 		# the Notice makes no proof claim, and its removal keeps the bare command:
 		# its branch may hold unpushed or branch-only commits, or a held pull request.
 		case "$landing" in

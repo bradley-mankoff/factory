@@ -119,6 +119,13 @@ void test("the Project Manager file sends the GM a stuck event by factory stuck,
 	assert.match(text, /out of work/, "the automatic event is named out of work");
 });
 
+void test("the Project Manager file says a landing names every step it left in its Notice and the Project Manager finishes those steps from the Notice", () => {
+	const text = flat(pm());
+	assert.doesNotMatch(text, /needs no hand close/, "no sentence promises the landing always closes the Epic, because a step the landing left can include the close itself");
+	assert.match(text, /Any step the landing could not finish is named in the landing's last line, which the Run's Notice carries/, "the landing names any step it left in its Notice");
+	assert.match(text, /finish each step named there from the Notice/, "the Project Manager finishes those steps from the Notice");
+});
+
 void test("the not-a-project section says once that the folder is no project, points to plain pi, puts no Ask and offers no setup, and sets a folder up only when the person asks (fac-as77.78)", () => {
 	const text = flat(notAProject());
 	assert.match(text, /not a Factory project/, "the folder is told plainly that it is not a Factory project");
