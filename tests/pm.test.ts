@@ -1254,7 +1254,26 @@ void test("start exports FACTORY_SPEC_REVIEW=ask when neither the Profile nor th
 	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "ask", "unset gives ask, the shipped default");
 });
 
-void test("start exports FACTORY_SPEC_REVIEW=ask when the Profile names a value that is neither ask nor auto", () => {
+void test("start exports FACTORY_SPEC_REVIEW=self when the Mac's Profile sets SPEC_REVIEW=self", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=self\n" });
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "self", "the Manager's shell carries SPEC_REVIEW=self from the Mac's Profile");
+});
+
+void test("a project's SPEC_REVIEW=self in its .archon/.env overrides the Mac's Profile for that project", () => {
+	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=auto\n" });
+	fs.mkdirSync(path.join(h.repo, ".archon"));
+	fs.writeFileSync(path.join(h.repo, ".archon", ".env"), "SPEC_REVIEW=self\n");
+
+	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(h.readLaunch(result.capture).env.FACTORY_SPEC_REVIEW, "self", "the project's self wins over the Mac's");
+});
+
+void test("start exports FACTORY_SPEC_REVIEW=ask when the Profile names a value that is neither ask, auto nor self", () => {
 	const h = makeHarness({ profile: "PM_MODEL=test-provider/chosen-model\nSPEC_REVIEW=bogus\n" });
 	const result = h.run(path.join(repoRoot, "project-manager", "pm"));
 

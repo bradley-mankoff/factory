@@ -185,14 +185,17 @@ void test("the to-spec skill puts the Spec review on the Epic as an Ask", () => 
 	assert.match(lineContaining(installedSkill("to-spec"), "factory ask"), /factory ask <epic id> spec-review/);
 });
 
-void test("the to-spec skill says what FACTORY_SPEC_REVIEW=ask and =auto each do with a Spec", () => {
+void test("the to-spec skill says what FACTORY_SPEC_REVIEW=ask, =auto and =self each do with a Spec (fac-as77.81.5)", () => {
 	const flat = installedSkill("to-spec").replaceAll(/\s+/g, " ");
 	assert.match(flat, /`\$FACTORY_SPEC_REVIEW`/, "the skill reads the setting start exported to the shell");
+	assert.match(flat, /neither `ask`, `auto` nor `self`/, "an unrecognised value is named as falling back to ask");
 	assert.match(flat, /ask.*factory ask <epic id> spec-review/s, "ask puts the Spec review to the Human as an Ask");
 	assert.match(flat, /auto/, "auto is named beside ask");
 	assert.match(flat, /do not put[^.]*Ask/i, "auto puts no spec-review Ask");
 	assert.match(flat, /say in this pane[^.]*Spec[^.]*name[^.]*Epic/si, "auto says in the pane the Spec was written and names the Epic where it can be read");
-	assert.match(flat, /Grilling is unchanged either way/, "grilling is unchanged under either value");
+	assert.match(flat, /self[^.]*approve[^.]*Spec yourself/s, "self approves its own Spec");
+	assert.match(flat, /self[^.]*spec-review Ask[^.]*only when[^.]*want the Human's judgment/s, "under self the planner puts a spec-review Ask only when the planner wants the Human's judgment");
+	assert.match(flat, /Grilling is unchanged under any (?:of the three values|value)/, "grilling is unchanged under any value");
 });
 
 void test("the to-spec skill tells the Manager to set an Epic's short_name where it writes or creates the Epic", () => {

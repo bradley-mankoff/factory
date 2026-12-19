@@ -1058,15 +1058,17 @@ void test("the instructions' Idea to Beads steps put the Spec review on the Epic
 	assert.match(line, /Spec/);
 });
 
-void test("the Project Manager's instructions say what FACTORY_SPEC_REVIEW=ask and =auto each do with a Spec", () => {
+void test("the Project Manager's instructions say what FACTORY_SPEC_REVIEW=ask, =auto and =self each do with a Spec (fac-as77.81.5)", () => {
 	const flat = part("## From Idea to Beads").replaceAll(/\s+/g, " ");
 	assert.match(flat, /`\$FACTORY_SPEC_REVIEW`/, "the instructions read the setting start exported to the Manager's shell");
 	assert.match(flat, /ask.*factory ask <epic id> spec-review/s, "ask puts every Spec to the Human as a spec-review Ask");
 	assert.match(flat, /auto/, "auto is named beside ask");
 	assert.match(flat, /say[^.]*pane[^.]*Spec[^.]*name[^.]*Epic/s, "auto says in the pane the Spec was written and names the Epic where it can be read");
 	assert.match(flat, /go straight on to step 3/, "auto goes straight on");
+	assert.match(flat, /self[^.]*approve[^.]*Spec yourself/s, "self approves its own Spec");
+	assert.match(flat, /self[^.]*spec-review Ask[^.]*only when[^.]*want the Human's judgment/s, "under self the planner puts a spec-review Ask only when the planner wants the Human's judgment");
 	assert.match(flat, /split the Spec into Beads with the `to-beads` skill/, "step 3 splits the Spec into Beads once it stands");
-	assert.match(flat, /Grilling is unchanged either way/, "grilling is unchanged under either value");
+	assert.match(flat, /Grilling is unchanged under any (?:of the three values|value)/, "grilling is unchanged under any value");
 });
 
 void test("the Project Manager's instructions name FACTORY_SPEC_REVIEW among the settings start exports", () => {

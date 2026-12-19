@@ -153,6 +153,18 @@ void test("the Epic Owner file holds only its planning work for one Epic (fac-as
 	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
 });
 
+void test("the Epic Owner's instructions say what FACTORY_SPEC_REVIEW=ask, =auto and =self each do with a Spec (fac-as77.81.5)", () => {
+	const text = flat(eo());
+	assert.match(text, /`\$FACTORY_SPEC_REVIEW`/, "the Owner's instructions read the setting start exported to the shell");
+	assert.match(text, /ask.*factory ask <epic id> spec-review/s, "under ask the Owner puts the Spec review to the Human as a spec-review Ask");
+	assert.match(text, /ask[^.]*wait for the Human's approval/s, "under ask the Owner waits for the Human's approval");
+	assert.match(text, /auto[^.]*do not put that Ask/s, "under auto the Owner puts no spec-review Ask");
+	assert.match(text, /auto[^.]*say in this pane[^.]*Spec[^.]*name[^.]*Epic/s, "under auto the Owner says in its pane that it wrote the Spec and names the Epic where it can be read");
+	assert.match(text, /self[^.]*approve[^.]*Spec yourself/s, "under self the Owner approves its own Spec");
+	assert.match(text, /self[^.]*spec-review Ask[^.]*only when[^.]*want the Human's judgment/s, "under self the Owner puts a spec-review Ask only when the Owner wants the Human's judgment");
+	assert.match(text, /Grilling is unchanged under any (?:of the three values|value)/, "grilling is unchanged under any value");
+});
+
 void test("the Epic Manager file holds only building work", () => {
 	const text = flat(em());
 	assert.match(text, /Building the Beads/, "today's building steps");

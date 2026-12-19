@@ -151,12 +151,12 @@ read_profile
 
 # The resolved Spec review setting, exported for the Manager's shell as
 # FACTORY_SPEC_REVIEW: the project's value wins over the Mac's, and ask (the shipped
-# default) stands when neither file names it or the value is neither ask nor auto. This
-# is the one key the second read above does not put back in the Mac's hands, because a
-# project chooses its own Spec review (fac-as77.4).
+# default) stands when neither file names it or the value is neither ask, auto nor self.
+# This is the one key the second read above does not put back in the Mac's hands, because a
+# project chooses its own Spec review (fac-as77.4, fac-as77.81.5).
 FACTORY_SPEC_REVIEW=${project_spec_review:-${mac_spec_review:-ask}}
 case "$FACTORY_SPEC_REVIEW" in
-auto | ask) ;;
+auto | ask | self) ;;
 *) FACTORY_SPEC_REVIEW=ask ;;
 esac
 export FACTORY_SPEC_REVIEW

@@ -25,8 +25,8 @@ When the Human gives a message of their own rather than asking for the status ch
 ## From Idea to Beads
 
 1. When an Idea arrives, grill the Human about it with the `grilling` skill. If grilling shows the Idea is too big for one Spec, use the `wayfinder` skill instead.
-2. Write the Spec with the `to-spec` skill, which writes it into the Epic grilling opened. What happens next reads `$FACTORY_SPEC_REVIEW` in your shell, the setting `start` exported: when it is `ask`, put the Spec review to the Human as an Ask with `factory ask <epic id> spec-review "<the question>"`, make the changes the Human asks for, and wait for the Human's approval; when it is `auto`, do not put that Ask and do not wait — say in this pane that you wrote the Spec, name the Epic where it can be read, and go straight on to step 3. Grilling is unchanged either way.
-3. Once the Spec stands — approved by the Human under `ask`, or written under `auto` — split the Spec into Beads with the `to-beads` skill. Do not ask the Human to approve the breakdown.
+2. Write the Spec with the `to-spec` skill, which writes it into the Epic grilling opened. What happens next reads `$FACTORY_SPEC_REVIEW` in your shell, the setting `start` exported: when it is `ask`, put the Spec review to the Human as an Ask with `factory ask <epic id> spec-review "<the question>"`, make the changes the Human asks for, and wait for the Human's approval; when it is `auto`, do not put that Ask and do not wait — say in this pane that you wrote the Spec, name the Epic where it can be read, and go straight on to step 3; when it is `self`, approve the Spec yourself and put a spec-review Ask to the Human only when you want the Human's judgment, showing that question in full in this pane and waiting for that judgment before you go on. Grilling is unchanged under any of the three values.
+3. Once the Spec stands — approved by the Human under `ask`, written under `auto`, or approved by you under `self`, with any judgment you asked for answered — split the Spec into Beads with the `to-beads` skill. Do not ask the Human to approve the breakdown.
 
 ## Opening an Epic Manager
 
