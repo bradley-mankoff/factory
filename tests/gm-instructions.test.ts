@@ -160,7 +160,7 @@ void test("the instructions say how the GM reads the board each time it is promp
 
 void test("the instructions say PMs plan and EMs build", () => {
   const words = text();
-  assert.match(words, /opens an Epic Manager for each Epic/, "a PM opens an Epic Manager for each Epic");
+  assert.match(words, /opens each Epic with `em <epic id>`/, "a PM opens each Epic with em <epic id>");
   assert.match(words, /routes new work in the project/, "a PM routes new work in its project (fac-as77.81.7)");
   assert.match(words, /Epic Manager builds it/, "an Epic Manager builds its one Epic");
   assert.doesNotMatch(words, /never starts a building Run itself/, "the GM file carries no building rule of the PM's own");

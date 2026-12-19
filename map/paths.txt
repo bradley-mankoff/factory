@@ -1,6 +1,6 @@
 ## Source repo
 > Everything the Factory is made of, edited by hand. install.sh copies or links it to where it is read; nothing runs from here. The Factory depends on five pi packages from repos of their own — pi-beads, pi-links, pi-chains, pi-flows and pi-bash-timeout — each named in one line under Projects below pointing to its ownership statement on its root Bead, which `pi install` puts in the pi folders; pi-herdr-ding and pi-soft-delete are the Human's own packages, which install's own lists leave where they are and a Profile's RUN_PACKAGES can add to a Run's (fac-iaw.3); its nine pi extensions of its own, project-manager/status-check.ts, project-manager/blocked-mark.ts, project-manager/notices.ts, project-manager/pane-name.ts, project-manager/activity.ts, project-manager/scout-lookups.ts, project-manager/out-of-work.ts, project-manager/model-roles.ts and project-manager/ask-reminder.ts, of which all but activity.ts are loaded only by a Manager and activity.ts is loaded by a Manager and every Run node, writing the session activity store (fac-k10, fac-3mz.5, fac-8xl, fac-qpv.8.1, fac-mfes.2, fac-iaw.1, fac-0r6.5, fac-60v.20.6, fac-as77.29.3, fac-mre8.36). pi-web-access, pinned at npm 0.48.0 in scripts/install.sh, is named by its pin rather than a repo of ours, so it has no root Bead statement here (fac-691).
-~/Developer/projects/factory  — The Factory's source, git, github.com/bradley-mankoff/factory  [source]
+~/Developer/projects/factory  — The Factory's source, git, github.com/bradley-mankoff/factory; also a Factory project, with pane pm-factory, Beads prefix fac and check scripts/check  [source]
   2026-10-16-factory-stack.md  — The spec, the source of truth
   AGENTS.md  — Rules for working on the Factory
   README.md  — Overview and the size count
@@ -414,7 +414,6 @@
 ~/Developer/projects/auto-close-tab-ext  — auto-close-tab-ext; see its ownership statement on its root Bead; pane pm-auto-close-tab-ext; check npm ci && npx tsc --noEmit && npm test (since 2026-10-31)
   .beads/  [runtime]
   .archon/.env  [secret]
-~/Developer/projects/factory  — The Factory's own repo, which is a Factory project too; pane pm-factory; Beads prefix fac; check scripts/check; its files are listed above under "Source repo"
 ~/Developer/projects/pi-links  — pi-links; see its ownership statement on its root Bead; pane pm-pi-links; check npm test
   .beads/  [runtime]
   .archon/.env  [secret]

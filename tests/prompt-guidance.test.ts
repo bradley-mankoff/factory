@@ -916,10 +916,11 @@ void test("the status check's step 7 has a PM propose new Epics with their Owner
 	assert.doesNotMatch(check, /how you will finish them/);
 });
 
-void test("the status check's step 7 has an EM propose its own Epic's ready Beads it would start", () => {
+void test("an EM carries on with its ready Beads and sends a status check's findings to its Owner, never to the Human", () => {
 	const check = part("## When a session starts", emInstructions).replaceAll(/\s+/g, " ");
-	assert.match(check, /propose your own Epic's Beads that are ready and that you would start/);
-	assert.match(check, /any claimed Bead of your Epic whose Run ended without landing, which you have recorded and reported to your Epic Owner — to your Project Manager when this Epic has no Owner — and wait on rather than deciding yourself/);
+	assert.match(check, /carries on with the ready Beads without asking/);
+	assert.match(check, /send what it finds to your Epic Owner and never to the Human/);
+	assert.match(check, /[Aa]ny claimed Bead of your Epic whose Run ended without landing, which you have recorded and reported to your Epic Owner — to your Project Manager when this Epic has no Owner — and wait on rather than deciding yourself/);
 	assert.doesNotMatch(check, /how it will finish it/, "the old follow-up wording is gone: the EM does not say how it will finish an unlanded Run");
 });
 
