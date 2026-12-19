@@ -173,7 +173,9 @@ marking the approval used, the develop label, closing or commenting the Epic, cl
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
 step as left for the Manager that started the review, and the landing still ends well (fac-as77.77).
-The Manager that started the review finishes the steps that line names from the Notice.
+The Project Manager finishes the steps that line names from the Notice: bin/finish sends a landed
+review's Notice an Epic Owner started to the Project Manager's pane, whether or not the landing closed
+the Owner's tab, because a failed tab close is one of those steps (fac-as77.81.8).
 When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a

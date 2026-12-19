@@ -58,6 +58,8 @@ type Harness = {
 	runningPanes: (labels: Array<string>) => Record<string, string>;
 	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
 	managerPane: (epic: string, role?: "em" | "eo") => string;
+	/** The pane bin/pm-pane names for this project's Project Manager. */
+	projectManagerPane: () => string;
 	/** Whether any Notice line has been left for this pane. */
 	hasNotice: (pane: string) => boolean;
 	run: (workflow: string, extraEnv?: Record<string, string>) => { status: number | null; stdout: string; stderr: string };
@@ -165,6 +167,8 @@ function makeHarness(): Harness {
 		return execFileSync(join(repoRoot, "bin", "pm-pane"), args, { encoding: "utf8" }).trim();
 	};
 
+	const projectManagerPane = () => execFileSync(join(repoRoot, "bin", "pm-pane"), [dir], { encoding: "utf8" }).trim();
+
 	const hasNotice = (pane: string) => existsSync(join(noticesDir, `${pane}.md`));
 
 	const run = (workflow: string, extraEnv: Record<string, string> = {}) => {
@@ -190,7 +194,7 @@ function makeHarness(): Harness {
 
 	const notice = (pane: string) => readFileSync(join(noticesDir, `${pane}.md`), "utf8");
 
-	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, runningPanes, managerPane, hasNotice, run, notice };
+	return { artifacts, branch, writeUncommitted, commit, branchAtPushedHead, branchTrackingLocalBranchAtHead, note, ageNote, outcomes, archonLogs, beads, runningPanes, managerPane, projectManagerPane, hasNotice, run, notice };
 }
 
 /** The sentence bin/finish adds after a bare `archon complete`, naming every refusal cause. */
@@ -769,6 +773,66 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000041. " +
 			"The landing above proves its content is in its destination.",
 	);
+});
+
+void test("a landed epic review started from an Epic Owner pane that no longer runs leaves its Notice for the Project Manager", () => {
+	// factory land closes the Owner's tab, and with it the eo- pane the review started
+	// from, before the review's last node runs, so no session would read a Notice left
+	// there: the Project Manager hears the Epic landed, and the steps its last line
+	// names, through its own Notice file instead (fac-as77.81.8).
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000042");
+	const ownerPane = h.managerPane("fac-1", "eo");
+	const pmPane = h.projectManagerPane();
+	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it), but the merged branch is left on origin.\n");
+
+	const result = h.run("factory-epic-review", {
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-epic-review\) for Bead fac-1 landed fac-1 on develop .* the merged branch is left on origin\./);
+	assert.equal(h.hasNotice(ownerPane), false, "the closed Owner pane gets no Notice nobody reads");
+});
+
+void test("a landed epic review whose Epic Owner pane still runs because closing the tab failed leaves its Notice for the Project Manager", () => {
+	// The failed tab close is itself a step the landing leaves, so the Project Manager
+	// must hear of it even though the Owner's pane still runs (fac-as77.81.8).
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000044");
+	const ownerPane = h.managerPane("fac-1", "eo");
+	const pmPane = h.projectManagerPane();
+	h.note("landing", "landed fac-1 on develop (squashed onto develop and pushed it), but closing the Epic's tab failed.\n");
+
+	const result = h.run("factory-epic-review", {
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane, ownerPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, pmPane), /^Run run-123 \(factory-epic-review\) for Bead fac-1 landed fac-1 on develop .* closing the Epic's tab failed\./);
+	assert.equal(h.hasNotice(ownerPane), false, "the Owner's pane, still running, gets no copy of a Notice its Project Manager finishes");
+});
+
+void test("a withheld epic review whose Epic Owner pane still runs leaves its Notice for that Owner", () => {
+	// A withheld review ends before any landing, so its Owner's tab is open and the
+	// Owner reads the findings and decides the next step; the Project Manager hears
+	// nothing from this Run.
+	const h = makeHarness();
+	h.branch("factory-epic-review-1795000000043");
+	const ownerPane = h.managerPane("fac-1", "eo");
+	const pmPane = h.projectManagerPane();
+	h.note("withheld", "the spec review\n");
+
+	const result = h.run("factory-epic-review", {
+		ARGUMENTS: `${ownerPane} \u00b7 fac-1`,
+		...h.runningPanes([pmPane, ownerPane]),
+	});
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(noticeText(h, ownerPane), /^Run run-123 \(factory-epic-review\) for Bead fac-1 ended at the spec review, which withheld approval/);
+	assert.equal(h.hasNotice(pmPane), false, "the Project Manager gets no copy of a Notice its Owner reads");
 });
 
 void test("a withheld Run's Notice says to adopt or drop its work, as the answer Notice names, before removing the worktree (fac-as77.81.7)", () => {

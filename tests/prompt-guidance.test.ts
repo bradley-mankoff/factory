@@ -933,7 +933,7 @@ void test("the Project Manager's instructions say the EM decides nothing and sen
 void test("the Opening an Epic Manager section says the PM hears from an EM directly for an Epic with no Owner, in three cases, and a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running (fac-as77.81.7)", () => {
 	const flat = part("## Opening an Epic Manager").replaceAll(/\s+/g, " ");
 	assert.match(flat, /You hear from an Epic Manager directly when its Epic has no Owner, in the three cases its Epic Manager file names/);
-	assert.match(flat, /For an Epic with an Owner those Notices reach its Owner instead, and you hear from that Owner only that the Epic landed — apart from the fallback in the next paragraph, when the Owner's pane was not running and a Notice reaches you instead\./);
+	assert.match(flat, /For an Epic with an Owner those Notices reach its Owner instead, and you hear of that Owner's Epic only that it landed, from the epic review's own Notice: `bin\/finish` leaves a landed review's Notice in your pane whether or not the landing closed the Owner's tab, and you finish the steps its landing line names/);
 	assert.match(flat, /when a Bead's Run ended without landing/);
 	assert.match(flat, /A Notice about an Epic that has an Owner reaches you only when that Owner's pane was not running/, "the fallback is named in the Project Manager's file");
 	assert.doesNotMatch(flat, /only in the two cases/, "the old two-cases wording is gone");

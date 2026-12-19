@@ -528,7 +528,7 @@ holding any, it keeps the worktree and names it with what it holds in its one
 sentence, the Epic and tab still closed (fac-as77.71.2). When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree only when it is clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its `factory:` prefix, is left in the `landing`
 note `bin/finish` reads, since `factory land`'s own line is the one that names the landing —
 its reason, the outcome and every step left for the Manager that started the review, the merged branch left
-on origin included, so the Notice carries them all and that Manager finishes those steps from the Notice (fac-as77.77, fac-as77.81.7);
+on origin included, so the Notice carries them all and the Project Manager finishes those steps from the Notice, a landed Owner-started review's Notice going to the Project Manager's pane whether or not the Owner's tab closed (fac-as77.77, fac-as77.81.7, fac-as77.81.8);
 `factory land` gives its `bin/land` call this Run's artifacts folder, so a failing squash
 check there saves its whole output as `squash-check-output` in this Run's artifacts, at the
 path its refusal names (fac-as77.67.2). When `bin/land` refuses the landing, `land-epic` exits before

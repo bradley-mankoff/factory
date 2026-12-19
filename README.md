@@ -47,7 +47,7 @@ flowchart TD
         EM -->|"starts"| Run
         Run -->|"Notice back"| EM
         EM -->|"Epic ready to land, Epic wrong or a question or clash, or Run ended without landing"| EO
-        EO -->|"Epic landed"| PM
+        EO -->|"starts the final review, whose Notice that the Epic landed goes to the PM"| PM
         EO -->|"questions to the Human in its own pane"| Human
         EM -->|"demo gates to the Human in its own pane"| Human
         PM -->|"questions to the Human in its own pane"| Human
@@ -100,7 +100,7 @@ The words used here (Human, Idea, Spec, Epic, Bead, Workflow, Run, Project Manag
 
 Two layers:
 
-1. **A Project Manager** per project, a pi session in that project's herdr pane, routes each new Idea to an open Epic's Owner when that Epic covers it, else opens a new Epic with its own Epic Owner. That Owner grills the Human about the Idea, writes the Spec as an Epic in Beads, splits it into Beads, and starts the Epic's Epic Manager below it, which starts a Run for each Bead and decides nothing (fac-as77.81.7). For an Epic opened before Owners existed, which has no Owner, the Project Manager plans it itself. Their definitions are in `project-manager/`, and the skills the planners use are in `skills/`.
+1. **A Project Manager** per project, a pi session in that project's herdr pane, routes each new Idea to an open Epic's Owner when that Epic covers it, else opens a new Epic with its own Epic Owner. That Owner grills the Human about the Idea, writes the Spec as an Epic in Beads, splits it into Beads, and starts the Epic's Epic Manager below it, which starts a Run for each Bead and decides nothing (fac-as77.81.7). When the Owner lands the Epic through the final review, `bin/finish` leaves that landed review's Notice in the Project Manager's pane whether or not the landing closed the Owner's tab, and the Project Manager finishes the steps the Notice names. For an Epic opened before Owners existed, which has no Owner, the Project Manager plans it itself. Their definitions are in `project-manager/`, and the skills the planners use are in `skills/`.
 2. **Runs** of Archon Workflows do the work, each in its own git worktree: build, check, an adversarial review, land the work the way the Mac's Profile says, and tell the Manager that started it. The core Workflows are in `workflows/factory/` here, and `scripts/install.sh` copies them into the shared Workflow library in the Archon home, beside the person's own groups, which install never writes to.
 
 The Human reaches the Factory by typing in a Project Manager's pane, and hears from the Manager that owns a question only when something needs the Human: a grilling round or Spec to review from an Epic Owner (or a Project Manager for an Epic with no Owner), a Decision, or a demo gate's check of taste and fit from an Epic Manager. What differs between the Macs, such as how Runs land, is in that Mac's Profile: `config/profile` is the one neutral example, and a Mac whose Profile chooses otherwise writes its own.

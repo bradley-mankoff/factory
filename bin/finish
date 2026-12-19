@@ -92,7 +92,7 @@
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
 # names the gate's answer.
 #
-# A rejected gated Run is the one ending whose Notice may not go to the pane the Run
+# A rejected gated Run is an ending whose Notice may not go to the pane the Run
 # started from (fac-as77.81.4): the Human's rejection needs judgment about the rework,
 # so when the Run's Bead sits in an Epic whose Epic Owner pane is running, the Notice
 # goes to that Owner instead and the Epic Manager hears nothing until the Owner tells
@@ -105,6 +105,13 @@
 # Notice with the pane the Run started from, as every other ending does, approved
 # gates included. An Epic with no Owner running likewise keeps that pane, so Epics
 # opened before Owners existed finish the old way.
+#
+# A landed epic review is the other ending whose Notice may not go to the pane the Run
+# started from (fac-as77.81.8): an Epic Owner starts it from its own eo- pane, and the
+# landing closes that pane's tab before this node runs, or fails to, and the steps the
+# landing's last line names are the Project Manager's to finish. So its Notice goes to the
+# project's Project Manager pane whether or not that eo- pane still runs. A review that
+# did not land, a withheld one, notifies the Owner.
 #
 # It leaves the line with bin/tell-pm, which appends it dated to the starter Manager's
 # Notice file, and prints it for the Run's log. The notes are the interface: a node's own
@@ -486,7 +493,8 @@ fi
 printf '%s\n' "$notice"
 # Where the Notice goes: the pane the Run started from, except a rejected gated Run
 # whose Epic's Owner is running, whose Notice goes to that Owner instead
-# (fac-as77.81.4, see the header). When the Epic cannot be resolved, the Owner pane
+# (fac-as77.81.4, see the header), and a landed epic review, whose Notice goes to the
+# Project Manager (fac-as77.81.8, below). When the Epic cannot be resolved, the Owner pane
 # cannot be named, or herdr cannot be asked whether the Owner runs, the starter
 # pane keeps the Notice.
 notice_pane=$pane
@@ -499,6 +507,21 @@ if [ -n "$rejected_ending" ]; then
 			notice_pane=$owner_pane
 		fi
 	fi
+fi
+# A landed factory-epic-review an Epic Owner started from its own eo- pane
+# (fac-as77.81.8): factory land closes that pane's tab on a landing, and when closing
+# the tab fails the pane still runs, so the Owner's pane is the wrong place either way.
+# The landing's leftover steps (a merged branch left on origin, a kept worktree, a failed
+# tab close) are the Project Manager's to finish, so the Notice goes to the project's
+# Project Manager pane whether or not the Owner's pane still runs. A review that did not
+# land (a withheld or review-only one) keeps the starter pane, which is the Owner's.
+if [ "$workflow" = factory-epic-review ] && [ -n "$landed" ]; then
+	case $pane in
+	eo-*)
+		main_dir=$(main_checkout) || main_dir=$PWD
+		notice_pane=$("$here/pm-pane" "$main_dir" 2>/dev/null) || notice_pane=$pane
+		;;
+	esac
 fi
 # --known: the pane is the one this Run started from, named by bin/pm-pane when
 # its Manager started, or the running Epic Owner pane above where a rejected

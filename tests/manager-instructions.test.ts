@@ -153,14 +153,15 @@ void test("the Epic Owner file holds only its planning work for one Epic (fac-as
 	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
 });
 
-void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads its Notice, and tells its Project Manager only that the Epic landed (fac-as77.81.6)", () => {
+void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads a withheld review's Notice, and leaves the Notice of a landed Epic to its Project Manager (fac-as77.81.6, fac-as77.81.8)", () => {
 	const text = flat(eo());
 
 	assert.match(text, /start the `factory-epic-review` Workflow on this Epic with this Epic's landing target as its base/, "the Epic Owner starts factory-epic-review on its Epic with its landing target");
 	assert.match(text, /`archon workflow run factory-epic-review --from <epic branch> --base <landing target> \[--input check_command='<command>'\] --detach "\$FACTORY_PM_AGENT · <epic id>"`/, "the Epic Owner's instructions name the one command that starts the review from its branch against that base, with its own pane and the Epic id as the Run's message, so the review reads the Epic and its Notice returns to the Owner");
-	assert.match(text, /read the review's Notice when it ends/, "the Epic Owner reads the review's Notice when the review ends");
-	assert.match(text, /tell your Project Manager only that this Epic landed/, "the Epic Owner tells its Project Manager only that the Epic landed");
-	assert.match(text, /Any step the landing could not finish is named in the landing's last line, which the review's Notice carries; finish each step named there from the Notice\./, "the Epic Owner finishes any step the landing left, from the review's Notice (fac-as77.81.7)");
+	assert.match(text, /read the review's Notice when it ends, if it withheld approval/, "the Epic Owner reads a withheld review's Notice when the review ends");
+	assert.match(text, /`bin\/finish` leaves it in your Project Manager's pane, and your Project Manager finishes any step the landing could not finish/, "the Project Manager receives the landed Epic's Notice and finishes the steps it names (fac-as77.81.8)");
+	assert.match(text, /Do not send your Project Manager a Notice that this Epic landed/, "the Epic Owner sends no landed Notice itself");
+	assert.doesNotMatch(text, /tell your Project Manager only that this Epic landed/, "the old sentence is gone");
 });
 
 void test("factory-epic-review's description and the core Workflows router name both starters, the Epic's Owner for an Epic opened with one and the Project Manager for an Epic opened before Owners existed, for starting the review and for sending back withheld findings (fac-as77.81.6)", () => {
