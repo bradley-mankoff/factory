@@ -348,6 +348,31 @@ void test("the record-demo skill records at 375 by 812, with an optional short 1
 	assert.ok(gate.indexOf("375 by 812") < gate.indexOf("1280 by 800"), "the spec states the phone size before the laptop size");
 });
 
+/** The record-demo skill's join (fac-as77.80.2): step 4 used to pad both passes to one common
+ * size of about 1280 by 812, so on an iPhone 13 mini the phone pass showed about 110 points
+ * wide — the wrong scale the Epic exists to fix — and step 5's 240-wide contact sheet shrank
+ * it past checking. The join now keeps the phone pass's frame and scales the laptop pass into
+ * it, so the joined video stays phone-shaped and 240 wide suits both passes. */
+void test("the record-demo skill joins a laptop pass into the phone pass's frame, keeping the joined video phone-shaped", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	const step4 = sectionBetween(flat, "4. **Cut the idle stretches**", "5. **Check it as the Human will see it.**");
+	assert.ok(step4, "the skill has a step 4 that cuts the idle stretches");
+	assert.match(step4, /keeping the joined video phone-shaped/, "step 4 keeps the joined video phone-shaped");
+	assert.match(step4, /Leave the phone pass at its native size/, "step 4 leaves the phone pass at its native size");
+	assert.match(step4, /the 374 by 812 that trim-idle gives it/, "step 4 names the phone pass's native size after trimming");
+	assert.match(step4, /scale the laptop pass down to fit inside that frame, keeping its aspect ratio/, "step 4 scales the laptop pass down into the phone frame, keeping its aspect ratio");
+	assert.match(step4, /pad it to the phone frame/, "step 4 pads the scaled laptop pass to the phone frame");
+	assert.match(step4, /\[1:v\]scale=374:-2,pad=374:812:\(374-iw\)\/2:\(812-ih\)\/2/, "the join scales the laptop pass to the phone frame's width and pads it to that frame");
+	assert.match(step4, /\[0:v\]setsar=1\[v0\]/, "the join leaves the phone pass's picture untouched");
+	assert.match(step4, /concat=n=2:v=1:a=0/, "the join concatenates the phone pass first and the laptop pass last");
+	assert.match(step4, /never padded out to a wide common size/, "step 4 never pads the phone pass out to a wide common size");
+	assert.doesNotMatch(step4, /padded to one common size/, "step 4 no longer pads both passes to one common size");
+	const step5 = sectionBetween(flat, "5. **Check it as the Human will see it.**", "6. **Remove what you made for this demo");
+	assert.ok(step5, "the skill has a step 5 that checks the video");
+	assert.match(step5, /Scale the frames 240 wide/, "step 5 scales the contact-sheet frames 240 wide");
+	assert.match(step5, /suits both passes now that the joined video is phone-shaped/, "step 5 says 240 wide suits both passes because the joined video is phone-shaped");
+});
+
 void test("install links no Factory skill into the person's shared skills folder", () => {
 	for (const name of factorySkillNames()) {
 		assert.ok(!existsSync(join(mac.home, ".agents", "skills", name)), `~/.agents/skills/${name} is not written`);

@@ -40,8 +40,13 @@ Read the Bead and the pull request's diff. Show the piece the Bead added, as a p
 
    Click and type the way a person would (`page.click`, `page.fill` with `{ delay: 60 }` so typing shows), not by calling the page's code. When the change has no screen of its own, such as a new command, show it working in the page or output it affects.
 3. **Stop the app** and remove its temporary data folder, whatever happened. Remove only that folder, by the exact path you kept in step 1. Leave everything else you made for this demo where it is until the final cleanup in step 6: step 4 still needs the recording (.webm) to trim it, and step 5 still needs the MP4 it makes, so do not remove the recording, the MP4 or the contact sheets yet.
-4. **Cut the idle stretches** and convert to MP4: `~/.local/share/factory/demo/trim-idle <the .webm> <output .mp4>`. It keeps the first 1.5 seconds of every still stretch and prints the result's length in seconds. When there is a laptop second pass, trim its recording the same way, then join the trimmed phone pass and laptop pass into the saved MP4 with ffmpeg's concat filter, padded to one common size without stretching either pass, phone first and laptop last, so the one saved video ends with the laptop pass.
-5. **Check it as the Human will see it.** Make contact sheets of the whole video, four frames a second, 24 frames to a sheet, and look at every frame of every sheet. Scale the frames 240 wide, which suits the phone pass's tall, narrow picture:
+4. **Cut the idle stretches** and convert to MP4: `~/.local/share/factory/demo/trim-idle <the .webm> <output .mp4>`. It keeps the first 1.5 seconds of every still stretch and prints the result's length in seconds. When there is a laptop second pass, trim its recording the same way, then join the trimmed phone pass and laptop pass into the saved MP4 with ffmpeg's concat filter, keeping the joined video phone-shaped. Leave the phone pass at its native size — the 374 by 812 that trim-idle gives it, rounding the odd 375 width down to an even 374 — and scale the laptop pass down to fit inside that frame, keeping its aspect ratio, then pad it to the phone frame, so neither pass is stretched and the phone pass is never padded out to a wide common size. Phone first and laptop last, so the one saved video ends with the laptop pass:
+
+   ```bash
+   ffmpeg -i <phone-pass.mp4> -i <laptop-pass.mp4> -filter_complex "[0:v]setsar=1[v0];[1:v]scale=374:-2,pad=374:812:(374-iw)/2:(812-ih)/2,setsar=1[v1];[v0][v1]concat=n=2:v=1:a=0[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p <output .mp4>
+   ```
+
+5. **Check it as the Human will see it.** Make contact sheets of the whole video, four frames a second, 24 frames to a sheet, and look at every frame of every sheet. Scale the frames 240 wide, which suits both passes now that the joined video is phone-shaped: every frame fills the same tall, narrow picture, so 240 wide checks the laptop pass at the same scale as the phone pass:
 
    ```bash
    ffmpeg -v error -y -i <mp4> -vf "fps=4,scale=240:-1,tile=4x6" sheet-%02d.png
