@@ -2,11 +2,12 @@
 # Opens an Epic Manager for one Epic: a new tab in the project's herdr space, labelled
 # with the Epic's short name -- two to four words stored on the Epic Bead's metadata
 # under short_name -- and nothing else, so the person can tell its Epics apart in the
-# tab strip and the sidebar at a glance, with no Epic id and no title cut off
-# mid-word. An Epic with no short name yet falls back to the first whole words of
-# its title, at most four. The pane inside keeps the bin/pm-pane machine name
-# routing uses, unchanged. A Manager is started in it by project-manager/start as
-# an EM (fac-as77.1.3).
+# tab strip and the sidebar at a glance, with no Epic id. An Epic with no short name
+# yet is labelled with only its Epic id, still opens, and em prints one line naming
+# the Epic, saying its tab and its Runs in archon-bar show only its id and giving the
+# bd update command that sets a short name (fac-as77.79.1). The pane inside keeps the
+# bin/pm-pane machine name routing uses, unchanged. A Manager is started in it by
+# project-manager/start as an EM (fac-as77.1.3).
 #
 #   em <epic id> [--branch <name>]
 #
@@ -46,14 +47,15 @@
 # is made, because an unpushed Epic branch is one Archon cannot cut Runs from.
 # The EM's pane is named em-<project>-<epic id> through bin/pm-pane's naming rule, and
 # its shell exports FACTORY_PM_BRANCH and FACTORY_EM_EPIC. On success em prints that
-# pane name, so a Manager addressing the Epic Manager by name uses the name em
-# printed rather than a name built by hand from the Epic id (fac-mre8.26). project-manager/start, which
-# that shell runs, links the project's .archon/.env into the worktree (fac-u2c), so the
-# archon wrapper adds --base <branch> to each fresh
-# Run the EM starts. The tab opens without taking focus, so the person's screen stays
-# where they were typing, and pi starts with a first message naming the Epic and
-# telling the EM to get to work on it, so the EM starts working instead of sitting
-# idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
+# pane name to stdout, so a Manager addressing the Epic Manager by name uses the name em
+# printed rather than a name built by hand from the Epic id (fac-mre8.26); an Epic with
+# no short name also prints its one warning line to stderr, so stdout stays the pane
+# name alone. project-manager/start, which that shell runs, links the project's
+# .archon/.env into the worktree (fac-u2c), so the archon wrapper adds --base
+# <branch> to each fresh Run the EM starts. The tab opens without taking focus, so the
+# person's screen stays where they were typing, and pi starts with a first message
+# naming the Epic and telling the EM to get to work on it, so the EM starts working
+# instead of sitting idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
 # about a minute, until the new EM's session records its first message, and only then
 # prints the pane name and exits 0 -- unless a Factory role has no model, in which
 # case the model-roles block refuses that first message, pi writes no session file
@@ -171,6 +173,16 @@ short_name=$(printf '%s\n' "$parsed" | sed -n '4p')
 	echo "em: $epic is not an Epic in $project (bd calls it ${issue_type:-unnamed}), so no Epic Manager can open for it" >&2
 	exit 1
 }
+# An Epic with no short name still opens, refusing nothing, but its tab and its Runs
+# in archon-bar show only its id, so every successful em for it prints this one line
+# naming the Epic and giving the command that sets a short name, to stderr so stdout
+# stays the pane name alone (fac-as77.79.1). It is called only on the success paths
+# below, so a refused em prints no warning beside its refusal.
+warn_no_short_name() {
+	if [ -z "$short_name" ]; then
+		echo "em: $epic has no short name, so its tab and its Runs in archon-bar show only its id; set one with bd update $epic --set-metadata short_name=\"...\"." >&2
+	fi
+}
 # The branch the Epic will lead, in the order the caller named it: --branch here, else
 # the label an earlier em left. A standing worktree is checked against the explicit
 # choice below, and its branch replaces a stale label when neither was named.
@@ -196,6 +208,7 @@ if em_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/null); 
 	em_tab=${em_target#* }
 	herdr workspace focus "$em_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$em_tab" >/dev/null 2>&1 || true
+	warn_no_short_name
 	printf '%s\n' "$pane"
 	exit 0
 fi
@@ -458,11 +471,10 @@ fi
 # The new tab in the project's space, labelled with the Epic's short name and
 # nothing else, so the person can read which Epic each EM leads in the tab strip
 # and the sidebar at a glance: herdr creates tabs at the end, so each EM stands
-# after the PM and the EMs before it. An Epic with no short_name yet falls back
-# to the first whole words of its title, at most four and never cut mid-word;
-# the Epic id is never added, not even as a last resort where the title has no
-# words: bd refuses an Epic whose title is empty or all whitespace, so the
-# fallback always has words to show, and the id label this replaced stays gone.
+# after the PM and the EMs before it. An Epic with no short_name yet is labelled
+# with only its Epic id -- the title-words fallback this replaced is gone, so a
+# nameless Epic reads as nameless in the tab strip beside the line
+# warn_no_short_name prints on success (fac-as77.79.1).
 # The pane inside the tab is named separately by start through bin/pm-pane, so
 # routing keeps its machine name whatever this label reads. It takes no focus,
 # as factory new's open_manager opens a Manager, so the person's screen stays
@@ -470,7 +482,7 @@ fi
 if [ -n "$short_name" ]; then
 	tab_label=$short_name
 else
-	tab_label=$(printf '%s' "$title" | python3 -c 'import sys; print(" ".join(sys.stdin.read().split()[:4]), end="")')
+	tab_label=$epic
 fi
 created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
 	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
@@ -623,6 +635,7 @@ if [ "$blocked_status" -eq 1 ]; then
 	# and only then prints the pane; while no pi runs there it fails as a stalled
 	# start does, naming the pane and what it last shows (fac-as77.29.5).
 	wait_for_start "is not running blocked after pi was started in it within $start_timeout seconds" "$factory/bin/pm-find-manager" "$pane" "$own_pane"
+	warn_no_short_name
 	printf '%s\n' "$pane"
 	exit 0
 fi
@@ -631,4 +644,5 @@ fi
 # bounded time for the session to record that message, and fail plainly, naming the
 # pane and what it last shows, when it has not (fac-mre8.34).
 wait_for_start "did not record its first message within $start_timeout seconds" session_started
+warn_no_short_name
 printf '%s\n' "$pane"
