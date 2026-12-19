@@ -118,49 +118,6 @@ msg=$2
 
 notices=$HOME/.local/share/factory/notices
 
-# The project's main checkout: the folder bin/pm-pane names panes from and bd
-# reads Beads in, whatever checkout (the main one or an Epic Manager's
-# worktree, whose folder is named for the Epic) tell-pm runs in.
-main_checkout() {
-	checkout=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-	main_dir=$(git -C "$checkout" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	[ -n "$main_dir" ] || main_dir=$checkout
-	(cd "$main_dir" && pwd -P)
-}
-
-# The Epic holding a Bead id, or the id itself when bd calls it an Epic: walked
-# up the parent chain bd records, so no part of the id is guessed at.
-resolve_epic() {
-	command -v bd >/dev/null 2>&1 || return 1
-	main_dir=$(main_checkout) || main_dir=$PWD
-	current=$1
-	hops=0
-	while [ "$hops" -lt 10 ]; do
-		json=$(cd "$main_dir" && bd show "$current" --json 2>/dev/null) || return 1
-		parsed=$(printf '%s' "$json" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    bead = data[0] if isinstance(data, list) and data else data
-    if not isinstance(bead, dict):
-        raise ValueError
-    print(str(bead.get("issue_type", "")))
-    print(str(bead.get("parent") or ""))
-except Exception:
-    sys.exit(1)
-') || return 1
-		[ "$(printf '%s\n' "$parsed" | sed -n '1p')" = epic ] && {
-			printf '%s\n' "$current"
-			return 0
-		}
-		parent=$(printf '%s\n' "$parsed" | sed -n '2p')
-		[ -n "$parent" ] || return 1
-		current=$parent
-		hops=$((hops + 1))
-	done
-	return 1
-}
-
 # Whether a Manager runs in this pane now, through bin/pm-find-manager alone:
 # a .status file from an earlier session does not count, so an Epic Manager's
 # Notice turns to its Project Manager when no Epic Owner pane is running.
@@ -234,7 +191,7 @@ existing_manager_panes() {
 	project_part=
 	main_dir=
 	worktrees=
-	if main_dir=$(main_checkout); then
+	if main_dir=$("$here/epic-owner-pane" --main-checkout); then
 		pm_pane=$("$here/pm-pane" "$main_dir")
 		project_part=${pm_pane#pm-}
 		worktrees=$(git -C "$main_dir" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
@@ -290,13 +247,15 @@ pm-* | em-* | eo-* | gm | gm-*)
 	pane=$address
 	;;
 *)
-	epic=$(resolve_epic "$address") || {
+	resolved=$("$here/epic-owner-pane" "$address") || {
 		echo "tell-pm: \"$address\" is not an Epic, or a Bead under an Epic, that bd can show in this project, so no Notice was left." >&2
 		exit 1
 	}
-	main=$(main_checkout) || main=$PWD
+	epic=$(printf '%s\n' "$resolved" | sed -n '1p')
+	owner_pane=$(printf '%s\n' "$resolved" | sed -n '2p')
+	owner_state=$(printf '%s\n' "$resolved" | sed -n '3p')
+	main=$("$here/epic-owner-pane" --main-checkout) || main=$PWD
 	em_pane=$("$here/pm-pane" "$main" "$epic")
-	owner_pane=$("$here/pm-pane" "$main" "$epic" eo)
 	pane=$em_pane
 	# That Epic's own Epic Manager sending by its Epic id means its Epic Owner or
 	# its Project Manager: project-manager/start exports the sender's pane as
@@ -309,7 +268,7 @@ pm-* | em-* | eo-* | gm | gm-*)
 	# Epic's Epic Manager, or a shell naming no pane -- keeps the Epic Manager
 	# as the destination, as the Epic-id form has always done.
 	if [ "${FACTORY_PM_AGENT:-}" = "$em_pane" ]; then
-		if manager_running "$owner_pane"; then
+		if [ "$owner_state" = running ]; then
 			pane=$owner_pane
 		else
 			pane=$("$here/pm-pane" "$main")
@@ -317,7 +276,7 @@ pm-* | em-* | eo-* | gm | gm-*)
 	else
 		case ${FACTORY_PM_AGENT:-} in
 		eo-*)
-			if [ "${FACTORY_PM_AGENT:-}" != "$owner_pane" ] && manager_running "$owner_pane"; then
+			if [ "${FACTORY_PM_AGENT:-}" != "$owner_pane" ] && [ "$owner_state" = running ]; then
 				pane=$owner_pane
 			fi
 			;;

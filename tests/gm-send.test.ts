@@ -17,6 +17,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const factory = path.join(repoRoot, "bin", "factory");
 const helperSource = path.join(repoRoot, "bin", "gm-receive");
 const findManagerSource = path.join(repoRoot, "bin", "pm-find-manager");
+const epicOwnerPaneSource = path.join(repoRoot, "bin", "epic-owner-pane");
 const tellPmSource = path.join(repoRoot, "bin", "tell-pm");
 
 type Options = {
@@ -183,6 +184,8 @@ exit 0
 	fs.chmodSync(path.join(peerInstalledBin, "tell-pm"), 0o755);
 	fs.copyFileSync(findManagerSource, path.join(peerInstalledBin, "pm-find-manager"));
 	fs.chmodSync(path.join(peerInstalledBin, "pm-find-manager"), 0o755);
+	fs.copyFileSync(epicOwnerPaneSource, path.join(peerInstalledBin, "epic-owner-pane"));
+	fs.chmodSync(path.join(peerInstalledBin, "epic-owner-pane"), 0o755);
 
 	// The peer's receiving helper, where the sender reaches it over ssh.
 	if (options.helperPresent !== false) {

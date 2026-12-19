@@ -1,0 +1,81 @@
+#!/bin/sh
+# Names the Epic Owner a Bead reports to, the one lookup bin/tell-pm, bin/finish and
+# `factory answer` make, so none of them keeps its own copy of it.
+#
+#   epic-owner-pane <bead id>
+#   epic-owner-pane --main-checkout
+#
+# With a Bead id it prints three lines: the Epic holding the Bead (the id itself when bd
+# calls it an Epic), the Epic Owner's pane name from bin/pm-pane with eo, and `running`
+# or `stopped` by bin/pm-find-manager. A pane herdr cannot be asked about is `stopped`,
+# so a caller then keeps the pane it started from, as every ending always has. It exits 1
+# when bd cannot name an Epic for the id, naming nothing.
+#
+# --main-checkout prints the project's main checkout: the folder bin/pm-pane names panes
+# from and bd reads Beads in, whatever checkout (the main one or an Epic Manager's
+# worktree, whose folder is named for the Epic) the caller runs in.
+here=$(cd "$(dirname "$0")" && pwd)
+
+main_checkout() {
+	checkout=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+	main_dir=$(git -C "$checkout" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	[ -n "$main_dir" ] || main_dir=$checkout
+	(cd "$main_dir" && pwd -P)
+}
+
+# The Epic holding a Bead id, or the id itself when bd calls it an Epic: walked
+# up the parent chain bd records, so no part of the id is guessed at.
+resolve_epic() {
+	command -v bd >/dev/null 2>&1 || return 1
+	main_dir=$(main_checkout) || main_dir=$PWD
+	current=$1
+	hops=0
+	while [ "$hops" -lt 10 ]; do
+		json=$(cd "$main_dir" && bd show "$current" --json 2>/dev/null) || return 1
+		parsed=$(printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    bead = data[0] if isinstance(data, list) and data else data
+    if not isinstance(bead, dict):
+        raise ValueError
+    print(str(bead.get("issue_type", "")))
+    print(str(bead.get("parent") or ""))
+except Exception:
+    sys.exit(1)
+') || return 1
+		[ "$(printf '%s\n' "$parsed" | sed -n '1p')" = epic ] && {
+			printf '%s\n' "$current"
+			return 0
+		}
+		parent=$(printf '%s\n' "$parsed" | sed -n '2p')
+		[ -n "$parent" ] || return 1
+		current=$parent
+		hops=$((hops + 1))
+	done
+	return 1
+}
+
+usage="usage: epic-owner-pane <bead id> | --main-checkout"
+[ "$#" -eq 1 ] && [ -n "$1" ] || { echo "$usage" >&2; exit 2; }
+
+case $1 in
+--main-checkout)
+	main_checkout
+	;;
+-*)
+	echo "$usage" >&2
+	exit 2
+	;;
+*)
+	epic=$(resolve_epic "$1") || exit 1
+	main_dir=$(main_checkout) || main_dir=$PWD
+	owner_pane=$("$here/pm-pane" "$main_dir" "$epic" eo) || exit 1
+	if "$here/pm-find-manager" "$owner_pane" >/dev/null 2>&1; then
+		state=running
+	else
+		state=stopped
+	fi
+	printf '%s\n%s\n%s\n' "$epic" "$owner_pane" "$state"
+	;;
+esac

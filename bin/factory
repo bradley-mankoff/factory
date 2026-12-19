@@ -2932,24 +2932,24 @@ def adopt_person_path():
 def running_epic_owner_pane(repo, bead):
     """The pane of the Epic Owner running for a Bead's Epic, or None when none runs.
 
-    The lookup bin/finish makes for a rejected gated Run's Notice: resolve the Epic holding
-    the Bead up its parent chain, name its Owner pane through bin/pm-pane with eo, and ask
-    bin/pm-find-manager through manager_running whether that pane runs. bd failing to
-    resolve the Epic, bin/pm-pane failing to name the pane and herdr failing to answer
-    all give None, so the caller keeps the pane it started from, as every other ending
-    does (fac-as77.81.4).
+    The lookup bin/finish makes for a rejected gated Run's Notice, through the one helper
+    both use, bin/epic-owner-pane: it resolves the Epic holding the Bead, names its Owner
+    pane and says whether that pane runs. The helper failing to resolve the Epic or to
+    name the pane, and herdr failing to answer, all give None, so the caller keeps the
+    pane it started from, as every other ending does (fac-as77.81.4).
     """
-    main = main_checkout(repo)
-    epic = epic_of_bead(main, bead)
-    if not epic or not epic.get("id"):
-        return None
-    owner_pane = pane_named_by_pm_pane(main, str(epic["id"]), "eo")
-    if not owner_pane:
-        return None
     try:
-        return owner_pane if manager_running(owner_pane) else None
-    except HerdrUnreadable:
+        done = subprocess.run(
+            [os.path.join(BIN, "epic-owner-pane"), bead], cwd=repo, capture_output=True, text=True
+        )
+    except OSError:
         return None
+    if done.returncode != 0:
+        return None
+    lines = done.stdout.splitlines()
+    if len(lines) == 3 and lines[1] and lines[2] == "running":
+        return lines[1]
+    return None
 
 
 def answer_gate(run, words):

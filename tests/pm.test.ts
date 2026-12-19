@@ -1301,6 +1301,14 @@ void test("pm-pane prints a pane name herdr accepts whatever the folder is calle
 	}
 });
 
+void test("pm-pane refuses an unknown role, naming it, rather than reading it as em", () => {
+	const done = spawnSync(path.join(repoRoot, "bin", "pm-pane"), ["/Users/me/Developer/projects/factory", "fac-1", "owner"], { encoding: "utf8" });
+
+	assert.notEqual(done.status, 0, "an unknown third argument exits nonzero");
+	assert.equal(done.stdout, "", "no pane name is printed for it");
+	assert.match(done.stderr, /unknown role "owner"/, "the refusal names the role");
+});
+
 void test("pm-pane gives two long folder names sharing their first 29 characters different pane names", () => {
 	// A name over herdr's limit takes the hashed form, the same truncation the
 	// Epic Manager form takes, so the first 29 characters of the folder name

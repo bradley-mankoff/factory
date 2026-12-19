@@ -321,6 +321,42 @@ else
 	fi
 fi
 
+# Splits a pane downward in the Epic's standing worktree, sets $worktree, $branch and
+# $new_pane for the Manager that starts there, and ends em in one sentence where it cannot.
+# $1 is the pane to split, $2 the role running in it, $3 the role that starts in the new
+# pane and $4 where that new pane sits, for the sentences. The branch is the one the
+# worktree stands on, so the Epic's two Managers lead one branch; an explicit --branch
+# naming another is refused rather than followed.
+split_pane_below() {
+	worktree=$HOME/.local/share/factory/epics/$project/$epic
+	if [ ! -e "$worktree/.git" ]; then
+		echo "em: $epic's worktree at $worktree is not there, so no $3 can start $4" >&2
+		exit 1
+	fi
+	branch=$(git -C "$worktree" branch --show-current)
+	[ -n "$branch" ] || branch=$labelled_branch
+	[ -n "$branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch for its $3" >&2; exit 1; }
+	if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$branch" ]; then
+		echo "em: $epic's worktree at $worktree stands on $branch, not on the --branch $explicit_branch named here, so em refuses to start its $3 on either branch by mistake; name $branch" >&2
+		exit 1
+	fi
+	created=$(herdr pane split "$1" --direction down --cwd "$worktree" --no-focus) || {
+		echo "em: no pane could split below the $2 for $epic in $project, so no $3 can start $4; its worktree stands at $worktree on $branch" >&2
+		exit 1
+	}
+	new_pane=$(printf '%s' "$created" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    print(str(data["result"]["pane"]["pane_id"]))
+except Exception:
+    sys.exit(1)
+') || {
+		echo "em: herdr split a pane below the $2 for $epic but named no pane in it" >&2
+		exit 1
+	}
+}
+
 # Opening an Epic makes its worktree, branch and tab below. The split below the
 # Owner and the Owner restarted above its Epic Manager make none of them: the
 # Owner's opening already stood the worktree and branch up.
@@ -629,35 +665,8 @@ elif [ -n "$restart_owner_above_em" ]; then
 # worktree its opening made: herdr splits a pane only to the right or down, so em
 # splits the Epic Manager's pane downward and then swaps the new pane above it,
 # before pi starts there, so the Epic Manager keeps running below throughout
-# (fac-as77.81.7). The branch is the one that worktree stands on, as in the split
-# below.
-worktree=$HOME/.local/share/factory/epics/$project/$epic
-if [ ! -e "$worktree/.git" ]; then
-	echo "em: $epic's worktree at $worktree is not there, so no Epic Owner can start above its Epic Manager" >&2
-	exit 1
-fi
-branch=$(git -C "$worktree" branch --show-current)
-[ -n "$branch" ] || branch=$labelled_branch
-[ -n "$branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch for its Epic Owner" >&2; exit 1; }
-if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$branch" ]; then
-	echo "em: $epic's worktree at $worktree stands on $branch, not on the --branch $explicit_branch named here, so em refuses to start its Epic Owner on either branch by mistake; name $branch" >&2
-	exit 1
-fi
-created=$(herdr pane split "$em_running_pane" --direction down --cwd "$worktree" --no-focus) || {
-	echo "em: no pane could split below the Epic Manager for $epic in $project, so no Epic Owner can start above it; its worktree stands at $worktree on $branch" >&2
-	exit 1
-}
-new_pane=$(printf '%s' "$created" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(str(data["result"]["pane"]["pane_id"]))
-except Exception:
-    sys.exit(1)
-') || {
-	echo "em: herdr split a pane below the Epic Manager for $epic but named no pane in it" >&2
-	exit 1
-}
+# (fac-as77.81.7).
+split_pane_below "$em_running_pane" "Epic Manager" "Epic Owner" "above its Epic Manager"
 herdr pane swap --source-pane "$new_pane" --target-pane "$em_running_pane" >/dev/null 2>&1 || {
 	echo "em: the pane split below the Epic Manager for $epic could not move above it, so no Epic Owner can start in its place" >&2
 	exit 1
@@ -667,36 +676,10 @@ herdr pane swap --source-pane "$new_pane" --target-pane "$em_running_pane" >/dev
 # direction was passed over, because it would move the person's screen to a
 # neighbouring pane instead of back to where it stood.
 else
-# The pane below the Owner, in the same tab and the same worktree his opening made:
-# herdr splits the Owner's own pane downward, never a second tab, and the branch is
-# the one that worktree stands on, so the Epic Manager below leads the branch its Owner leads.
-worktree=$HOME/.local/share/factory/epics/$project/$epic
-if [ ! -e "$worktree/.git" ]; then
-	echo "em: $epic's worktree at $worktree is not there, so no Epic Manager can start below its Epic Owner" >&2
-	exit 1
-fi
-branch=$(git -C "$worktree" branch --show-current)
-[ -n "$branch" ] || branch=$labelled_branch
-[ -n "$branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch for its Epic Manager" >&2; exit 1; }
-if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$branch" ]; then
-	echo "em: $epic's worktree at $worktree stands on $branch, not on the --branch $explicit_branch named here, so em refuses to start its Epic Manager on either branch by mistake; name $branch" >&2
-	exit 1
-fi
-created=$(herdr pane split "$own_pane" --direction down --cwd "$worktree" --no-focus) || {
-	echo "em: no pane could split below the Epic Owner for $epic in $project; its worktree stands at $worktree on $branch" >&2
-	exit 1
-}
-new_pane=$(printf '%s' "$created" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(str(data["result"]["pane"]["pane_id"]))
-except Exception:
-    sys.exit(1)
-') || {
-	echo "em: herdr split a pane below the Epic Owner for $epic but named no pane in it" >&2
-	exit 1
-}
+# The pane below the Owner, in the same tab and the same worktree its opening made:
+# herdr splits the Owner's own pane downward, never a second tab, so the Epic Manager
+# below leads the branch its Owner leads.
+split_pane_below "$own_pane" "Epic Owner" "Epic Manager" "below its Epic Owner"
 fi
 
 # The Manager itself: the Epic Manager in the pane below the Owner, the Epic Manager

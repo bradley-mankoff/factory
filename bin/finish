@@ -147,8 +147,8 @@ run=${WORKFLOW_ID:?finish: a Run gives this node \$WORKFLOW_ID}
 artifacts=${ARTIFACTS_DIR:?finish: a Run gives this node \$ARTIFACTS_DIR}
 pane=${message%% · *}
 
-# Where the Manager a Run reports to reads why a Run ended as it did. The gated Workflow also ends on
-# its gate's answer, so its sentence names that too.
+# The sentence that tells the Manager a Run reports to where to read why the Run ended as it did.
+# The gated Workflow can also end on its gate's answer, so its sentence names that too.
 if [ "$workflow" = factory-build-gated ]; then
 	failed_node="archon workflow get $run names the node that failed or the gate's answer"
 else
@@ -243,50 +243,6 @@ closed() {
 	*[.!?]) printf '%s' "$1" ;;
 	*) printf '%s.' "$1" ;;
 	esac
-}
-
-# main_checkout and resolve_epic: the two reads bin/tell-pm makes to name the panes of
-# a project's main checkout and of the Epic holding a Bead, copied here for the one
-# ending addressed by Epic rather than by pane. They are not put behind bin/tell-pm's
-# Epic-id form, because that form turns an Epic Manager's own Notice to its Project
-# Manager when no Owner runs, while a rejected Run with no Owner running keeps the
-# pane it started from, as it always has.
-main_checkout() {
-	checkout=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-	main_dir=$(git -C "$checkout" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	[ -n "$main_dir" ] || main_dir=$checkout
-	(cd "$main_dir" && pwd -P)
-}
-
-resolve_epic() {
-	command -v bd >/dev/null 2>&1 || return 1
-	main_dir=$(main_checkout) || main_dir=$PWD
-	current=$1
-	hops=0
-	while [ "$hops" -lt 10 ]; do
-		json=$(cd "$main_dir" && bd show "$current" --json 2>/dev/null) || return 1
-		parsed=$(printf '%s' "$json" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    bead = data[0] if isinstance(data, list) and data else data
-    if not isinstance(bead, dict):
-        raise ValueError
-    print(str(bead.get("issue_type", "")))
-    print(str(bead.get("parent") or ""))
-except Exception:
-    sys.exit(1)
-') || return 1
-		[ "$(printf '%s\n' "$parsed" | sed -n '1p')" = epic ] && {
-			printf '%s\n' "$current"
-			return 0
-		}
-		parent=$(printf '%s\n' "$parsed" | sed -n '2p')
-		[ -n "$parent" ] || return 1
-		current=$parent
-		hops=$((hops + 1))
-	done
-	return 1
 }
 
 landing=$(note landing)
@@ -499,13 +455,8 @@ printf '%s\n' "$notice"
 # pane keeps the Notice.
 notice_pane=$pane
 if [ -n "$rejected_ending" ]; then
-	epic=$(resolve_epic "$bead" 2>/dev/null) || epic=
-	if [ -n "$epic" ]; then
-		main_dir=$(main_checkout) || main_dir=$PWD
-		owner_pane=$("$here/pm-pane" "$main_dir" "$epic" eo 2>/dev/null) || owner_pane=
-		if [ -n "$owner_pane" ] && "$here/pm-find-manager" "$owner_pane" >/dev/null 2>&1; then
-			notice_pane=$owner_pane
-		fi
+	if resolved=$("$here/epic-owner-pane" "$bead" 2>/dev/null); then
+		[ "$(printf '%s\n' "$resolved" | sed -n '3p')" != running ] || notice_pane=$(printf '%s\n' "$resolved" | sed -n '2p')
 	fi
 fi
 # A landed factory-epic-review an Epic Owner started from its own eo- pane
@@ -518,7 +469,7 @@ fi
 if [ "$workflow" = factory-epic-review ] && [ -n "$landed" ]; then
 	case $pane in
 	eo-*)
-		main_dir=$(main_checkout) || main_dir=$PWD
+		main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
 		notice_pane=$("$here/pm-pane" "$main_dir" 2>/dev/null) || notice_pane=$pane
 		;;
 	esac
