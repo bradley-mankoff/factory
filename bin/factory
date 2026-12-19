@@ -1214,24 +1214,19 @@ def main_checkout(folder):
     An EM leads its Epic's linked worktree and names that folder, while
     ~/.config/factory/projects can list a linked checkout beside the main
     checkout itself. So a folder handed to --project resolves to the worktree's
-    main checkout before it is matched,
-    as bin/archon-register resolves one: git lists the main checkout first. A folder that is
-    no repo, and a git that cannot answer, are their own main checkout, so an ordinary
-    project matches as it did.
+    main checkout before it is matched. bin/epic-owner-pane --main-checkout is the
+    one lookup, run in the folder, as bin/tell-pm and bin/finish run it. A folder
+    that is no repo, and a lookup that cannot run, are their own main checkout, so
+    an ordinary project matches as it did.
     """
     folder = os.path.expanduser(folder)
     try:
-        listed = subprocess.run(
-            ["git", "-C", folder, "worktree", "list", "--porcelain"], capture_output=True, text=True
+        found = subprocess.run(
+            [os.path.join(BIN, "epic-owner-pane"), "--main-checkout"], cwd=folder, capture_output=True, text=True
         )
     except OSError:
         return folder
-    if listed.returncode != 0:
-        return folder
-    for line in listed.stdout.splitlines():
-        if line.startswith("worktree "):
-            return line[len("worktree ") :]
-    return folder
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else folder
 
 
 def repo_groups(repos):
@@ -2564,11 +2559,11 @@ def epic_pane_name(main, epic, role="em"):
     """An Epic Manager's or Epic Owner's pane name for an Epic, through bin/pm-pane's one rule.
 
     role is the pane's role as bin/pm-pane names it third, em or eo (fac-as77.81.3).
-    A pane name bin/pm-pane cannot print falls back to <role>-<project>-<epic id>, the
-    name a short project and Epic take there, so a caller naming a tab still names the
-    likeliest one rather than none.
+    A pane name bin/pm-pane cannot print is '', never a name built here: a second copy of
+    its rule would lack its 32-character limit, so each caller handles no name as it
+    handles a pane it cannot find.
     """
-    return pane_named_by_pm_pane(main, epic, role) or f"{role}-{project_name(main)}-{epic}"
+    return pane_named_by_pm_pane(main, epic, role)
 
 
 # How long an answer waits for a Manager it started to take its pane's Notices, the
@@ -2739,8 +2734,8 @@ def answer_manager(bead, asking_pane, repo):
     .archon/.env or, where it names none, by bin/pm-pane's rule for the main checkout.
     """
     main = main_checkout(repo)
-    if asking_pane and asking_pane.startswith(("em-", "eo-")):
-        role = "eo" if asking_pane.startswith("eo-") else "em"
+    role = manager_kind(asking_pane)
+    if role in ("em", "eo"):
         epic = epic_of_bead(main, bead)
         expected_pane = ""
         if epic and epic.get("id"):
@@ -2757,7 +2752,7 @@ def answer_manager(bead, asking_pane, repo):
                 if branch:
                     command += f"FACTORY_PM_BRANCH={branch} "
                 return asking_pane, worktree, command + MANAGER_START
-    if asking_pane and asking_pane.startswith("pm-"):
+    if role == "pm":
         checkout = checkout_for_pane(listed_repos(), asking_pane)
         if checkout:
             return asking_pane, os.path.realpath(checkout), MANAGER_START
@@ -2946,9 +2941,9 @@ def running_epic_owner_pane(repo, bead):
         return None
     if done.returncode != 0:
         return None
-    lines = done.stdout.splitlines()
-    if len(lines) == 3 and lines[1] and lines[2] == "running":
-        return lines[1]
+    fields = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    if fields.get("pane") and fields.get("state") == "running":
+        return fields["pane"]
     return None
 
 
@@ -3093,7 +3088,7 @@ def answer(argv):
         shown_bead = bead_record(os.getcwd(), ask_id)
         is_the_root_bead = shown_bead is None or is_root_bead(shown_bead)
     if landing_rejection and not is_the_root_bead:
-        asking_pane = epic_pane_name(main_checkout(os.getcwd()), ask_id)
+        asking_pane = epic_pane_name(main_checkout(os.getcwd()), ask_id) or asking_pane
     record_answer(ask_id, joined, grant)
     if grant:
         record_gm_decision(ask_id, fields.get("kind"), joined, grant, gm_reason)
@@ -3204,7 +3199,9 @@ def open_manager(folder, name):
     before its session runs.
     """
     start = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    pane_name = pane_named_by_pm_pane(folder) or f"pm-{name}"
+    pane_name = pane_named_by_pm_pane(folder)
+    if not pane_name:
+        sys.exit(f"factory: the project is made, but bin/pm-pane named no pane for its Project Manager\nStart it by hand: cd {folder} && {start}")
     try:
         start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT)
     except ManagerNotStarted as failure:
@@ -4678,8 +4675,8 @@ def close_epic_tab(main, epic):
     """
     em_pane = epic_pane_name(main, epic)
     eo_pane = epic_pane_name(main, epic, "eo")
-    wanted = [em_pane, eo_pane]
-    pane_names = ", ".join(wanted)
+    wanted = [pane for pane in (em_pane, eo_pane) if pane]
+    pane_names = ", ".join(wanted) or f"none bin/pm-pane could name for {epic}"
     herdr = find_herdr()
     if not herdr:
         print(f"factory: no herdr was found, so the Epic's tab ({pane_names}) was not closed.")
@@ -4706,7 +4703,8 @@ def close_epic_tab(main, epic):
         if label in wanted and label not in found:
             found[label] = entry
     if not found:
-        print(f"factory: no running Epic Owner or Epic Manager pane named {eo_pane} or {em_pane}, so no tab was closed.")
+        named = " or ".join(pane for pane in (eo_pane, em_pane) if pane) or f"for {epic} that bin/pm-pane could name"
+        print(f"factory: no running Epic Owner or Epic Manager pane named {named}, so no tab was closed.")
         return True
 
     def close_one(kind, target, names):
@@ -4921,8 +4919,11 @@ def land_epic(epic, onto=None):
     # Read now, before bin/land moves origin's refs, and used after the landing
     # below: commits origin does not have then (fac-as77.71.2).
     unpushed = commits_origin_does_not_have(worktree)
+    # The Run message bin/land reads the Bead from names the Epic Manager's pane before
+    # the Epic; where bin/pm-pane names no pane it is the Epic alone.
+    epic_manager_pane = epic_pane_name(main, epic)
     landed, landing_note, land_left_steps = run_bin_land(
-        worktree, target, f"{epic_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
+        worktree, target, f"{epic_manager_pane} \u00b7 {epic}" if epic_manager_pane else epic, main, title=landing_title
     )
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
@@ -5200,22 +5201,19 @@ def is_plugin_pane(pane):
 
 
 def manager_kind(label):
-    """What a pane label names: `gm`, a Project Manager, an Epic Manager, an Epic Owner, or None.
+    """What a pane label names: `gm`, `pm`, `em`, `eo`, or None for any other pane.
 
-    A Factory Manager pane is the one its launcher named `pm-<folder>`,
-    `em-<project>-<epic id>` or `eo-<project>-<epic id>`; the gm pane is named plain
-    `gm`. Any other pane -- a shell, the person's own pi -- is none of these and
-    keeps its space (fac-as77.81.6).
+    bin/pm-pane --kind is the one reader of the label grammar its launchers name panes by,
+    so none is spelled out here. A pane of no Manager's kind -- a shell, the person's own
+    pi -- is none and keeps its space (fac-as77.81.6).
     """
-    if label == "gm":
-        return "gm"
-    if label.startswith("pm-"):
-        return "pm"
-    if label.startswith("em-"):
-        return "em"
-    if label.startswith("eo-"):
-        return "eo"
-    return None
+    if not label:
+        return None
+    try:
+        named = subprocess.run([os.path.join(BIN, "pm-pane"), "--kind", label], capture_output=True, text=True)
+    except OSError:
+        return None
+    return (named.stdout.strip() or None) if named.returncode == 0 else None
 
 
 def pane_session_id(pane):
@@ -5266,7 +5264,7 @@ def pane_project(pane):
         # The project part of a Manager label is bin/pm-pane's Project Manager
         # name without its pm-: one rule names both panes.
         pm_name = pane_named_by_pm_pane(repo)
-        project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
+        project_part = pm_name.partition("-")[2]
         if not project_part:
             continue
         if kind in ("em", "eo") and label.startswith(f"{kind}-{project_part}-") and len(project_part) > len(best_part):

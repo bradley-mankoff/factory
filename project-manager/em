@@ -50,26 +50,27 @@
 # The Owner's pane is named eo-<project>-<epic id> through bin/pm-pane's naming rule, and
 # its shell exports FACTORY_PM_BRANCH and FACTORY_EO_EPIC; the Epic Manager below it
 # keeps em-<project>-<epic id> and FACTORY_EM_EPIC. Opening an Epic with an Owner labels
-# the Epic epic-owner, the mark a restart reads to start the Owner again. On success em
-# prints the pane it
-# started to stdout, so a Manager addressing that Manager by name uses the name em
-# printed rather than a name built by hand from the Epic id (fac-mre8.26); an Epic with
-# no short name also prints its one warning line to stderr, so stdout stays the pane
-# name alone. project-manager/start, which that shell runs, links the project's
-# .archon/.env into the worktree (fac-u2c), so the archon wrapper adds --base
-# <branch> to each fresh Run its Manager starts. The tab opens without taking focus, so the
-# person's screen stays where they were typing, and pi starts with a first message
-# naming the Epic and telling the Manager to get to work on it, so it starts working
-# instead of sitting idle at pi's prompt (fac-as77.1.9). After typing that start command em waits, for
-# about a minute, until the new Manager's session records its first message, and only then
-# prints the pane name and exits 0 -- unless a Factory role has no model, in which
-# case the model-roles block refuses that first message, pi writes no session file
-# for the blocked start, and em prints the pane once herdr shows pi running in the
-# pane, deciding the blocked start from the Chains file and that running pi together
-# (fac-as77.29.3, fac-as77.29.5); a start that stalls (a question
-# pi stops at, say) exits nonzero with one sentence naming the pane and what it last shows, read with
-# herdr pane read, so the stall is visible at once instead of an idle pane (fac-mre8.34).
-# FACTORY_EM_START_TIMEOUT names that wait in seconds, for a caller that must not wait a minute.
+# the Epic epic-owner, the mark a restart reads to start the Owner again.
+#
+# On success em prints the pane it started to stdout, so a Manager addressing that
+# Manager by name uses the name em printed rather than a name built by hand from the Epic
+# id (fac-mre8.26); an Epic with no short name also prints its one warning line to
+# stderr, so stdout stays the pane name alone. project-manager/start, which that shell
+# runs, links the project's .archon/.env into the worktree (fac-u2c), so the archon
+# wrapper adds --base <branch> to each fresh Run its Manager starts. The tab opens
+# without taking focus, so the person's screen stays where they were typing, and pi
+# starts with a first message naming the Epic and telling the Manager to get to work on
+# it, so it starts working instead of sitting idle at pi's prompt (fac-as77.1.9). After
+# typing that start command em waits, for about a minute, until the new Manager's
+# session records its first message, and only then prints the pane name and exits 0 --
+# unless a Factory role has no model, in which case the model-roles block refuses that
+# first message, pi writes no session file for the blocked start, and em prints the pane
+# once herdr shows pi running in the pane, deciding the blocked start from the Chains
+# file and that running pi together (fac-as77.29.3, fac-as77.29.5); a start that stalls
+# (a question pi stops at, say) exits nonzero with one sentence naming the pane and what
+# it last shows, read with herdr pane read, so the stall is visible at once instead of
+# an idle pane (fac-mre8.34). FACTORY_EM_START_TIMEOUT names that wait in seconds, for a
+# caller that must not wait a minute.
 #
 # A second em for the same Epic jumps to the running tab and starts no second pi,
 # as a second pm does; it closes nothing, because the pane em was typed in may be the
@@ -139,9 +140,6 @@ project=$(basename "$main")
 em_pane=$("$factory/bin/pm-pane" "$main" "$epic")
 eo_pane=$("$factory/bin/pm-pane" "$main" "$epic" eo)
 pm_pane=$("$factory/bin/pm-pane" "$main")
-# The pane this run of em starts and prints: the Epic Owner's in a new tab, as below,
-# or the Epic Manager's in the split below the Owner, where the Owner runs em itself.
-pane=$eo_pane
 
 command -v herdr >/dev/null 2>&1 || {
 	echo "em: no herdr on PATH, so no tab can open for $epic" >&2
@@ -240,59 +238,36 @@ jump_to_target() {
 	printf '%s\n' "$2"
 	exit 0
 }
+# Jumps to the running Manager named $1, when bin/pm-find-manager finds one.
 jump_to_running() {
 	found_target=$("$factory/bin/pm-find-manager" "$1" "$own_pane" 2>/dev/null) || return 1
-	jump_to_target "$found_target" "$2"
+	jump_to_target "$found_target" "$1"
 }
-# The pane id of the running Manager bin/pm-find-manager found, for the one
-# lane that splits that Manager's own pane: the same test the finder makes (its
-# label, an agent in it, never the pane em was typed in), reading herdr's pane
-# list for the id the finder does not print.
-running_pane_id() {
-	herdr pane list 2>/dev/null | PANE_LABEL=$1 OWN_PANE=$own_pane python3 -c '
-import json, os, sys
-try:
-    data = json.load(sys.stdin)
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    panes = result.get("panes", []) if isinstance(result, dict) else []
-except Exception:
-    sys.exit(1)
-for entry in panes if isinstance(panes, list) else []:
-    if isinstance(entry, dict) and entry.get("label") == os.environ.get("PANE_LABEL", "") and entry.get("agent") and entry.get("pane_id") != os.environ.get("OWN_PANE", ""):
-        print(str(entry.get("pane_id", "")))
-        break
-'
-}
-# The Owner running em in its own pane is the one command that starts its Epic
-# Manager (fac-as77.81.2): start exports FACTORY_EO_EPIC into that pane's shell, so
-# em told its own Epic here splits the pane below instead of opening a new tab.
-# Every other caller opens an Epic, starting its Owner in a new tab's top pane.
+# Which Manager this run starts, decided here once and never again: $starter is em or
+# eo, and the pane, the start command and the first message below all follow from it.
+# The Owner running em in its own pane is the one command that starts its Epic Manager
+# (fac-as77.81.2): start exports FACTORY_EO_EPIC into that pane's shell, so em told its
+# own Epic there splits the pane below and starts the Epic Manager. Every other caller
+# opens or restarts the Epic in a new tab, starting the Epic Owner for an Epic opened
+# with one and the Epic Manager as before for one opened before Owners existed. The
+# epic-owner label em writes when it opens an Epic with an Owner is the mark that tells
+# the two apart, because both leave a standing worktree and an epic-branch label
+# behind, so neither of those alone can: an Epic with no epic-owner label but a
+# standing worktree or a labelled branch was opened before Owners existed, so it
+# finishes the old way; an Epic with neither has never been opened, opens with an
+# Owner, and gains the mark there.
+starter=eo
 split_below_owner=
-restart_owner_above_em=
-em_running_pane=
 if [ "${FACTORY_EO_EPIC:-}" = "$epic" ] && [ -n "$own_pane" ]; then
 	split_below_owner=1
+	starter=em
+elif [ -z "$owner_labelled" ] && { [ -e "$HOME/.local/share/factory/epics/$project/$epic/.git" ] || [ -n "$labelled_branch" ]; }; then
+	starter=em
 fi
-# Which Manager a run that opens or restarts this Epic starts in a new tab: the Epic
-# Owner for an Epic opened with one, and the Epic Manager as before for one opened
-# before Owners existed (fac-as77.81.2). The epic-owner label em writes when it opens
-# an Epic with an Owner is the mark that tells the two apart, because both leave a
-# standing worktree and an epic-branch label behind, so neither of those alone can.
-# An Epic with no epic-owner label but a standing worktree or a labelled branch was
-# opened before Owners existed, so it finishes the old way; an Epic with neither has
-# never been opened, opens with an Owner below, and gains the mark there.
-legacy_em=
-if [ -z "$split_below_owner" ] && [ -z "$owner_labelled" ]; then
-	if [ -e "$HOME/.local/share/factory/epics/$project/$epic/.git" ] || [ -n "$labelled_branch" ]; then
-		legacy_em=1
-		pane=$em_pane
-	fi
-fi
-if [ -n "$split_below_owner" ]; then
-	jump_to_running "$em_pane" "$em_pane" || true
-	pane=$em_pane
-elif [ -n "$legacy_em" ]; then
-	jump_to_running "$em_pane" "$em_pane" || true
+restart_owner_above_em=
+em_running_pane=
+if [ "$starter" = em ]; then
+	jump_to_running "$em_pane" || true
 else
 	# An Epic labelled epic-owner whose Epic Manager runs while its Owner does
 	# not is the Project Manager's fallback (fac-as77.81.7): jumping to the
@@ -308,7 +283,7 @@ else
 		if "$factory/bin/pm-find-manager" "$eo_pane" "$own_pane" >/dev/null 2>&1; then
 			jump_to_target "$em_target" "$em_pane"
 		fi
-		em_running_pane=$(running_pane_id "$em_pane")
+		em_running_pane=$("$factory/bin/pm-find-manager" --pane-id "$em_pane" "$own_pane" 2>/dev/null)
 		if [ -n "$em_running_pane" ]; then
 			restart_owner_above_em=1
 		else
@@ -317,7 +292,7 @@ else
 	elif [ -n "$em_runs" ]; then
 		jump_to_target "$em_target" "$em_pane"
 	else
-		jump_to_running "$eo_pane" "$eo_pane" || true
+		jump_to_running "$eo_pane" || true
 	fi
 fi
 
@@ -355,63 +330,6 @@ except Exception:
 		echo "em: herdr split a pane below the $2 for $epic but named no pane in it" >&2
 		exit 1
 	}
-}
-
-# Opening an Epic makes its worktree, branch and tab below. The split below the
-# Owner and the Owner restarted above its Epic Manager make none of them: the
-# Owner's opening already stood the worktree and branch up.
-if [ -z "$split_below_owner" ] && [ -z "$restart_owner_above_em" ]; then
-# An Epic branch Archon cannot see is a Run that cannot start, so a project with no
-# origin remote is refused here, before any worktree or tab is made, rather than
-# starting a Manager on a branch that was never pushed and naming the failure later.
-# A running Manager above has already been jumped to: re-focusing it creates nothing.
-if ! git -C "$main" remote | grep -qx origin; then
-	echo "em: $project has no origin remote, so $epic's branch could not be pushed for Archon to cut Runs from it" >&2
-	exit 1
-fi
-
-# The project's herdr space: the caller's own workspace here in it, else the workspace
-# this pane stands in, else the workspace the Project Manager's pane stands in, else
-# the workspace named for the project.
-# Found before anything is made, so a missing space leaves no worktree behind.
-workspace=${HERDR_WORKSPACE_ID:-}
-if [ -z "$workspace" ] && [ -n "$own_pane" ]; then
-	# Typed in the Project Manager's own pane, the finder below excludes that pane, so
-	# ask for this pane itself: herdr names its workspace.
-	workspace=$(herdr pane get "$own_pane" 2>/dev/null | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    pane = result.get("pane", {}) if isinstance(result, dict) else {}
-    print(str(pane.get("workspace_id", "")) if isinstance(pane, dict) else "")
-except Exception:
-    pass
-')
-fi
-if [ -z "$workspace" ]; then
-	if pm_target=$("$factory/bin/pm-find-manager" "$pm_pane" "$own_pane" 2>/dev/null) && [ -n "$pm_target" ]; then
-		workspace=${pm_target%% *}
-	fi
-fi
-if [ -z "$workspace" ]; then
-	workspace=$(herdr workspace list 2>/dev/null | WORKSPACE_LABEL="$project" python3 -c '
-import json, os, sys
-try:
-    data = json.load(sys.stdin)
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    spaces = result.get("workspaces", []) if isinstance(result, dict) else []
-except Exception:
-    sys.exit(0)
-for entry in spaces if isinstance(spaces, list) else []:
-    if isinstance(entry, dict) and entry.get("label") == os.environ.get("WORKSPACE_LABEL", ""):
-        print(str(entry.get("workspace_id", "")))
-        break
-')
-fi
-[ -n "$workspace" ] || {
-	echo "em: cannot find the herdr space of $project, so no tab can open for $epic" >&2
-	exit 1
 }
 
 has_ref() {
@@ -506,150 +424,207 @@ merge_followed_branch_into_landing_branch() {
 	base=$merged_commit
 }
 
-# Fresh remote refs choose the base through bin/landing-branch, the one reader of a
-# project's landing branch: the branch its .archon/.env names, else develop where the
-# project has one, else main. The origin check above has already refused a project
-# with none, so the fetch and the push below can name origin plainly. Whether the
-# fetch worked is kept in $fetch_failed: a new Epic branch is cut from origin tips
-# and the followed branch is merged from them, so a failed fetch refuses that lane
-# below before anything is made (fac-as77.71.1); restarting on a standing worktree
-# and adopting a named branch cut and merge nothing, so they keep tolerating it.
-fetch_failed=0
-git -C "$main" fetch -q origin 2>/dev/null || fetch_failed=1
-
-worktree=$HOME/.local/share/factory/epics/$project/$epic
-mkdir -p "$(dirname "$worktree")" || exit 1
-
-if [ -e "$worktree/.git" ]; then
-	# Its Manager stopped but its worktree stands: start again on the branch it stands on,
-	# unless --branch named that very branch. A --branch naming another branch is
-	# refused by name before any tab opens: silently starting its Manager on the standing
-	# branch would export it as FACTORY_PM_BRANCH and base every Run there.
-	worktree_branch=$(git -C "$worktree" branch --show-current)
-	[ -n "$worktree_branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch" >&2; exit 1; }
-	if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$worktree_branch" ]; then
-		echo "em: $epic's worktree at $worktree stands on $worktree_branch, not on the --branch $explicit_branch named here, so em refuses to start its Manager on either branch by mistake; remove the worktree or name $worktree_branch" >&2
+# Opens the Epic's worktree, branch and tab, and sets $worktree, $branch and $new_pane for
+# the Manager that starts there: the Epic Owner in a new tab's top pane, or, for an Epic
+# opened before Owners existed, its Epic Manager. Ends em in one sentence where it cannot.
+open_epic_tab() {
+	# An Epic branch Archon cannot see is a Run that cannot start, so a project with no
+	# origin remote is refused here, before any worktree or tab is made, rather than
+	# starting a Manager on a branch that was never pushed and naming the failure later.
+	# A running Manager above has already been jumped to: re-focusing it creates nothing.
+	if ! git -C "$main" remote | grep -qx origin; then
+		echo "em: $project has no origin remote, so $epic's branch could not be pushed for Archon to cut Runs from it" >&2
 		exit 1
 	fi
-	branch=$worktree_branch
-elif [ -n "$branch" ]; then
-	# An adopted branch, named here or labelled by an earlier em: it must already exist.
-	add_worktree "$branch" || {
-		echo "em: branch $branch does not exist in $project, so $epic cannot adopt it" >&2
-		exit 1
-	}
-else
-	# A new Epic branch, cut from the project's landing branch (bin/landing-branch
-	# answers it, and refuses a landing branch the Profile protects by name here,
-	# before any worktree or branch is made), and named for the Epic:
-	# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
-	# as a fresh fetch just made it current; a named landing branch that exists
-	# nowhere is refused by name rather than falling back to develop or main. A
-	# fetch that failed made none of those tips current, so this lane stops here,
-	# in one sentence naming the project, before any worktree, branch, label or tab
-	# is made and with no branch moved (fac-as77.71.1).
-	if [ "$fetch_failed" = 1 ]; then
-		echo "em: origin could not be fetched for $project, so $epic cannot cut a new Epic branch from any landing branch" >&2
-		exit 1
+
+	# The project's herdr space: the caller's own workspace here in it, else the workspace
+	# this pane stands in, else the workspace the Project Manager's pane stands in, else
+	# the workspace named for the project.
+	# Found before anything is made, so a missing space leaves no worktree behind.
+	workspace=${HERDR_WORKSPACE_ID:-}
+	if [ -z "$workspace" ] && [ -n "$own_pane" ]; then
+		# Typed in the Project Manager's own pane, the finder below excludes that pane, so
+		# ask for this pane itself: herdr names its workspace.
+		workspace=$(herdr pane get "$own_pane" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    pane = result.get("pane", {}) if isinstance(result, dict) else {}
+    print(str(pane.get("workspace_id", "")) if isinstance(pane, dict) else "")
+except Exception:
+    pass
+')
 	fi
-	landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
-		echo "em: $landing_branch" >&2
+	if [ -z "$workspace" ]; then
+		if pm_target=$("$factory/bin/pm-find-manager" "$pm_pane" "$own_pane" 2>/dev/null) && [ -n "$pm_target" ]; then
+			workspace=${pm_target%% *}
+		fi
+	fi
+	if [ -z "$workspace" ]; then
+		workspace=$(herdr workspace list 2>/dev/null | WORKSPACE_LABEL="$project" python3 -c '
+import json, os, sys
+try:
+    data = json.load(sys.stdin)
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    spaces = result.get("workspaces", []) if isinstance(result, dict) else []
+except Exception:
+    sys.exit(0)
+for entry in spaces if isinstance(spaces, list) else []:
+    if isinstance(entry, dict) and entry.get("label") == os.environ.get("WORKSPACE_LABEL", ""):
+        print(str(entry.get("workspace_id", "")))
+        break
+')
+	fi
+	[ -n "$workspace" ] || {
+		echo "em: cannot find the herdr space of $project, so no tab can open for $epic" >&2
 		exit 1
 	}
-	# The branch the landing branch follows, where the project names one: only a
-	# project naming its landing branch can name one (bin/landing-branch
-	# --follows reads it so, the one reader), and em reads it only here, where
-	# it makes a new Epic branch. Adopting a branch above and restarting on a
-	# standing worktree never reach this merge, so they merge nothing.
-	follows_branch=$("$factory/bin/landing-branch" --follows "$main" 2>&1) || {
-		echo "em: $follows_branch" >&2
-		exit 1
-	}
-	if [ -n "$follows_branch" ]; then
-		merge_followed_branch_into_landing_branch "$follows_branch"
-	elif has_ref "refs/remotes/origin/$landing_branch"; then
-		base=origin/$landing_branch
-	elif has_ref "refs/heads/$landing_branch"; then
-		base=$landing_branch
+
+	# Fresh remote refs choose the base through bin/landing-branch, the one reader of a
+	# project's landing branch: the branch its .archon/.env names, else develop where the
+	# project has one, else main. The origin check above has already refused a project
+	# with none, so the fetch and the push below can name origin plainly. Whether the
+	# fetch worked is kept in $fetch_failed: a new Epic branch is cut from origin tips
+	# and the followed branch is merged from them, so a failed fetch refuses that lane
+	# below before anything is made (fac-as77.71.1); restarting on a standing worktree
+	# and adopting a named branch cut and merge nothing, so they keep tolerating it.
+	fetch_failed=0
+	git -C "$main" fetch -q origin 2>/dev/null || fetch_failed=1
+
+	worktree=$HOME/.local/share/factory/epics/$project/$epic
+	mkdir -p "$(dirname "$worktree")" || exit 1
+
+	if [ -e "$worktree/.git" ]; then
+		# Its Manager stopped but its worktree stands: start again on the branch it stands on,
+		# unless --branch named that very branch. A --branch naming another branch is
+		# refused by name before any tab opens: silently starting its Manager on the standing
+		# branch would export it as FACTORY_PM_BRANCH and base every Run there.
+		worktree_branch=$(git -C "$worktree" branch --show-current)
+		[ -n "$worktree_branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch" >&2; exit 1; }
+		if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$worktree_branch" ]; then
+			echo "em: $epic's worktree at $worktree stands on $worktree_branch, not on the --branch $explicit_branch named here, so em refuses to start its Manager on either branch by mistake; remove the worktree or name $worktree_branch" >&2
+			exit 1
+		fi
+		branch=$worktree_branch
+	elif [ -n "$branch" ]; then
+		# An adopted branch, named here or labelled by an earlier em: it must already exist.
+		add_worktree "$branch" || {
+			echo "em: branch $branch does not exist in $project, so $epic cannot adopt it" >&2
+			exit 1
+		}
 	else
-		echo "em: $project has no $landing_branch branch, its landing branch, to cut $epic from" >&2
-		exit 1
+		# A new Epic branch, cut from the project's landing branch (bin/landing-branch
+		# answers it, and refuses a landing branch the Profile protects by name here,
+		# before any worktree or branch is made), and named for the Epic:
+		# <epic id>-<short slug of its title>. Origin's tip of that branch is the cut,
+		# as a fresh fetch just made it current; a named landing branch that exists
+		# nowhere is refused by name rather than falling back to develop or main. A
+		# fetch that failed made none of those tips current, so this lane stops here,
+		# in one sentence naming the project, before any worktree, branch, label or tab
+		# is made and with no branch moved (fac-as77.71.1).
+		if [ "$fetch_failed" = 1 ]; then
+			echo "em: origin could not be fetched for $project, so $epic cannot cut a new Epic branch from any landing branch" >&2
+			exit 1
+		fi
+		landing_branch=$("$factory/bin/landing-branch" "$main" 2>&1) || {
+			echo "em: $landing_branch" >&2
+			exit 1
+		}
+		# The branch the landing branch follows, where the project names one: only a
+		# project naming its landing branch can name one (bin/landing-branch
+		# --follows reads it so, the one reader), and em reads it only here, where
+		# it makes a new Epic branch. Adopting a branch above and restarting on a
+		# standing worktree never reach this merge, so they merge nothing.
+		follows_branch=$("$factory/bin/landing-branch" --follows "$main" 2>&1) || {
+			echo "em: $follows_branch" >&2
+			exit 1
+		}
+		if [ -n "$follows_branch" ]; then
+			merge_followed_branch_into_landing_branch "$follows_branch"
+		elif has_ref "refs/remotes/origin/$landing_branch"; then
+			base=origin/$landing_branch
+		elif has_ref "refs/heads/$landing_branch"; then
+			base=$landing_branch
+		else
+			echo "em: $project has no $landing_branch branch, its landing branch, to cut $epic from" >&2
+			exit 1
+		fi
+		slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')
+		if [ -n "$slug" ]; then
+			branch="$epic-$slug"
+		else
+			branch=$epic
+		fi
+		add_worktree "$branch" "$base" || exit 1
 	fi
-	slug=$(printf '%s' "$title" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-' | sed -e 's/-\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40 | sed -e 's/-$//')
-	if [ -n "$slug" ]; then
-		branch="$epic-$slug"
+
+	# Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
+	# Origin is required above, so its absence can never defer this failure to a Run that
+	# cannot start. A restarted or adopted branch that origin already has at this worktree's
+	# head pushes nothing either, so on a lane where the fetch failed it is not pushed at
+	# all: contacting the origin that could not be fetched must not lock a Manager out
+	# of a branch Archon can already see (fac-as77.71.1). A branch origin does not have at
+	# that head is still pushed here exactly as above, and a failed push still ends em.
+	must_push=1
+	if [ "$fetch_failed" = 1 ] && has_ref "refs/remotes/origin/$branch" && [ "$(git -C "$worktree" rev-parse HEAD)" = "$(git -C "$main" rev-parse "refs/remotes/origin/$branch")" ]; then
+		must_push=0
+	fi
+	if [ "$must_push" = 1 ]; then
+		git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
+			echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+			exit 1
+		}
+	fi
+
+	# The Epic records its branch, so every command finds it: an earlier label naming a
+	# different branch (an explicit --branch adopted over it, or a standing worktree's
+	# branch) is removed first, so one epic-branch label always names the branch led.
+	if [ -n "$labelled_branch" ] && [ "$labelled_branch" != "$branch" ]; then
+		(cd "$main" && bd update "$epic" --remove-label "epic-branch:$labelled_branch") || {
+			echo "em: $epic's branch $branch is made, but its old epic-branch:$labelled_branch label could not be removed" >&2
+			exit 1
+		}
+	fi
+	(cd "$main" && bd update "$epic" --add-label "epic-branch:$branch") || {
+		echo "em: $epic's branch $branch is made, but its epic-branch label could not be added" >&2
+		exit 1
+	}
+	# The mark that this Epic was opened with an Owner: a restart on its standing
+	# worktree reads it to start the Owner again, where an Epic opened before Owners
+	# existed carries no epic-owner label and restarts its Epic Manager as before
+	# (fac-as77.81.2). A label on the Epic, not a file in the worktree, so the mark
+	# stands even when the worktree is gone and only the branch and its labels remain.
+	# Only the Owner lane writes it: a legacy restart writes none, so the Epic it
+	# restarts stays unmarked and finishes the old way on every later restart too.
+	if [ "$starter" = eo ]; then
+		(cd "$main" && bd update "$epic" --add-label "epic-owner") || {
+			echo "em: $epic's branch $branch is made, but its epic-owner label could not be added" >&2
+			exit 1
+		}
+	fi
+
+	# The new tab in the project's space, labelled with the Epic's short name and
+	# nothing else, so the person can read which Epic each tab holds in the tab strip
+	# and the sidebar at a glance: herdr creates tabs at the end, so each Epic's tab
+	# stands after the PM and the Epic tabs before it. An Epic with no short_name yet is labelled
+	# with only its Epic id -- the title-words fallback this replaced is gone, so a
+	# nameless Epic reads as nameless in the tab strip beside the line
+	# warn_no_short_name prints on success (fac-as77.79.1).
+	# The pane inside the tab is named separately by start through bin/pm-pane, so
+	# routing keeps its machine name whatever this label reads. It takes no focus,
+	# as factory new's open_manager opens a Manager, so the person's screen stays
+	# where they were typing (fac-as77.1.9).
+	if [ -n "$short_name" ]; then
+		tab_label=$short_name
 	else
-		branch=$epic
+		tab_label=$epic
 	fi
-	add_worktree "$branch" "$base" || exit 1
-fi
-
-# Pushed, so Archon can cut Runs from it: a branch already on the remote pushes nothing.
-# Origin is required above, so its absence can never defer this failure to a Run that
-# cannot start. A restarted or adopted branch that origin already has at this worktree's
-# head pushes nothing either, so on a lane where the fetch failed it is not pushed at
-# all: contacting the origin that could not be fetched must not lock a Manager out
-# of a branch Archon can already see (fac-as77.71.1). A branch origin does not have at
-# that head is still pushed here exactly as above, and a failed push still ends em.
-must_push=1
-if [ "$fetch_failed" = 1 ] && has_ref "refs/remotes/origin/$branch" && [ "$(git -C "$worktree" rev-parse HEAD)" = "$(git -C "$main" rev-parse "refs/remotes/origin/$branch")" ]; then
-	must_push=0
-fi
-if [ "$must_push" = 1 ]; then
-	git -C "$worktree" push -q -u origin "$branch" 2>/dev/null || {
-		echo "em: $branch was made in $worktree but could not be pushed to origin" >&2
+	created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
+		echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
 		exit 1
 	}
-fi
-
-# The Epic records its branch, so every command finds it: an earlier label naming a
-# different branch (an explicit --branch adopted over it, or a standing worktree's
-# branch) is removed first, so one epic-branch label always names the branch led.
-if [ -n "$labelled_branch" ] && [ "$labelled_branch" != "$branch" ]; then
-	(cd "$main" && bd update "$epic" --remove-label "epic-branch:$labelled_branch") || {
-		echo "em: $epic's branch $branch is made, but its old epic-branch:$labelled_branch label could not be removed" >&2
-		exit 1
-	}
-fi
-(cd "$main" && bd update "$epic" --add-label "epic-branch:$branch") || {
-	echo "em: $epic's branch $branch is made, but its epic-branch label could not be added" >&2
-	exit 1
-}
-# The mark that this Epic was opened with an Owner: a restart on its standing
-# worktree reads it to start the Owner again, where an Epic opened before Owners
-# existed carries no epic-owner label and restarts its Epic Manager as before
-# (fac-as77.81.2). A label on the Epic, not a file in the worktree, so the mark
-# stands even when the worktree is gone and only the branch and its labels remain.
-# Only the Owner lane writes it: a legacy restart writes none, so the Epic it
-# restarts stays unmarked and finishes the old way on every later restart too.
-if [ -z "$legacy_em" ]; then
-	(cd "$main" && bd update "$epic" --add-label "epic-owner") || {
-		echo "em: $epic's branch $branch is made, but its epic-owner label could not be added" >&2
-		exit 1
-	}
-fi
-
-# The new tab in the project's space, labelled with the Epic's short name and
-# nothing else, so the person can read which Epic each tab holds in the tab strip
-# and the sidebar at a glance: herdr creates tabs at the end, so each Epic's tab
-# stands after the PM and the Epic tabs before it. An Epic with no short_name yet is labelled
-# with only its Epic id -- the title-words fallback this replaced is gone, so a
-# nameless Epic reads as nameless in the tab strip beside the line
-# warn_no_short_name prints on success (fac-as77.79.1).
-# The pane inside the tab is named separately by start through bin/pm-pane, so
-# routing keeps its machine name whatever this label reads. It takes no focus,
-# as factory new's open_manager opens a Manager, so the person's screen stays
-# where they were typing (fac-as77.1.9).
-if [ -n "$short_name" ]; then
-	tab_label=$short_name
-else
-	tab_label=$epic
-fi
-created=$(herdr tab create --workspace "$workspace" --cwd "$worktree" --label "$tab_label" --no-focus) || {
-	echo "em: no tab could open in $project's herdr space for $epic; its worktree stands at $worktree on $branch" >&2
-	exit 1
-}
-new_pane=$(printf '%s' "$created" | python3 -c '
+	new_pane=$(printf '%s' "$created" | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
@@ -657,37 +632,45 @@ try:
 except Exception:
     sys.exit(1)
 ') || {
-	echo "em: herdr opened a tab for $epic but named no pane in it" >&2
-	exit 1
+		echo "em: herdr opened a tab for $epic but named no pane in it" >&2
+		exit 1
+	}
 }
+
+# Where the Manager starts, by lane. Opening an Epic makes its worktree, branch and tab in
+# open_epic_tab. The split below the Owner and the Owner restarted above its Epic Manager
+# make none of them: the Owner's opening already stood the worktree and branch up.
+if [ -n "$split_below_owner" ]; then
+	# The pane below the Owner, in the same tab and the same worktree its opening made:
+	# herdr splits the Owner's own pane downward, never a second tab, so the Epic Manager
+	# below leads the branch its Owner leads.
+	split_pane_below "$own_pane" "Epic Owner" "Epic Manager" "below its Epic Owner"
 elif [ -n "$restart_owner_above_em" ]; then
-# The Owner again in its Epic Manager's tab, in the pane above it, on the standing
-# worktree its opening made: herdr splits a pane only to the right or down, so em
-# splits the Epic Manager's pane downward and then swaps the new pane above it,
-# before pi starts there, so the Epic Manager keeps running below throughout
-# (fac-as77.81.7).
-split_pane_below "$em_running_pane" "Epic Manager" "Epic Owner" "above its Epic Manager"
-herdr pane swap --source-pane "$new_pane" --target-pane "$em_running_pane" >/dev/null 2>&1 || {
-	echo "em: the pane split below the Epic Manager for $epic could not move above it, so no Epic Owner can start in its place" >&2
-	exit 1
-}
-# No focus call follows the swap: this herdr focuses a pane only by direction, so
-# there is no call that focuses the pane em was typed in by its id. A focus by
-# direction was passed over, because it would move the person's screen to a
-# neighbouring pane instead of back to where it stood.
+	# The Owner again in its Epic Manager's tab, in the pane above it, on the standing
+	# worktree its opening made: herdr splits a pane only to the right or down, so em
+	# splits the Epic Manager's pane downward and then swaps the new pane above it,
+	# before pi starts there, so the Epic Manager keeps running below throughout
+	# (fac-as77.81.7).
+	split_pane_below "$em_running_pane" "Epic Manager" "Epic Owner" "above its Epic Manager"
+	herdr pane swap --source-pane "$new_pane" --target-pane "$em_running_pane" >/dev/null 2>&1 || {
+		echo "em: the pane split below the Epic Manager for $epic could not move above it, so no Epic Owner can start in its place" >&2
+		exit 1
+	}
+	# No focus call follows the swap: this herdr focuses a pane only by direction, so
+	# there is no call that focuses the pane em was typed in by its id. A focus by
+	# direction was passed over, because it would move the person's screen to a
+	# neighbouring pane instead of back to where it stood.
 else
-# The pane below the Owner, in the same tab and the same worktree its opening made:
-# herdr splits the Owner's own pane downward, never a second tab, so the Epic Manager
-# below leads the branch its Owner leads.
-split_pane_below "$own_pane" "Epic Owner" "Epic Manager" "below its Epic Owner"
+	open_epic_tab
 fi
 
-# The Manager itself: the Epic Manager in the pane below the Owner, the Epic Manager
-# in a new tab's top pane for an Epic opened before Owners existed, or the Epic Owner
-# in a new tab's top pane for one opened with an Owner. project-manager/start as the
-# role the exports make it, on that
-# role's Chain. The exports ride on the command the new pane's shell runs.
-# $first_message is pi's first message, the way a 'get to work' message starts a
+
+# The Manager itself, in the role $starter names: the Epic Manager in the pane below the
+# Owner or in a new tab's top pane for an Epic opened before Owners existed, or the Epic
+# Owner in a new tab's top pane for one opened with an Owner. project-manager/start runs
+# as the role the exports make it, on that role's Chain, and the exports ride on the
+# command the new pane's shell runs. $pane is the pane em prints, the one the role's
+# name from bin/pm-pane gives. $first_message is pi's first message, the way a 'get to work' message starts a
 # Project Manager, so the Manager starts work on its Epic instead of sitting idle
 # at pi's prompt (fac-as77.1.9, fac-as77.81.2).
 # The leading * is the skip prefix prompt add-ons that correct typing honour: such an
@@ -695,15 +678,21 @@ fi
 # neither its corrections nor its notes, so the Epic id must reach the Manager as
 # written rather than rewritten. On a Mac without such an add-on the Manager simply
 # reads a leading * before the message.
-if [ -n "$split_below_owner" ] || [ -n "$legacy_em" ]; then
+case $starter in
+em)
+	pane=$em_pane
 	starter_kind="Epic Manager"
-	start_command="FACTORY_EM_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start"
+	epic_variable=FACTORY_EM_EPIC
 	first_message="*Epic $epic: get to work. Read the Epic with bd show $epic, then build its Beads in this worktree."
-else
+	;;
+eo)
+	pane=$eo_pane
 	starter_kind="Epic Owner"
-	start_command="FACTORY_EO_EPIC=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start"
+	epic_variable=FACTORY_EO_EPIC
 	first_message="*Epic $epic: get to work. Read the Epic with bd show $epic, then plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready."
-fi
+	;;
+esac
+start_command="$epic_variable=$epic FACTORY_PM_BRANCH=$branch $factory/project-manager/start"
 # The new Manager's session file, which pi writes under the Managers' folder's sessions/
 # --<cwd>-- subfolder for the worktree (getDefaultSessionDirPath, the rule start
 # leaves in place). That folder is $factory/pm-agent, exactly as start names it

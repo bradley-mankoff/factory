@@ -2,23 +2,31 @@
 # Finds the running Project Manager for a pane name, the one test both the launcher and
 # the report helper make (fac-mfes.1).
 #
-#   pm-find-manager <pane> [<own-pane-id>]
+#   pm-find-manager [--pane-id] <pane> [<own-pane-id>]
 #
 # It asks herdr which panes run and exits 0 when another pane carries <pane> with an agent
 # in it, printing the running Manager's workspace and tab ids, "<workspace_id> <tab_id>",
-# when herdr names them. The pane named by <own-pane-id> never counts, so restarting a
-# Manager in its own pane and starting in a pane whose name is right but whose agent has
-# exited both start as today. It exits 1 when no such pane runs, and 2 when herdr is
-# missing or answers nothing usable, so the caller starts as today and a failed herdr
-# never blocks a start. bin/report-pm makes the same test through this helper, so the
-# rule cannot drift between the two; its fixtures name no workspace or tab, so the ids
-# print only when herdr names them.
-pane=${1:?usage: pm-find-manager <pane> [<own-pane-id>]}
+# when herdr names them. With --pane-id it prints the running Manager's herdr pane id
+# instead, for a caller that must act on that pane itself (project-manager/em splits it),
+# so no caller copies this rule to read the id; the ids line gains no third token, because
+# callers split it. The pane named by <own-pane-id> never counts, so restarting a Manager
+# in its own pane and starting in a pane whose name is right but whose agent has exited
+# both start as today. It exits 1 when no such pane runs, and 2 when herdr is missing or
+# answers nothing usable, so the caller starts as today and a failed herdr never blocks a
+# start. bin/report-pm makes the same test through this helper, so the rule cannot drift
+# between the two; its fixtures name no workspace or tab, so the ids print only when herdr
+# names them.
+show=ids
+if [ "${1:-}" = --pane-id ]; then
+	show=pane
+	shift
+fi
+pane=${1:?usage: pm-find-manager [--pane-id] <pane> [<own-pane-id>]}
 own=${2:-}
 command -v herdr >/dev/null 2>&1 || exit 2
 listed=$(herdr pane list 2>/dev/null) || exit 2
 [ -n "$listed" ] || exit 2
-printf '%s' "$listed" | PANE="$pane" OWN="$own" python3 -c '
+printf '%s' "$listed" | PANE="$pane" OWN="$own" SHOW="$show" python3 -c '
 import json, os, sys
 try:
     data = json.loads(sys.stdin.read())
@@ -41,6 +49,10 @@ for entry in panes:
         continue
     if own and entry.get("pane_id") == own:
         continue
+    if os.environ.get("SHOW") == "pane":
+        if entry.get("pane_id"):
+            print(str(entry.get("pane_id")))
+        sys.exit(0)
     workspace = entry.get("workspace_id")
     tab = entry.get("tab_id")
     if workspace and tab:

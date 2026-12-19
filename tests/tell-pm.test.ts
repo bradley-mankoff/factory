@@ -14,10 +14,23 @@ import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const tellPm = path.join(repoRoot, "bin", "tell-pm");
+const epicOwnerPane = path.join(repoRoot, "bin", "epic-owner-pane");
 
 type Result = { status: number | null; stderr: string };
 
+/** What bin/epic-owner-pane printed for a Bead, its key=value lines read back by key. */
+type EpicOwnerPaneAnswer = { status: number | null; fields: Record<string, string> };
+
 type Pane = { label: string; agent?: string; pane_id: string; workspace_id?: string; tab_id?: string; cwd?: string };
+
+/** The Bead fixture holding Epic pi-links-age.1 alone. */
+const epicBead = { "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } };
+
+/** The two panes a project with one Epic has running: its Project Manager's and that Epic's Epic Manager's. */
+const projectManagerAndEpicManager: Array<Pane> = [
+	{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+	{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+];
 
 function makeHarness() {
 	const root = scratchDir("factory-tell-pm-");
@@ -96,6 +109,18 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 		return { status: result.status, stderr: result.stderr };
 	}
 
+	/** bin/epic-owner-pane for a Bead, its key=value lines read back into a record by key. */
+	function runEpicOwnerPane(bead: string, cwd: string): EpicOwnerPaneAnswer {
+		const result = spawnSync(epicOwnerPane, [bead], { cwd, encoding: "utf8", env: env() });
+		const fields: Record<string, string> = {};
+
+		for (const line of result.stdout.split("\n").filter(Boolean)) {
+			fields[line.slice(0, line.indexOf("="))] = line.slice(line.indexOf("=") + 1);
+		}
+
+		return { status: result.status, fields };
+	}
+
 	/** The command a Workflow's last node runs: the pane is the message's first field. */
 	function runWorkflowNotice(runMessage: string, notice: string): Result {
 		const result = spawnSync("/bin/sh", ["-c", '"$0" "${ARGUMENTS%% · *}" "$1"', tellPm, notice], {
@@ -116,7 +141,7 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); bead=data.get(sy
 
 	const herdrCalls = () => (fs.existsSync(herdrLog) ? fs.readFileSync(herdrLog, "utf8") : "");
 
-	return { root, home, runTellPm, runWorkflowNotice, noticeFile, accumulatedFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
+	return { root, home, runTellPm, runEpicOwnerPane, runWorkflowNotice, noticeFile, accumulatedFile, noticeLines, herdrCalls, setPanes, beads, managerUsed, project };
 }
 
 void test("tell-pm appends one dated line to the pane's Notice file and types nothing into any pane", () => {
@@ -245,17 +270,44 @@ void test("tell-pm given an Epic id leaves the Notice for the running Epic Manag
 	// dashes, so no hand-built name can slip (fac-mre8.26).
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.beads(epicBead);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", {}, project);
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(fs.readFileSync(harness.noticeFile("em-pi-links-pi-links-age-1"), "utf8"), /Please record the demo\./);
 	assert.equal(fs.existsSync(harness.noticeFile("pi-links-age.1")), false, "no file is named for the Epic id itself");
+});
+
+void test("epic-owner-pane names the Epic, its Epic Owner's pane and whether it runs, as key=value lines", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads({
+		"pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" },
+		"pi-links-age.1.1": { id: "pi-links-age.1.1", issue_type: "task", parent: "pi-links-age.1" },
+	});
+	harness.setPanes([{ label: "eo-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" }]);
+
+	const forEpic = harness.runEpicOwnerPane("pi-links-age.1", project);
+	const forTask = harness.runEpicOwnerPane("pi-links-age.1.1", project);
+
+	assert.equal(forEpic.status, 0);
+	assert.deepEqual(forEpic.fields, { epic: "pi-links-age.1", pane: "eo-pi-links-pi-links-age-1", state: "running" });
+	assert.deepEqual(forTask.fields, forEpic.fields, "a Bead under the Epic names the same Epic and Owner");
+});
+
+void test("epic-owner-pane says stopped when no Epic Owner pane has an agent in it", () => {
+	const harness = makeHarness();
+	const project = harness.project("pi-links");
+	harness.beads(epicBead);
+	harness.setPanes([{ label: "eo-pi-links-pi-links-age-1", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" }]);
+
+	const result = harness.runEpicOwnerPane("pi-links-age.1", project);
+
+	assert.equal(result.status, 0);
+	assert.equal(result.fields.state, "stopped");
+	assert.equal(result.fields.pane, "eo-pi-links-pi-links-age-1", "the Owner's pane is named even while it does not run");
 });
 
 void test("tell-pm given a Bead under an Epic leaves the Notice for that Epic's running Epic Manager", () => {
@@ -283,11 +335,8 @@ void test("tell-pm \"<epic id>\" from that Epic's Epic Manager pane leaves the N
 	// main checkout instead of coming back to the sender (fac-as77.35).
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.beads(epicBead);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1", "Epic pi-links-age.1 is ready to land on develop.", { FACTORY_PM_AGENT: "em-pi-links-pi-links-age-1" }, project);
 
@@ -302,7 +351,7 @@ void test("tell-pm \"<epic id>\" from that Epic's Epic Manager pane leaves the N
 	// eo- pane bin/pm-pane names for that Epic, instead of the Project Manager.
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.beads(epicBead);
 	harness.setPanes([
 		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 		{ label: "eo-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
@@ -323,12 +372,9 @@ void test("tell-pm \"<epic id>\" from that Epic's Epic Manager pane leaves the N
 	// once used (.status) but no pane running now does not turn the Notice.
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.beads(epicBead);
 	harness.managerUsed("eo-pi-links-pi-links-age-1");
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1", "Epic pi-links-age.1 is ready to land on develop.", { FACTORY_PM_AGENT: "em-pi-links-pi-links-age-1" }, project);
 
@@ -344,7 +390,7 @@ void test("tell-pm \"<epic id>\" from an Epic Owner pane leaves the Notice for a
 	// runs, not its Epic Manager below it.
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.beads(epicBead);
 	harness.setPanes([
 		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 		{ label: "eo-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
@@ -364,11 +410,8 @@ void test("tell-pm \"<epic id>\" from an Epic Owner pane leaves the Notice for a
 void test("tell-pm \"<epic id>\" from the Project Manager pane still leaves the Notice for that Epic's Epic Manager", () => {
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.beads(epicBead);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", { FACTORY_PM_AGENT: "pm-pi-links" }, project);
 
@@ -380,11 +423,8 @@ void test("tell-pm \"<epic id>\" from the Project Manager pane still leaves the 
 void test("tell-pm \"<epic id>\" with FACTORY_PM_AGENT unset still leaves the Notice for that Epic's Epic Manager", () => {
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.beads(epicBead);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1", "Please record the demo.", {}, project);
 
@@ -399,7 +439,7 @@ void test("tell-pm \"<epic id>\" from another Epic's Epic Manager pane still lea
 	// Epic's Epic Manager, as the Epic-id form does today.
 	const harness = makeHarness();
 	const project = harness.project("pi-links");
-	harness.beads({ "pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" } });
+	harness.beads(epicBead);
 	harness.setPanes([
 		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
 		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
@@ -420,10 +460,7 @@ void test("tell-pm given a Bead under an Epic from that Epic's Epic Manager pane
 		"pi-links-age.1": { id: "pi-links-age.1", issue_type: "epic" },
 		"pi-links-age.1.1": { id: "pi-links-age.1.1", issue_type: "task", parent: "pi-links-age.1" },
 	});
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("pi-links-age.1.1", "Epic pi-links-age.1 is ready to land on develop.", { FACTORY_PM_AGENT: "em-pi-links-pi-links-age-1" }, project);
 
@@ -440,10 +477,7 @@ void test("tell-pm refuses a pane name no Manager has used, writes no file, and 
 	const project = harness.project("pi-links");
 	harness.managerUsed("pm-pi-links");
 	harness.managerUsed("pm-other");
-	harness.setPanes([
-		{ label: "pm-pi-links", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
-		{ label: "em-pi-links-pi-links-age-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
-	]);
+	harness.setPanes(projectManagerAndEpicManager);
 
 	const result = harness.runTellPm("em-pi-links-pi-links-age.1", "Please record the demo.", {}, project);
 

@@ -1356,6 +1356,88 @@ void test("pm-pane names every project pm-<folder>, whatever folders surround it
 	}
 });
 
+void test("pm-pane --kind names the Manager kind a pane label carries, and nothing for any other label", () => {
+	// The one place that knows a Manager label's grammar: every reader asks it, so no
+	// script spells out the pm-, em-, eo- and gm prefixes itself. A bare gm and any
+	// gm- label are the GM; a label of no Manager's kind prints nothing and exits 0,
+	// so a reader tests for an empty answer.
+	const cases: Array<[string, string]> = [
+		["pm-factory", "pm"],
+		["em-factory-fac-1", "em"],
+		["eo-factory-fac-1", "eo"],
+		["gm", "gm"],
+		["gm-backup", "gm"],
+		["zsh", ""],
+		["pmx", ""],
+		["", ""],
+	];
+
+	for (const [label, kind] of cases) {
+		const done = spawnSync(path.join(repoRoot, "bin", "pm-pane"), ["--kind", label], { encoding: "utf8" });
+
+		assert.equal(done.status, 0, `${label}: ${done.stderr}`);
+		assert.equal(done.stdout, kind === "" ? "" : `${kind}\n`, `the kind of "${label}"`);
+	}
+});
+
+type ListedPane = { label: string; agent?: string; pane_id: string; workspace_id: string; tab_id: string };
+
+/** herdr's `pane list` answer, its panes under `result` or at the top. */
+type PaneListBody = { result: { panes: Array<ListedPane> } } | { panes: Array<ListedPane> };
+
+/** A herdr stand-in on PATH answering `pane list` with this body, for bin/pm-find-manager. */
+function findManager(body: PaneListBody, args: Array<string>) {
+	const root = scratchDir("factory-find-manager-");
+	const bin = path.join(root, "bin");
+	fs.mkdirSync(bin, { recursive: true });
+	fs.writeFileSync(path.join(bin, "herdr"), `#!/bin/sh\n[ "$1 $2" = "pane list" ] && cat ${path.join(root, "list.json")}\nexit 0\n`, { mode: 0o755 });
+	fs.writeFileSync(path.join(root, "list.json"), JSON.stringify(body));
+	const done = spawnSync(path.join(repoRoot, "bin", "pm-find-manager"), args, { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+
+	return { status: done.status, stdout: done.stdout };
+}
+
+const listedPanes = [
+	{ label: "em-repo-fac-1", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+	{ label: "em-repo-fac-1", agent: "pi", pane_id: "w1:p2", workspace_id: "w1", tab_id: "w1:t2" },
+	{ label: "em-repo-fac-2", pane_id: "w1:p3", workspace_id: "w1", tab_id: "w1:t3" },
+];
+
+void test("pm-find-manager --pane-id prints the first running pane carrying the label", () => {
+	const found = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-1"]);
+
+	assert.equal(found.status, 0);
+	assert.equal(found.stdout, "w1:p1\n");
+});
+
+void test("pm-find-manager --pane-id skips the pane named as the caller's own, as the workspace-and-tab form does", () => {
+	const beside = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-1", "w1:p1"]);
+
+	assert.equal(beside.status, 0);
+	assert.equal(beside.stdout, "w1:p2\n");
+});
+
+void test("pm-find-manager --pane-id reads a pane list whose panes stand at the top, as the workspace-and-tab form does", () => {
+	const found = findManager({ panes: listedPanes }, ["--pane-id", "em-repo-fac-1"]);
+
+	assert.equal(found.status, 0);
+	assert.equal(found.stdout, "w1:p1\n");
+});
+
+void test("pm-find-manager --pane-id exits 1 for a pane with no agent in it and prints nothing", () => {
+	const found = findManager({ result: { panes: listedPanes } }, ["--pane-id", "em-repo-fac-2"]);
+
+	assert.equal(found.status, 1);
+	assert.equal(found.stdout, "");
+});
+
+void test("pm-find-manager still prints the workspace and tab ids with no flag", () => {
+	const found = findManager({ result: { panes: listedPanes } }, ["em-repo-fac-1"]);
+
+	assert.equal(found.status, 0);
+	assert.equal(found.stdout, "w1 w1:t1\n", "the two-token line a caller splits is unchanged");
+});
+
 void test("project-manager/start starts the same Project Manager as pm", () => {
 	const h = makeHarness();
 	const viaPm = h.run(path.join(repoRoot, "project-manager", "pm"));

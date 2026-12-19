@@ -1798,88 +1798,49 @@ void test("factory answer for an Epic Owner that is not running starts that Epic
 	}
 });
 
-void test("factory answer for an eo- pane whose Epic is closed starts the project's Project Manager instead", () => {
-	// Starting an Epic Owner for a closed Epic would resume finished work: the
-	// otherwise case, the project's Project Manager, is started and told instead,
-	// as for an em- pane (fac-as77.81.3).
-	const mac = makeMac();
+// Starting an Epic Manager or Epic Owner for a closed Epic would resume finished work:
+// the otherwise case, the project's Project Manager, is started and told instead
+// (fac-mre8.35, fac-as77.81.3).
+for (const role of ["em", "eo"]) {
+	void test(`factory answer for an ${role}- pane whose Epic is closed starts the project's Project Manager instead`, () => {
+		const mac = makeMac();
 
-	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {
-					"fac-9": [
-						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
-					],
+		try {
+			const repo = mac.project("calc");
+			mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+			mac.beads({
+				[repo]: {
+					list: [],
+					comments: {
+						"fac-9": [
+							{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", `${role}-calc-fac-epic`) },
+						],
+					},
+					labels: { "fac-9": ["waiting-on-human"] },
+					show: {
+						"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+						"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
+					},
 				},
-				labels: { "fac-9": ["waiting-on-human"] },
-				show: {
-					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
-					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
-				},
-			},
-		});
-		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
-		mac.setEnv({
-			HERDR_PANES: "[]",
-			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
-			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
-		});
+			});
+			const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+			mac.setEnv({
+				HERDR_PANES: "[]",
+				HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+				HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+			});
 
-		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+			const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
 
-		assert.equal(result.status, 0, result.stderr);
-		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
-		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
-		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
-
-void test("factory answer for an em- pane whose Epic is closed starts the project's Project Manager instead", () => {
-	// Starting an Epic Manager for a closed Epic would resume finished work: the otherwise
-	// case, the project's Project Manager, is started and told instead (fac-mre8.35).
-	const mac = makeMac();
-
-	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {
-					"fac-9": [
-						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
-					],
-				},
-				labels: { "fac-9": ["waiting-on-human"] },
-				show: {
-					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
-					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
-				},
-			},
-		});
-		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
-		mac.setEnv({
-			HERDR_PANES: "[]",
-			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
-			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
-		});
-
-		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
-		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
-		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
-});
+			assert.equal(result.status, 0, result.stderr);
+			assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
+			assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+			assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
 
 void test("factory answer whose Manager cannot be started still records the answer, ends well and says no Manager is running to act on it", () => {
 	// The answer is state first: herdr refuses to ready the Project Manager, so no Notice
@@ -2415,6 +2376,30 @@ void test("factory answer rejects a gate with the Human's words as Archon's reas
 	}
 });
 
+/** A project "calc" whose Bead fac-9.1 sits in the open Epic fac-9, with gate Run run-a started from its Epic Manager's pane. */
+function epicGateProject(mac: Mac): string {
+	const repo = mac.project("calc");
+	mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+	mac.beads({
+		[repo]: {
+			list: [],
+			comments: {},
+			show: {
+				"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
+				"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
+			},
+		},
+	});
+	mac.archon({
+		[repo]: {
+			items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+			runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
+		},
+	});
+
+	return repo;
+}
+
 void test("factory answer leaves a rejected gate's Notice in its Epic Owner's pane and nothing in its Epic Manager's, when the Owner runs", () => {
 	// The Human rejects from a screen or the phone, so factory answer is the first place the
 	// rejection is told: with a running Epic Owner it goes there, as the Run's ending Notice
@@ -2423,24 +2408,7 @@ void test("factory answer leaves a rejected gate's Notice in its Epic Owner's pa
 	const mac = makeMac();
 
 	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {},
-				show: {
-					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
-					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
-				},
-			},
-		});
-		mac.archon({
-			[repo]: {
-				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
-				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
-			},
-		});
+		const repo = epicGateProject(mac);
 		mac.setEnv({
 			HERDR_PANES: JSON.stringify([
 				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
@@ -2473,24 +2441,7 @@ void test("factory answer leaves an approved gate's Notice in its Epic Manager's
 	const mac = makeMac();
 
 	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {},
-				show: {
-					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
-					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
-				},
-			},
-		});
-		mac.archon({
-			[repo]: {
-				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
-				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
-			},
-		});
+		const repo = epicGateProject(mac);
 		mac.setEnv({
 			HERDR_PANES: JSON.stringify([
 				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
@@ -2524,24 +2475,7 @@ void test("factory answer leaves a rejected gate's Notice in its Epic Manager's 
 	const mac = makeMac();
 
 	try {
-		const repo = mac.project("calc");
-		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
-		mac.beads({
-			[repo]: {
-				list: [],
-				comments: {},
-				show: {
-					"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
-					"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
-				},
-			},
-		});
-		mac.archon({
-			[repo]: {
-				items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
-				runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
-			},
-		});
+		const repo = epicGateProject(mac);
 		mac.setEnv({
 			HERDR_PANES: JSON.stringify([
 				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },

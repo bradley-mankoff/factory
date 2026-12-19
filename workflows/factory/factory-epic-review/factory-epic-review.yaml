@@ -436,10 +436,8 @@ nodes:
   # clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its
   # `factory:` prefix, is left in the `landing` note bin/finish reads; that last line
   # names the landing's reason, the outcome and every step left, the merged branch
-  # left on origin included, so the Notice carries them all and the Project Manager
-  # finishes those steps from the Notice: bin/finish sends a landed review's Notice
-  # to the Project Manager's pane whether or not the landing closed the Epic Owner's
-  # tab, since a failed tab close is one of those steps
+  # left on origin included, so the Notice carries them all; where bin/finish sends a
+  # landed review's Notice is stated in bin/finish's header
   # (fac-as77.77, fac-as77.81.7, fac-as77.81.8).
   # `factory land`
   # gives its bin/land call this Run's artifacts folder, so a failing squash check there

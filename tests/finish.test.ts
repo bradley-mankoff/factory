@@ -346,27 +346,38 @@ void test("a rejected gated Run whose Human gave no reason still says it was rej
 	);
 });
 
+/**
+ * A gated Run of this workflow, started from the Epic Manager pane of Epic fac-1 for its Bead
+ * fac-1.1, run through bin/finish while the Epic Manager's pane runs, with the Epic Owner's
+ * too when `running` is "both". Returns the result and the two pane names.
+ */
+function runGatedUnderEpic(h: Harness, workflow: string, running: "both" | "manager") {
+	const ownerPane = h.managerPane("fac-1", "eo");
+	const emPane = h.managerPane("fac-1");
+
+	const result = h.run(workflow, {
+		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
+		...h.beads({
+			"fac-1": { id: "fac-1", issue_type: "epic" },
+			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
+		}),
+		...h.runningPanes(running === "both" ? [emPane, ownerPane] : [emPane]),
+	});
+
+	return { result, ownerPane, emPane };
+}
+
 void test("a rejected gated Run's Notice goes to its Epic's running Epic Owner and nothing to its Epic Manager", () => {
 	// A rejection needs judgment about the rework, so it goes to the Epic Owner rather
 	// than back to the Epic Manager that started the Run, which hears nothing until
 	// the Owner tells it the next step (fac-as77.81.4). The Epic Manager started this
 	// Run from its own pane, and its Epic's Owner pane is running beside it.
 	const h = makeHarness();
-	const epic = "fac-1";
-	const ownerPane = h.managerPane(epic, "eo");
-	const emPane = h.managerPane(epic);
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const result = h.run("factory-build-gated", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
-		...h.runningPanes([emPane, ownerPane]),
-	});
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
@@ -382,19 +393,9 @@ void test("an approved gated Run's Notice goes to its Epic Manager even while it
 	// copy (fac-as77.81.4). The gate approved, the land node landed, and the landing
 	// note is the ending the Notice reports.
 	const h = makeHarness();
-	const epic = "fac-1";
-	const ownerPane = h.managerPane(epic, "eo");
-	const emPane = h.managerPane(epic);
 	h.note("landing", "merged pull request https://github.com/example/factory/pull/7 into main\n");
 
-	const result = h.run("factory-build-gated", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
-		...h.runningPanes([emPane, ownerPane]),
-	});
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
@@ -410,21 +411,11 @@ void test("a rejected gated Run's Notice stays with its Epic Manager when no Epi
 	// its Epic Manager, which decides the rework as it did before Owners existed
 	// (fac-as77.81.4).
 	const h = makeHarness();
-	const epic = "fac-1";
-	const ownerPane = h.managerPane(epic, "eo");
-	const emPane = h.managerPane(epic);
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const result = h.run("factory-build-gated", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
-		...h.runningPanes([emPane]),
-	});
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "factory-build-gated", "manager");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
@@ -439,21 +430,11 @@ void test("a rejected Run of a person's own gated Workflow leaves its Notice for
 	// and leaving the same `rejected` note at its gate: the rejection still needs the Owner's
 	// judgment, so the note, not the Workflow's name, routes the Notice (fac-as77.81.4).
 	const h = makeHarness();
-	const epic = "fac-1";
-	const ownerPane = h.managerPane(epic, "eo");
-	const emPane = h.managerPane(epic);
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
 
-	const result = h.run("calc-build-gated", {
-		ARGUMENTS: `${emPane} \u00b7 fac-1.1`,
-		...h.beads({
-			"fac-1": { id: "fac-1", issue_type: "epic" },
-			"fac-1.1": { id: "fac-1.1", issue_type: "task", parent: "fac-1" },
-		}),
-		...h.runningPanes([emPane, ownerPane]),
-	});
+	const { result, ownerPane, emPane } = runGatedUnderEpic(h, "calc-build-gated", "both");
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(

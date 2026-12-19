@@ -5,11 +5,12 @@
 #   epic-owner-pane <bead id>
 #   epic-owner-pane --main-checkout
 #
-# With a Bead id it prints three lines: the Epic holding the Bead (the id itself when bd
-# calls it an Epic), the Epic Owner's pane name from bin/pm-pane with eo, and `running`
-# or `stopped` by bin/pm-find-manager. A pane herdr cannot be asked about is `stopped`,
-# so a caller then keeps the pane it started from, as every ending always has. It exits 1
-# when bd cannot name an Epic for the id, naming nothing.
+# With a Bead id it prints three key=value lines: epic=, the Epic holding the Bead (the id
+# itself when bd calls it an Epic); pane=, the Epic Owner's pane name from bin/pm-pane with
+# eo; and state=, `running` or `stopped` by bin/pm-find-manager. A reader takes each by its
+# key, never by line number, so a line added later breaks no reader. A pane herdr cannot be
+# asked about is `stopped`, so a caller then keeps the pane it started from, as every ending
+# always has. It exits 1 when bd cannot name an Epic for the id, printing nothing.
 #
 # --main-checkout prints the project's main checkout: the folder bin/pm-pane names panes
 # from and bd reads Beads in, whatever checkout (the main one or an Epic Manager's
@@ -76,6 +77,6 @@ case $1 in
 	else
 		state=stopped
 	fi
-	printf '%s\n%s\n%s\n' "$epic" "$owner_pane" "$state"
+	printf 'epic=%s\npane=%s\nstate=%s\n' "$epic" "$owner_pane" "$state"
 	;;
 esac

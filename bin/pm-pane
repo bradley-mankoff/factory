@@ -23,6 +23,23 @@
 # the Owner and the Epic Manager of one Epic sit in one tab beside each other, each
 # under its own name, so a Notice or a running-pane check never mixes the two up. Any
 # other third argument exits 2 naming the role, so a mistyped role never reads as em.
+#
+#   pm-pane --kind <label>
+#
+# Prints the Manager kind a pane label carries -- pm, em, eo or gm, a bare gm and any gm-
+# label both the GM -- or nothing, exiting 0, for a label of no Manager's kind. This is the
+# one place that knows the label grammar the names above make, so a reader that must tell
+# one Manager from another (bin/tell-pm, bin/finish, bin/factory) asks here rather than
+# spelling the prefixes out.
+if [ "${1:-}" = --kind ]; then
+	case ${2:-} in
+	pm-*) echo pm ;;
+	em-*) echo em ;;
+	eo-*) echo eo ;;
+	gm | gm-*) echo gm ;;
+	esac
+	exit 0
+fi
 path=${1%/}
 [ -n "$path" ] || path=/
 if [ -d "$path" ]; then

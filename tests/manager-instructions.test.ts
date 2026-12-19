@@ -358,7 +358,8 @@ void test("the Project Manager file says its words to the Human are routing a ne
 void test("the Epic Manager file says its words to the Human stay inside its own Epic, with no still-running or done lines about other work (fac-as77.81.1)", () => {
 	const text = flat(em());
 	assert.match(text, /Your words to the Human stay inside this Epic: its Beads' demo gates, and nothing else\./, "the Epic Manager's own words stay inside its Epic and reach nothing but demo gates (fac-as77.81.7)");
-	assert.match(text, /get no line from you calling it still running or done/, "the Epic Manager sends no still-running or done line about another Epic's or its Project Manager's work");
+	assert.doesNotMatch(text, /still running or done/, "the still-running and done rule is stated once, in the shared file");
+	assert.match(flat(shared()), /another Epic's work and the Project Manager's own work are another agent's work/, "the shared file names another Epic's and the Project Manager's work as work an Epic Manager or Owner speaks of no line about");
 });
 
 void test("the Spec states the who-speaks-about-what rule for the Project Manager and the GM (fac-as77.81.1)", () => {

@@ -749,6 +749,16 @@ function ownerRun(h: ReturnType<typeof makeHarness>) {
 	};
 }
 
+/** Opens the Epic, so its Owner starts, then runs em as that Owner so the Epic Manager starts below it. Both runs must end well; the Epic Manager's run comes back. */
+function startEpicManagerBelowOwner(h: ReturnType<typeof makeHarness>) {
+	const opened = h.run();
+	assert.equal(opened.status, 0, opened.stderr);
+	const started = h.run(ownerRun(h));
+	assert.equal(started.status, 0, started.stderr);
+
+	return started;
+}
+
 /** Points origin at a folder that is not there, so fetching it fails, as a dropped connection or an expired sign-in makes it fail (fac-as77.71.1). */
 function breakOriginFetch(repo: string): void {
 	git(repo, "remote", "set-url", "origin", path.join(path.dirname(repo), "no-such-remote.git"));
@@ -1310,11 +1320,7 @@ void test("an Epic Manager started below its Epic Owner loads only its own role'
 
 	writeEveryManagerSkill(h.factory);
 
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const result = h.run(ownerRun(h));
-
-	assert.equal(result.status, 0, result.stderr);
+	const result = startEpicManagerBelowOwner(h);
 	const launch = readLaunch(result.capture);
 	assert.ok(launch.args.includes("--no-skills"), "pi discovers no skill the launcher did not name");
 	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
@@ -1342,11 +1348,7 @@ void test("an Epic Manager still loads the project's own skills from its worktre
 	git(h.repo, "push", "-q", "origin", "develop");
 	git(h.repo, "checkout", "-q", "main");
 
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const result = h.run(ownerRun(h));
-
-	assert.equal(result.status, 0, result.stderr);
+	const result = startEpicManagerBelowOwner(h);
 	const launch = readLaunch(result.capture);
 	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
 	assert.deepEqual(
@@ -1371,11 +1373,7 @@ void test("an Epic Manager still loads the skills a pi package ships, from a loc
 	fs.writeFileSync(path.join(pkgRoot, "package.json"), `${JSON.stringify({ name: "local-pkg", pi: { skills: ["./skills"] } })}\n`);
 	fs.writeFileSync(path.join(h.factory, "pm-agent", "settings.json"), `${JSON.stringify({ packages: ["../local-pkg"] })}\n`);
 
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const result = h.run(ownerRun(h));
-
-	assert.equal(result.status, 0, result.stderr);
+	const result = startEpicManagerBelowOwner(h);
 	const launch = readLaunch(result.capture);
 	const skillsFolder = path.join(h.factory, "pm-agent", "skills");
 	assert.deepEqual(
@@ -1390,11 +1388,7 @@ void test("an Epic Manager still loads the skills a pi package ships, from a loc
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 	const h = makeHarness({ ...standardFixture(), profileLines: profileLines("EM_MODEL=test-provider/em-model") });
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const result = h.run(ownerRun(h));
-
-	assert.equal(result.status, 0, result.stderr);
+	const result = startEpicManagerBelowOwner(h);
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.env.PM_MODEL, "test-provider/em-model");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/em-model"]);
@@ -1402,11 +1396,7 @@ void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
 
 void test("the EM starts on chain/em with no fallback when the Chains file names no em", () => {
 	const h = makeHarness({ ...standardFixture(), chains: { pm: [{ model: "test-provider/pm-chain-model", thinking: "high" }] } });
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const result = h.run(ownerRun(h));
-
-	assert.equal(result.status, 0, result.stderr);
+	const result = startEpicManagerBelowOwner(h);
 	const launch = readLaunch(result.capture);
 	assert.equal(launch.env.PM_MODEL, "chain/em", "the EM starts on its own Chain, with no fallback to the Project Manager's model");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
@@ -1584,10 +1574,7 @@ void test("em again after the Epic Owner stopped reuses its worktree and branch 
 
 void test("em for an Epic with an Owner whose Epic Manager runs and whose Owner does not starts the Owner again in the Epic Manager's tab, in the pane above it, on the Owner's own last session", () => {
 	const h = makeHarness();
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const startedEm = h.run(ownerRun(h));
-	assert.equal(startedEm.status, 0, startedEm.stderr);
+	startEpicManagerBelowOwner(h);
 	// The Owner's own session is the one its opening start recorded, told from the Epic
 	// Manager's session in their shared worktree folder by its first message.
 	const encodedWorktree = fs.realpathSync(h.worktree).replace(/^\//, "").replaceAll(/[/\\:]/g, "-");
@@ -1634,10 +1621,7 @@ void test("em for an Epic with an Owner whose Epic Manager runs and whose Owner 
 
 void test("em for an Epic with an Owner whose Epic Manager and Owner both run starts nothing and jumps to their tab", () => {
 	const h = makeHarness();
-	const opened = h.run();
-	assert.equal(opened.status, 0, opened.stderr);
-	const startedEm = h.run(ownerRun(h));
-	assert.equal(startedEm.status, 0, startedEm.stderr);
+	startEpicManagerBelowOwner(h);
 
 	const result = h.run();
 

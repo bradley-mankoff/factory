@@ -1533,21 +1533,30 @@ void test("factory land names a failed Epic pane close in its last line as a ste
 	}
 });
 
-void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Manager closes the tab once, both panes with it", () => {
-	// An Epic opened with an Owner holds the Owner in the top pane and the Epic Manager
-	// below it in one tab: landing closes that whole tab, not the Epic Manager's pane
-	// alone, so no idle Owner is left behind (fac-as77.81.6).
+/** Lands the Epic from a Mac whose one tab holds an Epic Owner and an Epic Manager, asserts the landing itself (it ends well, develop moves, the Epic closes), then hands the Mac and the result to `check` for what each test is about. */
+function landEpicHeldByOwnerAndManager(env: Record<string, string>, check: (mac: Mac, result: { stdout: string }) => void): void {
 	const mac = makeMac({ ownerPane: true });
 
 	try {
 		mac.approveEpicReview();
 		const before = ref(mac, "develop");
 
-		const result = mac.run(["land", epic]);
+		const result = mac.run(["land", epic], { env });
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
 		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+		check(mac, result);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+}
+
+void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Manager closes the tab once, both panes with it", () => {
+	// An Epic opened with an Owner holds the Owner in the top pane and the Epic Manager
+	// below it in one tab: landing closes that whole tab, not the Epic Manager's pane
+	// alone, so no idle Owner is left behind (fac-as77.81.6).
+	landEpicHeldByOwnerAndManager({}, (mac, result) => {
 		assert.deepEqual(
 			mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close")),
 			["tab close w1:t9"],
@@ -1555,26 +1564,14 @@ void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Man
 		);
 		assert.match(result.stdout, /closed the Epic's tab w1:t9/, "the output names the closed tab");
 		assert.ok(!existsSync(mac.epicWorktree), "the clean worktree is removed");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
+	});
 });
 
 void test("factory land closes both the Epic Owner's pane and the Epic Manager's pane when herdr names no tab for them", () => {
 	// Neither pane carries a tab id in herdr's list, so there is no tab to close by id:
 	// both panes standing in the Epic's tab are closed themselves, where closing only
 	// the Epic Manager's pane would leave its Epic Owner standing (fac-as77.81.6).
-	const mac = makeMac({ ownerPane: true });
-
-	try {
-		mac.approveEpicReview();
-		const before = ref(mac, "develop");
-
-		const result = mac.run(["land", epic], { env: { HERDR_NO_TAB_ID: "1" } });
-
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.notEqual(ref(mac, "develop"), before, "develop moved: the Epic branch landed");
-		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
+	landEpicHeldByOwnerAndManager({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
 		assert.deepEqual(
 			new Set(mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close"))),
 			new Set(["pane close w1:p8", "pane close w1:p9"]),
@@ -1582,9 +1579,7 @@ void test("factory land closes both the Epic Owner's pane and the Epic Manager's
 		);
 		assert.match(result.stdout, /closed the Epic's pane w1:p8 \(eo-repo-fac-9\)/, "the output names the Epic Owner's closed pane");
 		assert.match(result.stdout, /closed the Epic's pane w1:p9 \(em-repo-fac-9\)/, "the output names the Epic Manager's closed pane");
-	} finally {
-		rmSync(mac.dir, { recursive: true, force: true });
-	}
+	});
 });
 
 void test("factory land names a missing herdr in its last line as a step left for the Manager that started the review", () => {

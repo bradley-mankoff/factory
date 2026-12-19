@@ -65,11 +65,19 @@ pi=$factory/commands/pi
 # EM_MODEL below, the EM starts on the em role's Chain (by default) and leads its
 # worktree (fac-as77.1.3); the Owner starts on the pm role's Chain, as the Project
 # Manager does, and leads the same worktree (fac-as77.81.2).
-em_epic=${FACTORY_EM_EPIC:-}
-eo_epic=${FACTORY_EO_EPIC:-}
-# The Epic either lead role leads, the Epic Manager's where both names somehow stand:
-# the checks below that treat the two roles alike read this one name.
-lead_epic=${em_epic:-$eo_epic}
+# The lead role is decided here once, as lead_role=em or eo (empty for a Project Manager),
+# with the Epic it leads in lead_epic, the Epic Manager's where both names somehow stand:
+# every check below derives its pane, role text, exports, skills and instructions file
+# from these two, never from the two variables again.
+lead_role=
+lead_epic=
+if [ -n "${FACTORY_EM_EPIC:-}" ]; then
+	lead_role=em
+	lead_epic=$FACTORY_EM_EPIC
+elif [ -n "${FACTORY_EO_EPIC:-}" ]; then
+	lead_role=eo
+	lead_epic=$FACTORY_EO_EPIC
+fi
 lead_branch=${FACTORY_PM_BRANCH:-}
 unset FACTORY_EM_EPIC FACTORY_EO_EPIC
 
@@ -166,10 +174,8 @@ unset SPEC_REVIEW mac_spec_review project_spec_review
 # name into the project's .archon/.env. A Project Manager's pane is pm-<folder> for
 # the checkout pm was run in. An EM's pane is em-<project>-<epic id> from the same
 # rule, its project the main checkout's: this worktree's folder is the Epic id.
-if [ -n "$em_epic" ]; then
-	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$em_epic")
-elif [ -n "$eo_epic" ]; then
-	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$eo_epic" eo)
+if [ -n "$lead_role" ]; then
+	pane=$("$factory/bin/pm-pane" "${main_checkout:-$PWD}" "$lead_epic" "$lead_role")
 else
 	pane=$("$factory/bin/pm-pane" "$PWD")
 fi
@@ -203,13 +209,11 @@ if manager_target=$("$factory/bin/pm-find-manager" "$pane" "$own_pane" 2>/dev/nu
 		echo "start: the Manager $pane is already running $manager_where" >&2
 		exit 1
 	fi
-	if [ -n "$em_epic" ]; then
-		manager_role="the Epic Manager for this Epic"
-	elif [ -n "$eo_epic" ]; then
-		manager_role="the Epic Owner for this Epic"
-	else
-		manager_role="the Project Manager for this checkout"
-	fi
+	case $lead_role in
+	em) manager_role="the Epic Manager for this Epic" ;;
+	eo) manager_role="the Epic Owner for this Epic" ;;
+	*) manager_role="the Project Manager for this checkout" ;;
+	esac
 	echo "start: $manager_role is already running as $pane $manager_where. Closing this pane and jumping there."
 	sleep 3
 	herdr workspace focus "$manager_workspace" >/dev/null 2>&1 || true
@@ -229,15 +233,18 @@ fi
 # the roles are set pi-chains' re-read registers the real model in its place and the
 # next prompt runs on it, with no restart (fac-as77.29.5). A Project Manager starts on
 # chain/pm the same way.
-if [ -n "$em_epic" ]; then
+case $lead_role in
+em)
 	PM_MODEL=$EM_MODEL
-	export FACTORY_EM_EPIC=$em_epic PM_MODEL
-elif [ -n "$eo_epic" ]; then
+	export FACTORY_EM_EPIC=$lead_epic PM_MODEL
+	;;
+eo)
 	# The Owner runs on the pm role's Chain (fac-as77.81.2): PM_MODEL already names it
 	# from the Profile or the pm default above, so only its Epic is exported here, and
 	# no EM_MODEL fallback ever reaches it.
-	export FACTORY_EO_EPIC=$eo_epic
-fi
+	export FACTORY_EO_EPIC=$lead_epic
+	;;
+esac
 
 # The branch an EM leads, and the Epic Owner leads beside it in the same worktree,
 # which the archon wrapper adds to each Run as --base (fac-02k). It is taken once,
@@ -374,7 +381,7 @@ done
 # and before any message. An Epic Owner loads the Project Manager's planning
 # skills (fac-as77.81.2): it plans, so it takes the pm role's skills with the
 # pm role's Chain, and no new role is named in the Chains file for it.
-if [ -n "$em_epic" ]; then
+if [ "$lead_role" = em ]; then
 	skill_role=em
 else
 	skill_role=pm
@@ -403,18 +410,13 @@ set -- --append-system-prompt "$factory/GLOSSARY.md" "$@"
 if [ -n "$lead_epic" ]; then
 	# Both lead roles fill the same two placeholders in their own file, so the one
 	# filling below serves either: only the file differs, by the role that leads.
-	if [ -n "$em_epic" ]; then
-		role_file=em.md
-	else
-		role_file=eo.md
-	fi
 	lead_instructions=$(LEAD_EPIC=$lead_epic LEAD_BRANCH=$FACTORY_PM_BRANCH python3 -c '
 import os, sys
 text = open(sys.argv[1], encoding="utf8").read()
 text = text.replace("<epic id>", os.environ["LEAD_EPIC"])
 text = text.replace("<branch>", os.environ["LEAD_BRANCH"])
 print(text, end="")
-' "$factory/project-manager/$role_file") || exit 1
+' "$factory/project-manager/$lead_role.md") || exit 1
 	set -- --append-system-prompt "$lead_instructions" "$@"
 else
 	# Prepended before the role file below, so the section stands after it in pi's
