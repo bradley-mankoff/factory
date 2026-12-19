@@ -204,6 +204,9 @@ void test("the Run node prompts carry the same conditional pi-soft-delete paragr
 /** The conventions a put-work-down paragraph states, whichever document carries the copy. */
 const assertPutWorkDownConventions = (paragraph: string): void => {
 	assert.match(paragraph, /`\/tmp\/<task name>\/`/);
+	assert.match(paragraph, /delete that folder before you end/);
+	assert.match(paragraph, /keeping only what a Bead comment, a findings file or a pushed branch already holds/);
+	assert.doesNotMatch(paragraph, /restart clears/);
 	assert.match(paragraph, /`git clone <repo> \/tmp\/<task name>\/<name>`/);
 	assert.match(paragraph, /never a linked worktree/);
 	assert.match(paragraph, /git worktree remove --force/);
