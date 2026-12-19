@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""tmp-sweep: deletes the stale scratch folders agents leave in /private/tmp (fac-as77.76.1).
+
+Agents put scratch files and throwaway clones under /tmp/<task name>/ and are told to
+delete them when the task is done, but a killed or forgotten agent leaves its folder
+behind, and macOS clears /tmp only at boot. On 2026-12-18 that filled a Mac's disk with
+138 GB. The login job factory.tmp-sweep runs this at login and every six hours as the
+safety net.
+
+It deletes each top-level folder that the person owns, that is not a symbolic link, that
+has no file inside changed in the last two days, and that no running process has open or
+uses as its working folder. lsof run as the person sees only the person's own processes,
+which are the ones that work in scratch folders the person owns. It never archives what it
+removes: scratch is throwaway by the Factory's own rule. It keeps system folders by name (com.apple*, herdr-*, archon-*,
+tmux-*) and any folder holding a git worktree that another repo still lists, so no live
+repo is left pointing at a missing folder.
+
+One line per removal, with the folder's size, goes to ~/Library/Logs/factory/tmp-sweep.log.
+FACTORY_TMP_SWEEP_DIR names another folder to sweep and exists only for tests.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+STALE_SECONDS = 2 * 24 * 3600
+KEPT_PREFIXES = ("com.apple", "herdr-", "archon-", "tmux-")
+
+
+def entries(folder):
+    """Every path inside the folder; a subfolder that cannot be listed is skipped by os.walk."""
+    for root, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            yield os.path.join(root, name)
+
+
+def lstat(path):
+    """The path's stat, or None when it vanished or cannot be read: scratch folders are live, so a
+    file deleted between the listing and the stat is ordinary and must never stop the sweep."""
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
+def stale(folder, now):
+    """Whether nothing in the folder, the folder itself included, changed in the last two days."""
+    top = lstat(folder)
+    if top is None:
+        return False
+    newest = top.st_mtime
+    for path in entries(folder):
+        info = lstat(path)
+        if info is not None:
+            newest = max(newest, info.st_mtime)
+        # One recent file keeps the folder, so the walk of a busy folder stops there.
+        if now - newest <= STALE_SECONDS:
+            return False
+    return now - newest > STALE_SECONDS
+
+
+def size(folder):
+    """Disk bytes the folder holds, each hardlinked file counted once as git's clones share them."""
+    seen = set()
+    total = 0
+    for path in entries(folder):
+        info = lstat(path)
+        if info is not None and (info.st_dev, info.st_ino) not in seen:
+            seen.add((info.st_dev, info.st_ino))
+            total += info.st_blocks * 512
+    return total
+
+
+def held_paths():
+    """Every path any of the person's processes has open or as its working folder, from lsof."""
+    try:
+        listing = subprocess.run(
+            ["lsof", "-nP", "-w", "-u", str(os.getuid()), "-F", "n"], capture_output=True, text=True
+        ).stdout
+    except OSError:
+        listing = ""
+    paths = [line[1:] for line in listing.splitlines() if line.startswith("n/")]
+    # Every process has a working folder, so an empty answer means lsof failed, and a sweep
+    # that cannot see what is open would delete a folder a process is using.
+    if not paths:
+        raise SystemExit("tmp-sweep: lsof listed no open files, so nothing was swept")
+    return paths
+
+
+def in_use(folder, held):
+    """Whether a process has the folder, or anything inside it, open or as its working folder."""
+    return any(path == folder or path.startswith(folder + os.sep) for path in held)
+
+
+def lists_worktree(folder):
+    """Whether a .git file inside the folder names a worktree that a repo outside it still lists."""
+    for root, dirs, files in os.walk(folder):
+        if ".git" not in files:
+            continue
+        try:
+            with open(os.path.join(root, ".git"), errors="replace") as handle:
+                first = handle.readline().strip()
+        except OSError:
+            continue
+        if not first.startswith("gitdir:"):
+            continue
+        gitdir = os.path.normpath(os.path.join(root, first[len("gitdir:"):].strip()))
+        # A submodule's or a clone's own .git file points back inside the folder, and
+        # nothing outside is left pointing at it.
+        if not gitdir.startswith(folder + os.sep) and os.path.isdir(gitdir):
+            return True
+    return False
+
+
+def remove(folder):
+    """Remove the folder, making each directory in it writable first so a read-only one cannot stop it."""
+    for root, dirs, _files in os.walk(folder):
+        for name in dirs:
+            path = os.path.join(root, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+    os.chmod(folder, 0o700)
+    shutil.rmtree(folder)
+
+
+def log_removal(log_path, folder, bytes_held):
+    """Append one line for a removal at once, so a later failure never leaves a removal unlogged."""
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    with open(log_path, "a") as log:
+        log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} removed {folder} {bytes_held} bytes\n")
+
+
+def main():
+    swept = os.path.realpath(os.environ.get("FACTORY_TMP_SWEEP_DIR") or "/private/tmp")
+    log_path = os.path.expanduser("~/Library/Logs/factory/tmp-sweep.log")
+    now = time.time()
+    held = held_paths()
+    for name in sorted(os.listdir(swept)):
+        folder = os.path.join(swept, name)
+        if name.startswith(KEPT_PREFIXES) or os.path.islink(folder) or not os.path.isdir(folder):
+            continue
+        info = lstat(folder)
+        if info is None or info.st_uid != os.getuid() or in_use(folder, held):
+            continue
+        if not stale(folder, now) or lists_worktree(folder):
+            continue
+        held_bytes = size(folder)
+        try:
+            remove(folder)
+        except OSError as error:
+            print(f"tmp-sweep: could not remove {folder}: {error}", file=sys.stderr)
+            continue
+        log_removal(log_path, folder, held_bytes)
+
+
+main()
