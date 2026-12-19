@@ -157,14 +157,21 @@ stands on the target is fast-forwarded to it and, when that worktree was the mai
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
 afterwards a landing that happened closes the Epic Bead with the landing as its
-reason (the pull request, or the squash onto the target), so no hand close is left
-for the Project Manager, and it closes the Epic Manager's tab through herdr and
+reason (the pull request, or the squash onto the target), and it closes the Epic
+Manager's tab through herdr and
 removes its worktree only when the worktree holds nothing the landing did not
 take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
-closes the Epic and its tab, and says in one sentence which worktree it kept and
-what it holds, so a person or a Manager can look before removing it
-(fac-as77.71.2). When every open child Bead of the Epic carries the
+closes the Epic and its tab, names in its last line which worktree it kept and
+what it holds so a person or a Manager can look before removing it, and still
+tells the GM the work reached main where the landing is on main, because the work
+reached main either way (fac-as77.71.2, fac-as77.77). Every step after the landing —
+marking the approval used, the develop label, closing or commenting the Epic, closing
+the tab, removing the worktree and telling the GM — runs even when an earlier one
+fails; the command's last line names the landing's reason, the outcome and each failed
+step as left for the Project Manager, and the landing still ends well (fac-as77.77).
+The Project Manager finishes the steps that line names from the Notice.
+When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
 child stands open — and still closes the tab and removes the worktree only when
@@ -924,12 +931,18 @@ def tell_gm_of_work_reaching_main(line):
     person next sends it a message (fac-as77.31.5). It runs only after the landing
     happened, so a failure here is a warning, never the landing command's failure: the
     work is already on main, and failing would invite a retry on an approval already spent.
+    True when the line was left, False when it was not, so a caller in `factory land` can
+    name telling the GM among the steps it left for the Project Manager (fac-as77.77).
     """
     if not tell_gm(line, accumulated=True):
         sys.stderr.write(
             f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
             "so the GM has not heard of it yet\n"
         )
+        return False
+    return True
+
+
 def sending_mac():
     """This Mac's name as the other Mac's GM will read it in its Notice: the hostname.
 
@@ -4033,23 +4046,29 @@ def landing_state(repo, bead):
 
 
 def label_bead(repo, bead, label, verb="add"):
-    """Adds or removes one label on a Bead in a repo, or ends the command naming the failure.
+    """Adds or removes one label on a Bead in a repo, or False when bd refused.
 
     A landing writes these labels in the main checkout it was run from, wherever the
-    caller stands, so the repo is named with -C rather than read from the folder.
+    caller stands, so the repo is named with -C rather than read from the folder. The
+    caller decides what a refusal means: after a landing that happened it is one more
+    step left for the Project Manager, never a reason to stop the steps after it
+    (fac-as77.77).
     """
     done = subprocess.run(["bd", "-C", repo, "label", verb, bead, label], capture_output=True, text=True)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
-        sys.exit(f"factory: could not {verb} the label {label} on {bead}")
+        sys.stderr.write(f"factory: could not {verb} the label {label} on {bead}\n")
+        return False
+    return True
 
 
 def close_bead(repo, bead, reason):
     """Closes one Bead in a repo with the reason given, or False when bd refused.
 
     The repo is named with -C, the way label_bead names it, so the caller stands
-    wherever it stands. The caller ends the command on False, naming what had
-    already happened, which this helper cannot know.
+    wherever it stands. The caller decides what a refusal means: after a landing that
+    happened it is one more step left for the Project Manager, never a reason to stop
+    the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "close", bead, "--reason", reason)
     if done.returncode != 0:
@@ -4061,8 +4080,9 @@ def comment_bead(repo, bead, text):
     """Adds one comment to a Bead in a repo, or False when bd refused.
 
     The repo is named with -C, the way close_bead names it, so the caller stands
-    wherever it stands. The caller ends the command on False, naming what had
-    already happened, which this helper cannot know.
+    wherever it stands. The caller decides what a refusal means: after a landing that
+    happened it is one more step left for the Project Manager, never a reason to stop
+    the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "comments", "add", bead, text)
     if done.returncode != 0:
@@ -4474,8 +4494,12 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
     ends — except that a refused landing which
     left a squash check's whole output there keeps that folder standing, at the
     path the refusal names, for the caller to read the failure from. This returns
-    (True, that line) — the merged pull request or the squash — or (False, '')
-    when bin/land refused. The note is the wording a Run's Bead record and an
+    (True, that line, left_steps) — the merged pull request or the squash, and the
+    steps bin/land itself left after the landing (the merged branch left on origin
+    when deleting it was refused, in bin/land's own sentence with git's reason) —
+    or (False, '', []) when bin/land refused. Its output is passed through to this
+    command's own, so a caller reads the landing as bin/land told it.
+    The note is the wording a Run's Bead record and an
     Epic's close reason share, read from the place bin/land writes it for a
     reader, not scraped from what it prints for a person. A caller that names a
     passed full check's record in `FULL_CHECK_PASSED_FILE` — the epic review's
@@ -4534,19 +4558,37 @@ def run_bin_land(worktree, base, arguments, main, extra=(), title=""):
         land_args += ["--title", title]
     refused = False
     try:
+        # Captured so the steps bin/land left after the landing can ride into
+        # `factory land`'s last line; passed through below, so the caller still
+        # reads the landing as bin/land told it (fac-as77.77).
+        # errors="replace", because bin/land prints a failing check's own output, which
+        # can hold bytes that are not UTF-8: decoding them strictly would crash here,
+        # before the refusal is recorded, and the finally below would then delete the
+        # folder holding squash-check-output that the refusal keeps (fac-as77.77.2).
         done = subprocess.run(
             land_args,
             cwd=worktree,
             env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
         )
+        sys.stdout.write(done.stdout or "")
+        sys.stdout.flush()
+        sys.stderr.write(done.stderr or "")
+        left_steps = []
+        for line in (done.stdout or "").splitlines():
+            if line.startswith("The merged branch ") and " was left on origin because deleting it failed" in line:
+                sentence = line.rstrip().rstrip(".")
+                left_steps.append(sentence[:1].lower() + sentence[1:])
         if done.returncode != 0:
             refused = True
-            return False, ""
+            return False, "", []
         try:
             with open(os.path.join(landing_artifacts_dir, "landing")) as note:
-                return True, note.read().strip()
+                return True, note.read().strip(), left_steps
         except OSError:
-            return True, ""
+            return True, "", left_steps
     finally:
         # A folder of this command's own goes away with the landing, unless the
         # landing was refused and a squash check's whole output stands in it: the
@@ -4572,36 +4614,53 @@ def close_em_tab(main, epic):
 
     The tab is the one whose pane carries the Epic Manager's name, found in the one
     `herdr pane list` its launcher reads panes from. A tab already gone is no failure:
-    the Epic has landed either way, and the line says so.
+    the Epic has landed either way, and the line says so. Returns True when the tab or
+    pane was closed or was already gone, and False when no herdr was found, herdr's pane
+    list could not be read, or herdr refused the close, so the caller names closing the
+    tab as a step left (fac-as77.77.2). A pane list that cannot be read is not a tab
+    already gone: herdr may hold the tab open still, so it is a failure like a refused
+    close, never evidence the tab stands closed.
     """
     pane = em_pane_name(main, epic)
     herdr = find_herdr()
     if not herdr:
         print(f"factory: no herdr was found, so the Epic Manager's tab ({pane}) was not closed.")
-        return
+        return False
+    panes = None
     try:
         listed = subprocess.run([herdr, "pane", "list"], capture_output=True, text=True)
-        data = json.loads(listed.stdout) if listed.returncode == 0 else None
+        if listed.returncode == 0:
+            data = json.loads(listed.stdout)
+            result = data.get("result") if isinstance(data, dict) else None
+            listed_panes = result.get("panes") if isinstance(result, dict) else None
+            if not isinstance(listed_panes, list):
+                listed_panes = data.get("panes") if isinstance(data, dict) else None
+            if isinstance(listed_panes, list):
+                panes = listed_panes
     except (OSError, ValueError):
-        data = None
-    result = data.get("result") if isinstance(data, dict) else None
-    panes = result.get("panes") if isinstance(result, dict) else None
-    if not isinstance(panes, list):
-        panes = data.get("panes") if isinstance(data, dict) else []
+        panes = None
+    if panes is None:
+        print(f"factory: herdr's pane list could not be read, so the Epic Manager's tab ({pane}) was not closed.")
+        return False
     tab = pane_id = None
     for entry in panes:
         if isinstance(entry, dict) and entry.get("label") == pane:
             tab = entry.get("tab_id")
             pane_id = entry.get("pane_id")
             break
-    if tab:
-        subprocess.run([herdr, "tab", "close", str(tab)], capture_output=True, text=True)
-        print(f"factory: closed the Epic Manager's tab {tab} ({pane}).")
-    elif pane_id:
-        subprocess.run([herdr, "pane", "close", str(pane_id)], capture_output=True, text=True)
-        print(f"factory: closed the Epic Manager's pane {pane_id} ({pane}).")
-    else:
-        print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
+    if tab or pane_id:
+        kind, target = ("tab", tab) if tab else ("pane", pane_id)
+        try:
+            closed = subprocess.run([herdr, kind, "close", str(target)], capture_output=True, text=True)
+        except OSError:
+            closed = None
+        if closed is not None and closed.returncode == 0:
+            print(f"factory: closed the Epic Manager's {kind} {target} ({pane}).")
+            return True
+        print(f"factory: closing the Epic Manager's {kind} {target} ({pane}) failed, so the {kind} stands open.")
+        return False
+    print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
+    return True
 
 
 def unsaved_files_in(worktree):
@@ -4664,6 +4723,21 @@ def remove_worktree(main, worktree):
     return not os.path.exists(worktree)
 
 
+def print_landing_line(summary, left_steps):
+    """Prints a landing's last line, naming every step left after it.
+
+    `factory land`'s last line is the one the epic review's land-epic node keeps
+    for bin/finish, so a step the landing could not finish is named here, in
+    that line and with the landing's reason and outcome, as left for the
+    Project Manager -- and never turns a landing that happened into a failed
+    command (fac-as77.77).
+    """
+    if left_steps:
+        steps_word = "that step is" if len(left_steps) == 1 else "those steps are"
+        summary += f", but {'; '.join(left_steps)}, so {steps_word} left for the Project Manager"
+    print(summary + ".")
+
+
 def land_epic(epic, onto=None):
     """Lands one Epic's branch on the named branch, or on the landing branch, after approval.
 
@@ -4686,7 +4760,16 @@ def land_epic(epic, onto=None):
     landing's one sentence, the Epic and tab still closed (fac-as77.71.2). When
     every open child Bead carries `after-landing`, the Epic instead stays open with
     a comment naming those children, and the tab and worktree go the same way,
-    the worktree removal only when it is clean (fac-mre8.49, fac-as77.71.2).
+    the worktree removal only when it is clean (fac-mre8.49, fac-as77.71.2). Every step
+    after the landing -- marking the approval used, the develop label, closing or
+    commenting the Epic, closing the tab, removing the worktree and telling the GM --
+    runs even when an earlier one fails; each failed step is named as left for the
+    Project Manager, and the landing still ends well, because it already happened
+    (fac-as77.77). The command's last line is the one the epic review's land-epic node
+    keeps for bin/finish, so that line names the landing's reason, the outcome, the
+    worktree's fate and every step left -- the merged branch left on origin included --
+    and the Run's Notice carries them all, from which the Project Manager finishes
+    those steps (fac-as77.77).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4753,18 +4836,27 @@ def land_epic(epic, onto=None):
     # Read now, before bin/land moves origin's refs, and used after the landing
     # below: commits origin does not have then (fac-as77.71.2).
     unpushed = commits_origin_does_not_have(worktree)
-    landed, landing_note = run_bin_land(
+    landed, landing_note, land_left_steps = run_bin_land(
         worktree, target, f"{em_pane_name(main, epic)} \u00b7 {epic}", main, title=landing_title
     )
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
-    # The landing happened, so the approval is spent: mark it used on the Epic, and where
-    # it landed on develop, record that develop carries the Epic until a promotion.
-    label_bead(main, epic, LANDING_USED)
-    if target == "develop":
-        label_bead(main, epic, CARRIED_ON_DEVELOP)
+    # The landing happened, so every step below runs even when an earlier one fails: a
+    # failure is named in the last line as a step left for the Project Manager, and never
+    # turns a landing that happened into a failed command, because the approval is already
+    # spent and a retry would land the Epic twice. That last line is the one the epic
+    # review's land-epic node keeps for bin/finish, so it carries every step left --
+    # bin/land's own first (the merged branch left on origin), then these -- with the
+    # landing's reason and the outcome (fac-as77.77).
+    left_steps = list(land_left_steps)
+    # The approval is spent: mark it used on the Epic, and where it landed on develop,
+    # record that develop carries the Epic until a promotion.
+    if not label_bead(main, epic, LANDING_USED):
+        left_steps.append(f"marking {epic}'s epic review approval used failed")
+    if target == "develop" and not label_bead(main, epic, CARRIED_ON_DEVELOP):
+        left_steps.append(f"marking {epic} carried-on-develop failed")
     # ...and the Epic itself is done: close it with the landing as its reason, the pull
-    # request or the squash bin/land named, so the Project Manager needs no hand close.
+    # request or the squash bin/land named.
     # A landing bin/land did not name still closes it, naming where it landed.
     reason = landing_note or f"landed on {target} by factory land"
     # An Epic whose every open child waits only for its after-landing steps cannot be
@@ -4783,41 +4875,45 @@ def land_epic(epic, onto=None):
             "after-landing label."
         )
         if not comment_bead(main, epic, comment):
-            sys.exit(
-                f"factory: landed {epic} on {target}, but the Epic Bead could not be "
-                f"commented to name the after-landing children it waits on ({waiting_names}), "
-                "so the Epic Manager's tab and worktree stand"
+            left_steps.append(
+                f"commenting the Epic Bead {epic} to name the after-landing children it waits on failed"
             )
         outcome = (
             f"left the Epic Bead open waiting on {waiting_names} "
             "for its after-landing steps"
         )
     elif not close_bead(main, epic, reason):
-        sys.exit(f"factory: landed {epic} on {target}, but the Epic Bead could not be closed")
+        left_steps.append(f"closing the Epic Bead {epic} failed")
+        outcome = f"left the Epic Bead {epic} open"
     else:
         outcome = "closed the Epic Bead"
-    close_em_tab(main, epic)
+    if not close_em_tab(main, epic):
+        left_steps.append("closing the Epic Manager's tab failed")
     # The landing took the Epic branch as landed; anything still only in this worktree
     # must not be deleted with it: the worktree stands and the landing's one sentence
     # names it and what it holds, for a person or a Manager to look before removing it
-    # (fac-as77.71.2). A clean worktree is removed as before.
+    # (fac-as77.71.2). A clean worktree is removed as before; one git cannot remove is
+    # kept and named below as a step left (fac-as77.77).
     unsaved_work = unsaved_files_in(worktree) + unpushed
     if unsaved_work:
-        print(
-            f"factory: landed {epic} on {target} ({reason}), {outcome}, "
-            f"and kept its worktree at {worktree}, which holds {', '.join(unsaved_work)}."
-        )
-        return
-    if not remove_worktree(main, worktree):
-        sys.exit(
-            f"factory: landed {epic} on {target}, but its worktree at {worktree} could not be removed"
-        )
-    if target == "main":
-        tell_gm_of_work_reaching_main(f"Work reached main in {project}: {epic} landed on main ({reason})")
-    print(
+        worktree_part = f"kept its worktree at {worktree}, which holds {', '.join(unsaved_work)}"
+    elif not remove_worktree(main, worktree):
+        left_steps.append(f"removing its worktree at {worktree} failed")
+        worktree_part = f"kept its worktree at {worktree}"
+    else:
+        worktree_part = f"removed its worktree at {worktree}"
+    # Telling the GM runs here, before the last line is printed, and whether the
+    # worktree stands for unsaved work or not: the work reached main either way
+    # (fac-as77.77).
+    if target == "main" and not tell_gm_of_work_reaching_main(
+        f"Work reached main in {project}: {epic} landed on main ({reason})"
+    ):
+        left_steps.append("telling the GM the work reached main failed")
+    summary = (
         f"factory: landed {epic} on {target} ({reason}), {outcome}, "
-        f"and removed its worktree at {worktree}."
+        f"and {worktree_part}"
     )
+    print_landing_line(summary, left_steps)
 
 
 def epics_carried(main):
@@ -4878,7 +4974,8 @@ def land_promote():
     The Epics develop carries are named first, so the Human's approval and this
     command's record say what main gains. The promotion lands through bin/land from a
     worktree on develop and keeps the develop branch itself standing
-    (fac-as77.1.5).
+    (fac-as77.1.5). Its last line names the landing's reason, the outcome and every step
+    left, as land_epic's last line does (fac-as77.77).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4901,7 +4998,7 @@ def land_promote():
     try:
         # The root Bead names the landing in its pull request or commit, as an Epic does.
         pm_pane = pane_named_by_pm_pane(main)
-        landed, landing_note = run_bin_land(
+        landed, landing_note, land_left_steps = run_bin_land(
             worktree, "main", f"{pm_pane} \u00b7 {root_id}" if pm_pane else root_id, main, ("--keep-branch",)
         )
     finally:
@@ -4911,15 +5008,24 @@ def land_promote():
     if not landed:
         sys.exit(f"factory: bin/land refused to land develop on main, so main did not move")
     # The promotion happened, so its approval is spent, and the Epics it carried are
-    # main's now: take their carried-on-develop labels off (fac-as77.1.5).
-    label_bead(main, root_id, LANDING_USED)
+    # main's now: take their carried-on-develop labels off (fac-as77.1.5). As after an
+    # Epic's landing, each of these steps runs even when an earlier one fails, and a
+    # failure is named in the last line as left rather than failing a promotion that
+    # already happened (fac-as77.77).
+    left_steps = list(land_left_steps)
+    if not label_bead(main, root_id, LANDING_USED):
+        left_steps.append(f"marking {root_id}'s promotion approval used failed")
     for epic_id, _title in carried:
-        label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove")
+        if not label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove"):
+            left_steps.append(f"taking {epic_id}'s carried-on-develop label off failed")
     carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
-    tell_gm_of_work_reaching_main(
+    if not tell_gm_of_work_reaching_main(
         f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing_note or 'promoted by factory land --promote'})"
-    )
-    print(f"factory: promoted develop onto main for {project}.")
+    ):
+        left_steps.append("telling the GM the work reached main failed")
+    reason_part = f" ({landing_note})" if landing_note else ""
+    summary = f"factory: promoted develop onto main for {project}{reason_part}{carried_part}"
+    print_landing_line(summary, left_steps)
 
 
 def land(argv):
