@@ -24,9 +24,10 @@
 # job that starts Archon's web page at login, and `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
-# writes nothing outside the Factory's folders but one job since fac-as77.31.4: factory.gm,
-# which starts the GM's pane at login on every Mac with no setting naming it, because
-# the GM runs whenever the Mac is on, and the GM grants file
+# writes nothing outside the Factory's folders but two jobs and a file: factory.gm
+# (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
+# it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
+# deletes scratch left in /tmp for two days at login and every six hours; and the GM grants file
 # (`~/.local/state/factory/gm/grants`), which every install touches with no setting
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
@@ -142,6 +143,12 @@ hub_port=8794
 # the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
 models_refresh_interval=3600
 
+# How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
+# seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
+# plus six hours, and a Mac that sleeps through a tick loses nothing the next one does not
+# catch.
+tmp_sweep_interval=21600
+
 # The first executable program in a colon-separated list ($1), printed for the caller, or
 # nothing with failure when none of the list is executable. Homebrew and Claude Code are
 # looked for in their candidate folders this way, so a test names stand-in candidates
@@ -173,9 +180,10 @@ ensure_homebrew_env() {
 }
 
 # Whether the Profile names one add-on. Every step install takes outside the Factory's
-# folders runs only when the Profile names its add-on, except the GM's login job and
-# grants file, which every install writes with no setting naming them, so a neutral
-# Profile's install writes nothing else outside them (fac-amz.5, fac-0r6.2, fac-as77.31.4, fac-as77.31.7). FACTORY_ADDONS holds the Factory's
+# folders runs only when the Profile names its add-on, except the GM's login job, the /tmp
+# sweep's login job and the GM's grants file, which every install writes with no setting
+# naming them, so a neutral Profile's install writes nothing else outside them (fac-amz.5,
+# fac-0r6.2, fac-as77.31.4, fac-as77.31.7, fac-as77.76.1). FACTORY_ADDONS holds the Factory's
 # own add-ons and VETTED_EXTENSIONS the vetted ones; both ship empty and setup records
 # the person's ticks there. An unset list, from a Profile written before the key existed,
 # names nothing, so such a Mac keeps the core alone until its person opts in.
@@ -1338,6 +1346,10 @@ CHAINS_WRAPPER
 	# The GM's pane at login, on every Mac with no setting naming it: the GM runs whenever
 	# the Mac is on, so unlike the jobs above this one is no add-on's to tick (fac-as77.31.4).
 	gm_job
+	# The sweep of stale /tmp scratch at login and every six hours, on every Mac with no
+	# setting naming it: a full disk breaks every Mac alike, so like the GM's job it is no
+	# add-on's to tick (fac-as77.76.1).
+	tmp_sweep_job
 	# Which version this Mac runs and where it was installed from, so a problem report
 	# can name it. Written after every other step, so a failed install never claims its
 	# version (fac-y6zb.1).
@@ -1558,6 +1570,33 @@ gm_job() {
 PLIST
 )
 	login_job factory.gm "$new"
+}
+
+# The sweep of stale scratch in /tmp (fac-as77.76.1). Agents put scratch files and throwaway
+# clones there, are told to delete them when done, and sometimes do not; macOS clears /tmp
+# only at boot, which a Mac may not reach for weeks, so on 2026-12-18 a work Mac's disk
+# filled. bin/tmp-sweep deletes each folder untouched for two days that nothing has open.
+# It runs at load and then every tmp_sweep_interval seconds. login_job writes the file
+# again and reloads the job only when its text changes, so a second install leaves the
+# schedule standing. launchd's bare PATH holds /usr/sbin, where lsof lives.
+tmp_sweep_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.tmp-sweep</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/tmp-sweep</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$tmp_sweep_interval</integer>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.tmp-sweep "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at

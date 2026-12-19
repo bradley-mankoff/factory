@@ -76,7 +76,7 @@ PROJECTS_DIR=$HOME/Projects
 
 # The add-ons for this Mac: the Factory's own add-ons, and the vetted extensions and
 # plugins beside them. Default: none ticked, so installing the Factory changes nothing
-# outside the Factory's folders but the GM's login job and grants file until the person opts in (fac-amz.5, fac-0r6.2). Set them
+# outside the Factory's folders but the GM's login job, the /tmp sweep's login job and the GM's grants file until the person opts in (fac-amz.5, fac-0r6.2). Set them
 # with scripts/setup addons --yes [--on <name>] [--off <name>], which shows the two
 # checkbox lists, the Factory's own ticked and the vetted unticked; this shipped file
 # names none, and setup writes the person's ticks here, so the two agree once setup runs.
@@ -94,9 +94,11 @@ PROJECTS_DIR=$HOME/Projects
 # path of this Mac's Tailscale address to it, so the phone reaches the page from
 # anywhere on the tailnet and, without Tailscale, on the Mac alone (fac-ook.2).
 # `archon-bar` is recorded here for its own installer, which install.sh
-# neither builds nor writes. One login job needs no tick here: install.sh always
+# neither builds nor writes. Two login jobs need no tick here: install.sh always
 # writes factory.gm, which starts the GM's pane at login on every Mac, because the GM
-# runs whenever the Mac is on (fac-as77.31.4).
+# runs whenever the Mac is on (fac-as77.31.4), and factory.tmp-sweep, which deletes
+# scratch left in /tmp for two days at login and every six hours, because a full disk
+# breaks every Mac alike (fac-as77.76.1).
 # A Mac that wants today's setup names what it uses here.
 FACTORY_ADDONS=
 VETTED_EXTENSIONS=
