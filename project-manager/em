@@ -77,7 +77,13 @@
 # likewise starts no second Epic Manager. A Manager whose pi has stopped but whose
 # worktree stands is started again in a new tab on the same branch: the Epic Owner for
 # an Epic labelled epic-owner, and the Epic Manager as before for one opened before
-# Owners existed, which carries no such label and finishes the old way.
+# Owners existed, which carries no such label and finishes the old way. The
+# exception is an Epic labelled epic-owner whose Epic Manager still runs while
+# its Owner does not -- the Project Manager's fallback when a Notice reached it
+# because the Owner's pane was down (fac-as77.81.7): em starts the Owner again
+# in that Epic Manager's tab, in the pane above it, resuming the Owner's own
+# last session where one exists, instead of only jumping to the Epic Manager.
+# With both running it starts nothing, as before.
 #
 # The alternative passed over: starting the Epic Manager in a tab of its own beside
 # the Owner's. The Owner and its Epic Manager are one Epic's two Managers, so they
@@ -218,25 +224,52 @@ own_pane=
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ]; then
 	own_pane=$HERDR_PANE_ID
 fi
-jump_to_running() {
-	found_target=$("$factory/bin/pm-find-manager" "$1" "$own_pane" 2>/dev/null) || return 1
-	if [ -z "$found_target" ]; then
-		echo "em: $1 is already running in herdr" >&2
+# Focuses the tab of a Manager bin/pm-find-manager found and prints its pane name,
+# $2. A running Manager herdr names no workspace or tab for leaves $1 empty: there
+# is no tab to focus, so em says it runs already and starts no second one.
+jump_to_target() {
+	if [ -z "$1" ]; then
+		echo "em: $2 is already running in herdr" >&2
 		exit 1
 	fi
-	found_workspace=${found_target%% *}
-	found_tab=${found_target#* }
+	found_workspace=${1%% *}
+	found_tab=${1#* }
 	herdr workspace focus "$found_workspace" >/dev/null 2>&1 || true
 	herdr tab focus "$found_tab" >/dev/null 2>&1 || true
 	warn_no_short_name
 	printf '%s\n' "$2"
 	exit 0
 }
+jump_to_running() {
+	found_target=$("$factory/bin/pm-find-manager" "$1" "$own_pane" 2>/dev/null) || return 1
+	jump_to_target "$found_target" "$2"
+}
+# The pane id of the running Manager bin/pm-find-manager found, for the one
+# lane that splits that Manager's own pane: the same test the finder makes (its
+# label, an agent in it, never the pane em was typed in), reading herdr's pane
+# list for the id the finder does not print.
+running_pane_id() {
+	herdr pane list 2>/dev/null | PANE_LABEL=$1 OWN_PANE=$own_pane python3 -c '
+import json, os, sys
+try:
+    data = json.load(sys.stdin)
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    panes = result.get("panes", []) if isinstance(result, dict) else []
+except Exception:
+    sys.exit(1)
+for entry in panes if isinstance(panes, list) else []:
+    if isinstance(entry, dict) and entry.get("label") == os.environ.get("PANE_LABEL", "") and entry.get("agent") and entry.get("pane_id") != os.environ.get("OWN_PANE", ""):
+        print(str(entry.get("pane_id", "")))
+        break
+'
+}
 # The Owner running em in its own pane is the one command that starts its Epic
 # Manager (fac-as77.81.2): start exports FACTORY_EO_EPIC into that pane's shell, so
 # em told its own Epic here splits the pane below instead of opening a new tab.
 # Every other caller opens an Epic, starting its Owner in a new tab's top pane.
 split_below_owner=
+restart_owner_above_em=
+em_running_pane=
 if [ "${FACTORY_EO_EPIC:-}" = "$epic" ] && [ -n "$own_pane" ]; then
 	split_below_owner=1
 fi
@@ -261,13 +294,37 @@ if [ -n "$split_below_owner" ]; then
 elif [ -n "$legacy_em" ]; then
 	jump_to_running "$em_pane" "$em_pane" || true
 else
-	jump_to_running "$em_pane" "$em_pane" || true
-	jump_to_running "$eo_pane" "$eo_pane" || true
+	# An Epic labelled epic-owner whose Epic Manager runs while its Owner does
+	# not is the Project Manager's fallback (fac-as77.81.7): jumping to the
+	# running Epic Manager would leave no Owner to send the Notice on to, so
+	# em starts the Owner again in that tab, in the pane above it, instead.
+	# With both running, the jump starts nothing, as before.
+	em_target=
+	em_runs=
+	if em_target=$("$factory/bin/pm-find-manager" "$em_pane" "$own_pane" 2>/dev/null); then
+		em_runs=1
+	fi
+	if [ -n "$em_runs" ] && [ -n "$owner_labelled" ]; then
+		if "$factory/bin/pm-find-manager" "$eo_pane" "$own_pane" >/dev/null 2>&1; then
+			jump_to_target "$em_target" "$em_pane"
+		fi
+		em_running_pane=$(running_pane_id "$em_pane")
+		if [ -n "$em_running_pane" ]; then
+			restart_owner_above_em=1
+		else
+			jump_to_target "$em_target" "$em_pane"
+		fi
+	elif [ -n "$em_runs" ]; then
+		jump_to_target "$em_target" "$em_pane"
+	else
+		jump_to_running "$eo_pane" "$eo_pane" || true
+	fi
 fi
 
 # Opening an Epic makes its worktree, branch and tab below. The split below the
-# Owner makes none of them: the Owner's opening already stood them up.
-if [ -z "$split_below_owner" ]; then
+# Owner and the Owner restarted above its Epic Manager make none of them: the
+# Owner's opening already stood the worktree and branch up.
+if [ -z "$split_below_owner" ] && [ -z "$restart_owner_above_em" ]; then
 # An Epic branch Archon cannot see is a Run that cannot start, so a project with no
 # origin remote is refused here, before any worktree or tab is made, rather than
 # starting a Manager on a branch that was never pushed and naming the failure later.
@@ -567,6 +624,48 @@ except Exception:
 	echo "em: herdr opened a tab for $epic but named no pane in it" >&2
 	exit 1
 }
+elif [ -n "$restart_owner_above_em" ]; then
+# The Owner again in its Epic Manager's tab, in the pane above it, on the standing
+# worktree its opening made: herdr splits a pane only to the right or down, so em
+# splits the Epic Manager's pane downward and then swaps the new pane above it,
+# before pi starts there, so the Epic Manager keeps running below throughout
+# (fac-as77.81.7). The branch is the one that worktree stands on, as in the split
+# below.
+worktree=$HOME/.local/share/factory/epics/$project/$epic
+if [ ! -e "$worktree/.git" ]; then
+	echo "em: $epic's worktree at $worktree is not there, so no Epic Owner can start above its Epic Manager" >&2
+	exit 1
+fi
+branch=$(git -C "$worktree" branch --show-current)
+[ -n "$branch" ] || branch=$labelled_branch
+[ -n "$branch" ] || { echo "em: $worktree stands on no branch, so $epic has no Epic branch for its Epic Owner" >&2; exit 1; }
+if [ -n "$explicit_branch" ] && [ "$explicit_branch" != "$branch" ]; then
+	echo "em: $epic's worktree at $worktree stands on $branch, not on the --branch $explicit_branch named here, so em refuses to start its Epic Owner on either branch by mistake; name $branch" >&2
+	exit 1
+fi
+created=$(herdr pane split "$em_running_pane" --direction down --cwd "$worktree" --no-focus) || {
+	echo "em: no pane could split below the Epic Manager for $epic in $project, so no Epic Owner can start above it; its worktree stands at $worktree on $branch" >&2
+	exit 1
+}
+new_pane=$(printf '%s' "$created" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    print(str(data["result"]["pane"]["pane_id"]))
+except Exception:
+    sys.exit(1)
+') || {
+	echo "em: herdr split a pane below the Epic Manager for $epic but named no pane in it" >&2
+	exit 1
+}
+herdr pane swap --source-pane "$new_pane" --target-pane "$em_running_pane" >/dev/null 2>&1 || {
+	echo "em: the pane split below the Epic Manager for $epic could not move above it, so no Epic Owner can start in its place" >&2
+	exit 1
+}
+# No focus call follows the swap: this herdr focuses a pane only by direction, so
+# there is no call that focuses the pane em was typed in by its id. A focus by
+# direction was passed over, because it would move the person's screen to a
+# neighbouring pane instead of back to where it stood.
 else
 # The pane below the Owner, in the same tab and the same worktree his opening made:
 # herdr splits the Owner's own pane downward, never a second tab, and the branch is
@@ -637,6 +736,43 @@ worktree_real=$(cd "$worktree" && pwd -P) || worktree_real=$worktree
 encoded_worktree=$(printf '%s' "$worktree_real" | sed 's|^/||' | tr '/\\:' '---')
 session_dir="$factory/pm-agent/sessions/--$encoded_worktree--"
 existing_sessions=$(ls "$session_dir"/*.jsonl 2>/dev/null || true)
+# The Owner's own last session, for the restart above its Epic Manager: the
+# newest session file in the worktree's shared folder whose first message is
+# the Owner's get-to-work message, the Epic Manager's sessions below it or
+# beside them carrying the build message instead. Resuming it keeps the
+# Owner's planning conversation; where no such session stands -- a blocked
+# first start wrote none -- the restart starts fresh with the get-to-work
+# message below, as a new-tab restart does. The file's full path is what pi
+# is given below: pi reads an argument with a slash as a path, while a file
+# stem without .jsonl matches no session header id, which is the uuid alone,
+# so pi would find no session for a stem and exit before running.
+resume_session_path=
+if [ -n "$restart_owner_above_em" ]; then
+	resume_session_path=$(OWNER_FIRST_MESSAGE="$first_message" SESSION_DIR=$session_dir python3 -c '
+import os, sys
+folder = os.environ.get("SESSION_DIR", "")
+marker = os.environ.get("OWNER_FIRST_MESSAGE", "")
+try:
+    names = [name for name in os.listdir(folder) if name.endswith(".jsonl")]
+except OSError:
+    sys.exit(0)
+paths = []
+for name in names:
+    path = os.path.join(folder, name)
+    try:
+        paths.append((os.path.getmtime(path), path))
+    except OSError:
+        continue
+for _, path in sorted(paths, reverse=True):
+    try:
+        with open(path, encoding="utf8") as session:
+            if marker in session.read():
+                print(path)
+                break
+    except OSError:
+        continue
+')
+fi
 # Whether a session this start created has begun: it recorded a user message, pi's
 # first message being the entry whose message role is user in the session's JSONL.
 # A blocked start records no such entry and no session file at all (below), so this
@@ -674,7 +810,12 @@ for name in sorted(names):
 sys.exit(1)
 '
 }
-herdr pane run "$new_pane" "$start_command '$first_message'" || {
+if [ -n "$resume_session_path" ]; then
+	start_line="$start_command --session '$resume_session_path'"
+else
+	start_line="$start_command '$first_message'"
+fi
+herdr pane run "$new_pane" "$start_line" || {
 	echo "em: the $starter_kind for $epic could not start in its pane" >&2
 	exit 1
 }
@@ -739,15 +880,23 @@ if [ -f "$factory/pm-agent/chains/$pane.json" ]; then
 fi
 "$factory/bin/missing-model-roles" "$blocked_chains_file" >/dev/null 2>&1
 blocked_status=$?
-if [ "$blocked_status" -eq 1 ]; then
-	# Blocked is not started: pi may have exited in the pane without ever running
-	# (on a blank Chains file it once did, before the warning could show), and the
+if [ "$blocked_status" -eq 1 ] || [ -n "$resume_session_path" ]; then
+	# Neither a blocked start nor a resumed one waits for session_started below:
+	# a blocked Manager writes no session file, and the pi a resume starts appends
+	# to the Owner's own session file instead of creating one. A blocked pi may
+	# have exited in the pane without ever running (on a blank Chains file it once
+	# did, before the warning could show), and the
 	# Chains file alone cannot tell a blocked Manager standing open from that exit.
 	# So em waits until herdr shows pi running in the pane, through
 	# bin/pm-find-manager, the one test the launchers make for a running Manager,
 	# and only then prints the pane; while no pi runs there it fails as a stalled
 	# start does, naming the pane and what it last shows (fac-as77.29.5).
-	wait_for_start "is not running blocked after pi was started in it within $start_timeout seconds" "$factory/bin/pm-find-manager" "$pane" "$own_pane"
+	if [ -n "$resume_session_path" ]; then
+		did_not_happen="is not running resumed after pi was started in it within $start_timeout seconds"
+	else
+		did_not_happen="is not running blocked after pi was started in it within $start_timeout seconds"
+	fi
+	wait_for_start "$did_not_happen" "$factory/bin/pm-find-manager" "$pane" "$own_pane"
 	warn_no_short_name
 	printf '%s\n' "$pane"
 	exit 0

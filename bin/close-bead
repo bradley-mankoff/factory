@@ -1,20 +1,21 @@
 #!/bin/sh
 # close-bead <bead id> <workflow name>: the build Workflows' node after bin/land.
 #
-# Most clean landings need no Project Manager judgment, and a Run that closes its own Bead
+# Most clean landings need no Epic Manager judgment, and a Run that closes its own Bead
 # writes the result into state before any Notice exists, which also makes a late Notice
 # harmless (fac-enj). The spec review already decided, in a fresh session, that the change
 # does all the Bead asks, and the landing only runs after it and the standards review
-# approve, so the only thing left is whether the Project Manager has steps after the
+# approve, so the only thing left is whether the Epic Manager has steps after the
 # landing: installing, a live check, a live config change, starting a dependent Bead. The
-# Project Manager puts the `after-landing` label on a Bead whose steps follow its landing,
+# planner (the Epic Owner, or the Project Manager for an Epic with no Owner) puts the
+# `after-landing` label on a Bead whose Epic Manager's steps follow its landing,
 # and the label is read here; no model decides anything.
 #
 # The Run record is one comment on the Bead: the Run's id with its address in Archon's
 # web UI right after it (bin/run-link, fac-mre8.17), so one click from the Bead opens
 # the Run's page, the Workflow's name and the landing as bin/land wrote it. Then the
 # Bead is closed with the landing as its reason. A Bead carrying `after-landing` is
-# left open for those steps, and the Project Manager closes it once they are done.
+# left open for those steps, and the Epic Manager closes it once they are done.
 #
 # How the Bead was left goes in the Run's artifacts as the `bead-state` note, one line,
 # which bin/finish composes into the Notice: a node's own output cannot be read back after

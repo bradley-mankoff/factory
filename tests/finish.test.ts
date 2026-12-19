@@ -757,7 +757,7 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 	h.branch("factory-epic-review-1795000000041");
 	h.note(
 		"landing",
-		"landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Project Manager.\n",
+		"landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Manager that started the review.\n",
 	);
 
 	const result = h.run("factory-epic-review");
@@ -765,13 +765,13 @@ void test("an epic review's landed Notice carries the steps factory land left, f
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(
 		noticeText(h),
-		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Project Manager. " +
+		"Run run-123 (factory-epic-review) for Bead fac-1 landed fac-1 on develop (squashed onto develop and pushed it), left the Epic Bead fac-1 open, and removed its worktree at /somewhere/epics/repo/fac-1, but marking fac-1's epic review approval used failed and closing the Epic Bead fac-1 failed, so those steps are left for the Manager that started the review. " +
 			"When you no longer need it, remove its worktree: archon complete --force factory-epic-review-1795000000041. " +
 			"The landing above proves its content is in its destination.",
 	);
 });
 
-void test("a withheld Run's Notice says to adopt or drop its work, as its Project Manager's answer names, before removing the worktree", () => {
+void test("a withheld Run's Notice says to adopt or drop its work, as the answer Notice names, before removing the worktree (fac-as77.81.7)", () => {
 	const h = makeHarness();
 	h.branch("factory-build-1795000000021");
 	h.note("withheld", "the standards review\n");
@@ -782,7 +782,7 @@ void test("a withheld Run's Notice says to adopt or drop its work, as its Projec
 	assert.equal(
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 ended at the standards review, which withheld approval; " +
-			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, " +
+			"the findings are on Bead fac-1. When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, " +
 			"then remove its worktree: archon complete factory-build-1795000000021. " +
 			REFUSAL,
 	);

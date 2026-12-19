@@ -4,7 +4,7 @@ description: >-
   standards review that fixes what it finds inside the diff and commits it, the checks
   again, and a landing the Mac's Profile chooses: a pull request and its squash merge, or
   the commits squashed onto the base branch, checked again and pushed. A withheld review
-  ends the Run with its findings on the Bead, for the Project Manager to decide. Start it
+  ends the Run with its findings on the Bead, for its Epic Owner to decide (its Project Manager when the Epic has no Owner). Start it
   with "<pane> · <bead id>". Needs FACTORY_CHECK in the project's .archon/.env.
 provider: pi
 # A Bead whose honest check is narrower than the project's (one test file, say) passes it
@@ -91,7 +91,7 @@ nodes:
     bash: '"$HOME/.local/share/factory/bin/work-finished" "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")"'
 
   # One review pass, in order (fac-qpv.4). The spec review reads first: a change that
-  # misses what the Bead asked needs the Project Manager's judgment, so a withheld spec
+  # misses what the Bead asked needs its Epic Owner's judgment (its Project Manager's when this Epic has no Owner), so a withheld spec
   # review ends the Run before any fixing is spent on it.
   # The code map report the standards review reads (fac-1vm6.2): code-review-graph's
   # detect-changes for the Run's diff against its base, rebuilt in this Run's worktree
@@ -176,7 +176,7 @@ nodes:
       printf '%s\n' "$out"
       exit $status
 
-  # A withheld review's findings go on the Bead, so the Project Manager can decide, and the
+  # A withheld review's findings go on the Bead, so its Epic Owner can decide (its Project Manager when this Epic has no Owner), and the
   # note `withheld` names the review for bin/finish, which reports a review's stop as a
   # withheld review rather than a node that failed (fac-8yb). The note is written only after
   # the comment lands, since the Notice points at those findings on the Bead.
@@ -218,9 +218,9 @@ nodes:
     depends_on: [recheck]
     bash: 'FULL_CHECK_NODE=land "$HOME/.local/share/factory/bin/land"'
 
-  # A clean landing needs no Project Manager judgment, so this node reads the Bead's labels,
+  # A clean landing needs no Epic Manager judgment, so this node reads the Bead's labels,
   # comments the Run's record on the Bead and closes it, before any Notice exists (fac-enj).
-  # A Bead whose Project Manager has steps after the landing carries the after-landing label,
+  # A Bead whose Epic Manager has steps after the landing carries the after-landing label,
   # and this node leaves it open for them. Archon skips the node when land failed, so a Bead
   # never closes on a landing that did not happen.
   - id: close-bead
@@ -229,7 +229,7 @@ nodes:
 
   # bin/finish reads how the Run ended from the notes in the Run's artifacts, never from a
   # node's output: Archon refuses to splice a failed node's output, so that reference
-  # stopped this node exactly when the Project Manager most needed telling.
+  # stopped this node exactly when the Manager that started the Run most needed telling.
   # always_run: true makes Archon rerun this node on every resume of the Run instead of
   # counting it done from an earlier pass, so a resumed pass that fails again, fails at a
   # new node or lands sends its own one Notice through bin/finish (fac-as77.69.1).

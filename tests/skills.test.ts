@@ -268,6 +268,15 @@ void test("the record-demo skill shows only the real product and never stages ma
 	assert.match(flat, /use a real add-on that produces that state, or leave that state out of the demo/, "a state that needs another add-on is shown with a real one or left out");
 });
 
+/** The record-demo skill's broken-app rule (fac-as77.81.7): a broken demo ends the Run without
+ * landing, and the Epic Owner decides that rework — its Project Manager only when the Epic has
+ * no Owner — never the Project Manager reworking the Bead while an Owner leads the Epic. */
+void test("the record-demo skill ends a broken demo without landing for the Epic Owner to decide the rework", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /do not save a video: report the defect and the frame that shows it, so the Run ends without landing and its Epic Owner decides the rework/, "a broken app leaves no video and ends without landing for the Epic Owner to decide");
+	assert.doesNotMatch(flat, /Project Manager reworks the Bead/, "the skill no longer gives the broken demo's rework to the Project Manager");
+});
+
 /** The record-demo skill's cleanup rule (fac-mre8.45): a demo agent derived a demos folder
  * from a wrong FACTORY_DEMOS value and ran rm -rf on it, in the release rehearsal for
  * fac-as77.21 (Run c97aefb6, 2026-12-12). A demo agent must never delete a path it did

@@ -58,7 +58,7 @@
 # commits, for commits found only on the branch, and for uncommitted changes in every
 # Archon version, and under Archon 0.19.0 also when the pull request check itself fails.
 # A withheld Run's line is the same bare shape with one more instruction: adopt or drop
-# the work on its branch first, as the Project Manager's answer names, because
+# the work on its branch first, as the answer Notice names, because
 # bin/land does not land a withheld Run and the adopting Run starts from that
 # branch. An epic review is the exception in both directions (fac-as77.26.1):
 # its branch is cut from the Epic branch at its head and its
@@ -106,7 +106,7 @@
 # gates included. An Epic with no Owner running likewise keeps that pane, so Epics
 # opened before Owners existed finish the old way.
 #
-# It leaves the line with bin/tell-pm, which appends it dated to the Project Manager's
+# It leaves the line with bin/tell-pm, which appends it dated to the starter Manager's
 # Notice file, and prints it for the Run's log. The notes are the interface: a node's own
 # output cannot be read back after it fails, because Archon refuses to splice it.
 #
@@ -140,7 +140,7 @@ run=${WORKFLOW_ID:?finish: a Run gives this node \$WORKFLOW_ID}
 artifacts=${ARTIFACTS_DIR:?finish: a Run gives this node \$ARTIFACTS_DIR}
 pane=${message%% · *}
 
-# Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
+# Where the Manager a Run reports to reads why a Run ended as it did. The gated Workflow also ends on
 # its gate's answer, so its sentence names that too.
 if [ "$workflow" = factory-build-gated ]; then
 	failed_node="archon workflow get $run names the node that failed or the gate's answer"
@@ -308,7 +308,7 @@ else
 	bead=$("$here/bead" --id "$message")
 	# What an epic review judged, from the artifacts its epic-target node saved beside
 	# the notes: the base branch and its commit, the Epic head and the joined tree. A
-	# review-only or withheld epic review's Notice names them, so the Project Manager
+	# review-only or withheld epic review's Notice names them, so the starter Manager
 	# knows exactly what the verdict covered; an ending with none of them saved (a join
 	# that never produced a tree) keeps the plainer sentences below. They are read
 	# without the resume cutoff, because epic-target wrote them near the start of the
@@ -341,7 +341,7 @@ else
 		# A withheld review ends the Run before the landing, and its node comments the
 		# findings on the Bead before it writes this note. A review stop is not a broken
 		# Run, so the Notice names the review and where its findings are rather than
-		# sending the Project Manager to look for a node that failed (fac-8yb). An epic
+		# sending that Manager to look for a node that failed (fac-8yb). An epic
 		# review's withholding also says nothing was landed and names what it judged, as
 		# a review-only approved ending does below (fac-as77.51.3).
 		if [ -n "$what_epic_review_judged" ]; then
@@ -381,7 +381,7 @@ else
 		# node leaves `factory land`'s own last line instead, without its `factory:`
 		# prefix ("landed ..."), which factory land prints only after bin/land landed
 		# the Epic, so it earns the same claim. That last line also names every step
-		# factory land left for the Project Manager, which the Notice then carries
+		# factory land left for the starter Manager, which the Notice then carries
 		# whole (fac-as77.77). Anything else leaves landed empty, so
 		# the Notice makes no proof claim, and its removal keeps the bare command:
 		# its branch may hold unpushed or branch-only commits, or a held pull request.
@@ -389,7 +389,7 @@ else
 		"merged pull request "*|"squashed onto "*" and pushed it"|"landed "*)
 			landed=1
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
-			# Project Manager has after the landing (fac-enj).
+			# Epic Manager has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
 			;;
 		esac
@@ -407,7 +407,7 @@ else
 	notice=$(closed "Run $run ($workflow) for Bead $bead $how")
 	# A leak the guard restored is named here as well as on the Bead: a build's
 	# work-finished comments the keys, and a task Run has no such node, so without
-	# this sentence its Notice would never tell the Project Manager (fac-as77.3).
+	# this sentence its Notice would never tell that Manager (fac-as77.3, fac-as77.81.7).
 	if [ -s "$artifacts/git-config-changed.txt" ] && fresh git-config-changed.txt; then
 		config_keys=$(awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}' "$artifacts/git-config-changed.txt")
 		[ -z "$config_keys" ] || notice="$notice During this Run, these shared git config keys changed and were restored: $config_keys."
@@ -469,7 +469,7 @@ if [ -n "$branch" ]; then
 		# the landed line below instead.
 		notice="$bare_removal"
 	elif [ -n "$withheld" ]; then
-		notice="$notice When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, then remove its worktree: archon complete $branch. $refusal"
+		notice="$notice When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, then remove its worktree: archon complete $branch. $refusal"
 	elif [ -n "$landed" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
 	elif [ -n "$nothing_unlanded" ]; then

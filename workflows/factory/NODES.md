@@ -241,7 +241,7 @@ sections and write them in the same shared file during this Run's window, so the
 only the keys that changed, by `git config` set or unset, never by copying the whole file back.
 With no guarded change it writes nothing. A build's `work-finished` names the changed keys on the
 Bead and `bin/finish` names them in the Notice — the only place a task Run, which has no
-`work-finished` node, tells the Project Manager (fac-as77.3).
+`work-finished` node, tells the Manager that started it (fac-as77.3, fac-as77.81.7).
 
 ```yaml
   - id: git-config
@@ -379,7 +379,7 @@ reaches the review, which then judges from the diff alone (`bin/code-map`).
 
 ### The withheld review (`spec-withheld`, `standards-withheld`)
 
-A withheld review's findings go on the Bead as a comment, so the Project Manager can decide, and the
+A withheld review's findings go on the Bead as a comment, so its Epic Owner can decide (its Project Manager when the Epic has no Owner), and the
 landing does not run. Once the comment lands, the node writes a `withheld` note naming the review, and
 `bin/finish` turns it into a Notice about a review stop rather than a node that failed.
 
@@ -527,8 +527,8 @@ when it holds no uncommitted or untracked file and no commit origin does not hav
 holding any, it keeps the worktree and names it with what it holds in its one
 sentence, the Epic and tab still closed (fac-as77.71.2). When every open child Bead carries `after-landing`, `factory land` leaves the Epic open with a comment naming those children and still closes the tab and removes the worktree only when it is clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its `factory:` prefix, is left in the `landing`
 note `bin/finish` reads, since `factory land`'s own line is the one that names the landing —
-its reason, the outcome and every step left for the Project Manager, the merged branch left
-on origin included, so the Notice carries them all and the Project Manager finishes those steps from the Notice (fac-as77.77);
+its reason, the outcome and every step left for the Manager that started the review, the merged branch left
+on origin included, so the Notice carries them all and that Manager finishes those steps from the Notice (fac-as77.77, fac-as77.81.7);
 `factory land` gives its `bin/land` call this Run's artifacts folder, so a failing squash
 check there saves its whole output as `squash-check-output` in this Run's artifacts, at the
 path its refusal names (fac-as77.67.2). When `bin/land` refuses the landing, `land-epic` exits before
@@ -695,8 +695,8 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
 ### The Bead's close (`close-bead`)
 
 Writes the Run's record on the Bead as one comment (the Run id, the Workflow's name and the
-landing as `bin/land` wrote it) and closes the Bead, so a clean landing needs no Project Manager
-judgment and the result is in state before any Notice exists. A Bead whose Project Manager has
+landing as `bin/land` wrote it) and closes the Bead, so a clean landing needs no Epic Manager
+judgment and the result is in state before any Notice exists. A Bead whose Epic Manager has
 steps after the landing — installing it, a live check, a live config change, starting a dependent
 Bead — carries the `after-landing` label, and the node leaves it open for them. The labels are
 read with `bd show --json`, so no model decides; the node leaves a `bead-state` note for
@@ -714,10 +714,10 @@ Workflow's name.
 
 ### The question and the wait (`ask-human`, `taste`)
 
-`ask-human` tells the Project Manager's pane that the Run waits at the Human's taste-and-fit check,
+`ask-human` tells the Epic Manager's pane that the Run waits at the Human's taste-and-fit check,
 naming what the landing holds and the demo video: the private tailnet link the Mac's Profile
 `DEMOS_URL` names, so any screen that shows text can play it, or else the video's path, which the question quotes as a file to open (fac-3mz.7). It reads the video from its file, not from `$demo.output`, and
-`trigger_rule: all_done` still reaches it when the demo failed. With a video it tells the Project
+`trigger_rule: all_done` still reaches it when the demo failed. With a video it tells the Epic
 Manager the Run waits; with none it leaves the `demo-failed` note and fails, so the Run ends and no
 `taste` wait opens with nothing for the Human to judge (fac-fse). `taste` holds the Run for the
 answer, written as `wait: {attention: ..., form: approval}`; the deprecated `approval:` gate is

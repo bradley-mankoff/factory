@@ -172,8 +172,8 @@ reached main either way (fac-as77.71.2, fac-as77.77). Every step after the landi
 marking the approval used, the develop label, closing or commenting the Epic, closing
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
-step as left for the Project Manager, and the landing still ends well (fac-as77.77).
-The Project Manager finishes the steps that line names from the Notice.
+step as left for the Manager that started the review, and the landing still ends well (fac-as77.77).
+The Manager that started the review finishes the steps that line names from the Notice.
 When every open child Bead of the Epic carries the
 `after-landing` label, the landing leaves the Epic open with a comment naming
 those children instead of closing it — bd refuses to close a parent while a
@@ -376,7 +376,7 @@ ANSWERED = "answered"
 # Epic's) takes it off (fac-as77.1.5, fac-mre8.28).
 LANDING_USED = "landing-used"
 # The label a Bead carries when its steps follow its landing, so the landing leaves it
-# open for the Project Manager's steps after it (bin/close-bead reads the same label
+# open for the Epic Manager's steps after it (bin/close-bead reads the same label
 # for a Bead's own Run; fac-enj). A landing `factory land` reads it on an Epic's
 # children: every open child carrying it means the Epic itself stays open for them
 # (fac-mre8.49).
@@ -936,7 +936,7 @@ def tell_gm_of_work_reaching_main(line):
     happened, so a failure here is a warning, never the landing command's failure: the
     work is already on main, and failing would invite a retry on an approval already spent.
     True when the line was left, False when it was not, so a caller in `factory land` can
-    name telling the GM among the steps it left for the Project Manager (fac-as77.77).
+    name telling the GM among the steps it left for the Manager that started the review (fac-as77.77).
     """
     if not tell_gm(line, accumulated=True):
         sys.stderr.write(
@@ -4098,7 +4098,7 @@ def label_bead(repo, bead, label, verb="add"):
     A landing writes these labels in the main checkout it was run from, wherever the
     caller stands, so the repo is named with -C rather than read from the folder. The
     caller decides what a refusal means: after a landing that happened it is one more
-    step left for the Project Manager, never a reason to stop the steps after it
+    step left for the Manager that started the review, never a reason to stop the steps after it
     (fac-as77.77).
     """
     done = subprocess.run(["bd", "-C", repo, "label", verb, bead, label], capture_output=True, text=True)
@@ -4114,7 +4114,7 @@ def close_bead(repo, bead, reason):
 
     The repo is named with -C, the way label_bead names it, so the caller stands
     wherever it stands. The caller decides what a refusal means: after a landing that
-    happened it is one more step left for the Project Manager, never a reason to stop
+    happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "close", bead, "--reason", reason)
@@ -4128,7 +4128,7 @@ def comment_bead(repo, bead, text):
 
     The repo is named with -C, the way close_bead names it, so the caller stands
     wherever it stands. The caller decides what a refusal means: after a landing that
-    happened it is one more step left for the Project Manager, never a reason to stop
+    happened it is one more step left for the Manager that started the review, never a reason to stop
     the steps after it (fac-as77.77).
     """
     done = run_bd("-C", repo, "comments", "add", bead, text)
@@ -4811,12 +4811,12 @@ def print_landing_line(summary, left_steps):
     `factory land`'s last line is the one the epic review's land-epic node keeps
     for bin/finish, so a step the landing could not finish is named here, in
     that line and with the landing's reason and outcome, as left for the
-    Project Manager -- and never turns a landing that happened into a failed
-    command (fac-as77.77).
+    Manager that started the review -- and never turns a landing that happened
+    into a failed command (fac-as77.77).
     """
     if left_steps:
         steps_word = "that step is" if len(left_steps) == 1 else "those steps are"
-        summary += f", but {'; '.join(left_steps)}, so {steps_word} left for the Project Manager"
+        summary += f", but {'; '.join(left_steps)}, so {steps_word} left for the Manager that started the review"
     print(summary + ".")
 
 
@@ -4847,12 +4847,12 @@ def land_epic(epic, onto=None):
     after the landing -- marking the approval used, the develop label, closing or
     commenting the Epic, closing the tab, removing the worktree and telling the GM --
     runs even when an earlier one fails; each failed step is named as left for the
-    Project Manager, and the landing still ends well, because it already happened
-    (fac-as77.77). The command's last line is the one the epic review's land-epic node
-    keeps for bin/finish, so that line names the landing's reason, the outcome, the
-    worktree's fate and every step left -- the merged branch left on origin included --
-    and the Run's Notice carries them all, from which the Project Manager finishes
-    those steps (fac-as77.77).
+    Manager that started the review, and the landing still ends well, because it
+    already happened (fac-as77.77). The command's last line is the one the epic
+    review's land-epic node keeps for bin/finish, so that line names the landing's
+    reason, the outcome, the worktree's fate and every step left -- the merged
+    branch left on origin included -- and the Run's Notice carries them all, from
+    which the Manager that started the review finishes those steps (fac-as77.77).
     """
     main = land_main_checkout()
     project = project_name(main)
@@ -4925,7 +4925,7 @@ def land_epic(epic, onto=None):
     if not landed:
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
-    # failure is named in the last line as a step left for the Project Manager, and never
+    # failure is named in the last line as a step left for the Manager that started the review, and never
     # turns a landing that happened into a failed command, because the approval is already
     # spent and a retry would land the Epic twice. That last line is the one the epic
     # review's land-epic node keeps for bin/finish, so it carries every step left --
@@ -4946,9 +4946,9 @@ def land_epic(epic, onto=None):
     # closed by this landing: bd refuses to close a parent while a child stands open,
     # and stopping there left the tab and worktree for a hand removal (fac-mre8.49).
     # The landing leaves such an Epic open with a comment naming the children it waits
-    # on, and finishes the rest the same way, so the Project Manager closes the Epic
-    # once those steps are done. Any other open child keeps the close below, and bd's
-    # refusal where it must.
+    # on, and finishes the rest the same way, so the Manager that started the review
+    # closes the Epic once those steps are done. Any other open child keeps the close
+    # below, and bd's refusal where it must.
     waiting = after_landing_children(main, epic)
     waiting_names = ", ".join(waiting) if waiting else ""
     if waiting:

@@ -1412,7 +1412,7 @@ exit 0
 		assert.match(lastLine, /merged pull request https:\/\/github\.com\/example\/repo\/pull\/7 into develop/, "the last line names the landing's reason, the pull request");
 		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
 		assert.match(lastLine, /the merged branch fac-9-epic-work was left on origin because deleting it failed: remote: branch deletion refused by the test remote/, "the last line carries the branch left on origin and git's reason, as the Notice will");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the branch delete as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the branch delete as left for the Manager that started the review");
 		assert.equal(ref(mac, epicBranch), branchHead, "the merged branch still stands on origin");
 		assert.ok(!existsSync(mac.epicWorktree), "the EM's worktree is removed");
 	} finally {
@@ -1421,7 +1421,7 @@ exit 0
 });
 
 void test("factory land still closes the Epic tab, removes its clean worktree and marks the approval used when closing the Epic Bead fails, naming the close as left", () => {
-	// The landing happened, so a failed Epic close is a step left for the Project Manager,
+	// The landing happened, so a failed Epic close is a step left for the Manager that started the review,
 	// never a reason to skip the tab, the worktree or the approval's used mark (fac-as77.77).
 	const mac = makeMac();
 
@@ -1438,12 +1438,12 @@ void test("factory land still closes the Epic tab, removes its clean worktree an
 		assert.ok(mac.herdrCalls().some((call) => call.startsWith("tab close")), "herdr is asked to close the Epic's tab");
 		assert.ok(!existsSync(mac.epicWorktree), "the clean EM worktree is removed");
 		assert.match(result.stdout, /closing the Epic Bead fac-9 failed/, "the output names the close as the step that failed");
-		assert.match(result.stdout, /left for the Project Manager/, "the output names the failed close as left for the Project Manager");
+		assert.match(result.stdout, /left for the Manager that started the review/, "the output names the failed close as left for the Manager that started the review");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
 		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the failed close as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the failed close as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1472,13 +1472,13 @@ void test("factory land's last line names every step bd refused together, the ap
 		assert.match(lastLine, /left the Epic Bead fac-9 open/, "the last line names the outcome");
 		assert.match(lastLine, /marking fac-9's epic review approval used failed/, "the last line names the approval's used mark as left");
 		assert.match(lastLine, /closing the Epic Bead fac-9 failed/, "the last line names the close as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names both steps as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names both steps as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory land names a failed Epic tab close in its last line as a step left for the Project Manager", () => {
+void test("factory land names a failed Epic tab close in its last line as a step left for the Manager that started the review", () => {
 	// herdr refuses the tab close after a landing that happened: the tab stands open, so
 	// closing it is a step left, named in the last line the land-epic node keeps for the
 	// Notice, and the landing still ends well (fac-as77.77.2).
@@ -1501,13 +1501,13 @@ void test("factory land names a failed Epic tab close in its last line as a step
 		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
 		assert.match(lastLine, /closing the Epic's tab failed/, "the last line names the tab close as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the tab close as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the tab close as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory land names a failed Epic pane close in its last line as a step left for the Project Manager", () => {
+void test("factory land names a failed Epic pane close in its last line as a step left for the Manager that started the review", () => {
 	// The EM's pane carries no tab id in herdr's list, so herdr is asked to close the
 	// pane itself; when that close is refused the pane stands open and closing it is a
 	// step left, named in the last line, as a refused tab close is (fac-as77.77.2).
@@ -1527,7 +1527,7 @@ void test("factory land names a failed Epic pane close in its last line as a ste
 		assert.doesNotMatch(result.stdout, /closed the Epic's pane/, "the output never claims the refused pane close closed the pane");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /closing the Epic's tab failed/, "the last line names the pane close as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the pane close as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the pane close as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -1587,7 +1587,7 @@ void test("factory land closes both the Epic Owner's pane and the Epic Manager's
 	}
 });
 
-void test("factory land names a missing herdr in its last line as a step left for the Project Manager", () => {
+void test("factory land names a missing herdr in its last line as a step left for the Manager that started the review", () => {
 	// No herdr stands on PATH or in the scratch HOME's bin folder: the Epic's tab
 	// cannot be closed, so that step is named in the last line the land-epic node keeps
 	// for the Notice, rather than in a line before it that the Notice never carries
@@ -1611,13 +1611,13 @@ void test("factory land names a missing herdr in its last line as a step left fo
 		assert.match(lastLine, /squashed onto develop and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
 		assert.match(lastLine, /closing the Epic's tab failed/, "the last line names the unclosed tab as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the unclosed tab as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the unclosed tab as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory land names an unreadable herdr pane list in its last line as a step left for the Project Manager", () => {
+void test("factory land names an unreadable herdr pane list in its last line as a step left for the Manager that started the review", () => {
 	// herdr is found but its pane list cannot be read: that is not a tab already gone,
 	// because herdr may hold the Epic's tab open still, so closing it is a step
 	// left, named in the last line (fac-as77.77.2).
@@ -1638,7 +1638,7 @@ void test("factory land names an unreadable herdr pane list in its last line as 
 		assert.doesNotMatch(result.stdout, /closed the Epic's tab/, "the output never claims a tab was closed");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /closing the Epic's tab failed/, "the last line names the unclosed tab as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the unclosed tab as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the unclosed tab as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2207,7 +2207,7 @@ void test("factory land --promote ends with one last line naming the promotion's
 		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /carrying fac-9/, "the last line names the Epic the promotion carried");
 		assert.match(lastLine, /marking fac-0's promotion approval used failed/, "the last line names the approval's used mark as left");
-		assert.match(lastLine, /left for the Project Manager/, "the last line names the step as left for the Project Manager");
+		assert.match(lastLine, /left for the Manager that started the review/, "the last line names the step as left for the Manager that started the review");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

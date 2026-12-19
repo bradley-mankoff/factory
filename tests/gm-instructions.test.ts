@@ -161,14 +161,18 @@ void test("the instructions say how the GM reads the board each time it is promp
 void test("the instructions say PMs plan and EMs build", () => {
   const words = text();
   assert.match(words, /opens an Epic Manager for each Epic/, "a PM opens an Epic Manager for each Epic");
-  assert.match(words, /Epic Manager builds its one Epic/, "an Epic Manager builds its one Epic");
+  assert.match(words, /routes new work in the project/, "a PM routes new work in its project (fac-as77.81.7)");
+  assert.match(words, /Epic Manager builds it/, "an Epic Manager builds its one Epic");
   assert.doesNotMatch(words, /never starts a building Run itself/, "the GM file carries no building rule of the PM's own");
 });
 
-void test("its board reads EM panes beside PM panes", () => {
-  const words = text();
-  assert.match(words, /EM panes named `em-\*`/, "its board reads the EM panes named em-*");
+void test("its board reads PM, Epic Owner and EM panes, an owned Epic's Owner and Epic Manager in one tab (fac-as77.81.7)", () => {
+  const words = boardText();
+  assert.match(words, /Epic Manager panes named `em-\*`/, "its board reads the EM panes named em-*");
+  assert.match(words, /Epic Owner panes named `eo-\*`/, "its board reads the Epic Owner panes named eo-*");
   assert.match(words, /pm-<folder>/, "its board still reads the PM panes named pm-<folder>");
+  assert.match(words, /below it in that same tab/, "an Epic with an Owner puts its Epic Manager below its Owner in the one tab");
+  assert.doesNotMatch(words, /each Epic Manager its own `em-\*` pane beside its project's PM pane/, "an owned Epic's Epic Manager is no longer described as beside the PM pane");
 });
 
 void test("the instructions explain the Factory and what each factory command does", () => {
@@ -279,7 +283,7 @@ void test("the GM routes an idea, question or problem that names no project to t
   assert.match(mayDo, /say in one line where you sent it and why/i, "it says in one line where it sent the idea and why");
   assert.match(mayDo, /hand the person's words to that project's Manager with `report-pm <project folder> "<their words>"`, unchanged/i, "it hands the person's words to that Manager with report-pm, unchanged");
   assert.match(mayDo, /still decide nothing for a Manager/i, "it still decides nothing for a Manager");
-  assert.match(mayDo, /Manager grills, specs and plans/i, "the Manager grills, specs and plans");
+  assert.match(mayDo, /Epic Owner grills, specs and plans/i, "the Epic Owner grills, specs and plans (fac-as77.81.7)");
 });
 
 void test("the GM settles a tie or no fit itself by reading, and asks the person only before factory new", () => {

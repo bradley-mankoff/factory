@@ -1,12 +1,12 @@
 ---
 name: grilling
-description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you and the Human share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when a Project Manager receives an Idea, or when asked to grill an Idea, a plan or a design, or to stress-test one.
+description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you and the Human share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when an Epic Owner receives an Idea routed to its Epic or a Project Manager receives one for an Epic with no Owner, or when asked to grill an Idea, a plan or a design, or to stress-test one.
 license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
-Run this skill when an Idea arrives; a Project Manager runs it for every Idea. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
+Run this skill when an Idea arrives; the planner runs it for every new Epic — an Epic Owner for a new Epic, a Project Manager only for an Epic opened before Owners existed, which has no Owner. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
 
-The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project.
+The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project. An Epic Owner is the agent that leads one Epic's planning under it, and a Project Manager plans an Epic itself only when that Epic has no Owner.
 
 ## The project's words
 

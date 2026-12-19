@@ -415,7 +415,39 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 			"session_dir = os.path.join(agent_dir, 'sessions', safe)",
 			"path = os.path.join(session_dir, f\"2026-01-01T00-00-00-000Z_{uuid.uuid4()}.jsonl\")",
 			"header = {'type': 'session', 'version': 3, 'id': str(uuid.uuid4()), 'timestamp': '2026-01-01T00:00:00.000Z', 'cwd': real}",
-			"user = {'type': 'message', 'id': 'stub-first-message', 'parentId': None, 'timestamp': '2026-01-01T00:00:01.000Z', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': '*Epic fac-123: get to work.'}], 'timestamp': 1767225601000}}",
+			"# The first message a real start records names its role's work, so a later Owner restart can tell the Owner's own session from the Epic Manager's in their shared worktree folder.",
+			"eo_epic = os.environ.get('FACTORY_EO_EPIC', '')",
+			"em_epic = os.environ.get('FACTORY_EM_EPIC', '')",
+			"if eo_epic:",
+			"    first_text = '*Epic %s: get to work. Read the Epic with bd show %s, then plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready.' % (eo_epic, eo_epic)",
+			"elif em_epic:",
+			"    first_text = '*Epic %s: get to work. Read the Epic with bd show %s, then build its Beads in this worktree.' % (em_epic, em_epic)",
+			"else:",
+			"    first_text = '*Epic fac-123: get to work.'",
+			"user = {'type': 'message', 'id': 'stub-first-message', 'parentId': None, 'timestamp': '2026-01-01T00:00:01.000Z', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': first_text}], 'timestamp': 1767225601000}}",
+			"# Resuming, as real pi resolves --session (its resolveSessionPath): an argument with a slash or ending .jsonl is a path, and any other argument matches the id in a session header, exactly or as a prefix of it. A session file's stem, its name without .jsonl, is neither: its header id is the uuid alone, so pi finds nothing for that stem, prints No session found matching it and exits 1 before running. A match resumes that file here, writing no new session, as a resumed pi appends to its own file.",
+			"session_arg = sys.argv[4] if len(sys.argv) > 4 else ''",
+			"if session_arg:",
+			String.raw`    if '/' in session_arg or '\\' in session_arg or session_arg.endswith('.jsonl'):`,
+			"        resolved = session_arg if os.path.isabs(session_arg) else os.path.join(cwd, session_arg)",
+			"        if os.path.isfile(resolved):",
+			"            print(resolved)",
+			"            sys.exit(0)",
+			"    elif os.path.isdir(session_dir):",
+			"        for existing_name in sorted(os.listdir(session_dir)):",
+			"            if not existing_name.endswith('.jsonl'):",
+			"                continue",
+			"            try:",
+			"                with open(os.path.join(session_dir, existing_name), encoding='utf8') as existing:",
+			"                    existing_header = json.loads(existing.readline())",
+			"            except Exception:",
+			"                continue",
+			"            existing_id = existing_header.get('id', '') if isinstance(existing_header, dict) else ''",
+			"            if existing_id and (existing_id == session_arg or existing_id.startswith(session_arg)):",
+			"                print(os.path.join(session_dir, existing_name))",
+			"                sys.exit(0)",
+			"    print(\"No session found matching '%s'\" % session_arg, file=sys.stderr)",
+			"    sys.exit(1)",
 			"# A blocked start writes no session file, as real pi does: its first message is",
 			"# refused, so it holds no user or assistant message to persist (fac-as77.29.3).",
 			"# A crashed pi writes none either.",
@@ -483,10 +515,21 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 	printf 'env.PI_HERDR_DING_HOLD_COMMAND=%s\\n' "\${PI_HERDR_DING_HOLD_COMMAND-<unset>}"
 	for arg in "$@"; do printf 'argb64=%s\\n' "$(printf '%s' "$arg" | base64 | tr -d '\\n')"; done
 } > "$CAPTURE"
+session_arg=
+prev_arg=
+for arg in "$@"; do
+	if [ "$prev_arg" = --session ]; then session_arg=$arg; fi
+	prev_arg=$arg
+done
+# The session is settled before this pane counts as running: a --session pi cannot
+# resolve makes it exit 1 before running, so no mark is made and em's wait for a
+# running pi in the pane fails, as it does against real pi.
+if ! python3 "$STUB_SESSION_PY" "$PI_CODING_AGENT_DIR" "$PWD" "\${STUB_SESSION_MODE:-started}" "$session_arg" >/dev/null; then
+	exit 1
+fi
 # Running in the pane, as a real pi is while it stays open: the stand-in herdr lists this
 # pane as pi's only once this mark is here, and a crashed pi never makes it (fac-as77.29.5).
 if [ "\${STUB_SESSION_MODE:-started}" != crashed ]; then touch "$PI_RUNNING_MARKER" 2>/dev/null || true; fi
-python3 "$STUB_SESSION_PY" "$PI_CODING_AGENT_DIR" "$PWD" "\${STUB_SESSION_MODE:-started}" >/dev/null 2>&1 || true
 [ "\${STUB_SESSION_MODE:-started}" = crashed ] && exit 1
 exit 0
 `,
@@ -545,8 +588,13 @@ print(json.dumps({"result": {"panes": panes}}))
 			prev=$arg
 		done
 		mkdir -p "$PANE_STATE_DIR" 2>/dev/null || true
-		rm -f "$PANE_STATE_DIR/w1_p10.running" "$PANE_STATE_DIR/w1_p10.label" 2>/dev/null || true
-		printf '{"result":{"pane":{"pane_id":"w1:p10","workspace_id":"w1","tab_id":"w1:t9"}}}\\n'
+		split_count=0
+		[ -f "$PANE_STATE_DIR/split-count" ] && split_count=$(cat "$PANE_STATE_DIR/split-count")
+		split_count=$((split_count + 1))
+		printf '%s' "$split_count" > "$PANE_STATE_DIR/split-count"
+		split_pane="w1:p$((9 + split_count))"
+		rm -f "$PANE_STATE_DIR/$(printf '%s' "$split_pane" | tr ':' '_').running" "$PANE_STATE_DIR/$(printf '%s' "$split_pane" | tr ':' '_').label" 2>/dev/null || true
+		printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"w1","tab_id":"w1:t9"}}}\\n' "$split_pane"
 		;;
 	"pane read")
 		printf '%s\n' "\${HERDR_PANE_READ:-nothing showing}"
@@ -1384,6 +1432,21 @@ void test("a second em for the same Epic jumps to the running tab and starts no 
 	assert.match(result.stderr, /fac-123 has no short name/, "the jump still prints the one line naming the missing short name, as every successful em for a nameless Epic does");
 });
 
+void test("em for an Epic whose running Epic Manager herdr names no tab for refuses in one line and starts no second pi", () => {
+	const h = makeHarness();
+
+	const running = [
+		{ label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" },
+		{ label: "em-repo-fac-123", agent: "pi", pane_id: "w9:p7" },
+	];
+
+	const result = h.run({ env: { HERDR_PANES: JSON.stringify(running) } });
+
+	assert.equal(result.status, 1, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no second pi starts");
+	assert.match(result.stderr, /em: em-repo-fac-123 is already running in herdr/, "one line says the Epic Manager runs already");
+});
+
 void test("a second em for the same Epic jumps to the running Epic Owner's tab and starts no second pi, still printing the no-short-name line where it has none", () => {
 	const h = makeHarness();
 
@@ -1517,6 +1580,74 @@ void test("em again after the Epic Owner stopped reuses its worktree and branch 
 	assert.equal(launch.env.FACTORY_EO_EPIC, "fac-123", "the restarted Manager is the Epic Owner for this Epic, told apart by the epic-owner label the first opening wrote");
 	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "the restarted Manager is no Epic Manager");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, branch);
+});
+
+void test("em for an Epic with an Owner whose Epic Manager runs and whose Owner does not starts the Owner again in the Epic Manager's tab, in the pane above it, on the Owner's own last session", () => {
+	const h = makeHarness();
+	const opened = h.run();
+	assert.equal(opened.status, 0, opened.stderr);
+	const startedEm = h.run(ownerRun(h));
+	assert.equal(startedEm.status, 0, startedEm.stderr);
+	// The Owner's own session is the one its opening start recorded, told from the Epic
+	// Manager's session in their shared worktree folder by its first message.
+	const encodedWorktree = fs.realpathSync(h.worktree).replace(/^\//, "").replaceAll(/[/\\:]/g, "-");
+	const sessionDir = path.join(h.factory, "pm-agent", "sessions", `--${encodedWorktree}--`);
+
+	const ownerSession = fs
+		.readdirSync(sessionDir)
+		.map((name) => path.join(sessionDir, name))
+		.find((file) => fs.readFileSync(file, "utf8").includes("then plan it in this worktree"));
+
+	assert.ok(ownerSession, "the opening start recorded the Owner's own session");
+
+	stopPane(h, "w1:p9");
+
+	// Ten seconds is more than a resumed pi needs to show as running, and short enough that a
+	// --session pi cannot resolve fails this test in seconds rather than a minute.
+	const result = h.run({ env: { FACTORY_EM_START_TIMEOUT: "10" } });
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(result.stdout.trim().split("\n").filter(Boolean), ["eo-repo-fac-123"], "em prints the restarted Owner's pane");
+	const lines = h.logLines(h.herdrLog);
+	assert.equal(lines.filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens: the Owner comes back in its Epic's own tab");
+	assert.ok(lines.includes(`pane split w1:p10 --direction down --cwd ${h.worktree} --no-focus`), "a pane splits below the running Epic Manager's pane, herdr's only downward split");
+	assert.ok(lines.includes("pane swap --source-pane w1:p11 --target-pane w1:p10"), "the new pane is swapped above the Epic Manager's pane");
+	assert.ok(
+		lines.indexOf("pane swap --source-pane w1:p11 --target-pane w1:p10") < lines.findIndex((line) => line.startsWith("pane run w1:p11")),
+		"the pane stands above the Epic Manager before the Owner starts in it",
+	);
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.cwd, fs.realpathSync(h.worktree), "the Owner restarts in its Epic's worktree");
+	assert.equal(launch.env.FACTORY_EO_EPIC, "fac-123", "the restarted Manager is the Epic Owner");
+	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "it is no Epic Manager");
+	const sessionAt = launch.args.indexOf("--session");
+	assert.ok(sessionAt >= 0, "pi resumes a session instead of starting fresh");
+	assert.equal(
+		fs.realpathSync(launch.args[sessionAt + 1]),
+		fs.realpathSync(ownerSession),
+		"the session resumed is the Owner's own last session, named by the full path pi resolves as a path, not by its file stem, which is neither a path nor the header id pi matches, and not the Epic Manager's running session",
+	);
+	assert.ok(!launch.args.some((arg) => arg.includes("get to work")), "no fresh get-to-work message replaces the resumed conversation");
+	assert.ok(lines.includes("pane rename w1:p11 eo-repo-fac-123"), "the pane above the Epic Manager is named for the Epic Owner");
+	assert.ok(!lines.some((line) => line.startsWith("pane focus")), "em asks herdr to focus no pane by its id, a call this herdr refuses because it focuses a pane only by direction");
+});
+
+void test("em for an Epic with an Owner whose Epic Manager and Owner both run starts nothing and jumps to their tab", () => {
+	const h = makeHarness();
+	const opened = h.run();
+	assert.equal(opened.status, 0, opened.stderr);
+	const startedEm = h.run(ownerRun(h));
+	assert.equal(startedEm.status, 0, startedEm.stderr);
+
+	const result = h.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(!fs.existsSync(result.capture), "no pi starts");
+	const lines = h.logLines(h.herdrLog);
+	assert.equal(lines.filter((line) => line.startsWith("tab create")).length, 1, "no new tab opens");
+	assert.equal(lines.filter((line) => line.startsWith("pane split")).length, 1, "no second pane splits below the Epic Manager");
+	assert.equal(lines.filter((line) => line.startsWith("pane swap")).length, 0, "nothing is swapped");
+	assert.deepEqual(result.stdout.trim().split("\n").filter(Boolean), ["em-repo-fac-123"], "the jump prints the running Epic Manager's pane, in the tab both share");
 });
 
 void test("em restarting an Epic opened before Owners existed on a standing worktree starts its Epic Manager as before, in a new tab's top pane, and labels it no epic-owner", () => {
