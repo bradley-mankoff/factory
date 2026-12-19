@@ -159,8 +159,9 @@ stands on the target is fast-forwarded to it and, when that worktree was the mai
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
 afterwards a landing that happened closes the Epic Bead with the landing as its
-reason (the pull request, or the squash onto the target), and it closes the Epic
-Manager's tab through herdr and
+reason (the pull request, or the squash onto the target), and it closes the Epic's
+whole tab through herdr — the Epic Owner's pane and the Epic Manager's pane in it
+together, where the Epic has an Owner (fac-as77.81.6) — and
 removes its worktree only when the worktree holds nothing the landing did not
 take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
@@ -240,15 +241,16 @@ on a new install.
 `factory spaces` prints each herdr space as CLOSE or KEEP with a plain reason, so
 the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it is not
 focused, every pane in it that is not one of herdr's plugin panes is a Factory Manager
-pane (`pm-`, `em-`) whose agent is idle or done, its project has no open Ask and no
+pane (`pm-`, `em-`, `eo-`) whose agent is idle or done, its project has no open Ask and no
 answered Ask not yet acted on, no Run of its project is running or paused, and an Epic
-Manager's Epic is closed. The gm pane, any pane that is not a Factory Manager, and any
-space a check cannot read are KEEP. `--close` closes exactly the CLOSE spaces with
-`herdr workspace close` and prints, for each Manager in a space it closed, the command
-that brings that Manager back (`pm --session <id>` in its project where herdr named
-its session, `pm` in its project otherwise). An Epic Manager with a session comes
-back the same way: a space closes an EM only once its Epic is closed, so `em <epic id>`
-would start fresh work on a finished Epic instead of resuming its conversation.
+Manager's or Epic Owner's Epic is closed (fac-as77.81.6). The gm pane, any pane that is
+not a Factory Manager, and any space a check cannot read are KEEP. `--close` closes
+exactly the CLOSE spaces with `herdr workspace close` and prints, for each Manager in
+a space it closed, the command that brings that Manager back (`pm --session <id>` in
+its project where herdr named its session, `pm` in its project otherwise). An Epic
+Manager or Epic Owner with a session comes back the same way: a space closes an EM or
+an Owner only once its Epic is closed, so `em <epic id>` would start fresh work on a
+finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a Manager's
 pi-herdr-ding hold check asks at a turn's end: has this Manager's own pane a new Ask waiting
@@ -4654,22 +4656,31 @@ def find_herdr():
     return local if os.path.isfile(local) and os.access(local, os.X_OK) else None
 
 
-def close_em_tab(main, epic):
-    """Closes the Epic Manager's tab through herdr, or says plainly why it did not.
+def close_epic_tab(main, epic):
+    """Closes the Epic's whole tab through herdr, or says plainly why it did not.
 
-    The tab is the one whose pane carries the Epic Manager's name, found in the one
-    `herdr pane list` its launcher reads panes from. A tab already gone is no failure:
-    the Epic has landed either way, and the line says so. Returns True when the tab or
-    pane was closed or was already gone, and False when no herdr was found, herdr's pane
-    list could not be read, or herdr refused the close, so the caller names closing the
-    tab as a step left (fac-as77.77.2). A pane list that cannot be read is not a tab
-    already gone: herdr may hold the tab open still, so it is a failure like a refused
-    close, never evidence the tab stands closed.
+    The tab is the one whose panes carry the Epic Manager's name and, where the Epic
+    has an Epic Owner, the Epic Owner's name in its top pane, found in the one
+    `herdr pane list` its launcher reads panes from: closing that tab closes both
+    panes with it, so neither Manager is left standing over a landed Epic
+    (fac-as77.81.6). Each distinct tab those panes name is closed once; a pane
+    herdr named no tab for is closed itself, so an Epic Manager alone in herdr's list
+    still closes its tab where it names one, and an Epic opened before Owners existed
+    closes exactly as it did (fac-as77.77.2). A tab already gone is no failure:
+    the Epic has landed either way, and the line says so. Returns True when every tab
+    or pane that stood was closed or was already gone, and False when no herdr was
+    found, herdr's pane list could not be read, or herdr refused a close, so the
+    caller names closing the tab as a step left (fac-as77.77.2). A pane list that
+    cannot be read is not a tab already gone: herdr may hold the tab open still, so
+    it is a failure like a refused close, never evidence the tab stands closed.
     """
-    pane = epic_pane_name(main, epic)
+    em_pane = epic_pane_name(main, epic)
+    eo_pane = epic_pane_name(main, epic, "eo")
+    wanted = [em_pane, eo_pane]
+    pane_names = ", ".join(wanted)
     herdr = find_herdr()
     if not herdr:
-        print(f"factory: no herdr was found, so the Epic Manager's tab ({pane}) was not closed.")
+        print(f"factory: no herdr was found, so the Epic's tab ({pane_names}) was not closed.")
         return False
     panes = None
     try:
@@ -4685,27 +4696,53 @@ def close_em_tab(main, epic):
     except (OSError, ValueError):
         panes = None
     if panes is None:
-        print(f"factory: herdr's pane list could not be read, so the Epic Manager's tab ({pane}) was not closed.")
+        print(f"factory: herdr's pane list could not be read, so the Epic's tab ({pane_names}) was not closed.")
         return False
-    tab = pane_id = None
+    found = {}
     for entry in panes:
-        if isinstance(entry, dict) and entry.get("label") == pane:
-            tab = entry.get("tab_id")
-            pane_id = entry.get("pane_id")
-            break
-    if tab or pane_id:
-        kind, target = ("tab", tab) if tab else ("pane", pane_id)
+        label = entry.get("label") if isinstance(entry, dict) else None
+        if label in wanted and label not in found:
+            found[label] = entry
+    if not found:
+        print(f"factory: no running Epic Owner or Epic Manager pane named {eo_pane} or {em_pane}, so no tab was closed.")
+        return True
+
+    def close_one(kind, target, names):
+        """Closes one pane or tab through herdr, saying plainly whether it closed."""
         try:
             closed = subprocess.run([herdr, kind, "close", str(target)], capture_output=True, text=True)
         except OSError:
             closed = None
         if closed is not None and closed.returncode == 0:
-            print(f"factory: closed the Epic Manager's {kind} {target} ({pane}).")
+            print(f"factory: closed the Epic's {kind} {target} ({names}).")
             return True
-        print(f"factory: closing the Epic Manager's {kind} {target} ({pane}) failed, so the {kind} stands open.")
+        print(f"factory: closing the Epic's {kind} {target} ({names}) failed, so the {kind} stands open.")
         return False
-    print(f"factory: no running Epic Manager pane named {pane}, so no tab was closed.")
-    return True
+
+    closed_all = True
+    # A pane herdr named no tab for closes itself, before any tab close below, so
+    # each pane that stands is closed once and no closed tab is asked to close it again.
+    for label in wanted:
+        entry = found.get(label)
+        if entry is None or entry.get("tab_id"):
+            continue
+        pane_id = entry.get("pane_id")
+        if not pane_id:
+            print(f"factory: closing the Epic's pane ({label}) failed, so the pane stands open.")
+            closed_all = False
+            continue
+        if not close_one("pane", pane_id, label):
+            closed_all = False
+    tabs = {}
+    for label in wanted:
+        entry = found.get(label)
+        tab = entry.get("tab_id") if entry else None
+        if tab:
+            tabs.setdefault(tab, []).append(label)
+    for tab, labels in tabs.items():
+        if not close_one("tab", tab, ", ".join(labels)):
+            closed_all = False
+    return closed_all
 
 
 def unsaved_files_in(worktree):
@@ -4799,7 +4836,8 @@ def land_epic(epic, onto=None):
     leaving the approval unused. No landing Ask is put to the Human for an Epic
     (fac-mre8.28). With approval the Epic Manager's own worktree lands its branch
     through bin/land, and only a landing that happened closes the Epic Bead with the
-    landing as its reason, closes the Epic Manager's tab and removes its worktree
+    landing as its reason, closes the Epic's whole tab (its Epic Owner's and Epic
+    Manager's panes together, where it has an Owner) and removes its worktree
     only when it holds no uncommitted or untracked file and no commit origin does
     not have; holding any, the worktree is kept and named with what it holds in the
     landing's one sentence, the Epic and tab still closed (fac-as77.71.2). When
@@ -4932,8 +4970,8 @@ def land_epic(epic, onto=None):
         outcome = f"left the Epic Bead {epic} open"
     else:
         outcome = "closed the Epic Bead"
-    if not close_em_tab(main, epic):
-        left_steps.append("closing the Epic Manager's tab failed")
+    if not close_epic_tab(main, epic):
+        left_steps.append("closing the Epic's tab failed")
     # The landing took the Epic branch as landed; anything still only in this worktree
     # must not be deleted with it: the worktree stands and the landing's one sentence
     # names it and what it holds, for a person or a Manager to look before removing it
@@ -5160,11 +5198,12 @@ def is_plugin_pane(pane):
 
 
 def manager_kind(label):
-    """What a pane label names: `gm`, a Project Manager, an Epic Manager, or None.
+    """What a pane label names: `gm`, a Project Manager, an Epic Manager, an Epic Owner, or None.
 
-    A Factory Manager pane is the one its launcher named `pm-<folder>` or
-    `em-<project>-<epic id>`; the gm pane is named plain `gm`. Any other pane -- a
-    shell, the person's own pi -- is none of these and keeps its space.
+    A Factory Manager pane is the one its launcher named `pm-<folder>`,
+    `em-<project>-<epic id>` or `eo-<project>-<epic id>`; the gm pane is named plain
+    `gm`. Any other pane -- a shell, the person's own pi -- is none of these and
+    keeps its space (fac-as77.81.6).
     """
     if label == "gm":
         return "gm"
@@ -5172,6 +5211,8 @@ def manager_kind(label):
         return "pm"
     if label.startswith("em-"):
         return "em"
+    if label.startswith("eo-"):
+        return "eo"
     return None
 
 
@@ -5199,12 +5240,12 @@ def pane_project(pane):
     (fac-uf8d.2). Where that checkout is not on the list — a linked worktree with no
     Beads of its own is never added — the folder the pane stands in is the checkout
     it leads, and its session lives there, so the folder itself is the project, never
-    its main checkout. An Epic Manager stands in its Epic's linked worktree, so its
-    folder resolves to the main checkout the same way `--project` does. A pane naming
-    no folder anyone can read falls back to the listed project whose bin/pm-pane
-    Project Manager name gives the project part of its Epic Manager label, the
-    longest such part winning, so an Epic Manager whose folder herdr cannot name
-    still finds its project.
+    its main checkout. An Epic Manager or Epic Owner stands in its Epic's linked
+    worktree, so its folder resolves to the main checkout the same way `--project`
+    does. A pane naming no folder anyone can read falls back to the listed project
+    whose bin/pm-pane Project Manager name gives the project part of its em- or eo-
+    label, the longest such part winning, so an Epic Manager or Epic Owner whose
+    folder herdr cannot name still finds its project (fac-as77.81.6).
     """
     label = str(pane.get("label") or "")
     kind = manager_kind(label)
@@ -5226,7 +5267,7 @@ def pane_project(pane):
         project_part = pm_name[3:] if pm_name.startswith("pm-") else ""
         if not project_part:
             continue
-        if kind == "em" and label.startswith(f"em-{project_part}-") and len(project_part) > len(best_part):
+        if kind in ("em", "eo") and label.startswith(f"{kind}-{project_part}-") and len(project_part) > len(best_part):
             best, best_part = repo, project_part
     return best
 
@@ -5276,11 +5317,12 @@ def space_project_reason(repo, reason_by_project):
 
 
 def epic_bead(repo, pane):
-    """The Epic an Epic Manager pane leads, read from its Beads, or None.
+    """The Epic an Epic Manager or Epic Owner pane leads, read from its Beads, or None.
 
-    An EM stands in its Epic's worktree, whose folder is the Epic id, so that folder
-    names the Epic first. Where that folder names no Bead, the pane label is
-    matched against the name bin/pm-pane makes for each of the project's Beads.
+    An EM or an Epic Owner stands in its Epic's worktree, whose folder is the Epic id,
+    so that folder names the Epic first. Where that folder names no Bead, the pane
+    label is matched against the name bin/pm-pane makes for each of the project's
+    Beads in that pane's own role (fac-as77.81.6).
     """
     cwd = pane_folder(pane)
     if cwd:
@@ -5290,14 +5332,15 @@ def epic_bead(repo, pane):
         if isinstance(bead, dict) and bead.get("id"):
             return bead
     label = str(pane.get("label") or "")
-    if label.startswith("em-"):
+    role = manager_kind(label)
+    if role in ("em", "eo"):
         listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0")
         if isinstance(listed, list):
             for bead in listed:
-                # bin/pm-pane's own name for this Bead's Epic Manager is the one
+                # bin/pm-pane's own name for this Bead's pane in its role is the one
                 # rule, truncated and hashed labels included, so the label is
                 # matched against it rather than a second copy of the rule.
-                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"])) == label:
+                if isinstance(bead, dict) and bead.get("id") and pane_named_by_pm_pane(repo, str(bead["id"]), role) == label:
                     return bead
     return None
 
@@ -5344,7 +5387,7 @@ def space_verdict(workspace, panes, reason_by_project):
         reason = space_project_reason(repo, reason_by_project)
         if reason:
             return "KEEP", reason, []
-        if kind == "em":
+        if kind in ("em", "eo"):
             bead = epic_bead(repo, pane)
             if not bead:
                 return "KEEP", f"could not read {pane_label}'s Epic", []
@@ -5369,10 +5412,11 @@ def resume_command(manager):
 
     A Manager resumes its own conversation with `pm --session <id>` where herdr
     named its session, and starts fresh with `pm` in its project where it did not.
-    An Epic Manager comes back the same way, never through `em <epic id>`: a space
-    closes an EM only once its Epic is closed, so `em <epic id>` would start a new
-    EM doing fresh work on a finished Epic (re-cutting its branch when `land` had
-    removed the worktree) and would never resume the EM's own conversation.
+    An Epic Manager or Epic Owner comes back the same way, never through
+    `em <epic id>`: a space closes an EM or an Owner only once its Epic is closed,
+    so `em <epic id>` would start a new EM doing fresh work on a finished Epic
+    (re-cutting its branch when `land` had removed the worktree) and would never
+    resume the Manager's own conversation (fac-as77.81.6).
     """
     if manager["session"]:
         return f"cd {manager['project']} && pm --session {manager['session']}"

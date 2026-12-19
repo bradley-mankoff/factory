@@ -153,6 +153,34 @@ void test("the Epic Owner file holds only its planning work for one Epic (fac-as
 	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
 });
 
+void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads its Notice, and tells its Project Manager only that the Epic landed (fac-as77.81.6)", () => {
+	const text = flat(eo());
+
+	assert.match(text, /start the `factory-epic-review` Workflow on this Epic with this Epic's landing target as its base/, "the Epic Owner starts factory-epic-review on its Epic with its landing target");
+	assert.match(text, /`archon workflow run factory-epic-review --from <epic branch> --base <landing target> \[--input check_command='<command>'\] --detach "\$FACTORY_PM_AGENT · <epic id>"`/, "the Epic Owner's instructions name the one command that starts the review from its branch against that base, with its own pane and the Epic id as the Run's message, so the review reads the Epic and its Notice returns to the Owner");
+	assert.match(text, /read the review's Notice when it ends/, "the Epic Owner reads the review's Notice when the review ends");
+	assert.match(text, /tell your Project Manager only that this Epic landed/, "the Epic Owner tells its Project Manager only that the Epic landed");
+});
+
+void test("factory-epic-review's description and the core Workflows router name both starters, the Epic's Owner for an Epic opened with one and the Project Manager for an Epic opened before Owners existed, for starting the review and for sending back withheld findings (fac-as77.81.6)", () => {
+	const workflow = flat(readFileSync(join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"), "utf8"));
+	const router = flat(readFileSync(join(root, "workflows", "factory", "README.md"), "utf8"));
+
+	assert.match(workflow, /The Epic's Owner starts it when its Epic Manager says its Epic is ready to land, for an Epic opened with an Owner/, "the Workflow's description says the Epic's Owner starts it for an Epic opened with an Owner");
+	assert.match(workflow, /its Project Manager starts it the same way for an Epic opened before Owners existed/, "the Workflow's description says the Project Manager starts it for an Epic opened before Owners existed");
+	assert.match(workflow, /archon workflow run factory-epic-review --from <epic branch> --base <landing target> \[--input check_command='<command>'\] --detach "\$FACTORY_PM_AGENT · <epic id>"/, "the Workflow's description names the starter's command with the starter's pane and the Epic id as the Run's message");
+	assert.match(workflow, /the Epic's Owner to send back to the Epic Manager as a Notice for rework where the Epic has an Owner/, "the Workflow's description says the Epic's Owner sends back withheld findings where the Epic has an Owner");
+	assert.match(workflow, /its Project Manager to send back where the Epic was opened before Owners existed/, "the Workflow's description says the Project Manager sends back withheld findings for an Epic opened before Owners existed");
+	assert.doesNotMatch(workflow, /The Project Manager starts it when/, "the Workflow's description no longer says only the Project Manager starts it");
+	assert.doesNotMatch(workflow, /the base branch the Project Manager names with --base/, "the Workflow's description no longer says only the Project Manager names the base branch");
+
+	assert.match(router, /the Epic's Owner sends them back to the Epic Manager as a Notice for rework where the Epic has an Owner/, "the router says the Epic's Owner sends back withheld findings where the Epic has an Owner");
+	assert.match(router, /its Project Manager sends them back where the Epic was opened before Owners existed/, "the router says the Project Manager sends back withheld findings for an Epic opened before Owners existed");
+	assert.match(router, /the Epic's Owner for an Epic opened with an Owner, its Project Manager for an Epic opened before Owners existed/, "the router names both starters for starting the review");
+	assert.doesNotMatch(router, /the base branch the Project Manager names with `--base`/, "the router no longer says only the Project Manager names the base branch");
+	assert.doesNotMatch(router, /the Project Manager sends them back to the Epic Manager as a Notice for rework/, "the router no longer says only the Project Manager sends back withheld findings");
+});
+
 void test("the Epic Owner's instructions say what FACTORY_SPEC_REVIEW=ask, =auto and =self each do with a Spec (fac-as77.81.5)", () => {
 	const text = flat(eo());
 	assert.match(text, /`\$FACTORY_SPEC_REVIEW`/, "the Owner's instructions read the setting start exported to the shell");

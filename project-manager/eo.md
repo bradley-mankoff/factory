@@ -17,4 +17,4 @@ Once this Epic's Beads are ready to build, start its Epic Manager by running `em
 
 ## Landing the Epic
 
-When the Epic Manager reports that this Epic's last Bead has closed and the Epic is ready to land, you land the Epic: start the `factory-epic-review` Workflow on this Epic with this Epic's landing target, and read its Notice when it ends. Moving develop onto main, where the project has develop, stays your Project Manager's. When the Epic has landed, tell your Project Manager only that this Epic landed.
+When the Epic Manager reports that this Epic's last Bead has closed and the Epic is ready to land, you land the Epic yourself: start the `factory-epic-review` Workflow on this Epic with this Epic's landing target as its base — `archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"` — and read the review's Notice when it ends. Moving develop onto main, where the project has develop, stays your Project Manager's, with its landing Ask. When the Epic has landed, tell your Project Manager only that this Epic landed.

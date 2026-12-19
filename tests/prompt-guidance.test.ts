@@ -855,7 +855,7 @@ void test("the Project Manager's instructions say the epic review Run lands the 
 	assert.match(flat, /runs `factory land <epic id> --onto <landing target>`/);
 	assert.match(flat, /lands the Epic's branch on the base the Run judged/);
 	assert.match(flat, /through `bin\/land`/);
-	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\); it then closes the Epic Manager's tab and removes its worktree/);
+	assert.match(flat, /closes the Epic Bead itself with the landing as its reason \(the pull request, or the squash onto the target\); it then closes the Epic's whole tab \(its Epic Owner's and Epic Manager's panes together, where the Epic has an Owner\) and removes its worktree/);
 	assert.doesNotMatch(flat, /needs no hand close/, "no sentence promises the landing always closes the Epic, because a step the landing left can include the close itself");
 	assert.match(flat, /Any step the landing could not finish is named in the landing's last line, which the Run's Notice carries; finish each step named there from the Notice\./, "the landing names any step it left in its Notice, and the Project Manager finishes those steps from the Notice");
 	assert.match(flat, /You do not run `factory land <epic id>` yourself after a review that lands\./);
