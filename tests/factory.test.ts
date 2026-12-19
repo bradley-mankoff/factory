@@ -708,6 +708,27 @@ void test("factory out-of-work writes nothing while a Bead is ready to start", (
 	}
 });
 
+void test("factory out-of-work pointed at a git repo with no Beads prints nothing, ends well and calls no bd (fac-as77.78)", () => {
+	// A folder outside any project has no ready or building work, so the per-turn check stays
+	// silent there instead of printing bd's no-Beads error after every turn.
+	const mac = makeMac();
+
+	try {
+		const repo = join(mac.dir, "projects", "plain");
+		mkdirSync(repo, { recursive: true });
+		makeGitRepo(repo);
+
+		const result = mac.run(["out-of-work", "--project", repo], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout, "", "nothing is printed");
+		assert.equal(result.stderr, "", "bd's error is not printed");
+		assert.deepEqual(mac.calls(), [], "no bd call errors for a folder outside any project");
+		assert.equal(mac.notice("gm"), "", "no out-of-work line is sent");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("factory out-of-work writes nothing and ends nonzero when bd cannot say what is ready", () => {
 	// A check that cannot read the project's Beads must not claim the project
 	// ran out of work on a guess (fac-as77.31.6).
@@ -1240,6 +1261,62 @@ void test("factory asks --project takes the repo to run in, so --project . finds
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.deepEqual(askBeads(result.stdout), ["news-7"], "the repo the command runs in is the one project listed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project pointed at a listed git repo with no Beads prints nothing, ends well and calls neither bd nor archon (fac-as77.78)", () => {
+	// The folder stands on the project list yet holds no Beads: it has no Asks, so both forms
+	// of the list are empty output rather than bd's error, and no reader runs for it.
+	const mac = makeMac();
+
+	try {
+		const repo = join(mac.dir, "projects", "plain");
+		mkdirSync(repo, { recursive: true });
+		makeGitRepo(repo);
+		mac.projects([repo]);
+
+		for (const args of [["asks", "--project", repo], ["asks", "--json", "--project", repo]]) {
+			const result = mac.run(args, repo);
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(result.stdout, "", `${args.join(" ")} prints nothing`);
+			assert.equal(result.stderr, "", `${args.join(" ")} prints no bd error`);
+		}
+
+		assert.deepEqual(mac.calls(), [], "no bd call errors for a folder outside any project");
+		assert.deepEqual(mac.archonCalls(), [], "no archon call is made for a folder outside any project");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks names a listed git repo with no Beads in one plain sentence instead of bd's error, and still lists the rest (fac-as77.78)", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		const plain = join(mac.dir, "projects", "plain");
+		mkdirSync(plain, { recursive: true });
+		makeGitRepo(plain);
+		mac.projects([calc, plain]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Which total?", "2026-11-18 09:05") }] },
+			},
+		});
+
+		const result = mac.run(["asks", "--json"]);
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the project with Asks still lists");
+		assert.ok(
+			result.stderr.includes(`${plain} is not a Factory project yet (it has no Beads)`),
+			"the folder with no Beads is named in one plain sentence",
+		);
+		assert.doesNotMatch(result.stderr, /no Beads database/, "bd's error is not printed");
+		assert.ok(!mac.calls().some((call) => call.includes(plain)), "no bd call is made for the folder with no Beads");
+		assert.ok(!mac.archonCalls().some((call) => call.cwd.endsWith("plain")), "no archon call is made for the folder with no Beads");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
