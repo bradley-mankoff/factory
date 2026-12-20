@@ -7,8 +7,8 @@
  * as a Project Manager's shell does and reads the arguments Archon was handed (fac-02k).
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
@@ -171,6 +171,15 @@ const queuePids = (mac: Mac): Array<number> => {
 	}
 };
 
+/** The queued starts' logs still standing in a queue folder, named for the order each asked. */
+const queueLogs = (mac: Mac): Array<string> => {
+	try {
+		return readdirSync(queueDirOf(mac)).filter((name) => name.endsWith(".log")).sort();
+	} catch {
+		return [];
+	}
+};
+
 /** Whether one process still runs. */
 const alive = (pid: number): boolean => {
 	try {
@@ -185,14 +194,28 @@ const alive = (pid: number): boolean => {
 /**
  * Stop a Mac's detached waiters and wait until none of them touches its files again, so
  * the cleanup removing the Mac races nothing: a waiter still polling recreates the queue
- * folder the removal just took, leaving a directory not empty.
+ * folder the removal just took, leaving a directory not empty. A start the stub Archon is
+ * holding back is a child the waiter started, never a waiter itself, so it is stopped by
+ * its place in the process table too, or the cleanup would wait on a process holding files.
  */
+
 const stopWaiters = async (mac: Mac): Promise<void> => {
-	for (const pid of queuePids(mac)) {
+	const queuePidsNow = queuePids(mac);
+
+	for (const pid of queuePidsNow) {
 		try {
 			process.kill(pid, "SIGTERM");
 		} catch {
 			// already gone
+		}
+	}
+
+	// A held Archon start is a child of its waiter; stop its process tree too.
+	for (const pid of queuePidsNow) {
+		try {
+			execFileSync("/usr/bin/pkill", ["-TERM", "-P", String(pid)], { stdio: "ignore" });
+		} catch {
+			// no children to stop
 		}
 	}
 
@@ -204,13 +227,36 @@ const stopWaiters = async (mac: Mac): Promise<void> => {
 		});
 	}
 
-	for (const pid of queuePids(mac)) {
+	for (const pid of [...queuePids(mac), ...queuePidsNow]) {
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {
 			// already gone
 		}
 	}
+
+	for (const pid of queuePidsNow) {
+		try {
+			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
+		} catch {
+			// no children to stop
+		}
+	}
+};
+
+/** Wait until the stub holds one `workflow run` back: its slow call is in Archon's log. */
+const untilHeldStart = async (mac: Mac): Promise<void> => {
+	for (let tries = 0; tries < 1000; tries++) {
+		const held = logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow run ")).length;
+
+		if (held > 0) {return;}
+
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 10);
+		});
+	}
+
+	throw new Error(`the stub Archon never took a start to hold back; it was asked: ${logOf(mac.logs.archon)}`);
 };
 
 /** Poll until Archon has been asked to start or resume the Run the test waits for. */
@@ -864,4 +910,244 @@ void test("the shipped Profile names MAX_RUNS=4, the cap a Mac with no number ge
 void test("the glossary defines a building slot by the Profile's MAX_RUNS", () => {
 	const glossary = readFileSync(join(import.meta.dirname, "..", "GLOSSARY.md"), "utf8");
 	assert.match(glossary, /^- \*\*Run slot\*\*:.*MAX_RUNS/m, "a run slot is one of the MAX_RUNS building Runs a Mac allows at once");
+});
+
+void test("a second waiter waits behind a queued start the stub has taken but not yet listed, so no two waiters take one slot", async () => {
+	// MAX_RUNS=1 with one Run holding the slot: two starts queue behind it. When the slot
+	// frees the lead waiter's Archon call is taken and held by the stub, which has not
+	// listed the new Run yet. While that call is still running the waiting waiter must not
+	// start into the same slot: it starts only once the stub lists the lead Run pending
+	// and that Run in turn leaves the list (fac-as77.105.1). Both starts are queued against
+	// dddd4444, which is the holder the queued lines name.
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		runsFile(mac, "running.json", [inFlight("dddd4444-0000", "running", "factory-build")]);
+
+		const env = {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			ARCHON_STUB_PENDING_FILE: runsFile(mac, "pending.json", []),
+			ARCHON_STUB_SLOW_SECONDS: "8",
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+		};
+
+		const first = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		assert.equal(first.status, 0, "the first start returns queued");
+		assert.match(first.stderr, /dddd4444.*factory-build/, "the first queued line names the Run holding the slot");
+
+		const second = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], env);
+		assert.equal(second.status, 0, "the second start returns queued");
+		assert.equal(startedRuns(mac), 0, "Archon was not asked to start either start yet");
+
+		// fac-epic.1.1 (P0) leads the queue ahead of the earlier P2 start, so it is
+		// the one taken first when the slot frees.
+		runsFile(mac, "running.json", []);
+		await untilHeldStart(mac);
+		assert.equal(startedRuns(mac), 1, "the P0 start has been taken by Archon");
+		assert.match(logOf(mac.logs.archon), /args=workflow run factory-build --detach pm-repo · fac-epic\.1\.1/, "the P0 start is the one Archon took");
+
+		// While the stub holds the lead start's call, before it lists any new Run, the
+		// waiting start must still be waiting: no second start has been taken. Give the
+		// second waiter several polls to wrongly start, so a hold given up early shows.
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 400);
+		});
+		const duringHold = logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow run ")).length;
+		assert.equal(duringHold, 1, "the waiting start does not start while the lead start is still only in Archon's hands");
+
+		// The stub now lists the lead start's Run as pending; the other waiter still waits.
+		runsFile(mac, "pending.json", [inFlight("eeee5555-1111", "pending", "factory-build")]);
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 300);
+		});
+		assert.equal(startedRuns(mac), 1, "the waiting start waits while the just-started Run sits pending");
+		await untilInFolder(queueDirOf(mac), "eeee5555 (factory-build, pending)");
+
+		// Once that Run leaves the list and the lead waiter's held call ends on the
+		// stub's own clock, the other start is taken.
+		runsFile(mac, "pending.json", []);
+		await untilStarted(mac, "args=workflow run factory-build --detach pm-repo · fac-epic.1\n");
+		assert.equal(startedRuns(mac), 2, "the waiting start starts once the lead start leaves the list");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a queued start Archon refuses leaves a Notice naming the error and the kept log, and keeps that log", async () => {
+	// MAX_RUNS=1 with the slot held: the start queues and returns saying where its log
+	// is. When the slot frees the waiter's Archon call is refused, so no Run exists and
+	// no Run Notice will ever come: the waiter leaves a Notice through bin/tell-pm to the
+	// pane that asked, naming Archon's refusal and the log, and that log stays (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		runsFile(mac, "running.json", [inFlight("11111111-aaaa", "running", "factory-build")]);
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			ARCHON_STUB_RUN_FAILS: "1",
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_PM_AGENT: "pm-repo",
+		});
+
+		assert.equal(queued.status, 0, "the queued call returns at once, well");
+		assert.match(queued.stderr, /its log is at /, "the queued line names the waiter's log");
+
+		runsFile(mac, "running.json", []);
+
+		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
+
+		for (let tries = 0; tries < 1000 && !existsSync(notices); tries++) {
+			await new Promise<void>((resolve) => {
+				setTimeout(resolve, 10);
+			});
+		}
+
+		assert.ok(existsSync(notices), "a Notice was left for the pane that asked");
+		const notice = readFileSync(notices, "utf8");
+		assert.match(notice, /refused by Archon/, "the Notice says Archon refused the queued start");
+		assert.match(notice, /\.log/, "the Notice names the kept log");
+
+		assert.ok(queueLogs(mac).length > 0, "the refused start's log is kept");
+		const kept = readFileSync(join(queueDirOf(mac), queueLogs(mac)[0]), "utf8");
+		assert.match(kept, /refuses this start/, "the kept log holds Archon's refusal");
+		assert.equal(startedRuns(mac), 1, "Archon was asked once, and refused it");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a queued start that lands leaves no log behind in the queue folder", async () => {
+	// MAX_RUNS=1 with the slot held: the start queues, then starts when the slot frees
+	// and Archon lists its Run. Its waiter's log is removed once the start lands, so the
+	// queue folder holds no growing pile of one log per start (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		runsFile(mac, "running.json", [inFlight("11111111-aaaa", "running", "factory-build")]);
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+		});
+
+		assert.equal(queued.status, 0, "the queued call returns at once, well");
+		assert.match(queued.stderr, /its log is at /, "the queued line names the waiter's log");
+
+		runsFile(mac, "running.json", []);
+		await untilStarted(mac, "args=workflow run factory-build --detach pm-repo · fac-epic.1");
+		assert.equal(startedRuns(mac), 1, "the queued start reached Archon");
+
+		for (let tries = 0; tries < 1000 && queueLogs(mac).length > 0; tries++) {
+			await new Promise<void>((resolve) => {
+				setTimeout(resolve, 10);
+			});
+		}
+
+		assert.deepEqual(queueLogs(mac), [], "no waiter log is left behind once the start lands");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a queued start's waiter mark does not reach the Run it starts", async () => {
+	// Under the cap the call goes straight through, and the stub Archon records the
+	// FACTORY_RUN_WAITER it was handed: it is absent, so a Run started through the cap
+	// carries no waiter mark into its own later wrapper calls (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		runsFile(mac, "running.json", []);
+
+		const args = wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+		});
+
+		assert.equal(args, "workflow run factory-build --detach pm-repo · fac-epic.1", "the start under the cap goes straight to Archon");
+		assert.match(logOf(mac.logs.archon), /WAITER=<absent>/, "the Run Archon was handed carries no waiter mark");
+
+		// Behind the cap the detached waiter runs the same call: it too hands Archon no mark.
+		runsFile(mac, "running.json", [inFlight("11111111-aaaa", "running", "factory-build")]);
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+		});
+
+		assert.equal(queued.status, 0, "the start beyond the cap returns queued");
+
+		runsFile(mac, "running.json", []);
+		await untilStarted(mac, "args=workflow run factory-build --detach pm-repo · fac-epic.1");
+
+		assert.match(logOf(mac.logs.archon), /WAITER=<absent>/, "a queued start hands Archon no waiter mark either");
+		assert.doesNotMatch(logOf(mac.logs.archon), /WAITER=\d{8}-/, "no Archon call carries a waiter's queue entry as its mark");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a resume of a paused Run goes straight through behind queued starts, since it takes no new slot", async () => {
+	// MAX_RUNS=1 already held by the paused Run itself, with two fresh starts queued
+	// behind it: resuming that paused Run counts nothing against itself and is not held
+	// behind the queue, so Archon is asked to resume it at once (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		runsFile(mac, "running.json", []);
+		const paused = runsFile(mac, "paused.json", [inFlight("77777777-9999", "paused", "factory-build")]);
+
+		const env = {
+			PATH: bdOnPath(mac),
+			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
+			ARCHON_STUB_PAUSED_FILE: paused,
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+		};
+
+		for (const bead of ["fac-epic.1", "fac-epic.1.1"]) {
+			const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", `pm-repo · ${bead}`], env);
+			assert.equal(queued.status, 0, `the start for ${bead} returns queued`);
+			assert.match(queued.stderr, /queued for a free Run slot/, "the start is queued behind the paused Run");
+		}
+
+		assert.equal(startedRuns(mac), 0, "no fresh start has reached Archon");
+		assert.equal(queuePids(mac).length, 2, "two detached waiters hold the queue");
+
+		const resumed = runWrapper(mac, ["workflow", "resume", "77777777-9999"], env);
+		assert.equal(resumed.status, 0, "resuming the paused Run returns well");
+		assert.doesNotMatch(resumed.stderr, /queued for a free Run slot/, "the resume is not queued behind the waiting starts");
+		assert.equal(resumedRuns(mac), 1, "Archon was asked to resume the paused Run at once");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
 });

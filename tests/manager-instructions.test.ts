@@ -543,5 +543,9 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
 		assert.match(flatText, /detached waiter/, `${name} says a detached waiter starts it by itself`);
 		assert.match(flatText, /returns at once/, `${name} says the call returns at once`);
+		assert.match(flatText, /names the waiter's log/, `${name} says the queued line names the waiter's log`);
+		assert.match(flatText, /deletes once the start lands/, `${name} says the waiter deletes its log once the start lands`);
+		assert.match(flatText, /keeps only when Archon refuses/, `${name} says the log stays only when Archon refuses the start`);
+		assert.match(flatText, /Notice .* names the refusal/, `${name} says a Notice names the refusal and the log`);
 	}
 });

@@ -171,7 +171,11 @@ FULL_CHECKS=2
 # responsive; a start that finds every slot held leaves a detached waiter in one queue, in
 # order of its Bead's priority, then its Epic's, then the order it asked, prints that it is
 # queued with its place and which Runs hold the slots, returns at once, and starts by
-# itself when a slot frees. A registration Run and a dry run start nothing and never wait.
+# itself when a slot frees; the queued line names the waiter's log, deleted once the
+# start lands and kept only when Archon refuses it, when a Notice in the starting pane
+# names the refusal and that log. A resume of a Run already listed as building takes no
+# new slot and goes straight through. A registration Run and a dry run start nothing and
+# never wait.
 # Hand-edited; no setup step writes it.
 MAX_RUNS=4
 

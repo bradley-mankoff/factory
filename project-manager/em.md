@@ -26,7 +26,9 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    a resume counting the same way: at the cap the call returns at once saying the start is
    queued, its place and which Runs hold the slots, and a detached waiter starts it by
    itself when a slot frees — so treat a queued line as started-and-waiting, never as a
-   Run to re-issue, and do not wait on the call (fac-as77.105.1).
+   Run to re-issue, and do not wait on the call. The queued line names the waiter's log,
+   which the waiter deletes once the start lands and keeps only when Archon refuses the
+   start, when a Notice in this pane names the refusal and that log (fac-as77.105.1).
    `start` names this pane `pm-<folder>` for the checkout `start` was run in (an EM's pane is
    `em-<project>-<epic id>`), and exports that name as `FACTORY_PM_AGENT`. The Workflows read the Bead from the end of
    that message, so the last field must be its id. A Run's last node reads your pane from the
