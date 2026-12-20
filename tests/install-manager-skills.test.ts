@@ -99,6 +99,9 @@ function startEnv(home: string, bin: string, capture: string, herdrLog: string):
 	delete base.FACTORY_EM_EPIC;
 	delete base.FACTORY_PM_BRANCH;
 	delete base.FACTORY_NOTICES_FILE;
+	// A Run's shell names its Run, where start refuses the default herdr server (fac-as77.54).
+	delete base.ARTIFACTS_DIR;
+	delete base.WORKFLOW_ID;
 
 	return {
 		...base,
