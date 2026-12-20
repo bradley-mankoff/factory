@@ -1,0 +1,6 @@
+{
+	"name": "@estebanforge/pi-ask-shared",
+	"version": "0.0.0-test",
+	"type": "module",
+	"main": "index.js"
+}

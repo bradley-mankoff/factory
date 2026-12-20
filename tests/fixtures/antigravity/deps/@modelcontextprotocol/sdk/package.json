@@ -1,0 +1,10 @@
+{
+	"name": "@modelcontextprotocol/sdk",
+	"version": "0.0.0-test",
+	"type": "module",
+	"exports": {
+		"./server/index.js": "./server/index.js",
+		"./server/streamableHttp.js": "./server/streamableHttp.js",
+		"./types.js": "./types.js"
+	}
+}
