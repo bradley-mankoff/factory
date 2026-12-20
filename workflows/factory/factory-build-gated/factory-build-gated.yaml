@@ -48,7 +48,9 @@ nodes:
   - id: work
     depends_on: [bead, prompts]
     model: ["@work", medium]
-    # The check runs silently before the turn settles; a loaded full check has taken 9 minutes.
+    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95). A loaded full check has taken 9 minutes, and checks can run past the timeout without the heartbeat.
+    pi:
+      interactive: true
     idle_timeout: 1200000
     prompt: |
       $prompts.output.marker_work

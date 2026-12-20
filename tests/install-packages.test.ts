@@ -882,6 +882,31 @@ void test("install puts the session activity recorder in the Run pi folder, a re
 	}
 });
 
+void test("install puts the Flow-check heartbeat in the Run pi folder, a real file rather than a link", () => {
+	// While a checked node's Flow checks run at settle, the heartbeat reports them as
+	// activity so Archon's idle watchdog does not kill a finished agent (fac-as77.95), so
+	// every Run node loads it. A real file like the recorder above, so install replaces it
+	// on every run and it is not a Manager extension: the Manager folder's list below has
+	// no heartbeat, because a Manager's session never runs Flow checks.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const installed = join(runPiFolder(mac.home), "extensions", "flow-check-heartbeat.ts");
+		assert.equal(
+			readFileSync(installed, "utf8"),
+			readFileSync(join(repoRoot, "project-manager", "flow-check-heartbeat.ts"), "utf8"),
+			"the Run pi folder holds the heartbeat this repo ships",
+		);
+		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the heartbeat is install's own file, not a Profile's link");
+		assert.equal(existsSync(join(managerPiFolder(mac.home), "extensions", "flow-check-heartbeat.ts")), false, "the Manager folder has no heartbeat");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("install links the activity command where a session's PATH finds it", () => {
 	// The recorder appends by running `activity`, so install puts it beside factory in
 	// ~/.local/bin (fac-0r6.5).

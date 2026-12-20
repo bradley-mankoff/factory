@@ -16,7 +16,12 @@ the work Chain (`bin/archon-roles`), so `@work`'s `medium` and the reviews' `lar
 that Chain. Write no `effort:` and no seat. Its prompt starts with `$prompts.output.<prompt>` for
 its kind; a checked
 node's also starts with `$prompts.output.marker_<node>`, which finds its file in the Workflow's
-`flows/`, while a review node has none, since Archon holds it to its `output_format`.
+`flows/`, while a review node has none, since Archon holds it to its `output_format`. A checked
+node also carries `pi: {interactive: true}`: its Flow checks run after its agent's last message,
+outside any tool call, so the Factory's flow-check-heartbeat extension reports them as activity
+while they run, and Archon's pi provider turns that report into a watchdog reset only on an
+interactive node -- without it, a check longer than the node's idle timeout times the node out
+and Archon retries finished work (fac-as77.95). Every other node keeps Archon's default.
 
 ## The AI nodes
 
@@ -33,6 +38,8 @@ reads the withholding review in the Bead's comments first and does not redo work
   - id: work
     depends_on: [bead, prompts]
     model: ["@work", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_work
@@ -52,6 +59,8 @@ pi's; Flows `flows/task`: `closing-account`.
   - id: task
     depends_on: [bead, prompts]
     model: ["@work", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_task
@@ -146,6 +155,8 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
   - id: look-a
     depends_on: [prompts]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -166,6 +177,8 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
   - id: look-b
     depends_on: [prompts]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -194,6 +207,8 @@ prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`,
   - id: combine
     depends_on: [look-a, look-b]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
