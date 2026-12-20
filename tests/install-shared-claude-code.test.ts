@@ -81,6 +81,14 @@ function isFolderSettings(value: unknown): value is FolderSettings {
 
 type BridgeSettings = { provider?: { pathToClaudeCodeExecutable?: string } };
 
+/** The JSON values a bridge settings file can hold. */
+type JsonValue = string | number | boolean | null | Array<JsonValue> | { [key: string]: JsonValue };
+
+/** A guard that checks a parsed JSON object before a test reads its fields. */
+function isJsonRecord(value: unknown): value is Record<string, JsonValue> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A guard that checks the bridge settings before the test reads their claude path. */
 function isBridgeSettings(value: unknown): value is BridgeSettings {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -133,6 +141,17 @@ const settingsNpmCommandIn = (home: string, agent: "pi-agent" | "pm-agent"): Arr
 	}
 
 	return settings.npmCommand;
+};
+
+/** The bridge settings one folder holds: the whole file and its provider block. */
+const bridgeSettingsIn = (home: string, agent: "pi-agent" | "pm-agent") => {
+	const settings: unknown = JSON.parse(readFileSync(join(piFolder(home, agent), "claude-bridge.json"), "utf8"));
+
+	if (!isJsonRecord(settings) || !isJsonRecord(settings.provider)) {
+		throw new Error(`the ${agent} bridge settings print no provider object`);
+	}
+
+	return { top: settings, provider: settings.provider };
 };
 
 /** The claude path one folder's claude-bridge.json names for the bridge. */
@@ -283,6 +302,130 @@ const runningManagerSession = (mac: Mac): RunningManagerSession => {
 
 /** The folder the stand-in Mac's PATH finds claude in, its first PATH entry. */
 const pathClaude = (mac: Mac): string => join(mac.env.PATH!.split(":")[0], "claude");
+
+void test("install with --claude turns Claude Code's preset prompt off in both Factory pi folders, so a Claude model sees pi's own prompt", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		installOk(mac, ["--claude"]);
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(
+				bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
+				false,
+				`the ${agent} bridge settings set provider.systemPromptPreset false`,
+			);
+		}
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("install with --claude keeps every other key a folder's bridge settings already have", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const folder = piFolder(mac.home, agent);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(
+				join(folder, "claude-bridge.json"),
+				`${JSON.stringify(
+					{
+						provider: { customProviderKey: "mine" },
+						customTopLevelKey: { kept: true },
+					},
+					null,
+					2,
+				)}\n`,
+			);
+		}
+
+		installOk(mac, ["--claude"]);
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const { top, provider } = bridgeSettingsIn(mac.home, agent);
+			assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false`);
+			assert.equal(provider.customProviderKey, "mine", `the ${agent} bridge settings keep the provider key install does not name`);
+			assert.deepEqual(top.customTopLevelKey, { kept: true }, `the ${agent} bridge settings keep the top-level key install does not name`);
+		}
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("install over a bridge settings file whose provider is not an object replaces it and leaves no saved copy behind", () => {
+	const mac = makeMac({ bare: true, claudeOnPath: true });
+
+	try {
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const folder = piFolder(mac.home, agent);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "claude-bridge.json"), `${JSON.stringify({ provider: null }, null, 2)}\n`);
+		}
+
+		installOk(mac, ["--claude"]);
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			assert.equal(
+				bridgeSettingsIn(mac.home, agent).provider.systemPromptPreset,
+				false,
+				`the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`,
+			);
+			assert.equal(
+				existsSync(join(piFolder(mac.home, agent), "claude-bridge.json.before-merge")),
+				false,
+				`the ${agent} folder keeps no saved copy of its bridge settings after install`,
+			);
+		}
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("install with no Claude Code found over a bridge settings file whose provider is not an object replaces it and leaves the preset off", () => {
+	const mac = makeMac({ bare: true, claudeInstallerFails: true });
+
+	try {
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const folder = piFolder(mac.home, agent);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "claude-bridge.json"), `${JSON.stringify({ provider: null }, null, 2)}\n`);
+		}
+
+		installOk(mac, ["--claude"]);
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const { provider } = bridgeSettingsIn(mac.home, agent);
+			assert.equal(provider.systemPromptPreset, false, `the ${agent} bridge settings set provider.systemPromptPreset false over a provider that was not an object`);
+			assert.equal(provider.pathToClaudeCodeExecutable, undefined, `the ${agent} bridge settings name no claude that is not there`);
+		}
+	} finally {
+		removeMac(mac);
+	}
+});
+
+for (const agent of ["pi-agent", "pm-agent"] as const) {
+	void test(`install over the ${agent} folder's bridge settings it cannot read as JSON leaves no saved copy behind`, () => {
+		const mac = makeMac({ bare: true, claudeOnPath: true });
+
+		try {
+			const folder = piFolder(mac.home, agent);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "claude-bridge.json"), "not json\n");
+
+			const result = mac.install(["--claude"]);
+			assert.notEqual(result.status, 0, `install stops when the ${agent} folder's bridge settings cannot be read as JSON`);
+			assert.equal(
+				existsSync(join(folder, "claude-bridge.json.before-merge")),
+				false,
+				`the ${agent} folder keeps no saved copy of its bridge settings when the merge stops install`,
+			);
+		} finally {
+			removeMac(mac);
+		}
+	});
+}
 
 void test("install with --claude on a Mac whose PATH has claude installs the bridge with no bundled copy and names that claude in both folders", () => {
 	const mac = makeMac({ bare: true, claudeOnPath: true });
