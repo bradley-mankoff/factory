@@ -546,7 +546,7 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 		assert.match(flatText, /returns at once/, `${name} says the call returns at once`);
 		assert.match(flatText, /names the holder's log/, `${name} says the line names the holder's log`);
 		assert.match(flatText, /removes when its call ends without error/, `${name} says the holder removes its log when its call ends without error`);
-		assert.match(flatText, /keeps only when the call fails/, `${name} says the log stays only when the call fails`);
-		assert.match(flatText, /Notice .* names the failure/, `${name} says a Notice names the failure and the log`);
+		assert.match(flatText, /keeps only when Archon never listed/, `${name} says the log stays only when Archon never listed the Run`);
+		assert.match(flatText, /Notice .* names that refusal/, `${name} says a Notice names that refusal and the log`);
 	}
 });

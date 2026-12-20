@@ -165,19 +165,23 @@ LANDING=pull-request
 FULL_CHECKS=2
 
 # How many Runs may build at the same moment on this Mac. Default: 4, the value below.
-# Every Run start and resume through the archon wrapper goes through bin/run-slots, which
+# Every Run start, resume and gate answer (approve/reject) through the archon wrapper goes through bin/run-slots, which
 # leaves a background holder per start holding one of these slots — a lock on one file
 # under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
 # the operating system frees the slot when the holder ends for any reason — and running
 # the Archon call in the foreground for the Run's whole life, machine-wide across every
 # project, research Runs and epic reviews included, so the Mac stays responsive. The
-# starting call returns at once saying whether it started or is queued, its place when
-# queued, and which starts hold the slots; a start that finds every slot held leaves its
+# starting call returns only after its holder reports holding a slot or its place
+# (started only when it took a slot), naming which starts hold the slots and its log; a
+# start that finds every slot held leaves its
 # holder waiting in one queue in order of its Bead's priority, then its Epic's, then the
-# order it asked, and the holder starts the Run by itself when a slot frees. A holder's
-# log is removed when its call ends without error and kept when the call fails, when a
-# Notice in the starting pane names the failure and that log. A Run paused at a Human
-# gate holds no slot, and its resume takes one like any start. A registration Run and a
+# order it asked, and the holder starts the Run by itself when a slot frees. A holder's log
+# is removed when its call ends without error and kept only when Archon never listed
+# the Run it was asked to start, when a Notice in the starting pane names that refusal
+# and that log (a listed Run that later failed sends nothing from the holder). The
+# holder writes its own queue entry and does every slow lookup itself, so a starter
+# killed early leaves nothing behind. A Run paused at a Human gate holds no slot, and
+# its resume and its gate answer take one like any start. A registration Run and a
 # dry run start nothing and never wait.
 # Hand-edited; no setup step writes it.
 MAX_RUNS=4

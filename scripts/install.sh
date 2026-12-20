@@ -999,18 +999,21 @@ if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" =
 	fi
 fi
 # The Mac builds at most the Profile's MAX_RUNS Runs at once (fac-as77.105.1, four when it
-# names none): every fresh or adopting start, and every resume, goes through
+# names none): every fresh or adopting start, every resume, and every gate answer
+# (approve/reject, which factory answer uses to resume a gated Run), goes through
 # bin/run-slots, which leaves a background holder holding one slot lock and running the
-# Archon call in the foreground for the Run's whole life; the call returns at once
-# saying whether it started or is queued, its place when queued, which starts hold the
+# Archon call in the foreground for the Run's whole life; the call returns after
+# its holder reports holding a slot or its place (started only when it took a slot),
+# naming which starts hold the
 # slots and where the holder's log is, and a queued holder starts the Run by itself when
 # a slot frees, through the same Archon call below. The holder removes its log when its
 # call ends without error and keeps it only when the call fails, when a Notice in the
-# starting pane names the failure and that log; a Run paused at a Human gate holds no
-# slot, and its resume takes one like any start. A dry run starts nothing and a
+# starting pane names that refusal and that log (a listed Run that later failed sends
+# nothing from the holder); a Run paused at a Human gate holds no slot, and its resume
+# and its gate answer take one like any start. A dry run starts nothing and a
 # registration Run takes moments beside a held checkout, so neither waits; when the
 # helper is not there, the call passes through as it did before the cap.
-if [ "\${1:-}" = workflow ] && [ "\${2:-}" = resume ] && [ "\$#" -ge 3 ]; then
+if [ "\${1:-}" = workflow ] && { [ "\${2:-}" = resume ] || [ "\${2:-}" = approve ] || [ "\${2:-}" = reject ]; } && [ "\$#" -ge 3 ]; then
 	if [ -x "$factory/bin/run-slots" ]; then
 		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
 	fi
