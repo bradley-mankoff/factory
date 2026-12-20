@@ -398,13 +398,34 @@ case "$waitee_args" in
 	fi
 	case "$waitee_args" in
 	"workflow run") printf '[workflow] Transcript: %s/11111111-1111-1111-1111-111111111111.jsonl\\n' "$ARCHON_LOG" ;;
-	"workflow resume") printf 'Resuming workflow: stub\\n' ;;
+	"workflow resume") printf "Started 'resume' for run %s in the background.\\n" "$3" ;;
 	"workflow approve") printf 'Approved workflow: stub\\n' ;;
 	"workflow reject") printf 'Rejected workflow: stub\\n' ;;
 	esac
+	# A detached call is Archon's launcher: it returns at once, and the Run's life is
+	# the holder's 'workflow wait' below. A foreground call, as an answer makes, keeps
+	# its life in this process.
+	detached=
+	for arg in "$@"; do [ "$arg" = --detach ] && detached=1; done
+	if [ -z "$detached" ]; then
+		[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
+		[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
+		[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	fi
+	;;
+"workflow wait")
+	# The holder waits on the Run it started until it ends or pauses. A test keeps the
+	# holder (and its slot) alive with ARCHON_STUB_SLOW_SECONDS, ends the wait when a
+	# cancel touches ARCHON_STUB_CANCEL_FILE, shows a Human gate with
+	# ARCHON_STUB_GATE_PAUSES, or fails the Run with ARCHON_STUB_FAIL_AFTER_SECONDS.
+	if [ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ]; then printf 'Workflow paused — waiting for approval\\n'; exit 0; fi
+	if [ -n "\${ARCHON_STUB_CANCEL_FILE-}" ]; then while [ ! -e "$ARCHON_STUB_CANCEL_FILE" ]; do sleep 0.05; done; fi
 	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
-	[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
 	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	;;
+"workflow cancel")
+	[ -n "\${ARCHON_STUB_CANCEL_FILE-}" ] && : > "$ARCHON_STUB_CANCEL_FILE"
+	printf 'Cancelled workflow: stub\\n'
 	;;
 esac
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac

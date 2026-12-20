@@ -540,6 +540,7 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 	for (const [name, text] of files) {
 		const flatText = flat(text);
 		assert.match(flatText, /MAX_RUNS/, `${name} names the Profile's MAX_RUNS cap`);
+		assert.match(flatText, /naming the Run id/, `${name} says the holder names the Run id once a queued start begins`);
 		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
 		assert.match(flatText, /detached holder/, `${name} says a detached holder starts it by itself`);
 		assert.match(flatText, /slot lock/, `${name} says the holder runs the call under a slot lock`);

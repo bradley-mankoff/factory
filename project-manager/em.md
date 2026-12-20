@@ -25,15 +25,17 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    The Mac builds at most the Profile's `MAX_RUNS` Runs at once (four when it names none),
    a resume counting the same way: every start and resume returns after its holder
    reports that Archon accepted it, refused it, or its place in the queue — saying it
-   started under a holder holding a slot lock only when Archon accepted it, at the cap
-   that it is queued with its place and which starts hold the slots, and refusing with
-   Archon's error and a nonzero exit when Archon refused it — and its detached holder,
-   running the Archon call in the foreground for the Run's whole life, starts it by
-   itself when a slot frees, so treat a queued line as started-and-waiting, never as a
-   Run to re-issue, and do not wait on the call. The line names the holder's log, which
-   the holder removes once Archon accepted the call, even when the Run later fails, and
-   keeps only when Archon refused it, a later refusal leaving a Notice in this pane that
-   names it and that log; an accepted call sends nothing from the holder. A Run paused at a Human
+   started as Run <run id> under a holder holding a slot lock only when Archon accepted
+   it, at the cap that it is queued with its place and which starts hold the slots, and
+   refusing with Archon's error and a nonzero exit when Archon refused it. Its detached
+   holder starts the Run by itself when a slot frees, under Archon's own detached owner
+   so `archon workflow cancel <run id>` can stop it, waits on it in the foreground for
+   the Run's whole life, and leaves a Notice here naming the Run id once a queued start
+   begins: treat a queued line as started-and-waiting, never as a Run to re-issue, and
+   do not wait on the call. The line names the holder's log, which the holder removes
+   once Archon accepted the call, even when the Run later fails, and keeps only when
+   Archon refused it, a later refusal leaving a Notice in this pane that names it and
+   that log; an accepted call sends nothing else from the holder. A Run paused at a Human
    gate holds no slot, and its resume takes one like any start; a gate answer
    (`approve`/`reject`, with which `factory answer` resumes it) goes straight to Archon
    and takes no slot, so an answer is never queued (fac-as77.105.1).

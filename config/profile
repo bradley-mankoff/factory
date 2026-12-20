@@ -168,20 +168,23 @@ FULL_CHECKS=2
 # Every Run start and resume through the archon wrapper goes through bin/run-slots, which
 # leaves a background holder per start holding one of these slots — a lock on one file
 # under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
-# the operating system frees the slot when the holder ends for any reason — and running
-# the Archon call in the foreground for the Run's whole life, machine-wide across every
-# project, research Runs and epic reviews included, so the Mac stays responsive. A call
-# is accepted only on Archon's own output, and the starting call returns after its holder
-# reports that Archon accepted it, refused it, or its place in the queue: started only
-# when accepted, queued with its place otherwise, and a refusal with Archon's error and a
-# nonzero exit. The line names which starts hold the slots and the holder's log; a
-# start that finds every slot held leaves its holder waiting in one queue in order of
-# its Bead's priority, then its Epic's, then the order it asked, and the holder starts
-# the Run by itself when a slot frees. A holder's log is removed once Archon accepted
+# the operating system frees the slot when the holder ends for any reason. The holder
+# starts the Run under Archon's own detached owner, so `archon workflow cancel` can stop
+# it, and waits on it in the foreground for the Run's whole life, machine-wide across
+# every project, research Runs and epic reviews included, so the Mac stays responsive. A
+# call is accepted only on Archon's own output, and the starting call returns after its
+# holder reports that Archon accepted it, refused it, or its place in the queue: started
+# with the Run's id only when accepted, queued with its place otherwise, and a refusal
+# with Archon's error and a nonzero exit. The line names which starts hold the slots and
+# the holder's log; a start that finds every slot held leaves its holder waiting in one
+# queue in order of its Bead's priority, then its Epic's, then the order it asked (a
+# start whose priorities are not read yet waits behind every start that has them), and
+# the holder starts the Run by itself when a slot frees and leaves the starting pane a
+# line naming the Run id once it does. A holder's log is removed once Archon accepted
 # the call (even when the Run later fails) and kept only when Archon refused it; a
 # queued start refused later leaves a Notice in the starting pane naming the refusal and
-# that log (an accepted call sends nothing from the holder). The holder writes its own
-# queue entry and does every slow lookup itself, so a starter killed early leaves
+# that log (an accepted call sends nothing else from the holder). The holder writes its
+# own queue entry and does every slow lookup itself, so a starter killed early leaves
 # nothing behind. A Run paused at a Human gate holds no slot, and its resume takes
 # one like any start; a gate answer (approve/reject, with which factory answer resumes
 # it) goes straight to Archon and takes no slot, so an answer is never queued. A
