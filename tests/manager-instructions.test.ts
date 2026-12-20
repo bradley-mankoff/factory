@@ -541,11 +541,12 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 		const flatText = flat(text);
 		assert.match(flatText, /MAX_RUNS/, `${name} names the Profile's MAX_RUNS cap`);
 		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
-		assert.match(flatText, /detached waiter/, `${name} says a detached waiter starts it by itself`);
+		assert.match(flatText, /detached holder/, `${name} says a detached holder starts it by itself`);
+		assert.match(flatText, /slot lock/, `${name} says the holder runs the call under a slot lock`);
 		assert.match(flatText, /returns at once/, `${name} says the call returns at once`);
-		assert.match(flatText, /names the waiter's log/, `${name} says the queued line names the waiter's log`);
-		assert.match(flatText, /deletes once the start lands/, `${name} says the waiter deletes its log once the start lands`);
-		assert.match(flatText, /keeps only when Archon refuses/, `${name} says the log stays only when Archon refuses the start`);
-		assert.match(flatText, /Notice .* names the refusal/, `${name} says a Notice names the refusal and the log`);
+		assert.match(flatText, /names the holder's log/, `${name} says the line names the holder's log`);
+		assert.match(flatText, /removes when its call ends without error/, `${name} says the holder removes its log when its call ends without error`);
+		assert.match(flatText, /keeps only when the call fails/, `${name} says the log stays only when the call fails`);
+		assert.match(flatText, /Notice .* names the failure/, `${name} says a Notice names the failure and the log`);
 	}
 });

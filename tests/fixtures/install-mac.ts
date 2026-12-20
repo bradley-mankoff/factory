@@ -381,8 +381,9 @@ if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" 
 fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 waitee_args="$1 $2"
-printf 'WAITER=%s\\n' "\${FACTORY_RUN_WAITER-<absent>}" >> "$ARCHON_LOG"
+printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
 [ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && case "$waitee_args" in "workflow run"|"workflow resume") exec sleep "$ARCHON_STUB_SLOW_SECONDS" ;; esac
+[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
 [ "$waitee_args" = "workflow run" ] && [ "\${ARCHON_STUB_RUN_FAILS-}" = 1 ] && { printf 'Error: stub Archon refuses this start\\n' >&2; exit 1; }
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in

@@ -23,12 +23,15 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
 5. **Start the Run**, naming yourself first and the Bead last, so the Archon web UI's input
    line says which Project Manager started it: `archon workflow run <name> --detach "$FACTORY_PM_AGENT · <bead id>"`.
    The Mac builds at most the Profile's `MAX_RUNS` Runs at once (four when it names none),
-   a resume counting the same way: at the cap the call returns at once saying the start is
-   queued, its place and which Runs hold the slots, and a detached waiter starts it by
-   itself when a slot frees — so treat a queued line as started-and-waiting, never as a
-   Run to re-issue, and do not wait on the call. The queued line names the waiter's log,
-   which the waiter deletes once the start lands and keeps only when Archon refuses the
-   start, when a Notice in this pane names the refusal and that log (fac-as77.105.1).
+   a resume counting the same way: every start and resume returns at once — saying it
+   started under a holder holding a slot lock, or at the cap that it is queued, its
+   place and which starts hold the slots — and its detached holder, running the Archon
+   call in the foreground for the Run's whole life, starts it by itself when a slot
+   frees, so treat a queued line as started-and-waiting, never as a Run to re-issue, and
+   do not wait on the call. The line names the holder's log, which the holder removes
+   when its call ends without error and keeps only when the call fails, when a Notice
+   in this pane names the failure and that log. A Run paused at a Human gate holds no
+   slot, and its resume takes one like any start (fac-as77.105.1).
    `start` names this pane `pm-<folder>` for the checkout `start` was run in (an EM's pane is
    `em-<project>-<epic id>`), and exports that name as `FACTORY_PM_AGENT`. The Workflows read the Bead from the end of
    that message, so the last field must be its id. A Run's last node reads your pane from the

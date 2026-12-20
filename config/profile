@@ -166,16 +166,19 @@ FULL_CHECKS=2
 
 # How many Runs may build at the same moment on this Mac. Default: 4, the value below.
 # Every Run start and resume through the archon wrapper goes through bin/run-slots, which
-# holds one of these slots per building Run — pending, running or paused, research Runs
-# and epic reviews included — machine-wide across every project, so the Mac stays
-# responsive; a start that finds every slot held leaves a detached waiter in one queue, in
-# order of its Bead's priority, then its Epic's, then the order it asked, prints that it is
-# queued with its place and which Runs hold the slots, returns at once, and starts by
-# itself when a slot frees; the queued line names the waiter's log, deleted once the
-# start lands and kept only when Archon refuses it, when a Notice in the starting pane
-# names the refusal and that log. A resume of a Run already listed as building takes no
-# new slot and goes straight through. A registration Run and a dry run start nothing and
-# never wait.
+# leaves a background holder per start holding one of these slots — a lock on one file
+# under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
+# the operating system frees the slot when the holder ends for any reason — and running
+# the Archon call in the foreground for the Run's whole life, machine-wide across every
+# project, research Runs and epic reviews included, so the Mac stays responsive. The
+# starting call returns at once saying whether it started or is queued, its place when
+# queued, and which starts hold the slots; a start that finds every slot held leaves its
+# holder waiting in one queue in order of its Bead's priority, then its Epic's, then the
+# order it asked, and the holder starts the Run by itself when a slot frees. A holder's
+# log is removed when its call ends without error and kept when the call fails, when a
+# Notice in the starting pane names the failure and that log. A Run paused at a Human
+# gate holds no slot, and its resume takes one like any start. A registration Run and a
+# dry run start nothing and never wait.
 # Hand-edited; no setup step writes it.
 MAX_RUNS=4
 
