@@ -433,23 +433,34 @@ SKILL
 		# Runs' folder (fac-as77.68.1): a test setting ARCHON_STUB_RUNS_JSON names the
 		# JSON the stand-in answers, and an unset one answers no runs, as a Mac with
 		# none in flight does. A test of the run cap (fac-as77.105.1) instead names a
-		# file through ARCHON_STUB_RUNS_FILE (running Runs) or ARCHON_STUB_PAUSED_FILE
-		# (paused Runs) and rewrites it while a start waits, so the stand-in answers a
-		# slot freeing without the test sleeping on the wall clock; --status picks
-		# the file, and a call with no --status reads the running one.
+		# file per status through ARCHON_STUB_RUNS_FILE (running), ARCHON_STUB_PENDING_FILE
+		# (pending) or ARCHON_STUB_PAUSED_FILE (paused) and rewrites one while a start
+		# waits, so the stand-in answers a slot freeing without the test sleeping on the
+		# wall clock; --status picks the file, and a call with no --status reads the
+		# running one.
 		status=
 		prev_arg=
 		for arg in "$@"; do
 			[ "$prev_arg" = --status ] && status=$arg
 			prev_arg=$arg
 		done
-		if [ "$status" = paused ]; then
+		if [ "$status" = pending ]; then
+			if [ -n "\${ARCHON_STUB_PENDING_FILE-}" ]; then cat "$ARCHON_STUB_PENDING_FILE";
+			else printf '{"runs": []}\n'; fi
+		elif [ "$status" = paused ]; then
 			if [ -n "\${ARCHON_STUB_PAUSED_FILE-}" ]; then cat "$ARCHON_STUB_PAUSED_FILE";
 			elif [ -n "\${ARCHON_STUB_PAUSED_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_PAUSED_JSON";
 			else printf '{"runs": []}\n'; fi
 		elif [ -n "\${ARCHON_STUB_RUNS_FILE-}" ]; then cat "$ARCHON_STUB_RUNS_FILE";
 		elif [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON";
 		else printf '{"runs": []}\n'; fi
+		;;
+	"workflow get")
+		# One Run's record, answering with the Run ARCHON_STUB_GET_JSON names and the id
+		# it was asked for, so a waiting resume reads the Bead from the message the Run
+		# was started with (fac-as77.105.1); unset, the stand-in knows no Run.
+		if [ -n "\${ARCHON_STUB_GET_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_GET_JSON";
+		else printf '{"id":"%s","user_message":""}\n' "$3"; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;

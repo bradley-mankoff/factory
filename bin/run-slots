@@ -3,29 +3,45 @@
 
     run-slots -- <archon> <args...>
 
-The archon wrapper runs every `archon workflow run` through this helper, which is the one
-place the Mac's building cap (fac-as77.105.1) is enforced: at most the number of Runs the
-Profile's MAX_RUNS names — four when it names none — may be running or paused on the Mac at
-once, across every project, research Runs and epic reviews included. A start that finds
-every slot held does not reach Archon: it takes its place in one queue on disk, prints that
-it waits, its place and which Runs hold the slots, and starts by itself, through the same
-Archon call it was given, as soon as it leads the queue and a slot is free.
+The archon wrapper runs every `archon workflow run` (fresh or adopting) and every
+`archon workflow resume` through this helper, which is the one place the Mac's building
+cap (fac-as77.105.1) is enforced: at most the number of Runs the Profile's MAX_RUNS names
+— four when it names none — may be pending, running or paused on the Mac at once, across
+every project, research Runs and epic reviews included. A resume of a Run Archon already
+lists as building (a paused Run being resumed) does not count against itself.
+
+A start that finds a slot free and nobody waiting goes straight to Archon, holding a
+queue entry as its reservation until Archon lists the new Run (pending or later) or the
+Archon call ends, so two starts arriving together cannot both take the last slot. A start
+that must wait does not block its caller: it leaves a detached waiter holding its queue
+entry, prints that it is queued with its place and which Runs hold the slots, and returns
+at once, so no Manager's bash tool blocks and no aborted tool call loses the start. The
+waiter starts the Run by itself, through the same Archon call it was given, when it leads
+the queue and a slot is free, and likewise holds its entry until Archon lists the Run.
 
 Waiting starts go in order of their Bead's priority, then their Epic's, then the order they
-asked: each start reads its Bead's priority and its Epic's with `bd show --json`, walking
-parents to the Epic, and a Bead bd cannot answer for counts as the P2 a root Bead with no
-priority counts as elsewhere. A start whose message names no Bead (a research question)
-asks nobody and counts as P2 under every Epic. So a P0 Bead's start overtakes an earlier
-P2 one, while equal priorities keep their asking order.
+asked: each waiting start reads its Bead's priority and its Epic's with `bd show --json`,
+walking parents to the Epic, and a Bead bd cannot answer for counts as the P2 a root Bead
+with no priority counts as elsewhere. A start whose message names no Bead (a research
+question) asks nobody and counts as P2 under every Epic. So a P0 Bead's start overtakes an
+earlier P2 one, while equal priorities keep their asking order. Priorities are asked only
+when a start must wait, never on the straight-through path. A resumed Run names no Bead,
+so a waiting resume asks Archon for the Run's record (`workflow get --json`) and reads the
+Bead from the message the Run was started with.
 
-One queue file per waiting start stands in the queue folder, named for the order it asked,
-the process waiting, and the two priorities it sorted by. A start whose process died —
-the Manager cancelled it — leaves a file another start removes when it next reads the
-queue, so nothing waits forever behind the dead. FACTORY_RUN_QUEUE_DIR names another
-folder, as tests use; FACTORY_RUN_POLL_SECONDS names how often a waiter re-reads Archon
-and the queue (two seconds); FACTORY_RUN_QUEUE_TIMEOUT names how many seconds a start
-waits before giving up without starting (none, so it waits until a slot frees or the
-process is ended).
+One queue file per start stands in the queue folder, named for the order it asked and the
+process that first took it, holding JSON: the order, the process now responsible (the
+caller, or its detached waiter), whether it is starting or waiting, the two priorities it
+sorts by, and what it will start. A start whose process died — the Manager cancelled it,
+or the Mac restarted — leaves a file another start removes when it next reads the queue,
+so nothing waits forever behind the dead. FACTORY_RUN_QUEUE_DIR names another folder, as
+tests use; FACTORY_RUN_POLL_SECONDS names how often a waiter or a starting caller re-reads
+Archon and the queue (two seconds). A detached waiter's own output and the output of the
+Archon call it starts go to `<order>.log` beside its entry, kept until the start ends.
+
+Decisions about slots are taken under one lock on the queue folder, held across the read
+of Archon and the taking or claiming of an entry, so no two starts decide on one stale
+reading. The Archon call itself runs outside the lock.
 
 The Profile is a shell file, so MAX_RUNS is read by sourcing it in `sh`, the way
 bin/full-check reads FULL_CHECKS: a quoted value, or one named through another of the
@@ -37,6 +53,7 @@ saying so once: a cap that cannot see the Mac must not stop every Run on it.
 
 factory-register never waits: it registers a repo, runs no model and takes moments, and
 the start that runs it already refuses at once on a held checkout (bin/archon-register).
+The wrapper also never sends it, or a dry run, here.
 """
 import fcntl
 import json
@@ -45,13 +62,15 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 DEFAULT_RUNS = 4
 DEFAULT_POLL_SECONDS = 2.0
 RUN_LIMIT = "500"
-BUILDING = ("running", "paused")
+BUILDING = ("pending", "running", "paused")
 BEAD_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
+WAITER_ENV = "FACTORY_RUN_WAITER"
 
 
 def run_cap(home):
@@ -119,10 +138,12 @@ def bead_in(args):
     names none either.
     """
     tail = ""
+    message = ""
     for arg in args:
         if " · " in arg:
+            message = arg
             tail = arg.rsplit(" · ", 1)[-1]
-    return tail if BEAD_LIKE.match(tail) and "-" in tail else ""
+    return (tail if BEAD_LIKE.match(tail) and "-" in tail else ""), message
 
 
 class Priorities:
@@ -177,14 +198,15 @@ class Priorities:
 
 
 def building_runs(archon):
-    """The building Runs Archon lists — running or paused — or None when Archon cannot be read.
+    """The building Runs Archon lists — pending, running or paused — or None when Archon cannot be read.
 
     `workflow runs --all --json --status <status>` lists across every project whatever
     folder the start runs in, so the cap counts the whole Mac, factory-research and
     factory-epic-review included. factory-register counts toward nothing, as its
     wrapper path never comes here and a registration Run takes moments beside a held
-    checkout. A start is never held forever on a reading that failed, so the caller
-    goes ahead when this returns None.
+    checkout. Pending counts because a detached start sits as pending while Archon cuts
+    its worktree, before it turns running. A start is never held forever on a reading
+    that failed, so the caller goes ahead when this returns None.
     """
     held = []
     for status in BUILDING:
@@ -217,57 +239,123 @@ def describe_holders(held):
     )
 
 
+def bead_of_resumed(archon, target):
+    """The Bead a resumed Run was started for, read from its record's message, or "" when unreadable.
+
+    Asked only when a resume must wait, so a resume that goes straight through pays
+    nothing for it.
+    """
+    try:
+        answered = subprocess.run(
+            [archon, "workflow", "get", target, "--json"], capture_output=True, text=True, timeout=60,
+        )
+        record = json.loads(answered.stdout) if answered.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    message = record.get("user_message") or ""
+    bead, _ = bead_in([message])
+    return bead
+
+
 class Queue:
-    """The one queue every waiting start on this Mac stands in, one file per start."""
+    """The one queue every start on this Mac takes an entry in, one file per start.
+
+    An entry is `starting` while its Archon call runs and Archon has not yet listed the
+    new Run, and `waiting` while it stands for a slot. Both hold a slot claim: a starting
+    entry counts beside the Runs Archon lists, so the slot it took stays took until the
+    Run Archon lists replaces it.
+    """
 
     def __init__(self, folder):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
 
-    def take(self, bead_priority, epic_priority):
-        """This start's place file, named for the order it asked under a lock, so two starts never take one order."""
-        counter = self.folder / "seq"
-        with open(counter, "a+") as handle:
+    @contextmanager
+    def locked(self):
+        """The queue lock, held across a read of Archon and the entry decision that follows it."""
+        with open(self.folder / "lock", "a+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
-            handle.seek(0)
             try:
-                order = int(handle.read().strip() or "0") + 1
-            except ValueError:
-                order = 1
-            handle.seek(0)
-            handle.truncate()
-            handle.write(f"{order}\n")
-            handle.flush()
-            fcntl.flock(handle, fcntl.LOCK_UN)
-        entry = self.folder / f"{order:08d}-{os.getpid()}-{bead_priority}-{epic_priority}"
-        entry.touch()
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def take(self, data):
+        """This start's entry file, named for the order it asked; the caller holds the lock.
+
+        The order comes from the `seq` file under the same lock, so two starts never take
+        one order and asking order is the order entries were taken in.
+        """
+        counter = self.folder / "seq"
+        try:
+            order = int(counter.read_text().strip() or "0") + 1
+        except (OSError, ValueError):
+            order = 1
+        counter.write_text(f"{order}\n")
+        data = {**data, "order": order, "pid": os.getpid()}
+        entry = self.folder / f"{order:08d}-{os.getpid()}"
+        self.write(entry, data)
         return entry
 
-    def waiting(self):
-        """The starts still waiting, best first: Bead priority, then Epic priority, then the order they asked.
+    def write(self, entry, data):
+        """An entry's JSON, replaced whole so a reader never sees half of it."""
+        temporary = self.folder / f".{entry.name}.{os.getpid()}.tmp"
+        temporary.write_text(json.dumps(data) + "\n")
+        os.replace(temporary, entry)
 
-        A start whose process is gone — the Manager that ran it was killed — is taken
-        out of the queue here, so the starts behind it move up without anyone's cleanup.
+    def update(self, entry, **changes):
+        """An entry's fields changed — its state, its priorities, or the process responsible.
+
+        An entry already gone — its start finished while a caller still held its path —
+        stays gone rather than being written back as a stale claim.
         """
-        entries = []
-        for path in self.folder.iterdir():
-            parts = path.name.split("-")
-            if path.name == "seq" or len(parts) != 4:
+        if not entry.exists():
+            return {}
+        data = self.read(entry)
+        data.update(changes)
+        self.write(entry, data)
+        return data
+
+    @staticmethod
+    def read(entry):
+        try:
+            data = json.loads(Path(entry).read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def entries(self, prune_dead=True):
+        """Every live entry as (path, its JSON), its file named for the order it asked.
+
+        An entry whose responsible process is gone — the Manager that ran it was killed,
+        or the Mac restarted under a detached waiter — is removed here, so the starts
+        behind it move up without anyone's cleanup. An entry this process owns is never
+        taken for dead.
+        """
+        found = []
+        for path in sorted(self.folder.iterdir()):
+            if not re.match(r"^\d{8}-\d+$", path.name):
                 continue
-            try:
-                order, pid, bead_priority, epic_priority = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
-            except ValueError:
-                continue
-            if pid != os.getpid() and not self.alive(pid):
+            data = self.read(path)
+            pid = data.get("pid")
+            if prune_dead and isinstance(pid, int) and pid != os.getpid() and not self.alive(pid):
                 path.unlink(missing_ok=True)
                 continue
-            entries.append((bead_priority, epic_priority, order, pid, path))
-        entries.sort()
-        return entries
+            found.append((path, data))
+        return found
+
+    @staticmethod
+    def waiting_first(entries):
+        """The waiting entries, best first: Bead priority, then Epic priority, then the order they asked."""
+        waiting = [(path, data) for path, data in entries if data.get("state") == "waiting"]
+        waiting.sort(key=lambda item: (item[1].get("bead_priority", 2), item[1].get("epic_priority", 2), item[1].get("order", 0)))
+        return waiting
 
     @staticmethod
     def alive(pid):
-        """Whether a process still runs, so its start still waits."""
+        """Whether a process still runs, so its start still waits or starts."""
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -279,6 +367,117 @@ class Queue:
         return True
 
 
+def held_without(listed, target):
+    """The listed building Runs holding slots against this start: every one, less the Run a resume resumes."""
+    if not target:
+        return listed
+    return [one for one in listed if one.get("id") != target]
+
+
+def claimed_slots(entries, mine=None):
+    """The slots starting entries claim beside the Runs Archon lists: each starting start but this one."""
+    return sum(1 for path, data in entries if data.get("state") == "starting" and path != mine)
+
+
+def new_run_listed(archon, snapshot, message, target):
+    """Whether Archon now lists the Run this start began: a new Run with its message, or the resumed Run."""
+    listed = building_runs(archon)
+    if listed is None:
+        return False
+    for one in listed:
+        if target:
+            if one.get("id") == target:
+                return True
+        elif one.get("id") not in snapshot and (not message or one.get("user_message") == message):
+            return True
+    return False
+
+
+def start_and_watch(archon, args, queue, entry, data, snapshot, poll, inherited):
+    """Run the Archon call, holding this start's entry until Archon lists its Run or the call ends.
+
+    The entry is the slot's claim: it stays while the call runs, and goes only when
+    Archon lists the new Run — so the listing itself, counted by every other start,
+    replaces the claim with no gap — or when the call ends without one, which is the
+    call's own failure to report. A caller that goes straight through inherits the
+    call's output and returns its exit status; a detached waiter sends both to its log.
+    """
+    try:
+        if inherited:
+            child = subprocess.Popen([archon, *args])
+        else:
+            log = open(queue.folder / f"{data.get('order', 0):08d}.log", "ab")
+            child = subprocess.Popen(
+                [archon, *args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            )
+    except OSError as error:
+        print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
+        entry.unlink(missing_ok=True)
+        return 1
+    message = data.get("message", "")
+    target = data.get("target", "")
+    try:
+        while child.poll() is None:
+            if new_run_listed(archon, snapshot, message, target):
+                entry.unlink(missing_ok=True)
+                return child.wait()
+            time.sleep(min(poll, 0.2))
+        if new_run_listed(archon, snapshot, message, target):
+            pass
+        entry.unlink(missing_ok=True)
+        return child.returncode if child.returncode is not None else child.wait()
+    except KeyboardInterrupt:
+        entry.unlink(missing_ok=True)
+        try:
+            return child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.terminate()
+            return child.wait()
+    finally:
+        entry.unlink(missing_ok=True)
+
+
+def waiter_main(queue, entry_name, archon, args, cap, poll):
+    """A detached waiter's loop: claim a slot when this start leads the queue by it, then start and watch.
+
+    The waiter is its own session with no terminal, so nothing a Manager does to its
+    bash tool can reach it. It re-reads Archon and the queue under the queue lock on
+    every poll, and starts only when it is the waiting head and the listed Runs plus the
+    slots starting entries claim leave one free.
+    """
+    entry = queue.folder / entry_name
+    data = queue.read(entry)
+    if not data:
+        return 1
+    target = data.get("target", "")
+    said = None
+    while True:
+        with queue.locked():
+            listed = building_runs(archon)
+            if listed is None:
+                snapshot = set()
+                queue.update(entry, state="starting")
+                break
+            held = held_without(listed, target)
+            entries = queue.entries()
+            waiting = queue.waiting_first(entries)
+            if waiting and waiting[0][0] == entry and len(held) + claimed_slots(entries, mine=entry) < cap:
+                snapshot = {one.get("id") for one in listed}
+                queue.update(entry, state="starting")
+                break
+            holders = describe_holders(held)
+            line = (
+                f"archon: queued for a free Run slot: place "
+                f"{next((i + 1 for i, (path, _) in enumerate(waiting) if path == entry), '?')} of {len(waiting)}; "
+                f"{len(held)} Runs hold the slots" + (f", held by {holders}" if holders else "") + "."
+            )
+            if line != said:
+                print(line, file=sys.stderr, flush=True)
+                said = line
+        time.sleep(poll)
+    return start_and_watch(archon, args, queue, entry, data, snapshot, poll, inherited=False)
+
+
 def main(argv):
     if len(argv) < 3 or argv[1] != "--":
         print("usage: run-slots -- <archon> <args...>", file=sys.stderr)
@@ -288,69 +487,104 @@ def main(argv):
     home = Path(os.environ.get("HOME") or str(Path.home()))
     cap = run_cap(home)
     poll = seconds_from("FACTORY_RUN_POLL_SECONDS", DEFAULT_POLL_SECONDS)
-    give_up = seconds_from("FACTORY_RUN_QUEUE_TIMEOUT", 0)
     folder = os.environ.get("FACTORY_RUN_QUEUE_DIR") or home / ".local" / "share" / "factory" / "run-queue"
-
-    bead = bead_in(args)
-    workflow = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "run" else ""
-    bead_priority, epic_priority = Priorities().of(bead)
     queue = Queue(folder)
-    mine = queue.take(bead_priority, epic_priority)
-    who = f"{workflow} for Bead {bead}" if bead else f"{workflow} Run"
-    began = time.monotonic()
-    said = None
-    unreadable_said = False
 
-    def release():
-        mine.unlink(missing_ok=True)
+    if os.environ.get(WAITER_ENV):
+        return waiter_main(queue, os.environ[WAITER_ENV], archon, args, cap, poll)
 
+    bead, message = bead_in(args)
+    workflow = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "run" else ""
+    target = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "resume" else ""
+    if target.startswith("-"):
+        target = ""
+    who = (
+        f"{workflow} Run for Bead {bead}" if bead else
+        f"resume of Run {target[:8]}" if target else
+        f"{workflow or 'workflow'} Run"
+    )
+
+    data = {
+        "state": "starting",
+        "bead_priority": 2,
+        "epic_priority": 2,
+        "bead": bead,
+        "message": message or (args[-1] if args and not target else ""),
+        "target": target,
+    }
+    entry = None
+    snapshot = set()
+    held = []
+    unreadable = False
+    straight = False
+    with queue.locked():
+        listed = building_runs(archon)
+        if listed is None:
+            unreadable = True
+        else:
+            held = held_without(listed, target)
+            entries = queue.entries()
+            if len(held) + claimed_slots(entries) < cap and not queue.waiting_first(entries):
+                entry = queue.take({**data, "state": "starting"})
+                snapshot = {one.get("id") for one in listed}
+                straight = True
+            else:
+                entry = queue.take({**data, "state": "waiting"})
+
+    if unreadable:
+        print(
+            "archon: this Mac's Runs could not be read, so the run cap cannot "
+            f"count them; starting {who} anyway.",
+            file=sys.stderr, flush=True,
+        )
+        try:
+            os.execv(archon, [archon, *args])
+        except OSError as error:
+            print(f"run-slots: could not run {archon}: {error}", file=sys.stderr)
+            return 1
+
+    if straight:
+        # The straight-through path, decided under the lock: this caller holds the entry
+        # itself and hands Archon its own output, as an exec would.
+        return start_and_watch(archon, args, queue, entry, queue.read(entry), snapshot, poll, inherited=True)
+
+    # It must wait: only now are the priorities asked, and only now does a detached
+    # waiter take over, so this call returns at once however long the queue lasts.
+    if target and not bead:
+        bead = bead_of_resumed(archon, target)
+        data["bead"] = bead
+    bead_priority, epic_priority = Priorities().of(bead)
+    with queue.locked():
+        queue.update(entry, bead=bead, bead_priority=bead_priority, epic_priority=epic_priority)
+        entries = queue.entries()
+        waiting = queue.waiting_first(entries)
+        place = next((i + 1 for i, (path, _) in enumerate(waiting) if path == entry), None)
+
+    log_path = queue.folder / f"{queue.read(entry).get('order', 0):08d}.log"
+    env = {**os.environ, WAITER_ENV: entry.name}
     try:
-        while True:
-            held = building_runs(archon)
-            if held is None:
-                if not unreadable_said:
-                    print(
-                        "archon: this Mac's Runs could not be read, so the run cap cannot "
-                        f"count them; starting {who} anyway.",
-                        file=sys.stderr, flush=True,
-                    )
-                    unreadable_said = True
-                break
-            waiting = queue.waiting()
-            place = next((index + 1 for index, entry in enumerate(waiting) if entry[4] == mine), None)
-            if place is None:
-                mine.touch()
-                continue
-            if place == 1 and len(held) < cap:
-                break
-            holders = describe_holders(held)
-            line = (
-                f"archon: waiting for a free Run slot: {who} is place {place} of {len(waiting)} "
-                f"in the queue; {cap} Runs may build at once and {len(held)} already do"
-                + (f", held by {holders}" if holders else "; no Run holds a slot yet, so the starts ahead of it in the queue go first")
-                + "."
+        with open(log_path, "ab") as log:
+            waiter = subprocess.Popen(
+                [sys.executable or "/usr/bin/python3", str(Path(__file__).resolve()), "--", archon, *args],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                start_new_session=True, env=env,
             )
-            if line != said:
-                print(line, file=sys.stderr, flush=True)
-                said = line
-            if give_up and time.monotonic() - began > give_up:
-                print(
-                    f"archon: stopped waiting for a free Run slot after {give_up:g} seconds; {who} was not started.",
-                    file=sys.stderr, flush=True,
-                )
-                release()
-                return 1
-            time.sleep(poll)
-    except KeyboardInterrupt:
-        release()
-        raise
-
-    release()
-    try:
-        os.execv(archon, [archon, *args])
     except OSError as error:
-        print(f"run-slots: could not run {archon}: {error}", file=sys.stderr)
+        entry.unlink(missing_ok=True)
+        print(f"run-slots: could not leave a waiter for {who}: {error}", file=sys.stderr, flush=True)
         return 1
+    with queue.locked():
+        queue.update(entry, pid=waiter.pid)
+
+    holders = describe_holders(held)
+    print(
+        f"archon: queued for a free Run slot: {who} is place {place} of {len(waiting)} in the queue; "
+        f"{cap} Runs may build at once and {len(held)} already do"
+        + (f", held by {holders}" if holders else "; no Run holds a slot yet, so the starts ahead of it in the queue go first")
+        + "; it starts by itself when a slot frees.",
+        file=sys.stderr, flush=True,
+    )
+    return 0
 
 
 if __name__ == "__main__":

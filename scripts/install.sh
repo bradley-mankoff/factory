@@ -999,11 +999,17 @@ if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" =
 	fi
 fi
 # The Mac builds at most the Profile's MAX_RUNS Runs at once (fac-as77.105.1, four when it
-# names none): a fresh or adopting start beyond the cap waits in the one queue bin/run-slots
-# keeps, in Bead then Epic priority order, and starts by itself when a slot frees, through
-# the same Archon call below. A dry run starts nothing and a registration Run takes
-# moments beside a held checkout, so neither waits; when the helper is not there, the
-# start passes through as it did before the cap.
+# names none): a fresh or adopting start, and a resume, beyond the cap leaves a detached
+# waiter in the one queue bin/run-slots keeps, in Bead then Epic priority order, returns
+# at once saying it is queued, and starts by itself when a slot frees, through the same
+# Archon call below. A dry run starts nothing and a registration Run takes moments beside
+# a held checkout, so neither waits; when the helper is not there, the call passes through
+# as it did before the cap.
+if [ "\${1:-}" = workflow ] && [ "\${2:-}" = resume ] && [ "\$#" -ge 3 ]; then
+	if [ -x "$factory/bin/run-slots" ]; then
+		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
+	fi
+fi
 if [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ] && [ "\$3" != factory-register ]; then
 	run_capped=
 	for arg in "\$@"; do

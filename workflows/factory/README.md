@@ -52,6 +52,12 @@ again with `--adopt` and the withheld Run's id, and the same message the first R
 archon workflow run factory-build --adopt <withheld run id> --detach "$FACTORY_PM_AGENT · <bead id>"
 ```
 
+At the Mac's building cap (the Profile's `MAX_RUNS`, four when it names none) that call,
+like every start and resume, instead returns at once saying the start is queued, its
+place and which Runs hold the slots, and a detached waiter starts it by itself when a
+slot frees — a queued line is the second pass started-and-waiting, not one to re-issue
+(fac-as77.105.1).
+
 Archon reuses the withheld Run's worktree, or checks out its branch when the worktree is
 gone, so the second pass starts from the commits that already stand; it also sets
 `ADOPTED_RUN_DIR` to the earlier Run's artifacts folder. The Run's `prompts` node sees that

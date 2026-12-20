@@ -165,13 +165,14 @@ LANDING=pull-request
 FULL_CHECKS=2
 
 # How many Runs may build at the same moment on this Mac. Default: 4, the value below.
-# Every Run start through the archon wrapper goes through bin/run-slots, which holds one
-# of these slots per building Run — running or paused, research Runs and epic reviews
-# included — machine-wide across every project, so the Mac stays responsive; a start that
-# finds every slot held waits in one queue, in order of its Bead's priority, then its
-# Epic's, then the order it asked, prints that it waits with its place and which Runs hold
-# the slots, and starts by itself when a slot frees. A registration Run and a dry run
-# start nothing and never wait. Hand-edited; no setup step writes it.
+# Every Run start and resume through the archon wrapper goes through bin/run-slots, which
+# holds one of these slots per building Run — pending, running or paused, research Runs
+# and epic reviews included — machine-wide across every project, so the Mac stays
+# responsive; a start that finds every slot held leaves a detached waiter in one queue, in
+# order of its Bead's priority, then its Epic's, then the order it asked, prints that it is
+# queued with its place and which Runs hold the slots, returns at once, and starts by
+# itself when a slot frees. A registration Run and a dry run start nothing and never wait.
+# Hand-edited; no setup step writes it.
 MAX_RUNS=4
 
 # The priority floor: the lowest project priority this Mac wakes and sets to work.
