@@ -839,6 +839,13 @@ exit 0`;
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
 
+	// A Run environment around the test runner never reaches the installed commands:
+	// factory new and factory's Manager start refuse the default herdr server inside a
+	// Run (fac-as77.90.1), and a test reads those commands with stand-ins, not the Run
+	// that runs it. A test that means a Run names WORKFLOW_ID or ARTIFACTS_DIR itself.
+	delete inherited.WORKFLOW_ID;
+	delete inherited.ARTIFACTS_DIR;
+
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
 		HOME: home,

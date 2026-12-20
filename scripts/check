@@ -50,8 +50,28 @@ if [ ! -x node_modules/.bin/oxlint ]; then
 	npm ci --ignore-scripts
 fi
 ./node_modules/.bin/oxlint .
+# A tripwire herdr stands first on PATH for every test: a test that wants herdr puts its own
+# stand-in ahead of it, so a test that reaches this one would have reached the person's real
+# herdr server, where a stray space once sat at pi's trust prompt (fac-as77.54). It fails the
+# call and writes the call down, and the check fails on that record after the tests ran. A
+# test that names herdr by absolute path passes it by, which this check cannot see.
+mkdir "$factory_check_tmp/herdr-tripwire"
+cat > "$factory_check_tmp/herdr-tripwire/herdr" <<TRIPWIRE
+#!/bin/sh
+echo "herdr \$*" >> "$factory_check_tmp/herdr-tripwire-calls"
+echo "herdr: a test reached the real herdr; put a stand-in herdr first on the test's PATH" >&2
+exit 97
+TRIPWIRE
+chmod +x "$factory_check_tmp/herdr-tripwire/herdr"
+PATH="$factory_check_tmp/herdr-tripwire:$PATH"
+export PATH
 tests=$(find tests -name '*.test.ts' -o -name '*.test.mjs' 2>/dev/null | sort)
 [ -z "$tests" ] || node --experimental-strip-types --no-warnings --test $tests
+if [ -s "$factory_check_tmp/herdr-tripwire-calls" ]; then
+	echo "a test called the real herdr:" >&2
+	cat "$factory_check_tmp/herdr-tripwire-calls" >&2
+	exit 1
+fi
 for f in $(grep -lE '^#!/bin/(ba)?sh' bin/* project-manager/* scripts/* 2>/dev/null); do
 	case "$(head -1 "$f")" in *bash*) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done

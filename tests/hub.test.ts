@@ -951,6 +951,9 @@ const scratchMac = (): Mac => {
 	writeFileSync(join(home, ".config", "factory", "projects"), allRepos.map((repo) => `${repo}\n`).join(""));
 
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: [standin, process.env.PATH ?? ""].join(":") };
+	// The stand-in herdr is written before the first factory call, so no call reaches past it to a herdr
+	// further along PATH, the person's real server. It lists no panes until HUB_PANES names a file.
+	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") [ -n "$HUB_PANES" ] && cat "$HUB_PANES"; exit 0 ;;\nesac\n`, { mode: 0o755 });
 
 	for (const key of Object.keys(env)) {
 		if (key.startsWith("HERDR_")) {delete env[key];}
@@ -1003,6 +1006,24 @@ const scratchMac = (): Mac => {
 		env,
 	});
 
+	// The stand-in herdr: alpha's, socratic-dialogue-facilitator's and both pi-*
+	// projects' EMs are up with an agent in them, beta's EM pane is stopped (no
+	// agent, so it counts for nothing), alpha's and beta's PM panes are no EMs at all,
+	// and beta's PM is up with an agent in it, so a "go" for beta finds it running. Each
+	// EM pane stands in its Epic Manager folder, epics/<project>/<epic id> under
+	// the scratch home, the way bin/factory starts it.
+	const panes = join(root, "panes.json");
+	writeFileSync(panes, `${JSON.stringify({ result: { panes: [
+		{ label: "em-alpha-fac-99", agent: "pi", pane_id: "w1:p9", cwd: emCwd("alpha", alphaEpic) },
+		{ label: socraticEm, agent: "pi", pane_id: "w1:p7", cwd: emCwd("socratic-dialogue-facilitator", "fac-as77") },
+		{ label: plainVoiceEm, agent: "pi", pane_id: "w1:p6", cwd: emCwd("pi-plain-voice", "pi-plain-voice-9na") },
+		{ label: autocorrectEm, agent: "pi", pane_id: "w1:p5", cwd: emCwd("pi-prompt-autocorrect", "pi-prompt-autocorrect-9na") },
+		{ label: "em-beta-fac-88", pane_id: "w1:p8", cwd: emCwd("beta", "fac-88") },
+		{ label: "pm-alpha", agent: "pi", pane_id: "w1:p1", cwd: alpha.repo },
+		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
+		{ label: "pm-gamma", agent: "pi", pane_id: "w1:p3", cwd: gamma.repo },
+	] } })}\n`);
+
 	assert.equal(asked.status, 0, asked.stderr || asked.stdout);
 	// Delta's Ask has been answered and its Project Manager has not acted on
 	// the answer yet: the answered label is still on its Bead, so delta is a
@@ -1024,25 +1045,6 @@ const scratchMac = (): Mac => {
 	});
 
 	assert.equal(deltaAnswered.status, 0, deltaAnswered.stderr || deltaAnswered.stdout);
-
-	// The stand-in herdr: alpha's, socratic-dialogue-facilitator's and both pi-*
-	// projects' EMs are up with an agent in them, beta's EM pane is stopped (no
-	// agent, so it counts for nothing), alpha's and beta's PM panes are no EMs at all,
-	// and beta's PM is up with an agent in it, so a "go" for beta finds it running. Each
-	// EM pane stands in its Epic Manager folder, epics/<project>/<epic id> under
-	// the scratch home, the way bin/factory starts it.
-	const panes = join(root, "panes.json");
-	writeFileSync(panes, `${JSON.stringify({ result: { panes: [
-		{ label: "em-alpha-fac-99", agent: "pi", pane_id: "w1:p9", cwd: emCwd("alpha", alphaEpic) },
-		{ label: socraticEm, agent: "pi", pane_id: "w1:p7", cwd: emCwd("socratic-dialogue-facilitator", "fac-as77") },
-		{ label: plainVoiceEm, agent: "pi", pane_id: "w1:p6", cwd: emCwd("pi-plain-voice", "pi-plain-voice-9na") },
-		{ label: autocorrectEm, agent: "pi", pane_id: "w1:p5", cwd: emCwd("pi-prompt-autocorrect", "pi-prompt-autocorrect-9na") },
-		{ label: "em-beta-fac-88", pane_id: "w1:p8", cwd: emCwd("beta", "fac-88") },
-		{ label: "pm-alpha", agent: "pi", pane_id: "w1:p1", cwd: alpha.repo },
-		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
-		{ label: "pm-gamma", agent: "pi", pane_id: "w1:p3", cwd: gamma.repo },
-	] } })}\n`);
-	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") cat "$HUB_PANES" ;;\nesac\n`, { mode: 0o755 });
 
 	const runsDir = join(root, "runs");
 	mkdirSync(runsDir);
