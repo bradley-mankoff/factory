@@ -74,7 +74,7 @@ BEAD_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 # Archon's own acceptance: a start names its new Run in the transcript path or Run id line,
 # and a detached resume says it started the Run in the background.
 START_LINE = re.compile(r"(?:Transcript:\s*\S*/|Run id: )([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
-ANSWER_LINES = {"resume": re.compile(r"^Started 'resume' for run \S+ in the background\.$")}
+ANSWER_LINES = {"resume": re.compile(r"^Started 'resume' for run (\S+) in the background\.$")}
 
 
 def run_cap(home):
@@ -256,10 +256,12 @@ def new_output(log_path, offset):
     return data.decode(errors="replace"), offset + len(data)
 
 
-def accepted_by(verb, text, target=""):
-    """Archon's own acceptance in text: the Run id for a start, else its acceptance line."""
-    if verb in ANSWER_LINES: return target if any(ANSWER_LINES[verb].match(line) for line in text.splitlines()) else ""
-    found = START_LINE.search(text); return found.group(1) if found else ""
+def accepted_by(verb, text):
+    """The Run id Archon's own output accepts a start or a resume with, or "" for a refusal."""
+    if verb in ANSWER_LINES:
+        found = next((found for line in text.splitlines() if (found := ANSWER_LINES[verb].match(line))), None)
+    else: found = START_LINE.search(text)
+    return found.group(1) if found else ""
 
 
 def tell(pane, line):
@@ -331,7 +333,7 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
             try: child = subprocess.Popen([archon, *clean_args, "--detach"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=clean_env)
             except OSError as error: print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
             if child is not None: child.wait()
-            text, offset = new_output(log_path, offset); accepted = accepted_by(verb, text, target)
+            text, offset = new_output(log_path, offset); accepted = accepted_by(verb, text)
         reported = read_entry(entry).get("reported")
         if accepted:
             update_entry(folder, entry, state="accepted", accepted=accepted)

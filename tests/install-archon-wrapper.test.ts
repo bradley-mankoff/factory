@@ -222,6 +222,26 @@ const alive = (pid: number): boolean => {
 };
 
 /**
+ * Kill holders and the Archon calls they started, children first so none is orphaned,
+ * so none of them writes the Mac's files again.
+ */
+const killHolders = (pids: Array<number>): void => {
+	for (const pid of pids) {
+		try {
+			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
+		} catch {
+			// no children to stop
+		}
+
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// already gone
+		}
+	}
+};
+
+/**
  * Stop a Mac's detached holders and wait until none of them touches its files again, so
  * the cleanup removing the Mac races nothing: a waiter still polling recreates the queue
  * folder the removal just took, leaving a directory not empty. A start the stub Archon is
@@ -241,23 +261,8 @@ const stopWaiters = async (mac: Mac): Promise<void> => {
 
 	const queuePidsNow = queuePids(mac);
 
-	for (const pid of queuePidsNow) {
-		// A holder ignores SIGTERM once Archon accepted its Run, so cleanup stops it outright.
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// already gone
-		}
-	}
-
-	// A held Archon start is a child of its waiter; stop its process tree too.
-	for (const pid of queuePidsNow) {
-		try {
-			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
-		} catch {
-			// no children to stop
-		}
-	}
+	// A holder ignores SIGTERM once Archon accepted its Run, so cleanup stops it outright.
+	killHolders(queuePidsNow);
 
 	for (let tries = 0; tries < 500; tries++) {
 		if (!queuePids(mac).some(alive)) {return;}
@@ -267,21 +272,7 @@ const stopWaiters = async (mac: Mac): Promise<void> => {
 		});
 	}
 
-	for (const pid of [...queuePids(mac), ...queuePidsNow]) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// already gone
-		}
-	}
-
-	for (const pid of queuePidsNow) {
-		try {
-			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
-		} catch {
-			// no children to stop
-		}
-	}
+	killHolders([...queuePids(mac), ...queuePidsNow]);
 };
 
 /** Stop a test Mac's detached holders, then remove it, so none recreates a folder
@@ -306,11 +297,9 @@ const removeMac = (mac: Mac): void => {
 
 		for (const pid of pids) {
 			killed.add(pid);
-
-			try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
-
-			try { execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" }); } catch { /* no children */ }
 		}
+
+		killHolders(pids);
 
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 	}
@@ -709,9 +698,7 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 			const holderPid = standingPids.at(-1) ?? 0;
 
 			if (holderPid > 0 && standingPids.length === 2) {
-				try { execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(holderPid)], { stdio: "ignore" }); } catch { /* no children */ }
-
-				try { process.kill(holderPid, "SIGKILL"); } catch { /* already gone */ }
+				killHolders([holderPid]);
 			}
 
 			await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
@@ -1304,9 +1291,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 			const standing = queuePids(mac).filter(alive);
 
 			if (standing.length === 2) {
-				try { execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(standing[0])], { stdio: "ignore" }); } catch { /* no children */ }
-
-				try { process.kill(standing[0], "SIGKILL"); } catch { /* already gone */ }
+				killHolders([standing[0]]);
 			}
 
 			await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
