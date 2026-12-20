@@ -12,7 +12,11 @@
  * is, whose settle handler sleeps and sends the agent back once): the notify requests pi emits
  * are the read-back, and the test proves the interval spans the checks' time and no more --
  * ticks during both settles, none while the rework turn between them is held open, and none
- * after the node settles.
+ * after the node settles. A short interval is set through the variable the extension reads,
+ * because production ticks once a minute, well inside the shortest idle timeout a checked
+ * node sets; the default is checked against a mock clock in the same file. Every tick asks pi
+ * for info level, though Archon's UI context still shows it as a warning line: it maps every
+ * notify to a warning chunk, and that chunk is what resets the watchdog.
  *
  * The end-to-end seam is a live fixture Run: a scratch Workflow shaped like a build's work node -- one
  * checked node whose check outlasts a two-second idle timeout, then a node that must run --
@@ -29,12 +33,19 @@ import type { ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 const macArchon = process.env.ARCHON_HOME ?? join(homedir(), ".local", "share", "factory", "archon");
 const flowsPackage = join(homedir(), ".local", "share", "factory", "pi-agent", "git", "github.com", "bradley-mankoff", "pi-flows");
+
+/** The interval a test sets through the variable the extension reads, short enough that a
+ * settle of a few seconds earns several ticks. No shipped config names the variable. */
+const SHORT_HEARTBEAT_MS = "250";
+
+/** What one pi notify request carried: its message and the level asked for. */
+type Notify = { message: string; level: string };
 
 /** A Run's outcome as the CLI prints it, plus how many times its checked node started. */
 type ProbeRun = { completed: boolean; starts: number; output: string };
@@ -175,7 +186,7 @@ function startSession(sessionFolder: { dir: string; agentDir: string; env: NodeJ
 	});
 
 	const pending = new Map<string, (response: JsonRecord) => void>();
-	const notifyTimes: Array<number> = [];
+	const notifies: Array<Notify> = [];
 	let buffer = "";
 	let stderr = "";
 	let nextId = 0;
@@ -205,7 +216,12 @@ function startSession(sessionFolder: { dir: string; agentDir: string; env: NodeJ
 			const idValue: unknown = record.id;
 			const id = isString(idValue) ? idValue : undefined;
 
-			if (record.type === "extension_ui_request" && record.method === "notify") {notifyTimes.push(Date.now());}
+			if (record.type === "extension_ui_request" && record.method === "notify") {
+				notifies.push({
+					message: isString(record.message) ? record.message : "",
+					level: isString(record.notifyType) ? record.notifyType : "",
+				});
+			}
 
 			if (record.type === "response" && id && pending.has(id)) {
 				const resolve = pending.get(id)!;
@@ -237,7 +253,7 @@ function startSession(sessionFolder: { dir: string; agentDir: string; env: NodeJ
 	};
 
 	return {
-		notifies: () => notifyTimes,
+		notifies: () => notifies,
 		request,
 		stop: async () => {
 			child.stdin!.end();
@@ -258,6 +274,120 @@ function startSession(sessionFolder: { dir: string; agentDir: string; env: NodeJ
  * same wall the notify timestamps were taken on. */
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
 	setTimeout(resolve, ms);
+});
+
+type Handler = (...args: Array<unknown>) => void;
+
+type FakePi = {
+	on: (event: string, handler: Handler) => void;
+	handlers: Map<string, Array<Handler>>;
+};
+
+/** A guard that checks the loaded extension module before the test installs it. */
+function isHeartbeatModule(value: unknown): value is { default: (pi: FakePi) => void } {
+	return typeof value === "object" && value !== null && "default" in value && typeof (value).default === "function";
+}
+
+/** A stand-in pi that records the handlers the heartbeat registers. */
+function makePi(): FakePi {
+	const handlers = new Map<string, Array<Handler>>();
+
+	return {
+		on: (event: string, handler: Handler): void => {
+			const list = handlers.get(event) ?? [];
+
+			list.push(handler);
+			handlers.set(event, list);
+		},
+		handlers,
+	};
+}
+
+/** The heartbeat loaded into a stand-in pi, with a fake context whose notify calls are read
+ * back; the clock is the test's mock timer. */
+async function heartbeatUnderTest() {
+	const pi = makePi();
+	const module: unknown = await import("../project-manager/flow-check-heartbeat.ts");
+
+	if (!isHeartbeatModule(module)) {throw new Error("the heartbeat does not export a default install function");}
+
+	module.default(pi);
+
+	const notifies: Array<Notify> = [];
+
+	const ctx = {
+		sessionManager: { getSessionId: () => "test-session" },
+		ui: {
+			notify: (message: string, level: string): void => {
+				notifies.push({ message, level });
+			},
+		},
+	};
+
+	const invoke = (name: string): void => {
+		for (const handler of pi.handlers.get(name) ?? []) {handler({ outcome: "completed" }, ctx);}
+	};
+
+	return { notifies, settle: () => invoke("agent_before_settle"), settled: () => invoke("agent_settled") };
+}
+
+/** Runs one heartbeat test with the interval variable set as given (undefined removes it),
+ * then puts back whatever the shell had, so neither test reads the other's setting or the
+ * shell's. */
+async function withHeartbeatInterval(value: string | undefined, run: () => Promise<void>): Promise<void> {
+	const previous = process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;
+
+	if (value === undefined) {delete process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;}
+	else {process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS = value;}
+
+	try {
+		await run();
+	} finally {
+		if (previous === undefined) {delete process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;}
+		else {process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS = previous;}
+	}
+}
+
+void test("the heartbeat ticks once a minute by default, at info level", async () => {
+	await withHeartbeatInterval(undefined, async () => {
+		mock.timers.enable({ apis: ["setInterval"] });
+
+		const heartbeat = await heartbeatUnderTest();
+
+		try {
+			heartbeat.settle();
+			mock.timers.tick(60_000 - 1000);
+			assert.deepEqual(heartbeat.notifies, [], "no tick before the minute is up");
+			mock.timers.tick(1000);
+			assert.deepEqual(
+				heartbeat.notifies,
+				[{ message: "flow-check-heartbeat: the node's Flow checks are still running", level: "info" }],
+				"one info tick when the minute is up",
+			);
+		} finally {
+			heartbeat.settled();
+			mock.timers.reset();
+		}
+	});
+});
+
+void test("the heartbeat takes its interval from the variable a test sets", async () => {
+	await withHeartbeatInterval(SHORT_HEARTBEAT_MS, async () => {
+		mock.timers.enable({ apis: ["setInterval"] });
+
+		const heartbeat = await heartbeatUnderTest();
+
+		try {
+			heartbeat.settle();
+			mock.timers.tick(249);
+			assert.equal(heartbeat.notifies.length, 0, "no tick before the short interval is up");
+			mock.timers.tick(1);
+			assert.equal(heartbeat.notifies.length, 1, "a tick at the short interval");
+		} finally {
+			heartbeat.settled();
+			mock.timers.reset();
+		}
+	});
 });
 
 /** Waits until pi reports the session idle, polling get_state the way tests/activity.test.ts
@@ -291,6 +421,7 @@ function runProbe(machine: Machine): ProbeRun {
 		ARCHON_TELEMETRY_DISABLED: "1",
 		DO_NOT_TRACK: "1",
 		PI_SKIP_VERSION_CHECK: "1",
+		FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: SHORT_HEARTBEAT_MS,
 	};
 
 	delete env.LIBRARY;
@@ -325,7 +456,7 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 	writeFileSync(join(agentDir, "settings.json"), `${JSON.stringify({ packages: ["git:github.com/example/fake-flows"], defaultThinkingLevel: "low" })}\n`);
 	// REPLY_TEST_HOLD names the file the fake checks write at the rework turn's start; until
 	// then it does not exist, so the first turn answers at once and only the rework turn waits.
-	const env: NodeJS.ProcessEnv = {...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PI_OFFLINE: "1", PI_TELEMETRY: "0", HOME: dir, REPLY_TEST_HOLD: hold};
+	const env: NodeJS.ProcessEnv = {...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PI_OFFLINE: "1", PI_TELEMETRY: "0", HOME: dir, REPLY_TEST_HOLD: hold, FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: SHORT_HEARTBEAT_MS};
 	delete env.WORKFLOW_ID;
 	delete env.ARCHON_NODE_EXECUTION;
 	let session: ReturnType<typeof startSession> | undefined;
@@ -364,6 +495,7 @@ void test("the heartbeat ticks during both settles, not while the rework turn is
 		assert.ok(tickCount > ticksAtHold, "the heartbeat ticks during the second settle's checks");
 		await sleep(3000);
 		assert.equal(session.notifies().length, tickCount, "no heartbeat tick after the node settles");
+		assert.ok(session.notifies().every((notify) => notify.level === "info"), "every tick asks pi for info level");
 	} finally {
 		await session?.stop();
 		rmSync(dir, { recursive: true, force: true });

@@ -12,7 +12,7 @@
  * returned, and once on every path out of that run, by completion, by abort and by a
  * handler's throw. A failed check that sends the agent back continues the same run, so
  * between the send-back and the next settle no event clears the interval; a continued turn
- * would then run with its watchdog reset every second until the process exits, its idle
+ * would then run with its watchdog reset every minute until the process exits, its idle
  * timeout switched off for the rest of the node. So the interval is also cleared at
  * `turn_start` and `agent_start`, the first events of the continued turn, and restarted at
  * the next settle: the heartbeat spans the checks' time only, and a stalled provider in a
@@ -47,8 +47,18 @@ import type { AgentSettledEvent, AgentStartEvent, ExtensionAPI, ExtensionContext
  * checked node sets (five minutes today), and often enough that one swallowed tick still
  * leaves the next inside the window. A tick longer than the node's idle timeout would
  * never fire before the watchdog fires, so the interval stays far below every checked
- * node's timeout. */
-const HEARTBEAT_MS = 1000;
+ * node's timeout. One tick a minute also keeps the Run console to one line a minute
+ * instead of sixty (fac-as77.106.1). */
+const DEFAULT_HEARTBEAT_MS = 60_000;
+
+/** How often this settle reports: the default, or the short interval a test sets through
+ * FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS. Read at each settle, like pane-name's interval,
+ * so a test can shorten one session without a production config naming the variable. */
+function heartbeatMs(): number {
+	const raw = Number(process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS);
+
+	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HEARTBEAT_MS;
+}
 
 /** The heartbeat one session sends while its checks run, cleared when its checks end. */
 type Heartbeat = { timer: ReturnType<typeof setInterval> };
@@ -82,11 +92,15 @@ export default function flowCheckHeartbeat(pi: ExtensionAPI): void {
 
 		const timer = setInterval(() => {
 			try {
+				// "info" is the level pi's notify takes, but Archon's pi UI context turns every
+				// notify into a warning chunk (code pi.extension_notify), whatever the level, and
+				// that chunk is what resets the watchdog: its other UI methods emit nothing. So the
+				// level only softens the text, and the console line stays a warning (fac-as77.106.1).
 				ctx.ui.notify("flow-check-heartbeat: the node's Flow checks are still running", "info");
 			} catch {
 				// A tick that cannot report must never fail the turn it is keeping alive.
 			}
-		}, HEARTBEAT_MS);
+		}, heartbeatMs());
 
 		timer.unref?.();
 		sessions.set(id, { timer });
