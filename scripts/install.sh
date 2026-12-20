@@ -94,15 +94,17 @@ archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.10.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.1,
-# which is upstream 0.13.3 plus one commit making bundledClaudeExecutable() find the Claude
-# Agent SDK by walking up from its own folder. The fork exists because Archon 0.19.0 runs Run
-# nodes inside its compiled program, where the stock lookup by bare name fails and every
-# Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.3 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
-# Managers' 1.10.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.3,
+# which is upstream 0.13.3 plus three commits: one making bundledClaudeExecutable() find the
+# Claude Agent SDK by walking up from its own folder, one giving a bash call that names no
+# timeout 1800 seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2),
+# and one correcting the fork README's bash-timeout sentence to 1800 seconds. The fork
+# exists because Archon 0.19.0 runs Run nodes inside its compiled program, where the stock
+# lookup by bare name fails and every Claude call falls to the next model. Drop the fork for
+# upstream when upstream fixes it (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
+# Upstream 0.13.3 needs pi >=1.5.1 with no ceiling, so the fork runs under both the build
+# set's pi 1.9.0 and the Managers' 1.10.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
 # The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
 # @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
 # through Google's own agy program. It goes into the Managers' pi folder only:
@@ -315,18 +317,42 @@ install_claude_code() {
 	curl -fsSL https://claude.ai/install.sh | bash || true
 }
 
-# Names the found Claude Code in one folder's bridge settings ($1), which the bridge
-# reads as provider.pathToClaudeCodeExecutable and passes to the Agent SDK in place of
-# its bundled copy. An empty path ($2) takes the setting out instead, for a folder an
-# earlier install left naming a Claude Code this Mac no longer has.
-# The settings file was just merged with the shipped one, so its provider block is the
-# shipped one and no other setting here is touched.
-set_claude_code_path() {
-	python3 - "$1" "${2-}" <<'EOF'
+# Writes one folder's bridge provider settings ($1): it names the found Claude Code
+# ($2), which the bridge reads as provider.pathToClaudeCodeExecutable and passes to the
+# Agent SDK in place of its bundled copy, and turns Claude Code's preset prompt off
+# (provider.systemPromptPreset false, fac-as77.100.1): with the preset on, every Claude
+# request carried Claude Code's built-in instructions with pi's own appended after them,
+# so a Claude agent worked from different instructions than every other model; with it
+# off, pi's prompt is the whole system text, through the same unmodified Claude Code and
+# sign-in. An empty path ($2) takes the path setting out instead, for a folder an earlier
+# install left naming a Claude Code this Mac no longer has, and leaves the preset off, so
+# a later install that finds Claude again needs no second step to restore it.
+# The settings file was just merged with the shipped one, and that merge is shallow:
+# its top-level keys are the shipped ones beside what the Mac already had, but the
+# shipped provider block replaced the Mac's whole block, so every provider key the Mac
+# had that the shipped file does not name (its strict-MCP choice, say) would be lost.
+# This step therefore folds the shipped block into the provider block the Mac already
+# had, then writes the found program's path and systemPromptPreset false: the shipped
+# keys take the shipped values, as the merge already did at the top level, and every
+# other provider key and top-level key the Mac already has stays. A provider that is
+# not an object in either file (null, say: the bridge reads it as no provider keys, so
+# a Mac can hold one) counts as no provider keys, as it did before this fold, when the
+# shipped block simply replaced it. The saved copy ($3) of the folder's earlier
+# settings is folded in and left for the caller to remove.
+write_bridge_provider() {
+	python3 - "$1" "${2-}" "${3-}" <<'EOF'
 import json, sys
-path, executable = sys.argv[1], sys.argv[2]
+path, executable, previous_path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def provider_of(settings):
+    provider = settings.get("provider") if isinstance(settings, dict) else None
+    return provider if isinstance(provider, dict) else {}
+
 data = json.load(open(path))
-provider = data.setdefault("provider", {})
+previous = provider_of(json.load(open(previous_path))) if previous_path else {}
+provider = {**previous, **provider_of(data)}
+data["provider"] = provider
+provider["systemPromptPreset"] = False
 if executable:
     provider["pathToClaudeCodeExecutable"] = executable
 else:
@@ -342,10 +368,21 @@ EOF
 # instead, so no folder loads a bridge with no program behind it (fac-as77.19.3).
 write_claude_bridge_settings() {
 	if [ -n "${2-}" ]; then
-		merge_json "$1/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
-		set_claude_code_path "$1/claude-bridge.json" "$2"
+		# The folder's own bridge settings, saved whole before the merge, so the shipped
+		# provider block can be folded into it instead of replacing it (see
+		# write_bridge_provider above). The save, the merge and the fold run in a subshell
+		# whose EXIT trap removes the saved copy on every way out, a failed merge under
+		# set -e included; the subshell keeps that trap from replacing install's own
+		# (write_pi_launcher's cleanup of its node shim).
+		(
+			previous_bridge_settings=$1/claude-bridge.json.before-merge
+			trap '[ -z "$previous_bridge_settings" ] || rm -f "$previous_bridge_settings"' EXIT
+			if [ -f "$1/claude-bridge.json" ]; then cp "$1/claude-bridge.json" "$previous_bridge_settings"; else previous_bridge_settings=; fi
+			merge_json "$1/claude-bridge.json" "$src/pi-agent/claude-bridge.json"
+			write_bridge_provider "$1/claude-bridge.json" "$2" "${previous_bridge_settings-}"
+		)
 	elif [ -f "$1/claude-bridge.json" ]; then
-		set_claude_code_path "$1/claude-bridge.json" ""
+		write_bridge_provider "$1/claude-bridge.json" ""
 	fi
 }
 
