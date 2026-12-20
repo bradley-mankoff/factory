@@ -69,7 +69,14 @@ Run, so an EM that leads a worktree drops its usual `--base` for this Run;
 reads with `bin/base` (fac-02k). And the work node's `changed-files` check still needs a
 change to the tree, so a second pass that fixes anything makes a new commit; one whose
 findings all prove wrong changes nothing, so its Run ends at work-finished with the
-agent's reasons on the Bead for its Epic Owner to judge — its Project Manager when the Epic has no Owner (fac-as77.81.7).
+agent's reasons on the Bead for its Epic Owner to judge — its Project Manager when the Epic has no Owner (fac-as77.81.7). The exception is work on the branch that was never reviewed — no Run in the chain ever
+ran a review, or HEAD differs from the commit the latest review in the chain started on
+(`execution.invocation.checkoutStart.commit` in its Archon record), as in fac-as77.24.7,
+where Runs timed out in their work nodes' own checks with the work committed and an
+earlier spec review in the chain judged an older commit — where there is no review of
+that work to answer: a second pass that changes nothing, on a branch that already differs
+from its base, does not end at work-finished, because `bin/work-finished` spends the
+changed-files failure and the reviews run on the work as committed (fac-as77.103).
 
 ## Checks
 

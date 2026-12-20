@@ -354,7 +354,14 @@ research answer from a change.
 
 `work-finished` reads the Flows failures the work agent finished with, and when there are any it
 comments them on the Bead and fails, so neither review runs and no usage is spent reviewing
-unfinished work. `recheck` runs the full check (`FACTORY_CHECK`, never the Run's scoped
+unfinished work. One failure it spends instead (fac-as77.103): when this Run adopts an earlier
+one, the branch already differs from its base, and the work standing on that branch was
+never reviewed — no Run in the chain ever ran a review, or HEAD differs from the commit
+the latest review in the chain started on (`execution.invocation.checkoutStart.commit`) —
+a `changed-files` failure alone passes, because that check compares the tree with where
+this pass's work node started, not with the Run's base, and the reviews run on the work
+as committed. A withheld Run's adopting pass whose findings all prove wrong, whose HEAD
+still equals the commit the latest review started on, still ends here, as it always has. `recheck` runs the full check (`FACTORY_CHECK`, never the Run's scoped
 check_command) again after the standards review, which may have changed files, and fails the
 node, and so stops the landing, when it fails. It is the one full run of a build given a scoped
 check, and a Run given no scoped check behaves exactly as today: the full check everywhere.
