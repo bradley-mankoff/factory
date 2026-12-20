@@ -122,6 +122,7 @@ const profileKeys = [
 	"FACTORYCLAW_THINKING",
 	"LANDING",
 	"FULL_CHECKS",
+	"MAX_RUNS",
 	"PROTECTED_TARGETS",
 	"OUTER_LAYER",
 	"CONNECTORS",
@@ -384,6 +385,28 @@ if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" 
 	fi
 fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
+waitee_args="$1 $2"
+printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
+# What the pinned Archon prints when it accepts a call: a start's transcript path
+# names its new Run id, and a resume or gate answer prints its own acceptance line. A
+# refused call prints an error and no acceptance, so bin/run-slots (and a test) can
+# tell a refusal from a Run that started and later failed.
+case "$waitee_args" in
+"workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
+	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
+		case "$*" in *"$ARCHON_STUB_REFUSES"*) printf 'Error: stub Archon refuses this call\\n' >&2; exit 1 ;; esac
+	fi
+	case "$waitee_args" in
+	"workflow run") printf '[workflow] Transcript: %s/11111111-1111-1111-1111-111111111111.jsonl\\n' "$ARCHON_LOG" ;;
+	"workflow resume") printf 'Resuming workflow: stub\\n' ;;
+	"workflow approve") printf 'Approved workflow: stub\\n' ;;
+	"workflow reject") printf 'Rejected workflow: stub\\n' ;;
+	esac
+	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
+	[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
+	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	;;
+esac
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
@@ -438,6 +461,13 @@ SKILL
 		# JSON the stand-in answers, and an unset one answers no runs, as a Mac with
 		# none in flight does.
 		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
+		;;
+	"workflow get")
+		# One Run's record, answering with the Run ARCHON_STUB_GET_JSON names and the id
+		# it was asked for, so a waiting resume reads the Bead from the message the Run
+		# was started with (fac-as77.105.1); unset, the stand-in knows no Run.
+		if [ -n "\${ARCHON_STUB_GET_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_GET_JSON";
+		else printf '{"id":"%s","user_message":""}\n' "$3"; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;
