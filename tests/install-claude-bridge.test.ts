@@ -1,10 +1,13 @@
 /**
  * Install takes the Claude bridge from the Factory's fork, in both Factory pi folders
- * (fac-mre8.20). The fork is upstream pi-claude-bridge 0.13.3 plus one commit that makes
+ * (fac-mre8.20). The fork is upstream pi-claude-bridge 0.13.3 plus three commits: one that makes
  * bundledClaudeExecutable() find the Claude Agent SDK by walking up from its own folder,
- * because inside Archon's compiled program the stock bare-name lookup fails. The pinned
- * source is therefore the fork's tag, git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1,
- * which pi keeps pinned. A Mac that still holds the old npm bridge loses its settings
+ * because inside Archon's compiled program the stock bare-name lookup fails, one giving a
+ * bash call that names no timeout 1800 seconds under a Claude model instead of 120, and one
+ * correcting the fork README's bash-timeout sentence to 1800 seconds (fac-as77.100.2). The
+ * pinned source is therefore the fork's tag,
+ * git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3, which pi keeps pinned.
+ * A Mac that still holds the old npm bridge loses its settings
  * entry and its npm copy when install adds the git one, so the two never load together
  * and register the claude-bridge provider twice. The seam is installation:
  * scripts/install.sh runs on a stand-in Mac whose stand-in pi records what it installs
@@ -20,7 +23,7 @@ import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts"
 const repoRoot = join(import.meta.dirname, "..");
 
 /** The fork source install pins for both Factory pi folders. */
-const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1";
+const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3";
 
 /** The old npm source a Mac installed before fac-mre8.20 still names, seeded here as that Mac's state. */
 const oldNpmBridge = "npm:pi-claude-bridge@0.13.2";
@@ -77,7 +80,7 @@ const removeMac = (mac: ReturnType<typeof makeMac>): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
-void test("install pins the Factory's fork of the bridge at v0.13.3-factory.1", () => {
+void test("install pins the Factory's fork of the bridge at v0.13.3-factory.3", () => {
 	assert.equal(pinnedValue("bridge"), forkBridge);
 });
 
@@ -146,7 +149,7 @@ void test("the patch file is gone and install applies no bridge patch", () => {
 
 void test("install's version comment names the fork, upstream issue 308 and the recheck Bead", () => {
 	const install = readFileSync(join(repoRoot, "scripts", "install.sh"), "utf8");
-	assert.match(install, /bradley-mankoff\/pi-claude-bridge@v0\.13\.3-factory\.1/, "the version comment names the fork");
+	assert.match(install, /bradley-mankoff\/pi-claude-bridge@v0\.13\.3-factory\.3/, "the version comment names the fork");
 	assert.match(install, /#308/, "the version comment names when the fork can go away");
 	assert.match(install, /fac-mre8\.9/, "the version comment names the recheck Bead");
 });
