@@ -87,6 +87,9 @@ export type Mac = {
 		uv: string;
 		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
 		providerAdd: string;
+		// When each `provider add pi` attempt began, in epoch milliseconds from the
+		// stand-in's own clock, so a test bounds the download itself, not the install.
+		providerAddStarted: string;
 		// What the Archon stand-in read from standard input on `provider add pi`, when a
 		// test asks it to read, so a test sees whether install fed it a terminal's input.
 		providerAddStdin: string;
@@ -243,6 +246,10 @@ export const makeMac = (options: {
 	// it never answer, as the download that held install for half an hour did (fac-mre8.24).
 	providerAddFailures?: number | "always";
 	providerAddHangs?: boolean;
+	// Records when each `provider add pi` attempt began, in epoch milliseconds, so a
+	// test bounds the download itself rather than the whole install around it
+	// (fac-as77.109).
+	providerAddRecordsStart?: boolean;
 	// Makes the Archon stand-in read `provider add pi`'s standard input into a log, so a
 	// test can read back whether install gave the command the input install itself got
 	// (fac-mre8.50).
@@ -313,6 +320,7 @@ export const makeMac = (options: {
 		tailscale: join(dir, "tailscale.log"),
 		uv: join(dir, "uv.log"),
 		providerAdd: join(dir, "provider-add.log"),
+		providerAddStarted: join(dir, "provider-add.started"),
 		providerAddStdin: join(dir, "provider-add.stdin"),
 	};
 
@@ -388,6 +396,7 @@ case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
 		[ -n "\${PROVIDER_ADD_LOG-}" ] && printf 'provider add pi\n' >> "$PROVIDER_ADD_LOG"
+		[ -n "\${PROVIDER_ADD_STARTED_LOG-}" ] && python3 -c 'import time; print(int(time.time() * 1000))' >> "$PROVIDER_ADD_STARTED_LOG"
 		[ "\${PROVIDER_ADD_READS_STDIN-}" = 1 ] && cat > "${logs.providerAddStdin}"
 		if [ -e "${pluginLock}" ]; then
 			printf 'Error: Plugin mutation locked at %s\n' "${pluginLock}" >&2
@@ -890,6 +899,8 @@ exit 0`;
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
 
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
+
+	if (options.providerAddRecordsStart) {env.PROVIDER_ADD_STARTED_LOG = logs.providerAddStarted;}
 
 	if (options.providerAddReadsStdin) {env.PROVIDER_ADD_READS_STDIN = "1";}
 
