@@ -1,0 +1,21 @@
+#!/bin/sh
+# Refuses to touch the person's own herdr server from inside a Run (fac-as77.54).
+#
+#   herdr-default-guard <command name>
+#
+# A Run's nodes set ARTIFACTS_DIR and WORKFLOW_ID. When either is set and herdr would
+# talk to the default server, this prints one sentence naming <command name> and exits 1,
+# so the caller opens no pane or space. Herdr picks its server from HERDR_SOCKET_PATH, so
+# the server is the default when that is unset or outside a named session's folder;
+# HERDR_SESSION alone picks no server and does not count. Otherwise it exits 0 and prints
+# nothing. A hand check by an agent starts its own server with `herdr --session <name>
+# server` and sets HERDR_SOCKET_PATH to that session's socket.
+# The alternative passed over: refusing on the HOME alone, which a Run's shell does not
+# change, so it would not tell a Run's agent from the person.
+name=${1:?usage: herdr-default-guard <command name>}
+[ -n "${ARTIFACTS_DIR:-}" ] || [ -n "${WORKFLOW_ID:-}" ] || exit 0
+case "${HERDR_SOCKET_PATH:-}" in
+	*/sessions/*/*) exit 0 ;;
+esac
+echo "$name: refused inside a Run, because it would open a pane in the person's own herdr; use a named server (herdr --session <name> server, with HERDR_SOCKET_PATH set to its socket) for a hand check" >&2
+exit 1
