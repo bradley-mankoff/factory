@@ -1,0 +1,12 @@
+{
+  "engine": "acp",
+  "acp": {
+    "leanAgentOptIn": false
+  },
+  "approvals": {
+    "gateMode": "shadow",
+    "mode": "allow"
+  },
+  "inactivityTimeoutMin": 15,
+  "turnTimeoutMin": 0
+}
