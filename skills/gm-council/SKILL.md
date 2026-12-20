@@ -23,7 +23,7 @@ Tested on 2026-12-13 with four Project Managers (usage-bar, archon-bar, memory_b
 
 6. **Bring the person one decision** in the GM's pane, in plain voice, with the proposal's path: what they approve in one sentence, the differences as one line each, and "Reply yes, or name the point to change."
 
-7. **After the yes, hand each member its part** with `report-pm` again: "From the GM, on the person's word: the person approved <proposal path>. Your part: <steps and ids from the proposal>." Run any project-making step (`factory new <name>`) the proposal names first, after saying what it makes. Record the yes and each Notice in `status.md`. Each Project Manager plans its own Beads from there.
+7. **After the yes, hand each member its part** with `report-pm` again: "From the GM, on the person's word: the person approved <proposal path>. Your part: <steps and ids from the proposal>." Run any project-making step (`factory new <name>`) the proposal names first, after saying what it makes. Record the yes and each Notice in `status.md`. Each Project Manager then routes its part as an Idea: an open Epic's Owner plans it, or a new Epic's Owner does, and the Project Manager plans it itself only for an Epic opened before Owners existed.
 
 ## Channels weighed on 2026-12-13
 

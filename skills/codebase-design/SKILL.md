@@ -13,6 +13,6 @@ Use these words for the design of code, and the project's `GLOSSARY.md` for the 
 - **Deletion test**: imagine deleting the module. If the complexity vanishes with it, it was a pass-through; if the complexity reappears across its callers, it was earning its keep.
 - **One adapter is no seam**: a seam or wrapper with one implementation and no second one beyond the test's is an indirection to remove, not a place to build on.
 
-A Project Manager sketches the seams when writing a Spec with the `to-spec` skill, preferring existing seams and the highest one. A session designing a module uses the same words for its interface and its seam, and takes the dependency as a parameter and returns the result, so a test crosses the seam like any caller.
+A planner sketches the seams when writing a Spec with the `to-spec` skill — an Epic Owner for a new Epic, a Project Manager only for an Epic opened before Owners existed, which has no Owner — preferring existing seams and the highest one. A session designing a module uses the same words for its interface and its seam, and takes the dependency as a parameter and returns the result, so a test crosses the seam like any caller.
 
 Read `~/.local/share/factory/prompts/guides/module-design.md` when the change adds a module, changes an interface or moves a seam: it holds the full design words, how a dependency's category chooses the stand-in, and the four judgements the standards review names.

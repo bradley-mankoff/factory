@@ -661,11 +661,11 @@ def em_from_cwd(cwd, project_names):
 def em_panes(repos):
     """The Epic Manager panes herdr has up, grouped by the project each leads.
 
-    The em- prefix on a pane's label only tells an Epic Manager pane from other
-    panes; its project and Epic come from its working folder, as em_from_cwd
-    reads it, because the label's project part is truncated for long names. A
-    pane whose folder names no listed project still counts at the top, beside
-    no project. A pane with no agent in it is stopped, the way
+    The label's kind (FACTORY.manager_kind, which asks bin/pm-pane --kind) only tells
+    an Epic Manager pane from other panes; its project and Epic come from its
+    working folder, as em_from_cwd reads it, because the label's project part is
+    truncated for long names. A pane whose folder names no listed project still
+    counts at the top, beside no project. A pane with no agent in it is stopped, the way
     bin/pm-find-manager reads it, and counts for nothing.
     """
     answer = run_json(["herdr", "pane", "list"])
@@ -682,7 +682,7 @@ def em_panes(repos):
         if not isinstance(pane, dict) or not pane.get("agent"):
             continue
         label = pane.get("label")
-        if not isinstance(label, str) or not label.startswith("em-"):
+        if not isinstance(label, str) or FACTORY.manager_kind(label) != "em":
             continue
         total += 1
         project, epic = em_from_cwd(pane.get("cwd"), project_names)

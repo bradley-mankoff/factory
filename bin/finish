@@ -58,7 +58,7 @@
 # commits, for commits found only on the branch, and for uncommitted changes in every
 # Archon version, and under Archon 0.19.0 also when the pull request check itself fails.
 # A withheld Run's line is the same bare shape with one more instruction: adopt or drop
-# the work on its branch first, as the Project Manager's answer names, because
+# the work on its branch first, as the answer Notice names, because
 # bin/land does not land a withheld Run and the adopting Run starts from that
 # branch. An epic review is the exception in both directions (fac-as77.26.1):
 # its branch is cut from the Epic branch at its head and its
@@ -92,7 +92,28 @@
 # opens. Every other Workflow gets the build shape, and factory-build-gated's fallback also
 # names the gate's answer.
 #
-# It leaves the line with bin/tell-pm, which appends it dated to the Project Manager's
+# A rejected gated Run is an ending whose Notice may not go to the pane the Run
+# started from (fac-as77.81.4): the Human's rejection needs judgment about the rework,
+# so when the Run's Bead sits in an Epic whose Epic Owner pane is running, the Notice
+# goes to that Owner instead and the Epic Manager hears nothing until the Owner tells
+# it the next step. The `rejected` note is the marker, not the Workflow's name, so a
+# person's own gated Workflow that leaves that note routes the same way; `factory answer`
+# sends its gate Notice to the same Owner pane when it records the rejection, so neither
+# Notice reaches the Epic Manager. bin/finish resolves the Epic the way bin/tell-pm
+# does, names the Owner pane through bin/pm-pane, and asks bin/pm-find-manager
+# whether it runs; any failure to resolve the Epic, name the pane or ask leaves the
+# Notice with the pane the Run started from, as every other ending does, approved
+# gates included. An Epic with no Owner running likewise keeps that pane, so Epics
+# opened before Owners existed finish the old way.
+#
+# A landed epic review is the other ending whose Notice may not go to the pane the Run
+# started from (fac-as77.81.8): an Epic Owner starts it from its own eo- pane, and the
+# landing closes that pane's tab before this node runs, or fails to, and the steps the
+# landing's last line names are the Project Manager's to finish. So its Notice goes to the
+# project's Project Manager pane whether or not that eo- pane still runs. A review that
+# did not land, a withheld one, notifies the Owner.
+#
+# It leaves the line with bin/tell-pm, which appends it dated to the starter Manager's
 # Notice file, and prints it for the Run's log. The notes are the interface: a node's own
 # output cannot be read back after it fails, because Archon refuses to splice it.
 #
@@ -126,8 +147,8 @@ run=${WORKFLOW_ID:?finish: a Run gives this node \$WORKFLOW_ID}
 artifacts=${ARTIFACTS_DIR:?finish: a Run gives this node \$ARTIFACTS_DIR}
 pane=${message%% · *}
 
-# Where a Project Manager reads why a Run ended as it did. The gated Workflow also ends on
-# its gate's answer, so its sentence names that too.
+# The sentence that tells the Manager a Run reports to where to read why the Run ended as it did.
+# The gated Workflow can also end on its gate's answer, so its sentence names that too.
 if [ "$workflow" = factory-build-gated ]; then
 	failed_node="archon workflow get $run names the node that failed or the gate's answer"
 else
@@ -234,6 +255,7 @@ bead_state=$(note bead-state)
 failures=$(note flows-failed.txt)
 landed=
 nothing_unlanded=
+rejected_ending=
 
 if [ "$workflow" = factory-research ]; then
 	# A research Run commits nothing to its branch: its answer is the findings file in
@@ -249,7 +271,7 @@ else
 	bead=$("$here/bead" --id "$message")
 	# What an epic review judged, from the artifacts its epic-target node saved beside
 	# the notes: the base branch and its commit, the Epic head and the joined tree. A
-	# review-only or withheld epic review's Notice names them, so the Project Manager
+	# review-only or withheld epic review's Notice names them, so the starter Manager
 	# knows exactly what the verdict covered; an ending with none of them saved (a join
 	# that never produced a tree) keeps the plainer sentences below. They are read
 	# without the resume cutoff, because epic-target wrote them near the start of the
@@ -276,12 +298,13 @@ else
 		# the landing, so `landing` and `held` are the notes bin/land wrote before the gate
 		# and would report a landing that never happened. A Human may reject without words.
 		how="was rejected at the gate and did not land"
+		rejected_ending=1
 		[ -z "$rejected" ] || how="$how: $rejected"
 	elif [ -n "$withheld" ]; then
 		# A withheld review ends the Run before the landing, and its node comments the
 		# findings on the Bead before it writes this note. A review stop is not a broken
 		# Run, so the Notice names the review and where its findings are rather than
-		# sending the Project Manager to look for a node that failed (fac-8yb). An epic
+		# sending that Manager to look for a node that failed (fac-8yb). An epic
 		# review's withholding also says nothing was landed and names what it judged, as
 		# a review-only approved ending does below (fac-as77.51.3).
 		if [ -n "$what_epic_review_judged" ]; then
@@ -321,7 +344,7 @@ else
 		# node leaves `factory land`'s own last line instead, without its `factory:`
 		# prefix ("landed ..."), which factory land prints only after bin/land landed
 		# the Epic, so it earns the same claim. That last line also names every step
-		# factory land left for the Project Manager, which the Notice then carries
+		# factory land left for the starter Manager, which the Notice then carries
 		# whole (fac-as77.77). Anything else leaves landed empty, so
 		# the Notice makes no proof claim, and its removal keeps the bare command:
 		# its branch may hold unpushed or branch-only commits, or a held pull request.
@@ -329,7 +352,7 @@ else
 		"merged pull request "*|"squashed onto "*" and pushed it"|"landed "*)
 			landed=1
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
-			# Project Manager has after the landing (fac-enj).
+			# Epic Manager has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
 			;;
 		esac
@@ -347,7 +370,7 @@ else
 	notice=$(closed "Run $run ($workflow) for Bead $bead $how")
 	# A leak the guard restored is named here as well as on the Bead: a build's
 	# work-finished comments the keys, and a task Run has no such node, so without
-	# this sentence its Notice would never tell the Project Manager (fac-as77.3).
+	# this sentence its Notice would never tell that Manager (fac-as77.3, fac-as77.81.7).
 	if [ -s "$artifacts/git-config-changed.txt" ] && fresh git-config-changed.txt; then
 		config_keys=$(awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}' "$artifacts/git-config-changed.txt")
 		[ -z "$config_keys" ] || notice="$notice During this Run, these shared git config keys changed and were restored: $config_keys."
@@ -409,7 +432,7 @@ if [ -n "$branch" ]; then
 		# the landed line below instead.
 		notice="$bare_removal"
 	elif [ -n "$withheld" ]; then
-		notice="$notice When you no longer need it, adopt or drop the work on its branch first, as your Project Manager's answer names, then remove its worktree: archon complete $branch. $refusal"
+		notice="$notice When you no longer need it, adopt or drop the work on its branch first, as the answer Notice names, then remove its worktree: archon complete $branch. $refusal"
 	elif [ -n "$landed" ]; then
 		notice="$notice When you no longer need it, remove its worktree: archon complete --force $branch. The landing above proves its content is in its destination."
 	elif [ -n "$nothing_unlanded" ]; then
@@ -424,8 +447,34 @@ fi
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
 printf '%s\n' "$notice"
+# Where the Notice goes: the pane the Run started from, except a rejected gated Run
+# whose Epic's Owner is running, whose Notice goes to that Owner instead
+# (fac-as77.81.4, see the header), and a landed epic review, whose Notice goes to the
+# Project Manager (fac-as77.81.8, below). When the Epic cannot be resolved, the Owner pane
+# cannot be named, or herdr cannot be asked whether the Owner runs, the starter
+# pane keeps the Notice.
+notice_pane=$pane
+if [ -n "$rejected_ending" ]; then
+	if resolved=$("$here/epic-owner-pane" "$bead" 2>/dev/null); then
+		[ "$(printf '%s\n' "$resolved" | sed -n 's/^state=//p')" != running ] || notice_pane=$(printf '%s\n' "$resolved" | sed -n 's/^pane=//p')
+	fi
+fi
+# A landed factory-epic-review an Epic Owner started from its own eo- pane
+# (fac-as77.81.8): factory land closes that pane's tab on a landing, and when closing
+# the tab fails the pane still runs, so the Owner's pane is the wrong place either way.
+# The landing's leftover steps (a merged branch left on origin, a kept worktree, a failed
+# tab close) are the Project Manager's to finish, so the Notice goes to the project's
+# Project Manager pane whether or not the Owner's pane still runs. A review that did not
+# land (a withheld or review-only one) keeps the starter pane, which is the Owner's.
+if [ "$workflow" = factory-epic-review ] && [ -n "$landed" ]; then
+	if [ "$("$here/pm-pane" --kind "$pane")" = eo ]; then
+		main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
+		notice_pane=$("$here/pm-pane" "$main_dir" 2>/dev/null) || notice_pane=$pane
+	fi
+fi
 # --known: the pane is the one this Run started from, named by bin/pm-pane when
-# its Manager started, never typed by hand at send time; tell-pm's hand-check
-# would refuse a Manager who has not started yet, and a Run-sent Notice must
-# still land for that pane (fac-mre8.26).
-"$here/tell-pm" --known "$pane" "$notice"
+# its Manager started, or the running Epic Owner pane above where a rejected
+# gate's Notice goes to the Owner instead; never typed by hand at send time;
+# tell-pm's hand-check would refuse a Manager who has not started yet, and a
+# Run-sent Notice must still land for that pane (fac-mre8.26).
+"$here/tell-pm" --known "$notice_pane" "$notice"

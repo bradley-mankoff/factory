@@ -1,12 +1,12 @@
 /**
  * bin/close-bead is the build Workflows' node after bin/land (fac-enj): a clean landing
- * needs no Project Manager judgment, so the Run writes its record on the Bead and closes
- * it before any Notice exists. A Bead whose Project Manager still has steps after the
+ * needs no Epic Manager judgment, so the Run writes its record on the Bead and closes
+ * it before any Notice exists. A Bead whose Epic Manager still has steps after the
  * landing carries the `after-landing` label, and the Run leaves it open. The seam is the
  * command: a temporary home, a Run's artifacts folder holding the `landing` note bin/land
  * writes, and a stand-in for the Beads CLI at the edge, which answers `bd show --json` with
  * the Bead's labels and writes down every call. Each case then runs bin/finish on the same
- * artifacts, so the test reads the Notice the Project Manager gets, not the script's words.
+ * artifacts, so the test reads the Notice the starter Manager gets, not the script's words.
  * Nothing here looks inside bin/close-bead.
  */
 import assert from "node:assert/strict";

@@ -42,7 +42,7 @@ void test("one Mermaid diagram shows both the nesting of the tools and the chain
 		assert.match(diagram, new RegExp(word, "i"), `the diagram names ${word}`);
 	}
 
-	for (const word of ["GM", "PM", "EM", "Run", "Notice", "Human"]) {
+	for (const word of ["GM", "PM", "EO", "EM", "Run", "Notice", "Human"]) {
 		assert.match(diagram, new RegExp(`\\b${word}\\b`), `the diagram names ${word}`);
 	}
 });
@@ -81,11 +81,13 @@ void test("what happens next says how long Homebrew, the install and the guided 
 	assert.match(installSection, /guided setup/i, "it names the short guided setup");
 });
 
-void test("questions reach the Human directly from the EM and the PM that asked, and the page shows them without forwarding answers down a chain", () => {
-	assert.match(diagram, /EM\s*-->\|"questions to the Human/, "the diagram shows an EM asking the Human directly");
-	assert.match(diagram, /PM\s*-->\|"questions to the Human/, "the diagram shows a PM asking the Human directly");
+void test("questions reach the Human directly from the Owner, EM and PM that asked, and the page shows them without forwarding questions up a tier", () => {
+	assert.match(diagram, /EO\s*-->\|"questions to the Human in its own pane"\| Human/, "the diagram shows an Epic Owner asking the Human directly");
+	assert.match(diagram, /EM\s*-->\|"demo gates to the Human in its own pane"\| Human/, "the diagram shows an EM showing the Human only demo gates, directly");
+	assert.doesNotMatch(diagram, /EM\s*-->\|"questions to the Human/, "the diagram no longer shows an EM asking the Human general questions");
+	assert.match(diagram, /PM\s*-->\|"questions to the Human in its own pane"\| Human/, "the diagram shows a PM asking the Human directly");
 	assert.doesNotMatch(diagram, /reads every open question/, "the diagram no longer shows the GM reading every open question; the page shows them");
-	assert.match(diagram, /EM\s*-->\|"Epic ready to land, Epic wrong, or Run ended without landing"/, "the diagram shows an EM telling its PM when its Epic is ready to land, when its Epic is wrong, or when a Run ended without landing");
+	assert.match(diagram, /EM\s*-->\|"Epic ready to land, Epic wrong or a question or clash, or Run ended without landing"\| EO/, "the diagram shows an EM telling its Epic Owner when its Epic is ready to land, when its Epic is wrong or leaves a question or clash, or when a Run ended without landing");
 	assert.doesNotMatch(diagram, /questions up/, "the diagram draws no questions travelling up a tier");
 	assert.match(readme, /live page shows every open question/, "the prose says the live page shows every open question");
 	assert.match(readme, /GM hears of each new question as a one-line event/, "the prose says the GM hears of a new question as an event");
@@ -93,7 +95,10 @@ void test("questions reach the Human directly from the EM and the PM that asked,
 	assert.doesNotMatch(readme, /GM gathers every open question/i, "the prose no longer says the GM gathers every open question");
 	assert.doesNotMatch(readme, /Talk to the GM to see everything that waits on you/i, "the opening no longer sends the person to the GM for everything that waits");
 	assert.match(readme, /shows it in full in its own pane/, "whoever asks shows the question in full in its own pane");
-	assert.match(readme, /an EM tells its PM only when its Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing/, "the prose names all three cases an EM tells its PM in");
+	assert.match(readme, /an Epic Owner for its Epic's planning, an EM only for a demo gate, or a PM for routing or promotion/, "the prose names who asks the Human what: an Epic Owner its planning, an EM only a demo gate, a PM routing or promotion");
+	assert.match(readme, /A question is never forwarded from one tier to the next/, "the prose says no question is forwarded up a tier to be answered instead");
+	assert.match(readme, /an EM tells its Epic Owner only when its Epic is ready to land, when the Epic itself is wrong or leaves a question or clash it cannot decide, or when a Bead's Run ended without landing — its PM instead for an Epic opened before Owners existed/, "the prose names the cases an EM tells its Epic Owner in, and its PM instead for an Epic with no Owner");
+	assert.doesNotMatch(readme, /an EM tells its PM only when/, "the prose no longer sends an EM's reports to its PM as the ordinary case");
 	assert.doesNotMatch(readme, /only when its Epic is ready to land\./, "the old ready-to-land-only wording is gone");
 	assert.doesNotMatch(readme, /answers come back down/i, "the README does not claim answers pass back down through the GM");
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");

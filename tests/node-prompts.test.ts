@@ -267,7 +267,7 @@ void test("an adopting build Run's work prompt says a pass whose findings are al
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /When every finding is wrong, change no files and say so/, `${name}'s work prompt lets an all-wrong pass change nothing`);
-		assert.match(work, /the Run at work-finished, and the Project Manager judges/, `${name}'s work prompt says where that pass ends and who judges it`);
+		assert.match(work, /the Run at work-finished, and that ending goes to its Epic Owner to judge/, `${name}'s work prompt says where that pass ends and who judges it (fac-as77.81.7)`);
 	}
 });
 

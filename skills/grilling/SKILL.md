@@ -1,12 +1,12 @@
 ---
 name: grilling
-description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you and the Human share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when a Project Manager receives an Idea, or when asked to grill an Idea, a plan or a design, or to stress-test one.
+description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you and the Human share one understanding of it, sharpening the project's words along the way. Use before writing a Spec with to-spec, when an Epic Owner receives an Idea routed to its Epic or a Project Manager receives one for an Epic with no Owner, or when asked to grill an Idea, a plan or a design, or to stress-test one.
 license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
-Run this skill when an Idea arrives; a Project Manager runs it for every Idea. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
+Run this skill when an Idea arrives; the planner runs it for every new Epic — an Epic Owner for a new Epic, a Project Manager only for an Epic opened before Owners existed, which has no Owner. Interview the Human until you both share one understanding of the Idea; the `to-spec` skill then writes that understanding down as a Spec.
 
-The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project.
+The Human is the person who owns the project and decides what matters. An Idea is a few plain sentences from the Human about what the project should do. A Spec is the written version of an Idea, stored as the description of an Epic in the project's Beads (`bd`). A Project Manager is the Factory's agent that leads one project. An Epic Owner is the agent that leads one Epic's planning under it, and a Project Manager plans an Epic itself only when that Epic has no Owner.
 
 ## The project's words
 
@@ -52,7 +52,7 @@ The Human often reads rounds on a phone, so keep each question and its context t
 
 ## Reaching the Human
 
-Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then open the Idea's Epic under the project's root Bead before the first round, so each round has a Bead to live on: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. Give that Epic its short name at once with `bd update <epic id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title, since an Epic Manager's tab shows that short name and nothing else. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into that Epic once the interview ends.
+Each round needs a Bead to live on, so settle first which Epic the rounds go on. An Epic Owner grills on its own Epic, and any caller handed an Epic grills on that Epic and opens no other: that Epic already exists, with its short name. Only when no Epic was handed over, as when a Project Manager plans an Epic with no Owner, open the Idea's Epic before the first round. Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then open the Epic under the project's root Bead: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. Give that Epic its short name at once with `bd update <epic id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title, since an Epic Manager's tab shows that short name and nothing else. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into the Epic the rounds went on once the interview ends.
 
 Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grilling "<the round>"`, which records the round on the Epic. Show the round in full in this pane: the pane is how the Human sees it, from the Mac or from the phone through Heeler. Frame the round so one word answers it, as "yes" accepts every recommendation or "Q20: no, ..." answers question by question, because the Human often reads it hours later on a phone. When the answer comes, record it with `factory answer <epic id> "<the Human's answer>"` before you settle the round, and once you have acted on it remove the `answered` label with `bd label remove <epic id> answered`; the next round is a new Ask on the same Epic.
 
@@ -66,6 +66,6 @@ The decisions are the Human's. Put each one to the Human and wait for the answer
 
 The interview is done when the frontier is empty: every branch of the tree visited, nothing silently assumed. Do not act on it until the Human confirms you share one understanding.
 
-If the tree shows that the Idea is too big for one Spec, say so and use the `wayfinder` skill instead of writing one Spec.
+If the tree shows that the Idea is too big for one Spec, say so and use the `wayfinder` skill instead of writing one Spec; an Epic Owner's own Epic then becomes the Map.
 
 Then commit any changes to `GLOSSARY.md` and the ADRs, and write the Spec with the `to-spec` skill.

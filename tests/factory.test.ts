@@ -1702,9 +1702,10 @@ void test("factory answer for an Epic Manager that is not running starts that Ep
 	}
 });
 
-void test("factory answer for an em- pane whose Epic is closed starts the project's Project Manager instead", () => {
-	// Starting an Epic Manager for a closed Epic would resume finished work: the otherwise
-	// case, the project's Project Manager, is started and told instead (fac-mre8.35).
+void test("factory answer from the Project Manager's pane leaves the Notice in the asking Epic Owner's file", () => {
+	// The Human answers in the PM's pane, but the Epic Owner asked (it grills
+	// through Asks): the Notice goes back to that eo- pane, and the PM is told
+	// nothing (fac-as77.81.3).
 	const mac = makeMac();
 
 	try {
@@ -1715,33 +1716,131 @@ void test("factory answer for an em- pane whose Epic is closed starts the projec
 				list: [],
 				comments: {
 					"fac-9": [
-						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "em-calc-fac-epic") },
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
 					],
 				},
 				labels: { "fac-9": ["waiting-on-human"] },
-				show: {
-					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
-					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
-				},
 			},
 		});
-		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
 		mac.setEnv({
-			HERDR_PANES: "[]",
-			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
-			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+			FACTORY_PM_AGENT: "pm-calc",
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "eo-calc-fac-epic", agent: "pi", pane_id: "w1:p2" },
+			]),
 		});
 
 		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
 
 		assert.equal(result.status, 0, result.stderr);
-		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
-		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
-		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
+		assert.match(
+			mac.notice("eo-calc-fac-epic").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9 in calc: feed_id wins\.$/,
+			"the asking Epic Owner pane is told",
+		);
+		assert.deepEqual(mac.notices(), ["eo-calc-fac-epic.md"], "only the asking Epic Owner pane's Notice file is written");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
+
+void test("factory answer for an Epic Owner that is not running starts that Epic Owner when its Epic is open", () => {
+	// The asking pane is eo-calc-fac-epic and fac-9 sits under the open Epic
+	// fac-epic: the Epic Owner is started in its worktree, as an Owner with its
+	// Epic and branch exported, and only then told -- not the Project Manager
+	// (fac-as77.81.3), as an em- pane is handled.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({
+			[repo]: {
+				list: [],
+				comments: {
+					"fac-9": [
+						{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", "eo-calc-fac-epic") },
+					],
+				},
+				labels: { "fac-9": ["waiting-on-human"] },
+				show: {
+					"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+					"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "open", labels: ["epic-branch:fac-epic-work"] }],
+				},
+			},
+		});
+		const worktree = join(mac.dir, "home", ".local", "share", "factory", "epics", "calc", "fac-epic");
+		mkdirSync(worktree, { recursive: true });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "eo-calc-fac-epic.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "eo-calc-fac-epic.md"),
+		});
+
+		const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		const calls = mac.herdrCalls();
+		assert.ok(calls.includes(`workspace create --cwd ${worktree} --label fac-epic --no-focus`), "the space opens in the Epic's worktree");
+		assert.ok(
+			calls.some(
+				(call) =>
+					call.startsWith("pane run w9-1 FACTORY_EO_EPIC=fac-epic FACTORY_PM_BRANCH=fac-epic-work ") &&
+					call.includes("project-manager/start"),
+			),
+			"the Epic Owner starts as its Epic's Owner, on its branch",
+		);
+		assert.match(result.stdout, /started eo-calc-fac-epic/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["eo-calc-fac-epic.md"], "only the Epic Owner is told, once ready");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+// Starting an Epic Manager or Epic Owner for a closed Epic would resume finished work:
+// the otherwise case, the project's Project Manager, is started and told instead
+// (fac-mre8.35, fac-as77.81.3).
+for (const role of ["em", "eo"]) {
+	void test(`factory answer for an ${role}- pane whose Epic is closed starts the project's Project Manager instead`, () => {
+		const mac = makeMac();
+
+		try {
+			const repo = mac.project("calc");
+			mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+			mac.beads({
+				[repo]: {
+					list: [],
+					comments: {
+						"fac-9": [
+							{ text: askComment("decision", "fac-9", "Which feed_id wins?", "2026-12-09 10:00", `${role}-calc-fac-epic`) },
+						],
+					},
+					labels: { "fac-9": ["waiting-on-human"] },
+					show: {
+						"fac-9": [{ id: "fac-9", issue_type: "task", parent: "fac-epic", status: "in_progress" }],
+						"fac-epic": [{ id: "fac-epic", issue_type: "epic", status: "closed", labels: ["epic-branch:fac-epic-work"] }],
+					},
+				},
+			});
+			const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+			mac.setEnv({
+				HERDR_PANES: "[]",
+				HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+				HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+			});
+
+			const result = mac.run(["answer", "fac-9", "feed_id wins."], repo);
+
+			assert.equal(result.status, 0, result.stderr);
+			assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the Project Manager's space opens");
+			assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+			assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Project Manager is told, not the closed Epic's pane");
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	});
+}
 
 void test("factory answer whose Manager cannot be started still records the answer, ends well and says no Manager is running to act on it", () => {
 	// The answer is state first: herdr refuses to ready the Project Manager, so no Notice
@@ -2271,6 +2370,131 @@ void test("factory answer rejects a gate with the Human's words as Archon's reas
 			mac.notice("pm-calc").trim(),
 			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-1 in calc: rejected gate Run run-a: The title is too big$/,
 			"the Project Manager reads the rejection and its words",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** A project "calc" whose Bead fac-9.1 sits in the open Epic fac-9, with gate Run run-a started from its Epic Manager's pane. */
+function epicGateProject(mac: Mac): string {
+	const repo = mac.project("calc");
+	mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+	mac.beads({
+		[repo]: {
+			list: [],
+			comments: {},
+			show: {
+				"fac-9.1": [{ id: "fac-9.1", issue_type: "task", parent: "fac-9" }],
+				"fac-9": [{ id: "fac-9", issue_type: "epic", status: "open" }],
+			},
+		},
+	});
+	mac.archon({
+		[repo]: {
+			items: [gate("run-a", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+			runs: { "run-a": { user_message: "em-calc-fac-9 \u00b7 fac-9.1" } },
+		},
+	});
+
+	return repo;
+}
+
+void test("factory answer leaves a rejected gate's Notice in its Epic Owner's pane and nothing in its Epic Manager's, when the Owner runs", () => {
+	// The Human rejects from a screen or the phone, so factory answer is the first place the
+	// rejection is told: with a running Epic Owner it goes there, as the Run's ending Notice
+	// from bin/finish does, and the Epic Manager that started the Run hears nothing until its
+	// Owner tells it the next step (fac-as77.81.4). The EM started this Run from its own pane.
+	const mac = makeMac();
+
+	try {
+		const repo = epicGateProject(mac);
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+				{ label: "eo-calc-fac-9", agent: "pi", pane_id: "w1:p10" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "reject", "The", "title", "is", "too", "big"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("eo-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: rejected gate Run run-a: The title is too big$/,
+			"the Epic Owner reads the rejection and its words",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["eo-calc-fac-9.md"],
+			"the Epic Manager's Notice file is untouched",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer leaves an approved gate's Notice in its Epic Manager's pane even when its Epic Owner runs", () => {
+	// An approval needs no judgment about rework, so it goes to the Epic Manager that started
+	// the Run, as it always has, and the running Owner gets no copy (fac-as77.81.4).
+	const mac = makeMac();
+
+	try {
+		const repo = epicGateProject(mac);
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+				{ label: "eo-calc-fac-9", agent: "pi", pane_id: "w1:p10" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "approve"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("em-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: approved gate Run run-a$/,
+			"the Epic Manager reads the approval",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["em-calc-fac-9.md"],
+			"the Epic Owner gets no copy of an approved gate's Notice",
+		);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer leaves a rejected gate's Notice in its Epic Manager's pane when no Epic Owner runs", () => {
+	// An Epic opened before Owners existed has no running Owner, so its rejected gate's Notice
+	// keeps the routing it always had: the pane the Run started from, its Epic Manager, which
+	// decides the rework as it did before Owners existed (fac-as77.81.4).
+	const mac = makeMac();
+
+	try {
+		const repo = epicGateProject(mac);
+		mac.setEnv({
+			HERDR_PANES: JSON.stringify([
+				{ label: "pm-calc", agent: "pi", pane_id: "w1:p1" },
+				{ label: "em-calc-fac-9", agent: "pi", pane_id: "w1:p9" },
+			]),
+		});
+
+		const result = mac.run(["answer", "run-a", "reject", "The", "title", "is", "too", "big"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			mac.notice("em-calc-fac-9").trim(),
+			/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} The Human answered Ask fac-9\.1 in calc: rejected gate Run run-a: The title is too big$/,
+			"the Epic Manager reads the rejection and its words",
+		);
+		assert.deepEqual(
+			mac.notices().filter((name) => name.endsWith(".md")),
+			["em-calc-fac-9.md"],
+			"no Owner runs, so no Owner pane gets the Notice",
 		);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });

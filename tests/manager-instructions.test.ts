@@ -2,9 +2,11 @@
  * Each Manager reads one shared rules file and its own role's file, nothing
  * inherited, except the not-a-project section below (fac-as77.31.1,
  * fac-as77.78): project-manager/shared.md holds the rules all
- * three Managers follow, project-manager/instructions.md holds only the
- * Project Manager's planning work, project-manager/em.md holds only the Epic
- * Manager's building work (the old em-preamble.md folded into it),
+ * Managers follow, project-manager/instructions.md holds only the
+ * Project Manager's planning work, project-manager/eo.md holds only the Epic
+ * Owner's planning work for one Epic (fac-as77.81.2), project-manager/em.md
+ * holds only the Epic Manager's building work (the old em-preamble.md folded
+ * into it),
  * project-manager/gm.md holds only the GM's Mac-wide work, and
  * project-manager/not-a-project.md is the section a Project Manager also
  * reads, after its role file, only in a repo with no Beads (fac-as77.78).
@@ -23,6 +25,7 @@ const read = (name: string): string => readFileSync(join(root, "project-manager"
 const shared = (): string => read("shared.md");
 const pm = (): string => read("instructions.md");
 const em = (): string => read("em.md");
+const eo = (): string => read("eo.md");
 const gm = (): string => read("gm.md");
 const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
@@ -56,13 +59,14 @@ const wordRuns = (text: string): Set<string> => {
 /** The role files a Manager reads, with the name each check gives them, read fresh for the check. */
 const roleFiles = (): Array<[string, string]> => [
 	["instructions.md (Project Manager)", pm()],
+	["eo.md (Epic Owner)", eo()],
 	["em.md (Epic Manager)", em()],
 	["gm.md (GM)", gm()],
 	["not-a-project.md (Project Manager, a repo with no Beads)", notAProject()],
 ];
 
-void test("the shared file, the three role files and the not-a-project section exist, and em-preamble.md is gone", () => {
-	for (const name of ["shared.md", "instructions.md", "em.md", "gm.md", "not-a-project.md"]) {
+void test("the shared file, the role files and the not-a-project section exist, and em-preamble.md is gone", () => {
+	for (const name of ["shared.md", "instructions.md", "eo.md", "em.md", "gm.md", "not-a-project.md"]) {
 		assert.equal(existsSync(join(root, "project-manager", name)), true, `project-manager/${name} exists`);
 	}
 
@@ -73,7 +77,7 @@ void test("the shared file, the three role files and the not-a-project section e
 	);
 });
 
-void test("the shared file holds the rules all three Managers follow", () => {
+void test("the shared file holds the rules all Managers follow", () => {
 	const text = flat(shared());
 	assert.match(text, /factory ask/, "reaching the person: factory ask puts the question on the Bead or Epic");
 	assert.match(text, /factory answer/, "reaching the person: factory answer records the answer");
@@ -91,7 +95,7 @@ void test("the shared file holds the rules all three Managers follow", () => {
 void test("the Project Manager file holds only planning work", () => {
 	const text = flat(pm());
 	assert.match(text, /session starts|status check/, "the session start and status check");
-	assert.match(text, /From Idea to Beads/, "Ideas to Beads");
+	assert.match(text, /Routing new work/, "routing new Ideas");
 	assert.match(text, /ownership statement/, "the ownership statement");
 	assert.match(text, /Opening an Epic Manager/, "opening Epic Managers");
 	assert.match(text, /factory-epic-review/, "the Epic review, named by its one command");
@@ -100,7 +104,7 @@ void test("the Project Manager file holds only planning work", () => {
 	assert.doesNotMatch(text, /Building the Beads/, "the PM file carries no building steps");
 	assert.doesNotMatch(text, /Clean up the Run/, "the PM file carries no Run cleanup step");
 	assert.doesNotMatch(text, /Writing Workflows/, "the PM file carries no Workflow guide");
-	assert.match(text, /You write Specs, Beads, the project's `GLOSSARY\.md` and its ADRs\./, "the PM writes Specs, Beads, the glossary and ADRs");
+	assert.match(text, /for an Epic with none, you write its Spec and Beads and the project's `GLOSSARY\.md` and ADRs/, "the PM writes Specs and Beads only for an Epic with no Owner");
 	assert.doesNotMatch(text, /You write Specs, Beads, Workflows/, "the PM does not write Workflows; that is the Epic Manager's work");
 });
 
@@ -138,6 +142,59 @@ void test("the not-a-project section says once that the folder is no project, po
 	assert.match(text, /scripts\/install\.sh <folder>/, "the project setup is scripts/install.sh on the folder");
 });
 
+void test("the Epic Owner file holds only its planning work for one Epic (fac-as77.81.2)", () => {
+	const text = flat(eo());
+	assert.match(text, /Grill the Human/, "the Epic Owner grills the Human about the Idea");
+	assert.match(text, /Write the Spec/, "the Epic Owner writes the Spec");
+	assert.match(text, /Check overlap before splitting/, "the Epic Owner checks overlap with every other open Epic before splitting");
+	assert.match(text, /Split the Spec into Beads/, "the Epic Owner splits the Spec into Beads once the overlap check passes");
+	assert.match(text, /running `em <epic id>` in this pane/, "the Epic Owner starts its Epic Manager with the one em command in its own pane");
+	assert.match(text, /## Landing the Epic/, "the Epic Owner lands the Epic when its Epic Manager reports it ready");
+	assert.doesNotMatch(text, /Building the Beads/, "the Epic Owner file carries no building steps: the Epic Manager below it builds");
+});
+
+void test("the Epic Owner's instructions say it starts the final review on its Epic with its landing target, reads a withheld review's Notice, and leaves the Notice of a landed Epic to its Project Manager (fac-as77.81.6, fac-as77.81.8)", () => {
+	const text = flat(eo());
+
+	assert.match(text, /start the `factory-epic-review` Workflow on this Epic with this Epic's landing target as its base/, "the Epic Owner starts factory-epic-review on its Epic with its landing target");
+	assert.match(text, /`archon workflow run factory-epic-review --from <epic branch> --base <landing target> \[--input check_command='<command>'\] --detach "\$FACTORY_PM_AGENT · <epic id>"`/, "the Epic Owner's instructions name the one command that starts the review from its branch against that base, with its own pane and the Epic id as the Run's message, so the review reads the Epic and its Notice returns to the Owner");
+	assert.match(text, /read the review's Notice when it ends, if it withheld approval/, "the Epic Owner reads a withheld review's Notice when the review ends");
+	assert.match(text, /`bin\/finish` leaves it in your Project Manager's pane, and your Project Manager finishes any step the landing could not finish/, "the Project Manager receives the landed Epic's Notice and finishes the steps it names (fac-as77.81.8)");
+	assert.match(text, /Do not send your Project Manager a Notice that this Epic landed/, "the Epic Owner sends no landed Notice itself");
+	assert.doesNotMatch(text, /tell your Project Manager only that this Epic landed/, "the old sentence is gone");
+});
+
+void test("factory-epic-review's description and the core Workflows router name both starters, the Epic's Owner for an Epic opened with one and the Project Manager for an Epic opened before Owners existed, for starting the review and for sending back withheld findings (fac-as77.81.6)", () => {
+	const workflow = flat(readFileSync(join(root, "workflows", "factory", "factory-epic-review", "factory-epic-review.yaml"), "utf8"));
+	const router = flat(readFileSync(join(root, "workflows", "factory", "README.md"), "utf8"));
+
+	assert.match(workflow, /The Epic's Owner starts it when its Epic Manager says its Epic is ready to land, for an Epic opened with an Owner/, "the Workflow's description says the Epic's Owner starts it for an Epic opened with an Owner");
+	assert.match(workflow, /its Project Manager starts it the same way for an Epic opened before Owners existed/, "the Workflow's description says the Project Manager starts it for an Epic opened before Owners existed");
+	assert.match(workflow, /archon workflow run factory-epic-review --from <epic branch> --base <landing target> \[--input check_command='<command>'\] --detach "\$FACTORY_PM_AGENT · <epic id>"/, "the Workflow's description names the starter's command with the starter's pane and the Epic id as the Run's message");
+	assert.match(workflow, /the Epic's Owner to send back to the Epic Manager as a Notice for rework where the Epic has an Owner/, "the Workflow's description says the Epic's Owner sends back withheld findings where the Epic has an Owner");
+	assert.match(workflow, /its Project Manager to send back where the Epic was opened before Owners existed/, "the Workflow's description says the Project Manager sends back withheld findings for an Epic opened before Owners existed");
+	assert.doesNotMatch(workflow, /The Project Manager starts it when/, "the Workflow's description no longer says only the Project Manager starts it");
+	assert.doesNotMatch(workflow, /the base branch the Project Manager names with --base/, "the Workflow's description no longer says only the Project Manager names the base branch");
+
+	assert.match(router, /the Epic's Owner sends them back to the Epic Manager as a Notice for rework where the Epic has an Owner/, "the router says the Epic's Owner sends back withheld findings where the Epic has an Owner");
+	assert.match(router, /its Project Manager sends them back where the Epic was opened before Owners existed/, "the router says the Project Manager sends back withheld findings for an Epic opened before Owners existed");
+	assert.match(router, /the Epic's Owner for an Epic opened with an Owner, its Project Manager for an Epic opened before Owners existed/, "the router names both starters for starting the review");
+	assert.doesNotMatch(router, /the base branch the Project Manager names with `--base`/, "the router no longer says only the Project Manager names the base branch");
+	assert.doesNotMatch(router, /the Project Manager sends them back to the Epic Manager as a Notice for rework/, "the router no longer says only the Project Manager sends back withheld findings");
+});
+
+void test("the Epic Owner's instructions say what FACTORY_SPEC_REVIEW=ask, =auto and =self each do with a Spec (fac-as77.81.5)", () => {
+	const text = flat(eo());
+	assert.match(text, /`\$FACTORY_SPEC_REVIEW`/, "the Owner's instructions read the setting start exported to the shell");
+	assert.match(text, /ask.*factory ask <epic id> spec-review/s, "under ask the Owner puts the Spec review to the Human as a spec-review Ask");
+	assert.match(text, /ask[^.]*wait for the Human's approval/s, "under ask the Owner waits for the Human's approval");
+	assert.match(text, /auto[^.]*do not put that Ask/s, "under auto the Owner puts no spec-review Ask");
+	assert.match(text, /auto[^.]*say in this pane[^.]*Spec[^.]*name[^.]*Epic/s, "under auto the Owner says in its pane that it wrote the Spec and names the Epic where it can be read");
+	assert.match(text, /self[^.]*approve[^.]*Spec yourself/s, "under self the Owner approves its own Spec");
+	assert.match(text, /self[^.]*spec-review Ask[^.]*only when[^.]*want the Human's judgment/s, "under self the Owner puts a spec-review Ask only when the Owner wants the Human's judgment");
+	assert.match(text, /Grilling is unchanged under any (?:of the three values|value)/, "grilling is unchanged under any value");
+});
+
 void test("the Epic Manager file holds only building work", () => {
 	const text = flat(em());
 	assert.match(text, /Building the Beads/, "today's building steps");
@@ -148,8 +205,8 @@ void test("the Epic Manager file holds only building work", () => {
 	assert.match(text, /You write the Workflows your Epic's Beads need/, "the EM writes the Workflows its Beads need, said in its opening");
 	assert.match(text, /The `archon-cli` skill has the full syntax/, "the Writing Workflows section names archon-cli, the Managers' Archon skill");
 	assert.doesNotMatch(text, /The `archon` skill has the full syntax/, "the retired archon skill is named nowhere as the home of the syntax");
-	assert.match(text, /ready to land/, "the Epic ready-to-land Notice to its Project Manager");
-	assert.match(text, /Epic itself is wrong/, "the Epic-itself-is-wrong Notice to its Project Manager");
+	assert.match(text, /ready to land/, "the Epic ready-to-land Notice to its Epic Owner, its Project Manager when it has no Owner");
+	assert.match(text, /Epic itself is wrong/, "the Epic-itself-is-wrong Notice to its Epic Owner, its Project Manager when it has no Owner");
 	assert.doesNotMatch(text, /From Idea to Beads/, "the EM file carries no planning steps");
 });
 
@@ -212,16 +269,17 @@ void test("the Epic Manager file says the started-comment rule once, not twice i
 	);
 });
 
-void test("the Project Manager file says the never-start-a-building-Run rule, its two exceptions and the lone fix once each, in Opening an Epic Manager", () => {
+void test("the Project Manager file says the never-start-a-building-Run rule and its two exceptions once each in Opening an Epic Manager, and the lone fix once in Routing new work (fac-as77.81.7)", () => {
 	const text = flat(pm());
 	assert.equal(text.match(/never start a building Run yourself/g)?.length ?? 0, 1, "the never-start rule is said once");
 	assert.equal(text.match(/background research Run \(`factory-research`\)/g)?.length ?? 0, 1, "the research exception is said once");
-	assert.equal(text.match(/`factory-epic-review` when an Epic is ready to land/g)?.length ?? 0, 1, "the epic-review exception is said once, in Opening an Epic Manager");
-	assert.equal(text.match(/A lone fix is an Epic of one Bead/g)?.length ?? 0, 1, "a lone fix as an Epic of one Bead is said once");
+	assert.equal(text.match(/`factory-epic-review` when an Epic opened before Owners existed is ready to land/g)?.length ?? 0, 1, "the epic-review exception is said once, in Opening an Epic Manager, scoped to an Epic with no Owner");
+	assert.equal(text.match(/A lone fix is a new Epic of one Bead/g)?.length ?? 0, 1, "a lone fix as a new Epic of one Bead is said once");
 	const opening = text.slice(text.indexOf("Opening an Epic Manager"), text.indexOf("Landing an Epic"));
 	assert.match(opening, /You never start a building Run yourself/, "the rule stands in the section whose subject it is");
 	assert.match(opening, /background research Run \(`factory-research`\)/, "the research exception stands with the rule");
-	assert.match(opening, /`factory-epic-review` when an Epic is ready to land/, "the epic-review exception stands with the rule");
+	assert.match(opening, /`factory-epic-review` when an Epic opened before Owners existed is ready to land/, "the epic-review exception stands with the rule");
+	assert.doesNotMatch(opening, /A lone fix is/, "the lone fix stands in Routing new work, where a new Epic is opened");
 	const research = text.slice(text.indexOf("Research Workflows"));
 	assert.doesNotMatch(research, /exceptions to the rule/, "Research Workflows does not restate the exceptions");
 	assert.doesNotMatch(research, /never start a building Run/, "Research Workflows does not restate the rule");
@@ -241,12 +299,26 @@ void test("the Project Manager file's Opening an Epic Manager section says every
 	assert.match(opening, /same step as its `bd create`/, "such an Epic gets its short name in the same step as its bd create");
 });
 
-void test("the Epic Manager file carries the escalation rule", () => {
+void test("the Epic Owner file makes a too-big Idea's own Epic the Map and asks its Project Manager by Notice for each Spec's Epic, and the Project Manager file creates it and runs em on that Notice (fac-as77.81.11)", () => {
+	const owner = flat(eo());
+	assert.match(owner, /on this Epic: open no other Epic for it/, "the Owner grills on its own Epic and opens no other");
+	assert.match(owner, /this Epic itself becomes the Map, and you make no other Epic/, "the Owner's own Epic becomes the Map");
+	assert.match(owner, /For each Spec the Map settles, ask your Project Manager by Notice to create that Epic under the root Bead and open its Owner with `em`/, "each Spec's Epic is asked of the Project Manager by Notice");
+
+	const manager = flat(pm());
+	const answering = manager.slice(manager.indexOf("## Answering an Epic Owner's Notice for a Spec's Epic"), manager.indexOf("## Opening an Epic Manager"));
+	assert.match(answering, /for each Spec the Map settles that Owner sends you a Notice/, "the Project Manager hears of each settled Spec by Notice");
+	assert.match(answering, /create that Epic under the root Bead with its short name, then run `em <epic id>`/, "the Project Manager creates the Epic and runs em on it");
+});
+
+void test("the Epic Manager file carries the decides-nothing rule in place of the old settle-it-yourself escalation rule (fac-as77.81.7)", () => {
 	const text = flat(em());
-	assert.match(text, /settle anything that leaves the Spec's promises unchanged/i, "the escalation rule: settle what leaves the Spec's promises unchanged");
-	assert.match(text, /escalate.*change to the Spec/i, "the escalation rule: escalate a change to the Spec");
-	assert.match(text, /Epic's scope/, "the escalation rule: escalate a change to the Epic's scope");
-	assert.match(text, /another Epic/, "the escalation rule: escalate a change to another Epic");
+	assert.match(text, /You decide nothing/, "the Epic Manager decides nothing");
+	assert.match(text, /put no Ask.*but.*demo gate/, "the Epic Manager puts no Ask but a demo gate");
+	assert.match(text, /change to the Spec/, "a change to the Spec is sent on, not settled by the Epic Manager");
+	assert.match(text, /Epic's scope/, "a change to the Epic's scope is sent on, not settled by the Epic Manager");
+	assert.match(text, /another Epic/, "a change to another Epic is sent on, not settled by the Epic Manager");
+	assert.doesNotMatch(text, /settle anything that leaves the Spec's promises unchanged/, "the old settle-it-yourself rule is gone");
 });
 
 void test("no sentence appears in both the shared file and a role file", () => {
@@ -281,6 +353,34 @@ void test("the Spec names the shared file and the Epic Manager file as the homes
 	assert.match(spec, /Rules about writing and choosing Workflows live in the project's AGENTS\.md, the `archon-cli` skill in the Managers' pi folder \(`~\/\.local\/share\/factory\/pm-agent\/skills\/archon-cli\/`\) and the Epic Manager's file \(`project-manager\/em\.md`\)\./, "the Spec names archon-cli and the Epic Manager file as the homes of the Workflow rules");
 });
 
+void test("the shared file says every Manager speaks to the Human only about what it owns, with no still-running or done lines about another agent's work (fac-as77.81.1)", () => {
+	const text = flat(shared());
+	assert.match(text, /Speak to the Human only about what you own/, "the shared rule: speak to the Human only about what you own");
+	assert.match(text, /work another agent owns is that agent's to report/, "work another agent owns is that agent's to report");
+	assert.match(text, /No line to the Human calls another agent's work still running or done\./, "no line to the Human calls another agent's work still running or done");
+});
+
+void test("the Project Manager file says its words to the Human are routing a new Idea, planning an Epic with no Owner, promotion and other projects' reports, and a rundown of Epic Managers' building comes only on a status check the Human asks for (fac-as77.81.1, fac-as77.81.7)", () => {
+	const text = flat(pm());
+	assert.match(text, /You speak to the Human about what is yours in this project: routing a new Idea/, "the Project Manager's own words cover routing and project-level work (fac-as77.81.7)");
+	assert.match(text, /send no line calling their Runs still running or done/, "the Project Manager sends no still-running or done line about Epic Managers' building");
+	assert.match(text, /a rundown gathering that building up comes only when the Human asks for a status check/, "a rundown of lower building comes only when the Human asks for a status check");
+});
+
+void test("the Epic Manager file says its words to the Human stay inside its own Epic, with no still-running or done lines about other work (fac-as77.81.1)", () => {
+	const text = flat(em());
+	assert.match(text, /Your words to the Human stay inside this Epic: its Beads' demo gates, and nothing else\./, "the Epic Manager's own words stay inside its Epic and reach nothing but demo gates (fac-as77.81.7)");
+	assert.doesNotMatch(text, /still running or done/, "the still-running and done rule is stated once, in the shared file");
+	assert.match(flat(shared()), /another Epic's work and the Project Manager's own work are another agent's work/, "the shared file names another Epic's and the Project Manager's work as work an Epic Manager or Owner speaks of no line about");
+});
+
+void test("the Spec states the who-speaks-about-what rule for the Project Manager and the GM (fac-as77.81.1)", () => {
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /Each Manager speaks to the Human only about what it owns/, "the Spec states that each Manager speaks to the Human only about what it owns");
+	assert.match(spec, /no Manager sends "still running" or "done" lines about work another agent owns/, "the Spec states the still-running and done line ban");
+	assert.match(spec, /the Project Manager sums up its project, and the GM every project, only when the Human asks for a status check/, "the Spec states the status-check limit on both summaries");
+});
+
 void test("each rule that more than one role needs is stated once, in the shared file", () => {
 	assert.match(flat(shared()), /--no-inherit-labels/, "the no-inherit-labels rule for Beads is in shared.md");
 	assert.doesNotMatch(flat(pm()), /--no-inherit-labels/, "the Project Manager file does not repeat the no-inherit-labels rule");
@@ -289,4 +389,143 @@ void test("each rule that more than one role needs is stated once, in the shared
 	assert.match(flat(pm()), /pane shows as blocked/, "the Project Manager file says the pane shows as blocked while an Ask is open");
 	assert.doesNotMatch(flat(pm()), /by its title with its id/, "naming a Bead by title and id is the shared file's sentence, so the Project Manager file does not repeat it in its status check");
 	assert.doesNotMatch(flat(em()), /as a message of its own/, "a Notice arriving as a message of its own is the shared file's sentence, so the Epic Manager file does not repeat it");
+});
+
+void test("the Project Manager routes each new Idea to an open Epic's Owner when that Epic covers it, else opens a new Epic with an Owner, and drops grilling, to-spec and to-beads for new work while keeping promotion, status checks and other projects' reports (fac-as77.81.7)", () => {
+	const text = flat(pm());
+	const routing = text.slice(text.indexOf("Routing new work"), text.indexOf("Opening an Epic Manager"));
+	assert.match(routing, /route it; do not plan it yourself/, "a new Idea is routed, not planned by the Project Manager");
+	assert.match(routing, /open Epic already covers it/, "the route to the covering Epic is named");
+	assert.match(routing, /hand the Idea to that Epic's Owner/, "a covering Epic's Owner takes the Idea");
+	assert.match(routing, /otherwise open a new Epic|No open Epic covers it/, "no covering Epic means a new Epic");
+	assert.match(routing, /new Epic with its own Owner|starts the Epic's Owner/, "the new Epic gets its own Owner");
+	assert.doesNotMatch(routing, /grill the Human about it with the `grilling` skill/, "new work drops the grilling step");
+	assert.doesNotMatch(routing, /Write the Spec with the `to-spec` skill/, "new work drops the to-spec step");
+	assert.doesNotMatch(routing, /split the Spec into Beads with the `to-beads` skill/, "new work drops the to-beads step");
+	assert.match(text, /moving develop onto main/, "promotion stays the Project Manager's");
+	assert.match(text, /status check/, "status checks stay the Project Manager's");
+	assert.match(text, /fault this project reports in another project/, "other projects' reports stay the Project Manager's");
+	assert.match(text, /Epic opened before Owners existed.*you still plan|An Epic with no Owner.*plan it yourself/, "an Epic with no Owner still finishes with the Project Manager as planner");
+});
+
+void test("the Epic Manager puts no Ask but the demo gate and sends every question, clash and ending without landing to its Epic Owner, or its Project Manager when the Epic has no Owner, then waits (fac-as77.81.7)", () => {
+	const text = flat(em());
+	assert.match(text, /You decide nothing/, "the Epic Manager decides nothing");
+	assert.match(text, /[Pp]ut no Ask.*but.*demo gate/, "no Ask but the demo gate");
+	assert.match(text, /every question, clash and ending without landing/, "every question, clash and ending without landing is sent on");
+	assert.match(text, /Epic Owner.*when this Epic has no Owner|Epic Owner \(.*Project Manager.*no Owner/, "the sender is the Epic Owner, the Project Manager only when the Epic has no Owner");
+	assert.match(text, /then wait/, "the Epic Manager waits for the answer");
+	assert.doesNotMatch(text, /You ask the Human about your Epic's own Beads yourself/, "the Epic Manager no longer asks the Human about its own Beads itself");
+	assert.doesNotMatch(text, /when that Run landed, the Epic Manager asks the Human itself/, "a landed Run leaves no self-asked Decision either");
+	assert.doesNotMatch(text, /a question that stays inside your Epic is yours to ask the Human/, "an inside-Epic question is no longer the Epic Manager's to ask");
+});
+
+void test("the Epic Manager keys a rejected demo on whether its Epic has an Owner, not on whether the Owner pane runs (fac-as77.81.7)", () => {
+	const text = flat(em());
+	const gates = text.slice(text.indexOf("## Human gates"), text.indexOf("## Writing Workflows"));
+	assert.match(gates, /When the Human rejects and this Epic has no Owner, rework what the Human's own words name/, "no Owner: the Epic Manager reworks the rejection itself, as an Epic opened before Owners existed does today");
+	assert.match(gates, /When this Epic has an Owner[^.]*rework nothing/, "with an Owner: the Epic Manager reworks nothing on a rejection");
+	assert.match(gates, /send that Notice on by `tell-pm "<epic id>"/, "with an Owner, a rejection's Notice that reaches the Epic Manager anyway is sent on by the Epic-id form");
+	assert.match(gates, /end your turn until the answer/, "the forwarded rejection waits for the answer");
+	assert.doesNotMatch(gates, /no Epic Owner of yours is running/, "the rejection rule is no longer keyed on whether the Owner pane is running");
+	assert.match(text, /A rejection is not yours to answer either\. When this Epic has an Owner, you do no rework/, "the opening rejection rule carries the same has-an-Owner key");
+	assert.doesNotMatch(text, /it reaches your Epic Owner when one is running, and you do no rework/, "the opening rule no longer keys the rejection on a running Owner");
+	assert.doesNotMatch(text.slice(text.indexOf("## Escalation")), /what follows a rejected demo/, "Escalation no longer sends what follows a rejected demo to the Project Manager when the Epic has no Owner");
+});
+
+void test("the Project Manager file says a Notice about an Epic with an Owner reaches it only when the Owner's pane was not running, that it then brings the Owner back and sends the Notice on to the Owner and decides nothing on that Epic, and the glossary's Project Manager entry agrees (fac-as77.81.7)", () => {
+	const text = flat(pm());
+	assert.doesNotMatch(text, /You hear from an Epic Manager directly only when its Epic has no Owner/, "the Project Manager no longer hears from an Epic Manager only when its Epic has no Owner: the fallback Notice reaches it while an Owner's pane is down");
+	assert.match(text, /A Notice about an Epic that has an Owner reaches you only when that Owner's pane was not running/, "the fallback is named: a Notice about an Epic with an Owner reaches the Project Manager only when the Owner's pane was not running");
+	assert.match(text, /[Dd]ecide nothing on that Epic yourself/, "the Project Manager decides nothing on an Epic with an Owner whose Notice reached it in the fallback");
+	assert.match(text, /bring its Owner back with `em <epic id>`/, "the Project Manager brings the Owner back with em <epic id>");
+	assert.match(text, /reads the `epic-owner` label/, "em <epic id> reads the epic-owner label to restart the Owner");
+	assert.match(text, /standing worktree/, "the restarted Owner stands on that Epic's standing worktree");
+	assert.match(text, /Epic Manager's tab/, "the Owner comes back in its Epic Manager's tab, not a new tab");
+	assert.match(text, /Owner's own last session/, "the restarted Owner resumes its own last session where one exists");
+	assert.match(text, /send the Notice on to its Owner/, "the Project Manager sends the Notice on to the Owner once it runs again");
+	assert.match(text, /pm-pane "<main checkout folder>" "<epic id>" eo/, "the forwarded Notice goes to the Owner's eo pane, the form that reaches an Owner from the Project Manager's pane");
+	assert.match(text, /For an Epic with no Owner, on that Notice you decide/, "deciding what happens next stays scoped to an Epic with no Owner");
+	assert.doesNotMatch(text, /For an Epic with an Owner, on that Notice you decide/, "the Project Manager decides no rework for an Epic with an Owner");
+
+	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	const pmStart = glossary.indexOf("- **Project Manager**");
+	assert.ok(pmStart >= 0, "GLOSSARY.md has a Project Manager entry");
+	const pmNext = glossary.indexOf("- **", pmStart + 1);
+	const pmEntry = glossary.slice(pmStart, pmNext < 0 ? undefined : pmNext);
+	assert.match(pmEntry, /Owner's pane was not running/, "the glossary's Project Manager entry names the fallback");
+	assert.match(pmEntry, /decide nothing|decides nothing/, "the glossary's Project Manager entry says it decides nothing on that Epic");
+	assert.match(pmEntry, /Epic Manager's tab/, "the glossary's Project Manager entry says the Owner comes back in its Epic Manager's tab");
+
+	assert.match(flat(gm()), /while its Owner's pane is down reaches/, "the GM file's account of an Epic Manager's reports carries the same fallback");
+});
+
+void test("the shared file gives the pm role routing new work and planning only an Epic with no Owner, and the node prompts leave closing a Bead to the Run or its Epic Manager (fac-as77.81.7)", () => {
+	const sharedText = flat(shared());
+	assert.match(sharedText, /`pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics/, "the shared file's pm role routes new work and plans only an Epic with no Owner");
+	assert.doesNotMatch(sharedText, /plans the project and opens its Epics/, "the shared file no longer says the Project Manager plans the project");
+
+	for (const name of ["work.md", "task.md"]) {
+		const prompt = flat(readFileSync(join(root, "prompts", name), "utf8"));
+		assert.doesNotMatch(prompt, /the Project Manager closes it/, `prompts/${name} no longer leaves closing the Bead to the Project Manager`);
+		assert.match(prompt, /the Run or its Epic Manager closes it/, `prompts/${name} leaves closing the Bead to the Run or its Epic Manager`);
+	}
+});
+
+void test("no swept document leaves after-landing steps or the Workflow router to the Project Manager (fac-as77.81.7)", () => {
+	for (const path of ["workflows/factory/factory-build/factory-build.yaml", "workflows/factory/factory-build-gated/factory-build-gated.yaml", "workflows/factory/NODES.md", "workflows/factory/README.md"]) {
+		const doc = flat(readFileSync(join(root, path), "utf8"));
+		assert.match(doc, /Epic Manager has steps after|steps the Epic Manager has after/, `${path} leaves after-landing steps to the Epic Manager`);
+		assert.doesNotMatch(doc, /Project Manager has steps after|steps the Project Manager has after/, `${path} no longer leaves after-landing steps to the Project Manager`);
+	}
+
+	const agents = flat(readFileSync(join(root, "AGENTS.md"), "utf8"));
+	assert.match(agents, /an Epic Manager reads that one to pick a Workflow/, "AGENTS.md says the Epic Manager reads the Workflow router");
+	assert.doesNotMatch(agents, /a Project Manager reads that one to pick a Workflow/, "AGENTS.md no longer gives the router to the Project Manager");
+});
+
+void test("the Epic Owner settles clashes with another Owner between them and puts a clash to the Human as a Decision only when they cannot agree, and decides rework after a rejected demo or an ending without landing (fac-as77.81.7)", () => {
+	const text = flat(eo());
+	assert.match(text, /Clashes with another Epic Owner/, "the Epic Owner's file has its clash rule");
+	assert.match(text, /settle.*directly with that Epic's Owner|settle it between/, "a clash is settled between the two Owners");
+	assert.match(text, /[Pp]ut.*Human as a Decision only when.*cannot agree/, "only a clash the Owners cannot agree on reaches the Human, as a Decision");
+	assert.match(text, /rejected demo/, "a rejected demo is covered");
+	assert.match(text, /ended without landing/, "an ending without landing is covered");
+	assert.match(text, /decide.*rework|rework.*decide/i, "the Epic Owner decides the rework");
+	assert.match(text, /name.*next step.*Epic Manager|next step.*by Notice/, "the Epic Owner names the next step to its Epic Manager");
+});
+
+void test("GLOSSARY.md describes the four roles and the spec describes them too, with no sentence leaving a question from an Epic with an Owner to its Project Manager (fac-as77.81.7)", () => {
+	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+
+	const entry = (name: string): string => {
+		const start = glossary.indexOf(`- **${name}**`);
+
+		assert.ok(start >= 0, `GLOSSARY.md has a ${name} entry`);
+
+		const next = glossary.indexOf("- **", start + 1);
+
+		return glossary.slice(start, next < 0 ? undefined : next);
+	};
+
+	assert.match(entry("Epic Owner"), /answers its Epic Manager|decides.*rework/, "the Epic Owner entry gives the Owner the Epic Manager's questions and the rework");
+	assert.match(entry("Project Manager"), /routes each new Idea/, "the Project Manager entry routes new Ideas");
+	assert.match(entry("Project Manager"), /promotion|moving develop onto main/, "the Project Manager entry keeps promotion");
+	assert.match(entry("EM (Epic Manager)"), /decides nothing/, "the Epic Manager entry says it decides nothing");
+	assert.match(entry("EM (Epic Manager)"), /Epic Owner/, "the Epic Manager entry names its Epic Owner");
+	assert.doesNotMatch(entry("EM (Epic Manager)"), /asks its Project Manager what to do rather than deciding alone/, "the Epic Manager entry no longer sends its deferred child to the Project Manager unqualified");
+	assert.match(entry("GM"), /status check/, "the GM entry keeps the status-check limit on its summary");
+	assert.match(entry("Ask"), /Manager that owns/, "the Ask entry gives the answer to the Manager that owns the question");
+	assert.doesNotMatch(entry("Ask"), /answered until its Project Manager has acted/, "the Ask entry no longer makes every answer wait on the Project Manager");
+	assert.doesNotMatch(entry("Notice"), /a Run's one-line report to its Project Manager/, "the Notice entry no longer makes the Project Manager every Run's reader");
+	assert.match(entry("Epic"), /Epic Owner/, "the Epic entry names the Epic Owner a new Epic gets");
+
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /[Ff]our Manager roles|[Ff]our roles/, "the spec describes the four roles");
+	assert.match(spec, /Project Manager routes each new Idea/, "the spec gives routing to the Project Manager");
+	assert.match(spec, /Epic Owner grills/, "the spec gives grilling to the Epic Owner");
+	assert.match(spec, /Epic Manager decides nothing/, "the spec says the Epic Manager decides nothing");
+	assert.doesNotMatch(spec, /sends its Project Manager one Notice with the Run id/, "the spec no longer sends an unlanded Run's facts to the Project Manager unqualified");
+	assert.doesNotMatch(spec, /until the Project Manager's answer Notice arrives/, "the spec no longer waits on the Project Manager's answer unqualified");
+	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
 });

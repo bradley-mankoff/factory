@@ -58,7 +58,7 @@ function makeHarness(options: Options = {}) {
 	if (scratchBin) {
 		fs.mkdirSync(scratchBin, { recursive: true });
 
-		for (const name of ["report-pm", "factory", "pm-pane", "pm-find-manager", "tell-pm"]) {
+		for (const name of ["report-pm", "factory", "pm-pane", "pm-find-manager", "tell-pm", "epic-owner-pane"]) {
 			const from = path.join(repoRoot, "bin", name);
 			const to = path.join(scratchBin, name);
 			fs.copyFileSync(from, to);
