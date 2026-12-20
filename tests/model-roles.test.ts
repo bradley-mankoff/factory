@@ -222,6 +222,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// The session is a Manager's, never a Run node inheriting a Run's folder, and its
 	// Chains file is the scratch folder's: whatever this test process inherited goes.
 	delete env.WORKFLOW_ID;
+	delete env.ARTIFACTS_DIR;
 	delete env.PI_CHAINS_FILE;
 	delete env.NODE_OPTIONS;
 	delete env.FACTORY_NOTICES_FILE;
@@ -742,7 +743,7 @@ function makeLauncherMachine(chainsText: string, chainsExtensionFile: string) {
 	const pmAgent = path.join(factory, "pm-agent");
 	const homeChains = path.join(home, ".config", "factory", "chains.json");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/missing-model-roles", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/missing-roles-query.ts", "project-manager/model-roles.ts", "project-manager/skill-args.sh", "project-manager/start", "project-manager/status-check.md"]) {
 		copyInto(path.join(repoRoot, file), path.join(factory, file));
 	}
 

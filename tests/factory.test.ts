@@ -426,6 +426,13 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
 
+	// A Run environment around the test runner never reaches bin/factory: its Manager
+	// start refuses the default herdr server inside a Run (fac-as77.90.1), and a test
+	// reads it with stand-ins, not the Run that runs it. The inside-a-Run tests name
+	// WORKFLOW_ID themselves through setEnv.
+	delete inherited.WORKFLOW_ID;
+	delete inherited.ARTIFACTS_DIR;
+
 	const env = {
 		...inherited,
 		HOME: home,
@@ -2762,6 +2769,81 @@ void test("factory asks shows a GM-marked answered Ask as the GM's and a person'
 		const text = mac.run(["asks"]);
 		assert.equal(text.status, 0, text.stderr);
 		assert.match(text.stdout, /answered by the GM on the standing grant spec approval/, "the text list shows the GM's answer as the GM's");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory answer inside a Run never starts a Manager in the person's default herdr server, records the answer, and refuses in one sentence naming factory answer", () => {
+	// bin/factory's own Manager start (the answer path) opens a space in the person's herdr
+	// server when an agent runs it inside a Run, and the guard in project-manager/start never
+	// reaches it: a new pane takes its environment from the herdr server, so the Run's
+	// WORKFLOW_ID never reaches the start inside the pane (fac-as77.90.1). The guard sits in
+	// bin/factory itself, before it calls herdr to open a space. The answer is still recorded
+	// first, but this refusal is not a generic start failure: it prints the guard's sentence
+	// naming the command typed (factory answer, not factory start) and exits nonzero, unlike
+	// an answer whose Manager merely could not be started, which ends well saying no Manager
+	// is running. The only herdr call before the guard is the read-only pane list that asks
+	// whether a Manager already runs; moving the guard ahead of it would stop answers
+	// reaching a Manager running inside a Run, and that list opens nothing.
+	for (const runEnv of [{ WORKFLOW_ID: "wf-1" }, { ARTIFACTS_DIR: "/tmp/run-artifacts" }]) {
+		const mac = makeMac();
+
+		try {
+			const repo = mac.project("calc");
+			mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+			mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+			const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+			mac.setEnv({
+				...runEnv,
+				HERDR_PANES: "[]",
+				HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+				HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+			});
+
+			const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+			assert.notEqual(result.status, 0, `factory answer exits nonzero for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stderr, /^factory answer: refused inside a Run/, `one plain sentence names the command typed and the reason for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stderr, /use a named server/, `the refusal says a named server works for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stdout, /recorded the Human's answer on fac-1/, `the recorded answer is still said for ${JSON.stringify(runEnv)}`);
+			assert.ok(
+				mac.calls().some((call) => call[0] === "comments" && call[1] === "add" && call[2] === "fac-1"),
+				`the answer is still recorded on the Bead for ${JSON.stringify(runEnv)}`,
+			);
+			assert.equal(mac.herdrCalls().some((call) => call.startsWith("workspace create")), false, `no space opens in the default herdr server for ${JSON.stringify(runEnv)}`);
+			assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), [], `no Notice is left where no session reads it for ${JSON.stringify(runEnv)}`);
+		} finally {
+			rmSync(mac.dir, { recursive: true, force: true });
+		}
+	}
+});
+
+void test("factory answer inside a Run works as before against a named herdr session", () => {
+	// HERDR_SOCKET_PATH naming a named session's socket is not the person's default server,
+	// so the same Run environment starts the Manager and leaves the Notice as before
+	// (fac-as77.90.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.projectEnv(repo, ["FACTORY_PM_AGENT=pm-calc"]);
+		mac.beads({ [repo]: { list: [], comments: {}, labels: { "fac-1": ["waiting-on-human"] } } });
+		const noticesDir = join(mac.dir, "home", ".local", "share", "factory", "notices");
+		mac.setEnv({
+			WORKFLOW_ID: "wf-1",
+			HERDR_SOCKET_PATH: join(mac.dir, ".config", "herdr", "sessions", "scratch-check", "herdr.sock"),
+			HERDR_PANES: "[]",
+			HERDR_STATUS_FILE: join(noticesDir, "pm-calc.status"),
+			HERDR_NOTICE_FILE: join(noticesDir, "pm-calc.md"),
+		});
+
+		const result = mac.run(["answer", "fac-1", "Yes, round up."], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(mac.herdrCalls().includes(`workspace create --cwd ${realpathSync(repo)} --label calc --no-focus`), "the named session opens the Manager's space as before");
+		assert.match(result.stdout, /started pm-calc/, "the command prints which Manager it started");
+		assert.deepEqual(mac.notices().filter((name) => name.endsWith(".md")), ["pm-calc.md"], "the Notice is left once the Manager is ready");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
