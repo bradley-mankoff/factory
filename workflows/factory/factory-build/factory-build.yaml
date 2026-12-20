@@ -72,7 +72,13 @@ nodes:
   # Either way the check's whole output is saved in the Run's artifacts as `checks-output`
   # — by bin/full-check on the full path, by this node on the scoped path, which takes no
   # slot and so never reaches the helper — and the node shows only its last forty lines
-  # with a line naming that file (fac-as77.67.1).
+  # with a line naming that file (fac-as77.67.1). Around its full-check call only, this
+  # node shell ignores the termination signals, so a signal that ends the Run reaches
+  # bin/full-check, which records the check stopped and exits 128 plus the signal; the
+  # node then reports CHECKS STOPPED rather than CHECKS FAILED, reading that from the
+  # helper's own last line rather than a range of exit codes, which a check killed by a
+  # signal would also fall in (fac-9d33). The trap is reset after the call, so the
+  # scoped check, a plain command, keeps the signals a Run's shell gives it.
   - id: checks
     depends_on: [git-config]
     bash: |
@@ -82,7 +88,12 @@ nodes:
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
         printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
         out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
-      elif out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      else
+        trap '' TERM INT HUP
+        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        trap - TERM INT HUP
+        if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
+      fi
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 
   # The work node's checks (flows/work) ran when its agent tried to finish. When it finished
@@ -174,7 +185,10 @@ nodes:
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      trap - TERM INT HUP
+      if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
       printf '%s\n' "$out"
       exit $status
 

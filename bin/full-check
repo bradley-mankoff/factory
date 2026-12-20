@@ -38,7 +38,8 @@ moment the check finds no free slot — `event`, `node`, `label`, `run`, `projec
 `wait_began` — and an `ended` line when the check ends — the same `node`, `label`,
 `run` and `project`, then `wait_began` and `wait_ended` (both null when the check
 found a slot at once and never waited), `check_ended`, `seconds_waited` (0 when it
-never waited), `seconds_run` and `result` (`passed` or `failed`). Every time is
+never waited), `seconds_run` and `result` (`passed`, `failed`, or `stopped` when a
+signal ended the helper while it waited or while the check ran). Every time is
 ISO 8601 in UTC. `node` is the Archon node the check runs in, from the
 `FULL_CHECK_NODE` environment variable the calling node sets — `checks` or `recheck`
 for those steps, `land`, `land-hold` or `land-epic` for a landing's squash check —
@@ -61,7 +62,15 @@ Each slot is a lock (flock) on one file, held for the check's whole run: the ope
 system frees a slot when the process holding it dies, so a slot held by a check that was
 killed needs no one's cleanup and nothing waits forever on it. The helper forwards a
 termination signal it receives to the check, and exits with the check's own status (128
-plus the signal when the check itself was killed by one).
+plus the signal when the check itself was killed by one). A signal the helper receives
+while it is still waiting for a slot, or while the check runs, still ends it the same
+recorded way: it writes its `ended` line marked `stopped`, saves what output it has in
+the step's output file, and says in its last line that the check was stopped rather than
+that it failed (fac-9d33), so a review can tell a stopped check from a failing one. A
+stopped helper exits 128 plus the signal it received, whatever the check itself exited
+with, and its last line always begins `full-check: stopped`; that line, not a range of
+exit codes, is the sign a caller reads, because a check killed by a signal exits with the
+same 128-plus-signal numbers a stopped helper does.
 
 Scoped checks never come here: a build Run's checks node runs its `check_command`
 directly and saves its whole output beside this helper's file itself, so only a
@@ -268,6 +277,47 @@ def main(argv):
         "project": project if artifacts else "",
     }
 
+    # A termination signal ends the helper whether it arrives while the helper is
+    # still waiting for a slot or while the check itself runs: the handler stands
+    # before the wait, forwards the signal to the check once the check has started,
+    # and names the ending `stopped` in the ended line, the timings line and the
+    # last line printed, so neither wait leaves a review with a waiting line alone,
+    # or with a check that reads as failed when it was stopped (fac-9d33).
+    child = None
+    received_signal = None
+
+    def forward(signum, _frame):
+        nonlocal received_signal
+        received_signal = signum
+        # The check gets the signal the helper got, so a stopped Run stops its check too
+        # rather than leaving it running slotless behind a dead helper.
+        if child is not None and child.poll() is None:
+            child.send_signal(signum)
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), forward)
+
+    # The file holding this check's whole output, named for the step that ran it: the
+    # label with every run of non-letters and non-digits folded to one dash, so the
+    # steps' `checks`, `recheck` and `squash check` land on `checks-output`,
+    # `recheck-output` and `squash-check-output`. It is opened before the wait for a
+    # slot, so the file stands even when the helper is stopped while waiting, and
+    # before the check runs, so the output of a check that is killed stands there too,
+    # as far as it got. Best effort, like the timings line below: a folder that cannot
+    # be written holds no file and the last line naming it is not printed, but the
+    # check still runs.
+    output_path = None
+    output_file = None
+    if artifacts:
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "check"
+        candidate = Path(artifacts) / f"{slug}-output"
+        try:
+            output_file = open(candidate, "wb")
+            output_path = candidate
+        except OSError:
+            output_file = None
+
     # One open file per slot, held open until this helper exits, so the flock on it is
     # held for the check's whole run and freed when this process dies.
     handles = [open(lock_path(slots_dir, slot), "a+") for slot in range(1, count + 1)]
@@ -295,10 +345,66 @@ def main(argv):
             )
             waiting_announced = True
         time.sleep(POLL_SECONDS)
+        if received_signal is not None:
+            break
         held_slot = free_slot(handles)
     waited = time.monotonic() - started_waiting
     if waiting_announced:
         wait_ended = utc_now()
+
+    def record_ending(result, check_ended, seconds_ran):
+        """Write the ending a stopped-before-check and a finished check share.
+
+        The summary line goes to stderr and to the timings file, and the ended event
+        beside it carries the wait's times and the seconds apart, so a review reads
+        one ending whether the check ran or was stopped before it started (fac-9d33).
+        The caller prints the line naming the saved output after this, so that line
+        stays last.
+        """
+        summary = f"full-check: {description} waited {waited:.1f}s, ran {seconds_ran:.1f}s"
+        if result == "stopped":
+            summary += ", stopped"
+        print(summary, file=sys.stderr, flush=True)
+        if artifacts:
+            try:
+                with open(Path(artifacts) / "full-check-timings", "a") as note:
+                    note.write(summary + "\n")
+            except OSError:
+                pass
+        write_event(artifacts, {
+            "event": "ended",
+            **base_event,
+            "wait_began": wait_began,
+            "wait_ended": wait_ended,
+            "check_ended": check_ended,
+            "seconds_waited": round(waited, 3) if waiting_announced else 0.0,
+            "seconds_run": round(seconds_ran, 3),
+            "result": result,
+        })
+
+    if received_signal is not None:
+        # Stopped before the check ever started, whether the helper was still waiting
+        # or a slot came free in the moment before it could start the check: the ended
+        # line, the timings line and the last line printed all say stopped, the output
+        # file the helper opened before its wait stands empty, and the exit status is
+        # 128 plus the signal that stopped it. A check made to run on after a stop
+        # would report work no one waited for, so it never starts.
+        if output_file is not None:
+            try:
+                output_file.close()
+            except OSError:
+                pass
+        record_ending("stopped", utc_now(), 0.0)
+        stopped_line = (
+            "full-check: stopped while waiting for a slot"
+            if waiting_announced
+            else "full-check: stopped before the check started"
+        )
+        if output_path is not None:
+            print(f"{stopped_line}; the whole output is saved at {output_path}", flush=True)
+        else:
+            print(stopped_line, flush=True)
+        return 128 + received_signal
 
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
     # waiter that reads the slot before this line lands names it only as another check.
@@ -307,39 +413,10 @@ def main(argv):
     except OSError:
         pass
 
-    child = None
-
-    def forward(signum, _frame):
-        # The check gets the signal the helper got, so a stopped Run stops its check too
-        # rather than leaving it running slotless behind a dead helper.
-        if child is not None and child.poll() is None:
-            child.send_signal(signum)
-
-    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), forward)
-
     # The tree this check will pass or fail is the tree standing when it starts, taken
     # before it runs so nothing the check itself does can change what its pass records.
     # A folder that already differs from HEAD records nothing, for the reason above.
     tree = head_tree_if_clean()
-    # The file holding this check's whole output, named for the step that ran it: the
-    # label with every run of non-letters and non-digits folded to one dash, so the
-    # steps' `checks`, `recheck` and `squash check` land on `checks-output`,
-    # `recheck-output` and `squash-check-output`. It is opened before the check runs,
-    # so the output of a check that is killed stands there too, as far as it got.
-    # Best effort, like the timings line below: a folder that cannot be written holds
-    # no file and the last line naming it is not printed, but the check still runs.
-    output_path = None
-    output_file = None
-    if artifacts:
-        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "check"
-        candidate = Path(artifacts) / f"{slug}-output"
-        try:
-            output_file = open(candidate, "wb")
-            output_path = candidate
-        except OSError:
-            output_file = None
 
     # The check's two streams merge into one pipe, pumped on a thread into the saved
     # file as it arrives and into the last forty lines kept for the caller, so the
@@ -357,6 +434,11 @@ def main(argv):
     child = subprocess.Popen(
         ["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
+    # A signal that landed between the check above and this start found no child to
+    # forward to; it is forwarded now, so the check is stopped rather than left running
+    # slotless behind a helper that is about to end.
+    if received_signal is not None and child.poll() is None:
+        child.send_signal(received_signal)
 
     def pump():
         fd = child.stdout.fileno()
@@ -420,18 +502,28 @@ def main(argv):
     except OSError:
         pass
 
-    summary = f"full-check: {description} waited {waited:.1f}s, ran {ran:.1f}s"
-    print(summary, file=sys.stderr, flush=True)
+    # A helper stopped by a signal while the check ran names that ending stopped
+    # here too, so the last line a review reads says the check was stopped rather
+    # than that it failed; a check that traps the forwarded signal and exits on
+    # its own is still a check that ended stopped, whatever passed or failed status
+    # it exited with (fac-9d33).
+    stopped = received_signal is not None
+    record_ending("stopped" if stopped else ("passed" if status == 0 else "failed"), check_ended, ran)
     if output_path is not None:
-        print(f"full-check: the whole output is saved at {output_path}", flush=True)
-    if artifacts and status == 0 and tree and head_tree_if_clean() == tree:
+        if stopped:
+            print(f"full-check: stopped; the whole output is saved at {output_path}", flush=True)
+        else:
+            print(f"full-check: the whole output is saved at {output_path}", flush=True)
+    elif stopped:
+        print("full-check: stopped", flush=True)
+    if artifacts and status == 0 and not stopped and tree and head_tree_if_clean() == tree:
         # Only a passed check is recorded, and only in this Run's folder: the record is what
         # lets a landing skip re-checking this very tree, so a failure writes no pass for it
         # to trust. The folder must still be exactly that tree when the check ends, so work
         # the check itself left standing cannot make the record name a tree it never saw
         # checked. The record itself is written by bin/full-check-record beside this
         # helper, the one place its name and format live (fac-as77.44.5). Best effort,
-        # like the timings line below.
+        # like the timings line record_ending writes.
         try:
             subprocess.run(
                 [str(Path(__file__).resolve().parent / "full-check-record"), "write", artifacts, tree, command],
@@ -439,28 +531,12 @@ def main(argv):
             )
         except (OSError, subprocess.TimeoutExpired):
             pass
-    if artifacts:
-        try:
-            with open(Path(artifacts) / "full-check-timings", "a") as note:
-                note.write(summary + "\n")
-        except OSError:
-            pass
-    # The ended line stands beside the timings line, with the wait's own times and
-    # the seconds apart, so a screen can show how long the wait lasted after it
-    # ended (fac-as77.73.1). A check that never waited records no wait times and
-    # none waited, rather than the moment it took a free slot at once.
-    write_event(artifacts, {
-        "event": "ended",
-        **base_event,
-        "wait_began": wait_began,
-        "wait_ended": wait_ended,
-        "check_ended": check_ended,
-        "seconds_waited": round(waited, 3) if waiting_announced else 0.0,
-        "seconds_run": round(ran, 3),
-        "result": "passed" if status == 0 else "failed",
-    })
-
-    # A check killed by a signal reads to a shell caller as 128 plus that signal.
+    # A stopped helper exits 128 plus the signal it received, whatever the check's own
+    # status was: a check that traps the signal and exits 0 is still a check that was
+    # stopped, and one that exits 1 must not read as a check that failed. Otherwise a
+    # check killed by a signal reads to a shell caller as 128 plus that signal.
+    if received_signal is not None:
+        return 128 + received_signal
     return 128 - status if status < 0 else status
 
 

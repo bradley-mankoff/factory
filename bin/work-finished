@@ -63,8 +63,8 @@ excuses_changed_files() {
 	[ -n "$excuse_run" ] || return 1
 	excuse_reviewed_commit=
 	while [ -n "$excuse_run" ]; do
-		record=$(archon workflow get "$excuse_run" --json --verbose 2>/dev/null) || return 1
-		[ -n "$record" ] || return 1
+		excuse_record=$(archon workflow get "$excuse_run" --json --verbose 2>/dev/null) || return 1
+		[ -n "$excuse_record" ] || return 1
 		# The latest review of this Run, until one is found walking back: among its spec and
 		# standards nodes, the last one the record lists that ran — any state but pending or
 		# skipped; the record lists every node, so the id alone says nothing, the state is
@@ -73,7 +73,7 @@ excuses_changed_files() {
 		# walk continues to the Run before it; a review that ran but records no starting
 		# commit exits nonzero, so it excuses nothing.
 		if [ -z "$excuse_reviewed_commit" ]; then
-			excuse_found=$(printf '%s' "$record" | python3 -c '
+			excuse_found=$(printf '%s' "$excuse_record" | python3 -c '
 import json, sys
 try:
     nodes = json.load(sys.stdin).get("nodes") or []
@@ -91,7 +91,7 @@ print(commit)
 ' 2>/dev/null) || return 1
 			[ "$excuse_found" = none ] || excuse_reviewed_commit=$excuse_found
 		fi
-		excuse_run=$(printf '%s' "$record" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("adopted_from_run_id") or "").strip())' 2>/dev/null) || return 1
+		excuse_run=$(printf '%s' "$excuse_record" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("adopted_from_run_id") or "").strip())' 2>/dev/null) || return 1
 	done
 	# No review in the chain ever ran, or HEAD has moved past the latest review's starting
 	# commit: the work standing on the branch was never reviewed. HEAD equal to it was.
