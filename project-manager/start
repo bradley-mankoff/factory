@@ -76,6 +76,10 @@ if [ "$1" = update ] && [ "$2" = --extensions ]; then
 	echo "pm update --extensions is now factory update --extensions" >&2
 	exit 2
 fi
+
+# Inside a Run, a start never reaches the person's default herdr server, so it opens no
+# pane and registers nothing there (fac-as77.54).
+"$factory/bin/herdr-default-guard" start || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 	echo "start: not inside a git repo (this is $PWD)" >&2
 	exit 2

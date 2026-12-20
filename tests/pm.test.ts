@@ -160,6 +160,10 @@ exit 0
 	// A Run an EM started carries the Epic it leads: start would take this test's PM for
 	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
 	delete baseEnv.FACTORY_EM_EPIC;
+	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
+	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
+	delete baseEnv.ARTIFACTS_DIR;
+	delete baseEnv.WORKFLOW_ID;
 	// The calling shell's live Archon home and Notice file are a Manager's launch
 	// settings, not this test's: start exports the Archon home it inherits when the
 	// Profile names none and registers an Epic's repo there, so the child carries
@@ -272,7 +276,7 @@ const everyManagerSkill = [
 function scratchFactory(h: ReturnType<typeof makeHarness>): string {
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/merge-json", "bin/manager-skills", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/pm", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });
@@ -908,6 +912,40 @@ void test("a Project Manager started with a hold command of its own keeps that c
 	);
 });
 
+void test("project-manager/start inside a Run refuses the person's default herdr server, opening and renaming nothing", () => {
+	// A Run's agent once ran start against the real server and left a Manager at pi's
+	// trust prompt in the person's herdr (fac-as77.54).
+	const start = path.join(repoRoot, "project-manager", "start");
+
+	// HERDR_SESSION alone picks no server (herdr chooses by HERDR_SOCKET_PATH, checked with
+	// herdr status), and naming the default socket itself is still the default server, so
+	// neither case is a named session (fac-as77.54).
+	for (const runEnv of [
+		{ ARTIFACTS_DIR: "/tmp/run-artifacts" },
+		{ WORKFLOW_ID: "wf-1" },
+		{ ARTIFACTS_DIR: "/tmp/run-artifacts", HERDR_SESSION: "scratch-check" },
+		{ WORKFLOW_ID: "wf-1", HERDR_SOCKET_PATH: "/home/person/.config/herdr/herdr.sock" },
+	]) {
+		const h = makeHarness();
+		const result = h.run(start, { env: { ...runEnv, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" } });
+		const caseName = JSON.stringify(runEnv);
+
+		assert.notEqual(result.status, 0, `start exits nonzero for ${caseName}`);
+		assert.match(result.stderr, /start: refused inside a Run/, `one sentence names the reason for ${caseName}`);
+		assert.ok(!fs.existsSync(result.capture), `no pi starts for ${caseName}`);
+		assert.ok(!fs.existsSync(h.herdrLog) || fs.readFileSync(h.herdrLog, "utf8") === "", `herdr is never called for ${caseName}`);
+	}
+});
+
+void test("project-manager/start inside a Run works as before with a named herdr session", () => {
+	const start = path.join(repoRoot, "project-manager", "start");
+	const named = makeHarness();
+	const allowed = named.run(start, { env: { ARTIFACTS_DIR: "/tmp/run-artifacts", HERDR_SOCKET_PATH: "/home/person/.config/herdr/sessions/scratch-check/herdr.sock", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" } });
+
+	assert.equal(allowed.status, 0, allowed.stderr);
+	assert.ok(fs.existsSync(allowed.capture), "a named session starts pi as before");
+});
+
 void test("in a herdr pane, pm renames the pane pm-<folder> and names the Project Manager with it", () => {
 	const h = makeHarness();
 
@@ -1105,7 +1143,7 @@ void test("a first start in a linked worktree trusts that worktree in the Manage
 	const h = makeHarness({ worktree: true });
 	const factory = path.join(h.root, "factory-copy");
 
-	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
+	for (const file of ["GLOSSARY.md", "bin/archon-roles", "bin/merge-json", "bin/manager-skills", "bin/herdr-default-guard", "bin/pm-find-manager", "bin/pm-pane", "project-manager/instructions.md", "project-manager/not-a-project.md", "project-manager/shared.md", "project-manager/skill-args.sh", "project-manager/start"]) {
 		const source = path.join(repoRoot, file);
 		const copy = path.join(factory, file);
 		fs.mkdirSync(path.dirname(copy), { recursive: true });

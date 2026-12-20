@@ -124,6 +124,9 @@ project=$(basename "$main")
 pane=$("$factory/bin/pm-pane" "$main" "$epic")
 pm_pane=$("$factory/bin/pm-pane" "$main")
 
+# Inside a Run, em never reaches the person's default herdr server (fac-as77.54).
+"$factory/bin/herdr-default-guard" em || exit 1
+
 command -v herdr >/dev/null 2>&1 || {
 	echo "em: no herdr on PATH, so no tab can open for $epic" >&2
 	exit 1

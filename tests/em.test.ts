@@ -446,6 +446,7 @@ function makeHarness(fixture: Fixture = standardFixture()) {
 		"bin/factory",
 		"bin/landing-branch",
 		"bin/missing-model-roles",
+		"bin/herdr-default-guard",
 		"bin/pm-find-manager",
 		"bin/pm-pane",
 		"bin/protected-target",
@@ -560,6 +561,10 @@ exit 0
 
 	delete baseEnv.FACTORY_CHECK;
 	delete baseEnv.FACTORY_EM_EPIC;
+	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
+	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
+	delete baseEnv.ARTIFACTS_DIR;
+	delete baseEnv.WORKFLOW_ID;
 	delete baseEnv.FACTORY_PM_BRANCH;
 	// The calling shell's live Archon home and Notice file never reach em or the
 	// pane it starts start in: the scratch home below is the one a registration
@@ -1415,4 +1420,36 @@ void test("em prints the Epic Manager's pane name, so a Manager never builds it 
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.ok(result.stdout.split("\n").includes("em-repo-fac-123"), `em printed its pane name: ${result.stdout}`);
+});
+
+void test("em inside a Run refuses the person's default herdr server before any herdr call", () => {
+	// A Run's agent once ran project-manager/start against the real server and left a Manager
+	// at pi's trust prompt in the person's herdr (fac-as77.54). A Run names itself through
+	// ARTIFACTS_DIR or WORKFLOW_ID, so the launchers refuse the default server there.
+	// HERDR_SESSION alone picks no server (herdr chooses by HERDR_SOCKET_PATH, checked with
+	// herdr status), and naming the default socket itself is still the default server, so
+	// neither case is a named session (fac-as77.54).
+	for (const runEnv of [
+		{ ARTIFACTS_DIR: "/tmp/run-artifacts" },
+		{ WORKFLOW_ID: "wf-1" },
+		{ ARTIFACTS_DIR: "/tmp/run-artifacts", HERDR_SESSION: "scratch-check" },
+		{ WORKFLOW_ID: "wf-1", HERDR_SOCKET_PATH: "/home/person/.config/herdr/herdr.sock" },
+	]) {
+		const h = makeHarness();
+		const refused = h.run({ env: runEnv });
+		const caseName = JSON.stringify(runEnv);
+
+		assert.notEqual(refused.status, 0, `em exits nonzero for ${caseName}`);
+		assert.match(refused.stderr, /em: refused inside a Run/, `one sentence names the reason for ${caseName}`);
+		assert.deepEqual(h.logLines(h.herdrLog), [], `herdr is never called for ${caseName}`);
+		assert.ok(!fs.existsSync(h.worktree), `no worktree is made for ${caseName}`);
+	}
+});
+
+void test("em inside a Run works as before with a named herdr session", () => {
+	const named = makeHarness();
+	const allowed = named.run({ env: { ARTIFACTS_DIR: "/tmp/run-artifacts", HERDR_SOCKET_PATH: "/home/person/.config/herdr/sessions/scratch-check/herdr.sock" } });
+
+	assert.equal(allowed.status, 0, allowed.stderr);
+	assert.ok(named.logLines(named.herdrLog).some((line) => line.startsWith("tab create")), "a named session opens its tab as before");
 });
