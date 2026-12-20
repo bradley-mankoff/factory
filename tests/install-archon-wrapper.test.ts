@@ -315,7 +315,22 @@ const removeMac = (mac: Mac): void => {
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 	}
 
-	rmSync(dirname(mac.home), { recursive: true, force: true });
+	// A child killed a moment ago may still be writing a log while the removal walks the
+	// folder, so a directory can gain an entry between its listing and its rmdir: retry
+	// until the writers are gone instead of failing on that race.
+	for (let tries = 0; ; tries++) {
+		try {
+			rmSync(dirname(mac.home), { recursive: true, force: true });
+
+			return;
+		} catch (error) {
+			const raced = error instanceof Error && "code" in error && error.code === "ENOTEMPTY";
+
+			if (tries >= 100 || !raced) {throw error;}
+
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+		}
+	}
 };
 
 /** Poll until Archon has been asked to start or resume the Run the test waits for. */
