@@ -103,6 +103,16 @@ manager_pi_version=1.10.0
 # >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
 # Managers' 1.10.0.
 bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
+# The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
+# @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
+# through Google's own agy program. It goes into the Managers' pi folder only:
+# inside a Run node Archon's own tools replace the bridge's shadow tools, so
+# every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
+# the web search, so pi update --extensions cannot move it, and it sits outside
+# both version sets because its release moves on its own. Its peer range is
+# pi ^1.9.0, which fits the Managers' 1.10.0. 1.23.8 is the release pi-chains
+# supports (its quota wording is checked against that release).
+antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.8
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -370,13 +380,13 @@ sys.exit(0 if isinstance(chains, dict) and chains else 1)
 EOF
 }
 
-# Adds the Claude bridge to one pi folder's settings package list, at the front, after the
-# shipped settings merge replaced the list with the shipped one that names no bridge
-# (fac-as77.19.1). The caller runs this only on a Mac that chose Claude and has Claude Code,
-# after install_bridge fetched the fork into the folder; this puts it in the list the
-# sessions there load. Nothing else in the file changes.
+# Adds one bridge ($2, a pi package source) to one pi folder's settings package list
+# ($1), at the front, after the shipped settings merge replaced the list with the shipped
+# one that names no bridge (fac-as77.19.1). The caller runs this after the bridge was
+# installed into the folder; this puts it in the list the sessions there load. Nothing
+# else in the file changes.
 add_bridge_to_settings() {
-	python3 - "$1" "$bridge" <<'EOF'
+	python3 - "$1" "$2" <<'EOF'
 import json, os, sys
 path, source = sys.argv[1], sys.argv[2]
 data = json.load(open(path)) if os.path.exists(path) else {}
@@ -599,6 +609,63 @@ install_bridge() {
 	else
 		echo "Kept the Claude bridge's bundled Claude Code copy in $folder because a session may be running there; a later install removes it once no session uses the folder."
 	fi
+}
+
+# The Managers' folder's Gemini bridge settings ($1/antigravity-bridge/config.json),
+# merged from the shipped file so the pinned keys win while every setting the bridge
+# saved itself survives: a /agy toggle, approvals.mode, and acp's other options.
+# merge_json merges only the top level, which would replace whole acp and approvals
+# blocks, so this merges nested objects too. The bridge reads this file from
+# PI_CODING_AGENT_DIR, so it must be in the Managers' folder, not only in the
+# person's ~/.pi/agent.
+write_antigravity_bridge_settings() {
+	python3 - "$1/antigravity-bridge/config.json" "$src/pi-agent/antigravity-bridge.json" <<'EOF'
+import copy, json, os, sys
+live_path, shipped_path = sys.argv[1], sys.argv[2]
+shipped = json.load(open(shipped_path))
+data = {}
+if os.path.exists(live_path):
+    data = json.load(open(live_path))
+    if not isinstance(data, dict):
+        sys.exit(f"antigravity-bridge settings: {live_path} is not a JSON object")
+
+def merge(into, new):
+    for key, value in new.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            merge(into[key], value)
+        else:
+            into[key] = value
+
+merged = copy.deepcopy(data)
+merge(merged, shipped)
+if merged != data or not os.path.exists(live_path):
+    os.makedirs(os.path.dirname(live_path), exist_ok=True)
+    with open(live_path, "w") as handle:
+        json.dump(merged, handle, indent=2)
+        handle.write("\n")
+EOF
+}
+
+# Whether this Mac has Google's own agy program on PATH, which the Gemini bridge
+# needs: without it the bridge could only offer to run Google's installer, so install
+# adds no bridge and no bridge settings there.
+agy_installed() {
+	command -v agy >/dev/null 2>&1
+}
+
+# The pinned Gemini bridge into the Managers' folder, unless it already holds it at
+# the pin and its settings name it, then the shipped settings into the bridge's own
+# config file. The Runs' folder gets none: inside a Run node Archon's own tools
+# replace the bridge's shadow tools, so every agy command would run twice
+# (fac-as77.99.1). A Mac without agy gets nothing: no package and no settings file.
+install_antigravity_bridge() {
+	agy_installed || return 0
+	folder=$1
+	bridge_npm_dir="$folder/npm/node_modules/@estebanforge/pi-antigravity-bridge"
+	if [ ! -d "$bridge_npm_dir" ] || ! grep -qsF "\"$antigravity_bridge\"" "$folder/settings.json"; then
+		pi_install "$folder" "$antigravity_bridge" || return 1
+	fi
+	write_antigravity_bridge_settings "$folder"
 }
 
 # code-review-graph for the standards review's code map (fac-1vm6.2): the tool bin/code-map
@@ -1080,6 +1147,10 @@ WRAPPER
 	# that chose Claude and has a Claude Code found; a plain install, and one whose Claude
 	# Code is still missing after Anthropic's installer, ships no bridge there (fac-as77.19.1, fac-as77.19.3).
 	if [ -n "$claude_code_path" ]; then install_bridge "$pm_dir"; fi
+	# The Gemini bridge in this folder's npm/ folder and its pinned settings in
+	# antigravity-bridge/config.json, before the merges below replace the package list;
+	# they put it back in the list (fac-as77.98).
+	install_antigravity_bridge "$pm_dir"
 	# The Needed group (fac-qpv.8.1): the Chains, the Flows checks, the bash timeout that
 	# keeps a hung command from holding the session, the Beads context that adds the
 	# project's bd prime output to the first prompt, and the Bead links a Manager's replies
@@ -1173,11 +1244,12 @@ WRAPPER
 	# stop loading at the next install, as a Run's does.
 	merge_json "$pm_dir/settings.json" "$src/pi-agent/settings.json"
 	merge_json "$pm_dir/settings.json" "$factory/project-manager/agent-settings.json"
+	if agy_installed; then add_bridge_to_settings "$pm_dir/settings.json" "$antigravity_bridge"; fi
 	# The shipped package lists name no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Manager folder's list here, after the merges above replaced any
 	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
 	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json"; fi
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pm_dir/settings.json" "$bridge"; fi
 	# Extra packages this Mac's Managers load, from the Profile's PM_PACKAGES, working like
 	# RUN_PACKAGES below: each goes into this folder alone and never into the person's pi.
 	# They go in after the merge, which would otherwise replace pi's record of them.
@@ -1288,7 +1360,7 @@ WRAPPER
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
 	# earlier list; a plain install, and one whose Claude Code is still missing, keeps the
 	# shipped list with no bridge (fac-as77.19.1, fac-as77.19.3).
-	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json"; fi
+	if [ -n "$claude_code_path" ]; then add_bridge_to_settings "$pi_dir/settings.json" "$bridge"; fi
 	# The folders a Run trusts, written for the Mac install runs on the same way: that
 	# Mac's Archon workspaces folder, so a stranger's Runs trust their own folders.
 	merge_json "$pi_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true}"

@@ -68,10 +68,15 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
 	return parsed;
 };
 
-/** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1): the bridge a
- * Chain's claude-bridge entries reach Claude through, then the Chains, the Flows checks, the
- * bash timeout, the Beads context, the Bead links and the web search the agents research
- * with, pinned to one version so pi update --extensions cannot move it (fac-691). */
+/** The Gemini bridge a Manager Chain's antigravity entry reaches the Google plan through,
+ * which install adds only on a Mac where agy is installed (fac-as77.98). */
+const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.8";
+
+/** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1), on a Mac
+ * without agy: the bridge a Chain's claude-bridge entries reach Claude through, then the
+ * Chains, the Flows checks, the bash timeout, the Beads context, the Bead links and the web
+ * search the agents research with, pinned to one version so pi update --extensions cannot
+ * move it (fac-691, fac-as77.98). The Gemini bridge joins them only where agy is. */
 const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1",
 	"git:github.com/bradley-mankoff/pi-chains",
@@ -81,6 +86,11 @@ const neededManagerPackages = [
 	"git:github.com/bradley-mankoff/pi-links",
 	"npm:pi-web-access@0.48.0",
 ];
+
+/** The same group on a Mac where agy is installed: the Gemini bridge goes in after the
+ * Claude bridge, where install puts it before the rest of the Needed group. */
+const [claudeBridge, ...otherManagerPackages] = neededManagerPackages;
+const neededManagerPackagesWithAgy = [claudeBridge, geminiBridge, ...otherManagerPackages];
 
 /** A list of package sources as the pi commands that install them. */
 const installCommands = (sources: Array<string>): Array<string> => sources.map((source) => `install ${source}`);
@@ -133,8 +143,8 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 		// through.
 		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), installCommands(neededManagerPackages));
 		// The Run folder gets the Chains, Flows checks, bash timeout and web search its nodes
-		// need; the bridge is already in that folder this Mac comes with, so install fetches
-		// nothing for it.
+		// need, and no Gemini bridge: inside a Run every agy command would run twice
+		// (fac-as77.98, fac-as77.99.1).
 		assert.deepEqual(commandsFor(log, runPiFolder(mac.home)), [
 			"install git:github.com/bradley-mankoff/pi-chains",
 			"install git:github.com/bradley-mankoff/pi-flows",
@@ -143,6 +153,24 @@ void test("a Mac whose Profile names no extra packages installs each Factory pac
 		]);
 		// The person's own pi folder is not the Factory's to write.
 		assert.deepEqual(commandsFor(log, join(mac.home, ".pi", "agent")), []);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("on a Mac with agy, the Manager pi folder adds the pinned Gemini bridge and the Run folder still gets none", () => {
+	const mac = makeMac({ profile: squashProfile, agy: true });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const log = logOf(mac.logs.pi);
+		assert.deepEqual(commandsFor(log, managerPiFolder(mac.home)), installCommands(neededManagerPackagesWithAgy));
+		assert.deepEqual(settings(managerPiFolder(mac.home)).packages, neededManagerPackagesWithAgy);
+		// The Runs' folder gets no Gemini bridge: inside a Run every agy command would run twice
+		// (fac-as77.98, fac-as77.99.1).
+		assert.equal(commandsFor(log, runPiFolder(mac.home)).includes(`install ${geminiBridge}`), false);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
