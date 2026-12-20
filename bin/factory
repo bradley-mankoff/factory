@@ -28,7 +28,7 @@ reads it from there instead of from a label.
     factory update                                                 bring this Mac to the newest release
     factory update --extensions                                    refresh the Managers' extensions and both model catalogs; the Runs' extensions only when no Run is in flight
 
-`factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5).
+`factory new <name>` makes a project: its folder under the Profile's `PROJECTS_DIR`, git on `main` with a first commit that names it, a Beads database and its registration, then a blank Project Manager in a herdr workspace that takes no focus. With GitHub connected the repo is a private GitHub repo pushed from that first commit and the project lands by pull request; without GitHub the repo is a bare remote folder on this Mac, the project lands by squash, and `factory publish` later moves it to GitHub and switches it to pull requests (fac-amz.5). Inside a Run against the person's default herdr server it refuses before anything is made, through bin/herdr-default-guard (fac-as77.90.1), as does factory's own Manager start before it opens a space; `factory answer` keeps its answer recorded, prints that refusal naming `factory answer`, and exits nonzero, where a Manager that merely cannot be started still ends well saying no Manager is running.
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
@@ -2584,6 +2584,14 @@ class ManagerNotStarted(Exception):
     """A Manager that could not be found or started, with the reason in words."""
 
 
+class ManagerStartRefused(ManagerNotStarted):
+    """bin/herdr-default-guard refused to open a space in the person's default herdr
+    server inside a Run (fac-as77.90.1). Unlike a generic start failure, which an answer
+    reports and ends well, this refusal is printed in its own sentence and ends the
+    command nonzero, naming the command the person typed. Its message is the guard's
+    sentence, so a caller exits with str(refusal)."""
+
+
 class BeadRecordUnreadable(Exception):
     """bd could not answer for one Bead record, naming that Bead in its message.
 
@@ -2628,6 +2636,28 @@ def run_herdr(*args):
         raise ManagerNotStarted(error)
     return output
 
+def herdr_default_refusal(name):
+    """The one sentence refusing the person's default herdr server inside a Run, or None.
+
+    bin/herdr-default-guard is the one helper: it prints that sentence and exits 1 when
+    ARTIFACTS_DIR or WORKFLOW_ID names a Run and herdr would talk to the default server
+    (HERDR_SOCKET_PATH unset or outside a named session's folder), and exits 0 printing
+    nothing otherwise (fac-as77.54, fac-as77.90.1). bin/factory runs it itself, before any
+    herdr call that opens a space, because the guard in project-manager/start never reaches
+    a pane factory opens: a new pane takes its environment from the herdr server, not the
+    caller, so the Run's WORKFLOW_ID never reaches the start inside the pane. A missing or
+    unparsable helper refuses nothing, so a broken install never blocks a Manager.
+    """
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "herdr-default-guard"), name], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if done.returncode == 0:
+        return None
+    sentence = (done.stderr or done.stdout).strip()
+    return sentence or f"{name}: refused inside a Run, because it would open a pane in the person's own herdr"
 
 def wait_for_manager_session(pane, opened_at, timeout_seconds=MANAGER_SESSION_TIMEOUT):
     """Waits until the Manager's session has taken its pane's Notices.
@@ -2651,7 +2681,7 @@ def wait_for_manager_session(pane, opened_at, timeout_seconds=MANAGER_SESSION_TI
         time.sleep(0.2)
 
 
-def start_manager_in_new_workspace(folder, pane, command, timeout_seconds=MANAGER_SESSION_TIMEOUT):
+def start_manager_in_new_workspace(folder, pane, command, command_name, timeout_seconds=MANAGER_SESSION_TIMEOUT):
     """Opens a Manager in a new herdr space that takes no focus: the space in folder, the
     Manager started in its pane, then a wait for its session to take the pane's Notices.
     Returns once the Manager is ready, so a Notice left then is delivered, and so
@@ -2665,6 +2695,13 @@ def start_manager_in_new_workspace(folder, pane, command, timeout_seconds=MANAGE
     the Chains file has no em role shows pm there — so a footer wait can time out after a
     Manager did start, and the caller would act as if no Manager had started.
     """
+    # Inside a Run, factory's own Manager start never opens a space in the person's
+    # default herdr server (fac-as77.90.1): the refusal is the helper's one sentence,
+    # before any herdr call that opens a space, naming the command the person typed.
+    # Every caller that opens a space through here is covered.
+    refusal = herdr_default_refusal(command_name)
+    if refusal:
+        raise ManagerStartRefused(refusal)
     opened_at = time.time()
     try:
         created = json.loads(run_herdr("workspace", "create", "--cwd", folder, "--label", os.path.basename(folder), "--no-focus"))
@@ -2789,7 +2826,13 @@ def tell_asking_pane(bead, words, notice_pane, grant=None):
     as every answer left it, because bin/tell-pm --known needs no herdr and a failed
     herdr never blocks. When the Manager cannot be started, the answer stays recorded on
     the Bead — state first, as it was written — and the command ends well saying no
-    Manager is running to act on it. A bin/tell-pm failure once a Manager is found (or
+    Manager is running to act on it. The one exception is bin/herdr-default-guard's
+    refusal inside a Run against the person's default herdr server (fac-as77.90.1): the
+    answer stays recorded, the guard's sentence naming this command is printed, and the
+    command exits nonzero rather than claiming no Manager runs. The read-only pane list
+    that asks whether a Manager runs stays ahead of that guard, because it opens nothing
+    and moving the guard ahead of it would stop answers reaching a Manager already
+    running inside a Run. A bin/tell-pm failure once a Manager is found (or
     started) is reported as that failure, non-zero, never as no Manager running.
     A grant names a GM-marked answer: the Notice and this command's lines then
     say the GM answered on that standing grant, never the Human (fac-as77.31.7).
@@ -2818,7 +2861,7 @@ def tell_asking_pane(bead, words, notice_pane, grant=None):
             if not pane:
                 raise ManagerNotStarted("no Manager pane was named")
             if not manager_running(pane):
-                start_manager_in_new_workspace(folder, pane, command)
+                start_manager_in_new_workspace(folder, pane, command, "factory answer")
                 started = True
     except HerdrUnreadable:
         # herdr could not be asked, so nothing is started and the Notice is left below as
@@ -2827,6 +2870,9 @@ def tell_asking_pane(bead, words, notice_pane, grant=None):
         if not pane:
             pane, _, _ = answer_manager(bead, notice_pane, repo)
             no_manager = not pane
+    except ManagerStartRefused as refusal:
+        print(f"factory: {recorded}, but no Manager was started to act on it.")
+        sys.exit(str(refusal))
     except ManagerNotStarted:
         no_manager = True
     if no_manager:
@@ -3203,7 +3249,7 @@ def open_manager(folder, name):
     if not pane_name:
         sys.exit(f"factory: the project is made, but bin/pm-pane named no pane for its Project Manager\nStart it by hand: cd {folder} && {start}")
     try:
-        start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT)
+        start_manager_in_new_workspace(folder, pane_name, start, timeout_seconds=MANAGER_FIRST_SESSION_TIMEOUT, command_name="factory new")
     except ManagerNotStarted as failure:
         sys.exit(f"factory: the project is made, but its Project Manager did not open: {failure}\nStart it by hand: cd {folder} && {start}")
 
@@ -3235,7 +3281,14 @@ def new(argv):
     Project Manager in herdr (fac-amz.4, fac-amz.5). With GitHub connected the repo is a private
     GitHub repo and the project lands by pull request; without GitHub the repo is a bare remote
     folder on this Mac and the project lands by squash until `factory publish` moves it.
+
+    Inside a Run against the person's default herdr server it refuses before anything is
+    made, with bin/herdr-default-guard's one sentence (fac-as77.90.1): its Manager would
+    open in that server, where the guard in project-manager/start never reaches it.
     """
+    refusal = herdr_default_refusal("factory new")
+    if refusal:
+        sys.exit(refusal)
     if len(argv) != 1 or not NAME_PATTERN.fullmatch(argv[0]):
         sys.exit(f"factory: a project's name is one word of letters, digits, dots, dashes and underscores\n{NEW_USAGE}")
     name = argv[0]

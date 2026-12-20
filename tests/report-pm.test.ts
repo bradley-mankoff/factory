@@ -30,6 +30,8 @@ type Options = {
 	floor?: string;
 	/** Give the project a real Beads database, holding no root Bead unless rootPriority names one. */
 	beads?: boolean;
+	/** Extra environment for one report-pm call, as a Run's own environment is one. */
+	env?: NodeJS.ProcessEnv;
 	/** The priority of the project's root Bead, when the test gives the project one. */
 	rootPriority?: number;
 	/** Run a scratch copy of this repo's bin folder, so a bytecode cache beside the copy shows without dirtying this repo's bin folder. */
@@ -146,6 +148,10 @@ exit 0
 		delete base.PYTHONDONTWRITEBYTECODE;
 		// The sending Manager is named per run, so a runner pane's own name never leaks in.
 		delete base.FACTORY_PM_AGENT;
+		// A Run environment around the test runner never reaches report-pm unless a test
+		// names it through Options.env (fac-as77.90.1).
+		delete base.WORKFLOW_ID;
+		delete base.ARTIFACTS_DIR;
 
 		if (sender) {base.FACTORY_PM_AGENT = sender;}
 
@@ -163,6 +169,7 @@ exit 0
 				HERDR_STATUS_LAG: String(options.statusLag ?? 0),
 				NOTICE_FILE: noticeFile,
 				STATUS_FILE: statusFile,
+				...(options.env ?? {}),
 			},
 		});
 
@@ -423,6 +430,21 @@ void test("running report-pm leaves no __pycache__ folder beside the bin/factory
 	assert.ok(h.scratchBin, "the harness made the scratch copy of the bin folder");
 	assert.equal(fs.existsSync(path.join(h.scratchBin, "__pycache__")), false, "loading bin/factory as a module writes no bytecode cache beside the copy");
 	assert.equal(h.notices().length, 1, "the report is left as it is when the bin folder is this repo's own");
+});
+
+void test("report-pm inside a Run still starts a stopped Project Manager and leaves its report (fac-as77.90.1)", () => {
+	// bin/report-pm is left unguarded, because a Run's finish reports to its Project Manager
+	// through it: with WORKFLOW_ID set and no named herdr session it starts a stopped Manager
+	// and leaves the Notice exactly as before (fac-as77.90.1). It helps itself here, not
+	// through bin/factory's guarded start.
+	const h = makeHarness({ panes: [], env: { WORKFLOW_ID: "wf-1" } });
+
+	const result = h.run("Run 50ae54e5 for Bead fac-61f ended merged.");
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(h.calls().some((call) => call.startsWith("workspace create")), "a stopped Project Manager is started inside a Run, through report-pm itself");
+	assert.equal(h.notices().length, 1, "the report is left as a Notice for its Manager");
+	assert.match(h.notices()[0], /Run 50ae54e5 for Bead fac-61f ended merged\.$/);
 });
 
 void test("a folder that is not there is refused before herdr is asked anything", () => {

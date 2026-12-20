@@ -206,6 +206,42 @@ void test("a pane that refuses the Manager start fails factory new with the star
 	});
 });
 
+void test("factory new inside a Run refuses the person's default herdr server before making anything", () => {
+	// A Run's agent running factory new would open its Manager's space in the person's own
+	// herdr server, and the guard in project-manager/start never reaches it: a new pane takes
+	// its environment from the herdr server, not the caller, so the Run's WORKFLOW_ID never
+	// reaches the start inside the pane (fac-as77.90.1). The guard sits in factory new itself,
+	// before any herdr call and before anything is made.
+	for (const runEnv of [{ WORKFLOW_ID: "wf-1" }, { ARTIFACTS_DIR: "/tmp/run-artifacts" }]) {
+		onMac(connectedMac(), (mac) => {
+			const herdr = herdrStub(mac);
+			const result = newProject(mac, [name], herdr, runEnv);
+
+			assert.notEqual(result.status, 0, `factory new exits nonzero for ${JSON.stringify(runEnv)}`);
+			assert.match(result.stderr, /refused inside a Run/, `one plain sentence names the reason for ${JSON.stringify(runEnv)}`);
+			assert.equal(logOf(herdr.log), "", `herdr is never called for ${JSON.stringify(runEnv)}`);
+			assert.equal(logOf(mac.logs.gh).includes("repo create"), false, `no repo is created for ${JSON.stringify(runEnv)}`);
+			assert.equal(existsSync(folderOf(mac, name)), false, `nothing is made for ${JSON.stringify(runEnv)}`);
+		});
+	}
+});
+
+void test("factory new inside a Run works as before against a named herdr session", () => {
+	// HERDR_SOCKET_PATH naming a named session's socket is not the default server, so
+	// the same Run environment works as before (fac-as77.90.1).
+	onMac(connectedMac(), (mac) => {
+		const herdr = herdrStub(mac);
+
+		const result = newProject(mac, [name], herdr, {
+			WORKFLOW_ID: "wf-1",
+			HERDR_SOCKET_PATH: join(mac.home, ".config", "herdr", "sessions", "scratch-check", "herdr.sock"),
+		});
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(logOf(herdr.log).includes(`workspace create --cwd ${folderOf(mac, name)}`), "the named session opens the Manager's space as before");
+	});
+});
+
 void test("a name already taken is refused, and nothing is made or sent to GitHub", () => {
 	onMac(connectedMac(), (mac) => {
 		mkdirSync(folderOf(mac, name), { recursive: true });
