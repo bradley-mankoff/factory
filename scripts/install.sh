@@ -32,7 +32,7 @@
 # naming it (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4, fac-as77.31.7). Project Managers
 # run in the Factory's own pi folder, ~/.local/share/factory/pm-agent, beside the Run
 # folder, so the person's ~/.pi/agent is never written. The Factory's own pi is pinned in
-# ~/.local/share/factory/pi and linked as commands/pi; the person's pi is left as it is
+# ~/.local/share/factory/pi and run through the commands/pi script; the person's pi is left as it is
 # (fac-amz.1). Tools whose home is shared with other uses (launchd) get only
 # the Factory's own files.
 #
@@ -74,7 +74,8 @@ pi_dir=$factory/pi-agent
 pm_dir=$factory/pm-agent
 # The Factory's own pi, pinned in the Factory root rather than installed over the person's:
 # setup pins only this one, and the person's own pi and its version stay theirs (fac-amz.1).
-# project-manager/start and every pi install below run this copy through commands/pi.
+# project-manager/start runs this copy through commands/pi; every pi install below runs
+# it through the shim node install chose leads PATH with, only while install runs.
 pi_root=$factory/pi
 pi_cmd=$pi_root/node_modules/.bin/pi
 config=$HOME/.config/factory
@@ -1696,8 +1697,9 @@ PLIST
 # starts at load and then every models_refresh_interval seconds; it only rewrites each
 # folder's models-store.json, so it interrupts no running session. login_job writes the
 # file again and reloads the job only when its text changes, so a second install leaves
-# the schedule standing. The job's PATH carries Homebrew's bin folder, where node
-# lives: the Factory's pi is a node program launchd's bare PATH cannot start.
+# the schedule standing. The job's PATH carries Homebrew's bin folder for the refresh's
+# own tools: the Factory's pi needs none of it, since commands/pi names the node install
+# chose by absolute path, so launchd's bare PATH cannot stop it (fac-as77.55).
 models_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2007,13 +2009,15 @@ with open(sys.argv[3], "wb") as error_output:
 
 # Whether an Archon plugin command is still running, for the lock check below: 0 when
 # one is, 1 when none is, and 2 when the running commands cannot be read, so the caller
-# leaves the lock alone rather than guess. A command matches when one of its words
-# names an archon program and a later word is plugin, plugins or provider, which
-# names the commands that take the plugin lock; Archon's server and workflow
-# commands, which never take it, match nothing. The checker's own process and its
-# ancestors are skipped, because a shell that launched install with a command string
-# mentioning a plugin command is no plugin command itself, and a live plugin command
-# is never install's ancestor (fac-mre8.50).
+# leaves the lock alone rather than guess. A command matches when a word names the
+# archon program and the word right after it is plugin, plugins or provider, the
+# subcommands that take the plugin lock; only the first word naming archon is read, so
+# an Archon server or workflow command matches nothing even when its arguments (a Run's
+# prompt, say) mention plugins or providers, and the pi provider program,
+# archon-provider-pi, is not the archon program (fac-as77.55). The checker's own process
+# and its ancestors are skipped, because a shell that launched install with a command
+# string mentioning a plugin command is no plugin command itself, and a live plugin
+# command is never install's ancestor (fac-mre8.50).
 archon_plugin_command_running() {
 	python3 - <<'EOF'
 import os, subprocess, sys
@@ -2044,12 +2048,12 @@ for pid, command in processes:
     if pid in own_pids:
         continue
     tokens = command.split()
-    if any(
-        token.rsplit("/", 1)[-1] == "archon"
-        and any(word in ("plugin", "plugins", "provider") for word in tokens[index + 1:])
-        for index, token in enumerate(tokens)
-    ):
-        sys.exit(0)
+    for index, token in enumerate(tokens):
+        if token.rsplit("/", 1)[-1] != "archon":
+            continue
+        if index + 1 < len(tokens) and tokens[index + 1] in ("plugin", "plugins", "provider"):
+            sys.exit(0)
+        break
 sys.exit(1)
 EOF
 }
@@ -2081,7 +2085,7 @@ clear_stale_plugin_lock() {
 
 # Archon and its pi provider from the release, checked against its checksums.txt, and the
 # Factory's own pi from npm, each only when the installed version differs. The pi goes into
-# the Factory's root and is linked as commands/pi; the person's pi is never installed over or
+# the Factory's root and is run through the commands/pi script; the person's pi is never installed over or
 # upgraded (fac-amz.1).
 install_versions() {
 	# Before any Archon command runs, version probe included (see the function).
@@ -2194,10 +2198,76 @@ install_versions() {
 	write_archon_retention
 	seed_archon_update_check
 	mkdir -p "$pi_root" "$factory/commands"
-	[ "$("$pi_cmd" --version 2>/dev/null)" = "$manager_pi_version" ] ||
+	write_pi_launcher
+	[ "$("$factory/commands/pi" --version 2>/dev/null)" = "$manager_pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null
-	ln -sfn "$pi_cmd" "$factory/commands/pi"
 	install_photon_wasm
+}
+
+# The first node that starts, as an absolute path: each node on PATH in order, then the
+# folders a Mac keeps node in. A bare "env node" launcher takes whatever node is first on
+# the PATH of whoever starts pi, and Homebrew's node 26.5.0 has not started since
+# 2026-12-10 (libllhttp.9.4.dylib missing), which crashed every pi herdr spawned
+# (fac-as77.55). Each candidate must answer --version; a broken one is skipped. A test
+# names stand-in fallbacks with FACTORY_NODE_FALLBACKS, a colon-separated list like
+# FACTORY_BREW_CANDIDATES and FACTORY_CLAUDE_CANDIDATES take.
+choose_node() {
+	candidates=$(
+		printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+			[ -n "$dir" ] && printf '%s/node\n' "$dir"
+		done
+		printf '%s\n' "${FACTORY_NODE_FALLBACKS-/opt/homebrew/opt/node@22/bin/node:/opt/homebrew/bin/node:/usr/local/bin/node}" | tr ':' '\n'
+	)
+	while IFS= read -r candidate; do
+		[ -x "$candidate" ] || continue
+		"$candidate" --version >/dev/null 2>&1 || continue
+		case $candidate in
+		/*) printf '%s\n' "$candidate" ;;
+		*) printf '%s/%s\n' "$(pwd)" "$candidate" ;;
+		esac
+		return 0
+	done <<EOF_CANDIDATES
+$candidates
+EOF_CANDIDATES
+	return 1
+}
+
+# A path quoted for a script this one writes: single quotes around it, with each single
+# quote in it escaped as the four characters that close, escape and reopen the quote, so
+# a folder holding a quote, a dollar or a backtick reaches the script as itself instead
+# of breaking out of the double quotes it sat in before.
+quoted_path() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# A shim `node` running the chosen one, in a new folder printed for the caller: npm and
+# the other tools install runs start with "#!/usr/bin/env node" too. A shim, not the chosen
+# node's own folder, which would also put that folder's npm ahead of the one the shell
+# chose. The shim is needed only while install runs, so the caller removes it on exit.
+shim_node() {
+	node_shim=$(mktemp -d "${TMPDIR:-/tmp}/factory-node.XXXXXX")
+	printf '#!/bin/sh\nexec %s "$@"\n' "$(quoted_path "$1")" >"$node_shim/node"
+	chmod +x "$node_shim/node"
+	printf '%s\n' "$node_shim"
+}
+
+# commands/pi runs the Factory's pi with the node install chose, so a broken node elsewhere
+# on PATH never stops a Manager or a Run. It is a script, not a link to the package's
+# bin/pi, whose first line is "#!/usr/bin/env node". The old link is removed first: writing
+# through it would overwrite the package's own file. The shim folder it makes leads PATH
+# for the rest of install and goes when install ends, so the caller sees both effects.
+write_pi_launcher() {
+	pi_node=$(choose_node) || {
+		echo "error: no node on this Mac starts (every node it tried failed node --version), so the Factory's pi cannot run; install a working node with brew install node@22 and run scripts/install.sh again." >&2
+		exit 1
+	}
+	node_shim=$(shim_node "$pi_node")
+	PATH=$node_shim:$PATH
+	export PATH
+	trap 'rm -rf "$node_shim"' EXIT
+	rm -f "$factory/commands/pi"
+	printf '#!/bin/sh\nexec %s %s "$@"\n' "$(quoted_path "$pi_node")" "$(quoted_path "$pi_cmd")" >"$factory/commands/pi"
+	chmod +x "$factory/commands/pi"
 }
 
 # Merges the keys of JSON file $2 into JSON file $1, creating $1 if missing. The merge

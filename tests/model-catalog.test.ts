@@ -198,7 +198,7 @@ void test("install writes an hourly job that refreshes the model catalogs, where
 		assert.equal(parsed.StartInterval, 3600, "the catalogs refresh every hour (the Human, 2026-12-16)");
 		assert.ok(
 			parsed.EnvironmentVariables.PATH.includes("/opt/homebrew/bin:"),
-			"the job's PATH carries Homebrew's bin folder, where node lives, because launchd's bare PATH cannot start the Factory's pi",
+			"the job's PATH carries Homebrew's bin folder for the refresh's own tools; the Factory's pi needs none of it, since commands/pi names the node install chose by absolute path (fac-as77.55)",
 		);
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
