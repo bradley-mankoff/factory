@@ -87,6 +87,9 @@ export type Mac = {
 		uv: string;
 		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
 		providerAdd: string;
+		// When each `provider add pi` attempt began, in epoch milliseconds from the
+		// stand-in's own clock, so a test bounds the download itself, not the install.
+		providerAddStarted: string;
 		// What the Archon stand-in read from standard input on `provider add pi`, when a
 		// test asks it to read, so a test sees whether install fed it a terminal's input.
 		providerAddStdin: string;
@@ -243,6 +246,10 @@ export const makeMac = (options: {
 	// it never answer, as the download that held install for half an hour did (fac-mre8.24).
 	providerAddFailures?: number | "always";
 	providerAddHangs?: boolean;
+	// Records when each `provider add pi` attempt began, in epoch milliseconds, so a
+	// test bounds the download itself rather than the whole install around it
+	// (fac-as77.109).
+	providerAddRecordsStart?: boolean;
 	// Makes the Archon stand-in read `provider add pi`'s standard input into a log, so a
 	// test can read back whether install gave the command the input install itself got
 	// (fac-mre8.50).
@@ -276,6 +283,10 @@ export const makeMac = (options: {
 	noBrew?: boolean;
 	personalPiVersion?: string;
 	ghSignedIn?: boolean;
+	// Starts the stand-in Mac with Google's agy on PATH, as a Mac that installed it
+	// has; without it the stand-in Mac has none, even when the Mac running the test
+	// does, because install adds the Gemini bridge only where agy is (fac-as77.98).
+	agy?: boolean;
 	// A claude program on the Mac's PATH (its first folder), as a Mac that already has
 	// Claude Code installed where the person's shell finds it.
 	claudeOnPath?: boolean;
@@ -313,6 +324,7 @@ export const makeMac = (options: {
 		tailscale: join(dir, "tailscale.log"),
 		uv: join(dir, "uv.log"),
 		providerAdd: join(dir, "provider-add.log"),
+		providerAddStarted: join(dir, "provider-add.started"),
 		providerAddStdin: join(dir, "provider-add.stdin"),
 	};
 
@@ -328,6 +340,8 @@ export const makeMac = (options: {
 	// Where the launchd jobs go, as every Mac has it.
 	mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
 	mkdirSync(bin, { recursive: true });
+
+	if (options.agy) {stub(join(bin, "agy"), "exit 0");}
 
 	// Archon's home, as this Mac would already have it: a binary at the release install
 	// pins, its pi provider, and the Workflow library with the person's own group beside
@@ -388,6 +402,7 @@ case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
 		[ -n "\${PROVIDER_ADD_LOG-}" ] && printf 'provider add pi\n' >> "$PROVIDER_ADD_LOG"
+		[ -n "\${PROVIDER_ADD_STARTED_LOG-}" ] && python3 -c 'import time; print(int(time.time() * 1000))' >> "$PROVIDER_ADD_STARTED_LOG"
 		[ "\${PROVIDER_ADD_READS_STDIN-}" = 1 ] && cat > "${logs.providerAddStdin}"
 		if [ -e "${pluginLock}" ]; then
 			printf 'Error: Plugin mutation locked at %s\n' "${pluginLock}" >&2
@@ -787,7 +802,16 @@ exit 0`;
 	// npm (fac-y6zb.2), so the installer must bring node. A non-bare, non-blank Mac keeps
 	// this Mac's PATH, as it has them already.
 	const homebrewBin = join(home, ".homebrew", "bin");
-	let searchPath = `${bin}:${homebrewBin}:${process.env.PATH}`;
+
+	// This Mac's own agy never reaches the stand-in Mac: a test Mac has agy exactly when
+	// its test asks (options.agy), so the same tests give the same result on a Mac with
+	// agy and one without (fac-as77.98).
+	const inheritedPath = (process.env.PATH ?? "")
+		.split(":")
+		.filter((folder) => folder !== "" && !existsSync(join(folder, "agy")))
+		.join(":");
+
+	let searchPath = `${bin}:${homebrewBin}:${inheritedPath}`;
 
 	// A Mac with no Homebrew anywhere on PATH links this Mac's own commands except brew:
 	// the stub is left out above, and the system's own brew is filtered here, so the
@@ -803,7 +827,7 @@ exit 0`;
 		// claudeOnPath or claudeInLocalBin.
 		const absent = new Set(["brew", "claude", ...(withoutCore ? ["archon", "bd", "gh", "herdr", "pi"] : []), ...(options.blank === true ? ["node", "npm", "npx"] : [])]);
 
-		for (const folder of (process.env.PATH ?? "").split(":")) {
+		for (const folder of inheritedPath.split(":")) {
 			if (!folder) {continue;}
 
 			let names: Array<string>;
@@ -890,6 +914,8 @@ exit 0`;
 	if (options.providerAddFailures !== undefined) {env.PROVIDER_ADD_FAILURE_LIMIT = String(options.providerAddFailures);}
 
 	if (options.providerAddHangs) {env.PROVIDER_ADD_HANG = "1";}
+
+	if (options.providerAddRecordsStart) {env.PROVIDER_ADD_STARTED_LOG = logs.providerAddStarted;}
 
 	if (options.providerAddReadsStdin) {env.PROVIDER_ADD_READS_STDIN = "1";}
 
