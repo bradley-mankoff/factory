@@ -3635,9 +3635,9 @@ def install_tree(tree, release_version, release_source):
 def factory_pi():
     """The Factory's own pi, or one plain line naming the install that puts it there.
 
-    Install pins the Factory's pi under the Factory root and links it as commands/pi,
+    Install pins the Factory's pi under the Factory root and runs it through the commands/pi script,
     so a refresh runs the version the Factory set and never the person's own pi on
-    PATH. When that link is missing there is no pi to run, so the command ends
+    PATH. When that script is missing there is no pi to run, so the command ends
     naming scripts/install.sh rather than falling back to another pi or ending in a
     traceback.
     """

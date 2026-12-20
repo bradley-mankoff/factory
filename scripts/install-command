@@ -210,8 +210,10 @@ main() {
 	# opens the Factory's pi for setup, so the person runs it later, which is also the path
 	# the blank test Mac uses. Running the same command again after a closed terminal finds
 	# the core installed and opens pi again to finish the choices.
+	# commands/pi names the node install chose by absolute path, so it opens pi whatever
+	# node is first on PATH; the package's own bin/pi is never run directly, as its first
+	# line takes the first node on PATH (fac-as77.55).
 	factory_pi="$factory/commands/pi"
-	[ -x "$factory_pi" ] || factory_pi="$factory/pi/node_modules/.bin/pi"
 	setup_line="PI_CODING_AGENT_DIR=$factory/pm-agent $factory_pi @$release_dir/SETUP.md \"Set up the Factory\""
 	# After setup the person lands where they ran the install, with no worked first
 	# Idea: the hint to run factory new is the last line in every closing (fac-mre8.13).
