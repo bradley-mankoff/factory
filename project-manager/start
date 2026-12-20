@@ -49,7 +49,7 @@
 # eo-/em-<project>-<epic id> pane name, and their tab keeps the name em gave it.
 factory=$(cd "$(dirname "$0")/.." && pwd)
 
-# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
+# The Factory's own pi, which install pins in the Factory's root and runs through the commands/pi script,
 # so a Manager runs the version the Factory set and never the person's own. A checkout with
 # no install behind it falls back to the pi on PATH, which the tests use.
 pi=$factory/commands/pi
@@ -95,6 +95,10 @@ if [ "$1" = update ] && [ "$2" = --extensions ]; then
 	echo "pm update --extensions is now factory update --extensions" >&2
 	exit 2
 fi
+
+# Inside a Run, a start never reaches the person's default herdr server, so it opens no
+# pane and registers nothing there (fac-as77.54).
+"$factory/bin/herdr-default-guard" start || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 	echo "start: not inside a git repo (this is $PWD)" >&2
 	exit 2

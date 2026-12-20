@@ -972,6 +972,9 @@ const buildScratchMac = async (): Promise<Mac> => {
 	writeFileSync(join(home, ".config", "factory", "projects"), allRepos.map((repo) => `${repo}\n`).join(""));
 
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: [standin, process.env.PATH ?? ""].join(":") };
+	// The stand-in herdr is written before the first factory call, so no call reaches past it to a herdr
+	// further along PATH, the person's real server. It lists no panes until HUB_PANES names a file.
+	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") [ -n "$HUB_PANES" ] && cat "$HUB_PANES"; exit 0 ;;\nesac\n`, { mode: 0o755 });
 
 	for (const key of Object.keys(env)) {
 		if (key.startsWith("HERDR_")) {delete env[key];}
@@ -1002,14 +1005,6 @@ const buildScratchMac = async (): Promise<Mac> => {
 	await runAsyncEnv(alpha.repo, factoryCommand, ["ask", alphaEpic, "decision", alphaAskQuestion], { ...env, FACTORY_PM_AGENT: "em-alpha-fac-99" });
 
 	await runAsyncEnv(gamma.repo, factoryCommand, ["ask", gammaBead, "decision", gammaQuestion], env);
-	// Delta's Ask has been answered and its Project Manager has not acted on
-	// the answer yet: the answered label is still on its Bead, so delta is a
-	// loose end with no open Ask, Epic Manager, Run in motion or open Epic.
-	const deltaBead = bead(delta.repo, ["--type=task", "--title=Delta answered Ask bead"]);
-
-	await runAsyncEnv(delta.repo, factoryCommand, ["ask", deltaBead, "decision", "Should delta start its next Epic?"], { ...env, FACTORY_PM_AGENT: "pm-delta" });
-
-	await runAsyncEnv(delta.repo, factoryCommand, ["answer", deltaBead, "yes, start it"], env);
 
 	// The stand-in herdr: alpha's, socratic-dialogue-facilitator's and both pi-*
 	// projects' EMs are up with an agent in them, beta's EM pane is stopped (no
@@ -1028,7 +1023,15 @@ const buildScratchMac = async (): Promise<Mac> => {
 		{ label: "pm-beta", agent: "pi", pane_id: "w1:p2", cwd: beta.repo },
 		{ label: "pm-gamma", agent: "pi", pane_id: "w1:p3", cwd: gamma.repo },
 	] } })}\n`);
-	writeFileSync(join(standin, "herdr"), `#!/bin/sh\ncase "$1 $2" in\n\t"pane list") cat "$HUB_PANES" ;;\nesac\n`, { mode: 0o755 });
+
+	// Delta's Ask has been answered and its Project Manager has not acted on
+	// the answer yet: the answered label is still on its Bead, so delta is a
+	// loose end with no open Ask, Epic Manager, Run in motion or open Epic.
+	const deltaBead = bead(delta.repo, ["--type=task", "--title=Delta answered Ask bead"]);
+
+	await runAsyncEnv(delta.repo, factoryCommand, ["ask", deltaBead, "decision", "Should delta start its next Epic?"], { ...env, FACTORY_PM_AGENT: "pm-delta" });
+
+	await runAsyncEnv(delta.repo, factoryCommand, ["answer", deltaBead, "yes, start it"], env);
 
 	const runsDir = join(root, "runs");
 	mkdirSync(runsDir);

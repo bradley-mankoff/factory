@@ -258,6 +258,11 @@ export const makeMac = (options: {
 	// hangs them all, so a test can watch install time out, clear what the killed attempt
 	// left, and succeed on the retry (fac-mre8.50).
 	providerAddHangFirst?: boolean;
+	// The Mac's process list, one `pid ppid command` line each, exactly as
+	// `ps -axww -o pid=,ppid=,command=` prints it. install reads it to tell whether an
+	// Archon plugin command still holds the plugin lock; a test that sets this reads a
+	// fixed list instead of whatever runs on the real Mac (fac-as77.55).
+	processListing?: string;
 	// Makes the download of the Archon binary itself fail partway, as GitHub's HTTP/2
 	// reset did (curl 92): a number fails that many first attempts after writing half
 	// the file, and "always" fails every attempt (fac-mre8.42).
@@ -575,7 +580,7 @@ const args = process.argv.slice(2);
 const joined = args.join(" ");
 fs.appendFileSync(process.env.NPM_LOG, joined + "\\n");
 if (/beads-ui@[^\\s]+/.test(joined)) {
-\tconst dir = (process.env.PATH || "").split(":")[0];
+\tconst dir = ${JSON.stringify(bin)};
 \tfs.mkdirSync(dir, { recursive: true });
 \tfs.copyFileSync(process.env.BDUI_TEMPLATE, path.join(dir, "bdui"));
 \tfs.chmodSync(path.join(dir, "bdui"), 0o755);
@@ -709,6 +714,14 @@ esac`,
 			"esac\n" +
 			"exit 0\n",
 	);
+
+	// ps, as far as install can tell when a test names the Mac's processes: install's
+	// plugin-lock check reads this list, so the test decides what runs instead of
+	// depending on the Mac running it (fac-as77.55).
+	if (options.processListing !== undefined) {
+		stub(join(bin, "ps"), `cat <<'EOF_PS'\n${options.processListing}\nEOF_PS`);
+	}
+
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it
 	// again. The log is what install asked; the state file is what the Mac has loaded.
@@ -825,6 +838,13 @@ exit 0`;
 	for (const key of Object.keys(inherited)) {
 		if (key.startsWith("HERDR_")) {delete inherited[key];}
 	}
+
+	// A Run environment around the test runner never reaches the installed commands:
+	// factory new and factory's Manager start refuse the default herdr server inside a
+	// Run (fac-as77.90.1), and a test reads those commands with stand-ins, not the Run
+	// that runs it. A test that means a Run names WORKFLOW_ID or ARTIFACTS_DIR itself.
+	delete inherited.WORKFLOW_ID;
+	delete inherited.ARTIFACTS_DIR;
 
 	const env: NodeJS.ProcessEnv = {
 		...inherited,
