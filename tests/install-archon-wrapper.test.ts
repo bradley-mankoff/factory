@@ -41,7 +41,7 @@ const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv 
  * stand-in, which writes down every call it gets.
  */
 const wrapperArgs = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv = {}): string => {
-	const runsBefore = logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow run ")).length;
+	const runsBefore = startedRuns(mac);
 	const result = runWrapper(mac, args, overrides);
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	// A start's holder calls Archon after the wrapper has returned, so the start is the
@@ -49,7 +49,7 @@ const wrapperArgs = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv
 	const wait = new Int32Array(new SharedArrayBuffer(4));
 
 	for (let tries = 0; tries < 500; tries++) {
-		const starts = logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow run "));
+		const starts = callsTo(mac, "workflow run");
 
 		if (starts.length > runsBefore) {
 			const last = starts.at(-1) ?? "";
@@ -75,7 +75,8 @@ const archonCalls = (mac: Mac): number => logOf(mac.logs.archon).split("\n").fil
  */
 const bdOnPath = (mac: Mac): string => {
 	const dir = join(mac.home, "test-bin");
-	stub(join(dir, "bd"), `[ "$BD_FAILS" = 1 ] && { echo "bd: cannot answer" >&2; exit 1; }
+	stub(join(dir, "bd"), `[ -n "\${BD_LOG-}" ] && printf '%s\\n' "$*" >> "$BD_LOG"
+[ "$BD_FAILS" = 1 ] && { echo "bd: cannot answer" >&2; exit 1; }
 [ "$2" = "fac-epic.1.1" ] && [ -n "\${BD_SLOW_SECONDS-}" ] && sleep "$BD_SLOW_SECONDS"
 [ "$1" = show ] || exit 1
 case "$2" in
@@ -110,10 +111,25 @@ const queueDirOf = (mac: Mac): string => join(dirname(mac.home), "run-queue");
  * How many Runs the stub Archon has been asked to start: the calls that begin
  * `workflow run`, which the cap's own `workflow runs` reads are not.
  */
-const startedRuns = (mac: Mac): number => logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow run ")).length;
+const callsTo = (mac: Mac, verb: string): Array<string> => logOf(mac.logs.archon).split("\n").filter((line) => line.includes(`args=${verb} `));
+
+const startedRuns = (mac: Mac): number => callsTo(mac, "workflow run").length;
 
 /** How many Runs the stub Archon has been asked to resume: the calls that begin `workflow resume`. */
-const resumedRuns = (mac: Mac): number => logOf(mac.logs.archon).split("\n").filter((line) => line.includes("args=workflow resume ")).length;
+const resumedRuns = (mac: Mac): number => callsTo(mac, "workflow resume").length;
+
+/** Wait until the test's condition holds, then fail with what never happened rather than hang. */
+const waitFor = async (holds: () => boolean, what: string): Promise<void> => {
+	for (let tries = 0; tries < 1000; tries++) {
+		if (holds()) {return;}
+
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 10);
+		});
+	}
+
+	throw new Error(`never ${what}`);
+};
 
 /**
  * Poll until the files in a folder satisfy the test's condition, then fail rather than hang:
@@ -190,7 +206,6 @@ const alive = (pid: number): boolean => {
  * holding back is a child the waiter started, never a waiter itself, so it is stopped by
  * its place in the process table too, or the cleanup would wait on a process holding files.
  */
-
 const stopWaiters = async (mac: Mac): Promise<void> => {
 	// A holder spawned but not yet written into its entry (its starter just returned)
 	// is found by re-reading the queue until it stands, so cleanup cannot race it.
@@ -577,9 +592,7 @@ void test("a Run start beyond the Profile's MAX_RUNS returns at once queued, and
 
 		try { process.kill(holdingPid, "SIGTERM"); } catch { /* already gone */ }
 
-		for (let tries = 0; tries < 1000 && startedRuns(mac) < 2; tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => startedRuns(mac) >= 2, "started the waiting Run");
 
 		assert.equal(startedRuns(mac), 2, "the waiting start reached Archon once the slot freed");
 	} finally {
@@ -716,9 +729,7 @@ void test("a fifth start is queued while four holders run, so no two starts take
 
 		await untilStarted(mac, "args=workflow run factory-build");
 
-		for (let tries = 0; tries < 1000 && startedRuns(mac) < 4; tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => startedRuns(mac) >= 4, "started four Runs at once");
 
 		assert.equal(startedRuns(mac), 4, "four holders run at once");
 
@@ -726,6 +737,7 @@ void test("a fifth start is queued while four holders run, so no two starts take
 		assert.equal(fifth.status, 0, "the fifth start returns queued");
 		assert.match(fifth.stderr, /queued for a free Run slot/, "the fifth start is queued while four holders run");
 		assert.match(fifth.stderr, /place 1 of 1 in the queue/, "the fifth start names its place");
+		assert.match(fifth.stderr, /4 Runs may build at once/, "the queued line names the default cap of four");
 		assert.equal(startedRuns(mac), 4, "the fifth start did not take a held slot");
 	} finally {
 		await stopWaiters(mac);
@@ -776,65 +788,29 @@ void test("a resume beyond the cap is queued and starts by itself when a slot fr
 
 void test("a start under the cap never asks bd for its Bead's priority", async () => {
 	// Under MAX_RUNS with nobody waiting, the start goes straight to Archon: priorities are
-	// read only when a start must wait, so a bd that cannot answer (BD_FAILS=1) changes
-	// nothing and the start is the command it was given (fac-as77.105.1).
+	// read only when a start must wait, so bd is never asked, and the start is the command
+	// it was given (fac-as77.105.1).
 	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
+		const bdLog = join(dirname(mac.home), "bd.log");
+
 		const args = wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
 			PATH: bdOnPath(mac),
-			BD_FAILS: "1",
+			BD_LOG: bdLog,
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 		});
 
 		assert.equal(args, "workflow run factory-build pm-repo · fac-epic.1", "the start under the cap goes straight to Archon");
+		assert.equal(existsSync(bdLog), false, "bd was never asked for the start's priority");
 	} finally {
 		await stopWaiters(mac);
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
-
-void test("the Profile's MAX_RUNS is four when a Mac names none, and a fifth start is queued", async () => {
-	// The squash Profile names no MAX_RUNS, so four Runs may build: four starts each
-	// take a slot under their holders, and the fifth is queued at the cap (fac-as77.105.1).
-	const mac = makeMac({ profile: squashProfile });
-
-	try {
-		const result = mac.install();
-		assert.equal(result.status, 0, result.stderr || result.stdout);
-
-		const env = {
-			PATH: bdOnPath(mac),
-			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
-			FACTORY_RUN_POLL_SECONDS: "0.05",
-			ARCHON_STUB_SLOW_SECONDS: "8",
-		};
-
-		for (let slot = 0; slot < 4; slot++) {
-			runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
-		}
-
-		await untilStarted(mac, "args=workflow run factory-build");
-
-		for (let tries = 0; tries < 1000 && startedRuns(mac) < 4; tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
-
-		assert.equal(startedRuns(mac), 4, "four holders run at once under the default cap");
-
-		const fifth = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
-		assert.equal(fifth.status, 0, "the fifth start returns queued");
-		assert.match(fifth.stderr, /4 Runs may build at once/, "the queued line names the default cap of four");
-		assert.equal(startedRuns(mac), 4, "Archon was not asked to start the fifth Run");
-	} finally {
-		await stopWaiters(mac);
-		rmSync(dirname(mac.home), { recursive: true, force: true });
-	}
-});
-
 
 void test("a Profile naming no usable MAX_RUNS says so and caps at four", async () => {
 	// MAX_RUNS=banana names no number a start could use: the wrapper says so on stderr
@@ -858,9 +834,7 @@ void test("a Profile naming no usable MAX_RUNS says so and caps at four", async 
 
 		await untilStarted(mac, "args=workflow run factory-build");
 
-		for (let tries = 0; tries < 1000 && startedRuns(mac) < 4; tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => startedRuns(mac) >= 4, "started four Runs under the default cap");
 
 		assert.equal(startedRuns(mac), 4, "four holders run at once under the default cap");
 
@@ -924,6 +898,7 @@ void test("a factory-register start never waits, even at the cap", async () => {
 
 		assert.equal(args, "workflow run factory-register --no-wait register", "the registration start passes through as it was given");
 	} finally {
+		await stopWaiters(mac);
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
@@ -1156,6 +1131,7 @@ void test("a start that lands leaves no log behind in the queue folder", async (
 			PATH: bdOnPath(mac),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 			FACTORY_RUN_POLL_SECONDS: "0.05",
+			ARCHON_STUB_SLOW_SECONDS: "1",
 		});
 
 		assert.equal(started.status, 0, "the starting call returns at once, well");
@@ -1163,10 +1139,9 @@ void test("a start that lands leaves no log behind in the queue folder", async (
 
 		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1");
 		assert.equal(startedRuns(mac), 1, "the start reached Archon");
+		assert.ok(queueLogs(mac).length > 0, "the holder's log stands while its call runs");
 
-		for (let tries = 0; tries < 1000 && queueLogs(mac).length > 0; tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => queueLogs(mac).length === 0, "removed the holder's log once the start's call ended well");
 
 		assert.deepEqual(queueLogs(mac), [], "no holder log is left behind once the start's call ends well");
 	} finally {
@@ -1209,10 +1184,11 @@ void test("a holder's mark does not reach the Run it starts", async () => {
 
 		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
 
-		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1\n");
+		await waitFor(() => startedRuns(mac) >= 2, "started the queued Run");
 
-		assert.match(logOf(mac.logs.archon), /HOLDER=<absent>/, "a queued start hands Archon no holder mark either");
-		assert.doesNotMatch(logOf(mac.logs.archon), /HOLDER=\d{8}-/, "no Archon call carries a holder's queue entry as its mark");
+		const marks = logOf(mac.logs.archon).split("\n").filter((line) => line.startsWith("HOLDER="));
+		assert.ok(marks.length > 0, "Archon recorded the holder mark it was handed");
+		assert.deepEqual([...new Set(marks)], ["HOLDER=<absent>"], "no Archon call carries a holder's queue entry as its mark");
 	} finally {
 		await stopWaiters(mac);
 		rmSync(dirname(mac.home), { recursive: true, force: true });
@@ -1246,9 +1222,7 @@ void test("a Run paused at a Human gate holds no slot, and its resume takes a sl
 
 		await untilStarted(mac, "args=workflow run factory-build-gated");
 
-		for (let tries = 0; tries < 1000 && queuePids(mac).some(alive); tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => !queuePids(mac).some(alive), "stopped the paused Run's holder");
 
 		assert.deepEqual(queuePids(mac).filter(alive), [], "the paused Run's holder ended with its call, holding no slot");
 
@@ -1331,9 +1305,7 @@ void test("a Run Archon accepted and then failed sends no refusal Notice and kee
 
 		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
 
-		for (let tries = 0; tries < 1000 && queuePids(mac).some(alive); tries++) {
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
+		await waitFor(() => !queuePids(mac).some(alive), "stopped the Run's holder");
 
 		await new Promise<void>((resolve) => { setTimeout(resolve, 300); });
 		const notice = existsSync(notices) ? readFileSync(notices, "utf8") : "";

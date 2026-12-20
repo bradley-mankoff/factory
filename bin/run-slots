@@ -75,38 +75,57 @@ def run_cap(home):
     that cannot be read as a shell file, is said on stderr and gets the default.
     """
     profile = home / ".config" / "factory" / "profile"
-    if not profile.is_file(): return DEFAULT_RUNS
-    try: sourced = subprocess.run(["/bin/sh", "-c", 'unset MAX_RUNS; . "$1"; printf "\\n__MAX_RUNS__=%s\\n" "${MAX_RUNS-}"', "sh", str(profile)], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired): sourced = None
-    value = next((line[len("__MAX_RUNS__="):] for line in sourced.stdout.splitlines() if line.startswith("__MAX_RUNS__=")), None) if sourced is not None and sourced.returncode == 0 else None
+    if not profile.is_file():
+        return DEFAULT_RUNS
+    read = 'unset MAX_RUNS; . "$1"; printf "\\n__MAX_RUNS__=%s\\n" "${MAX_RUNS-}"'
+    try:
+        sourced = subprocess.run(["/bin/sh", "-c", read, "sh", str(profile)], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        sourced = None
+    value = None
+    if sourced is not None and sourced.returncode == 0:
+        value = next((line[len("__MAX_RUNS__="):] for line in sourced.stdout.splitlines() if line.startswith("__MAX_RUNS__=")), None)
     if value is None:
-        print(f"run-slots: the Profile at {profile} could not be read as a shell file, so {DEFAULT_RUNS} Runs build at once", file=sys.stderr, flush=True); return DEFAULT_RUNS
+        print(f"run-slots: the Profile at {profile} could not be read as a shell file, so {DEFAULT_RUNS} Runs build at once", file=sys.stderr, flush=True)
+        return DEFAULT_RUNS
     digits = value.strip().lstrip("+")
-    if digits.isascii() and digits.isdigit() and int(digits) > 0: return int(digits)
-    if digits: print(f"run-slots: the Profile at {profile} names MAX_RUNS='{value.strip()}', which is not a positive whole number, so {DEFAULT_RUNS} Runs build at once", file=sys.stderr, flush=True)
+    if digits.isascii() and digits.isdigit() and int(digits) > 0:
+        return int(digits)
+    if digits:
+        print(f"run-slots: the Profile at {profile} names MAX_RUNS='{value.strip()}', which is not a positive whole number, so {DEFAULT_RUNS} Runs build at once", file=sys.stderr, flush=True)
     return DEFAULT_RUNS
 
 
-def bead_in(args):
-    """The Bead a start's message names (`<pane> · <bead id>`), or "" when it names none."""
-    message = next((arg for arg in args if " · " in arg), "")
+def message_in(args):
+    """The message a start's arguments carry, or "" when they carry none."""
+    return next((arg for arg in args if " · " in arg), "")
+
+
+def bead_in(message):
+    """The Bead a start's message ends in (`<pane> · <bead id>`), or "" when it ends in none."""
     tail = message.rsplit(" · ", 1)[-1] if message else ""
-    return (tail if BEAD_LIKE.match(tail) and "-" in tail else ""), message
+    return tail if BEAD_LIKE.match(tail) and "-" in tail else ""
 
 
-def priorities(bead, cache={}):
+def priorities(bead):
     """(the Bead's priority, its Epic's) through bd; P2 for whatever bd cannot answer."""
+    cache = {}
     def show(one):
         if one not in cache:
             try:
-                answered = subprocess.run(["bd", "show", one, "--json"], capture_output=True, text=True, timeout=15); data = json.loads(answered.stdout) if answered.returncode == 0 else None
-            except (OSError, ValueError, subprocess.TimeoutExpired): data = None
-            found = data[0] if isinstance(data, list) and data else data; cache[one] = found if isinstance(found, dict) else {}
+                answered = subprocess.run(["bd", "show", one, "--json"], capture_output=True, text=True, timeout=15)
+                data = json.loads(answered.stdout) if answered.returncode == 0 else None
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                data = None
+            found = data[0] if isinstance(data, list) and data else data
+            cache[one] = found if isinstance(found, dict) else {}
         return cache[one]
     def number(one):
-        priority = show(one).get("priority"); return priority if isinstance(priority, int) and 0 <= priority <= 4 else 2
+        priority = show(one).get("priority")
+        return priority if isinstance(priority, int) and 0 <= priority <= 4 else 2
     def epic_of(current):
-        epic = os.environ.get("FACTORY_EM_EPIC", ""); return number(epic) if epic and show(epic).get("issue_type") == "epic" else 2
+        epic = os.environ.get("FACTORY_EM_EPIC", "")
+        return number(epic) if epic and show(epic).get("issue_type") == "epic" else 2
     if not bead: return 2, epic_of("")
     own, current = number(bead), bead
     for _ in range(100):
@@ -121,7 +140,8 @@ def priorities(bead, cache={}):
 
 def start_names(args):
     """What a start is called and the pane that asked, read from its arguments alone."""
-    bead, message = bead_in(args)
+    message = message_in(args)
+    bead = bead_in(message)
     workflow = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "run" else ""
     verb = args[1] if len(args) > 1 and args[0] == "workflow" and args[1] in ANSWER_LINES else ""
     target = args[2] if verb and len(args) > 2 and not args[2].startswith("-") else ""
@@ -269,7 +289,7 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
                 try:
                     answered = subprocess.run([archon, "workflow", "get", target, "--json"], capture_output=True, text=True, timeout=60); record = json.loads(answered.stdout) if answered.returncode == 0 else None
                 except (OSError, ValueError, subprocess.TimeoutExpired): record = None
-                bead = bead_in([(record or {}).get("user_message", "")])[0] if isinstance(record, dict) else ""
+                bead = bead_in((record or {}).get("user_message", "")) if isinstance(record, dict) else ""
             bead_priority, epic_priority = priorities(bead); prioritised = True
             with queue_locked(folder): update_entry(folder, entry, bead=bead, bead_priority=bead_priority, epic_priority=epic_priority, priorities_done=True)
             continue
@@ -290,9 +310,12 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
             try: child = subprocess.Popen([archon, *clean_args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=clean_env)
             except OSError as error: print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
             while child is not None and child.poll() is None and not accepted:
-                text, offset = new_output(log_path, offset); accepted = accepted or accepted_by(verb, text)
-                if accepted: update_entry(folder, entry, state="accepted", accepted=accepted)
-                time.sleep(poll) if not accepted else None
+                text, offset = new_output(log_path, offset)
+                accepted = accepted or accepted_by(verb, text)
+                if accepted:
+                    update_entry(folder, entry, state="accepted", accepted=accepted)
+                if not accepted:
+                    time.sleep(poll)
             if child is not None:
                 text, offset = new_output(log_path, offset); accepted = accepted or accepted_by(verb, text)
                 status = child.wait(); code = 128 - status if status < 0 else status
@@ -326,7 +349,7 @@ def main(argv):
         try: order = int(os.environ[HOLDER_ENV])
         except ValueError: order = 0
         return holder_main(folder, slots_dir, order, archon, args, cap, poll)
-    who, _, _, _, _, _ = start_names(args)
+    who = start_names(args)[0]
     with queue_locked(folder):
         counter = folder / "seq"
         try: order = int(counter.read_text().strip() or "0") + 1
@@ -356,7 +379,11 @@ def main(argv):
                 place = next((i + 1 for i, (path, _) in enumerate(waiting) if path == entry), None); holders = running_holders(found)
                 if place is not None: update_entry(folder, entry, reported="queued")
             if place is not None:
-                print(f"archon: queued for a free Run slot: {who} is place {place} of {len(waiting)} in the queue; {cap} Runs may build at once and {len(holders)} already do" + (f", held by {'; '.join(holders)}" if holders else "") + f"; it starts by itself when a slot frees; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
+                line = f"archon: queued for a free Run slot: {who} is place {place} of {len(waiting)} in the queue; "
+                line += f"{cap} Runs may build at once and {len(holders)} already do" + (f", held by {'; '.join(holders)}" if holders else "")
+                line += f"; it starts by itself when a slot frees; its log is at {log_path}."
+                print(line, file=sys.stderr, flush=True)
+                return 0
         if holder.poll() is not None:
             told = terminal(read_entry(entry))
             if told is not None: return told

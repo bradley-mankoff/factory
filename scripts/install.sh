@@ -1022,13 +1022,13 @@ if [ "\${1:-}" = workflow ] && [ "\${2:-}" = resume ] && [ "\$#" -ge 3 ]; then
 	fi
 fi
 if [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ] && [ "\$3" != factory-register ]; then
-	run_capped=
+	dry_run=
 	for arg in "\$@"; do
 		case \$arg in
-		--dry-run | --dry-run=*) run_capped=1 ;;
+		--dry-run | --dry-run=*) dry_run=1 ;;
 		esac
 	done
-	if [ -z "\$run_capped" ] && [ -x "$factory/bin/run-slots" ]; then
+	if [ -z "\$dry_run" ] && [ -x "$factory/bin/run-slots" ]; then
 		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
 	fi
 fi
