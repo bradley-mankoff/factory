@@ -93,15 +93,17 @@ archon_version=0.19.0
 build_pi_version=1.9.0
 manager_pi_version=1.10.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.1,
-# which is upstream 0.13.3 plus one commit making bundledClaudeExecutable() find the Claude
-# Agent SDK by walking up from its own folder. The fork exists because Archon 0.19.0 runs Run
-# nodes inside its compiled program, where the stock lookup by bare name fails and every
-# Claude call falls to the next model. Drop the fork for upstream when upstream fixes it
-# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.3 needs pi
-# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
-# Managers' 1.10.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.1
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.3,
+# which is upstream 0.13.3 plus three commits: one making bundledClaudeExecutable() find the
+# Claude Agent SDK by walking up from its own folder, one giving a bash call that names no
+# timeout 1800 seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2),
+# and one correcting the fork README's bash-timeout sentence to 1800 seconds. The fork
+# exists because Archon 0.19.0 runs Run nodes inside its compiled program, where the stock
+# lookup by bare name fails and every Claude call falls to the next model. Drop the fork for
+# upstream when upstream fixes it (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
+# Upstream 0.13.3 needs pi >=1.5.1 with no ceiling, so the fork runs under both the build
+# set's pi 1.9.0 and the Managers' 1.10.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
