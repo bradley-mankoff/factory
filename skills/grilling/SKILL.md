@@ -50,6 +50,27 @@ Word each question so "yes" accepts your recommended answer. The Human may answe
 
 The Human often reads rounds on a phone, so keep each question and its context to a few short lines in plain words, with choices as a short list and no tables.
 
+## What a question may ask
+
+Before asking, name for each choice what the Human would notice: what they get, wait for, pay, risk, or must do themselves. A question with nothing noticeable on any side is not the Human's: decide it yourself, for the widest compatibility, the least delay and the lowest cost, and record it on the Epic. Ask only what changes something the Human would notice.
+
+A question the Human sees states each choice as its consequence: the delay, cost, risk, who must act, or what breaks. Name a technical part only where the Human meets it directly, and keep your recommendation.
+
+- **Not asked, decided by the Manager:** "Should every squash landing push guarded, naming the commit the branch must still be on?" Nothing the Human would notice changes: a guarded push costs nothing when nothing moved, and it only stops a push that would have overwritten someone's work. The Manager decides yes and records it.
+- **Asked, badly:** "Should the exact landing be the only Epic landing on every Mac, with no Profile setting to turn it off?" The Human cannot weigh a Profile setting or an exact landing.
+- **Asked, well, the same decision restated:** "An Epic's final review takes about 25 minutes. If other work lands on main meanwhile, stop and review again (nothing lands that a reviewer did not read; it lands about 25 minutes later and pays for one more review, a few times a week at most), or land anyway once the tests pass (no delay, but a clash the tests miss can reach main unread). Which?" ➡️ Stop and review again: the delay is small and rare.
+
+For each round, put the decisions you made without asking in one comment on the Epic, one line each naming the question, the choice and the reason:
+
+```bash
+bd comments add <epic id> "Decided without asking, Round 1:
+- <the question>: <the choice>, because <the reason>."
+```
+
+The Spec lists those decisions under Implementation Decisions as the Manager's own, so the Human can read or overturn each one.
+
+Grilling stays with a Manager on a strong model: never hand a round, or the judging of what the Human would notice, to a Scout, a Run or an Epic Manager.
+
 ## Reaching the Human
 
 Each round needs a Bead to live on, so settle first which Epic the rounds go on. An Epic Owner grills on its own Epic, and any caller handed an Epic grills on that Epic and opens no other: that Epic already exists, with its short name. Only when no Epic was handed over, as when a Project Manager plans an Epic with no Owner, open the Idea's Epic before the first round. Find the project's root Bead first: the Epic labelled `project-root` with no parent. From `bd list --all --label project-root --json`, take the labelled Epic that has no `parent`: a Bead made under the root by hand can inherit the root's label, and it is not the root. Then open the Epic under the project's root Bead: `bd create --type=epic --parent=<root id> --no-inherit-labels --title="<the Idea in a few words>"`. Give that Epic its short name at once with `bd update <epic id> --set-metadata short_name="..."`: two to four words in the project's own words, naming what the Epic is about rather than restating its title, since an Epic Manager's tab shows that short name and nothing else. A new Epic's id gains one part, as fac-k2m.4; existing ids do not change. The `to-spec` skill writes the Spec into the Epic the rounds went on once the interview ends.
@@ -60,7 +81,7 @@ Put each round to the Human as an Ask on that Epic: `factory ask <epic id> grill
 
 Finding facts is your job, never the Human's; do not ask the Human anything you could look up. When a frontier question needs a fact, look it up yourself: read the code, the Beads or the docs, or run a command. For a fact that needs long reading (how the Idea fits a large codebase, what a library does), hand the reading off so your own context stays on the interview. When you need the answer before you can go on, send a sub-agent (in pi, the `subagent` tool with the `scout` agent), which waits and hands back a short answer and the path of its findings file. When the answer can wait, start a research Workflow in the background with `archon workflow run factory-research --detach "<the question>"`, pushing the branch first, because a Run starts from the branch as GitHub has it; the wrapper adds `--base` on a worktree Mac; its Notice arrives in this conversation with a short answer and the path of its findings file; do not wait on it: only the questions that depend on its answer wait; ask the rest of the frontier now. Either way, read the findings file only as far as you need.
 
-The decisions are the Human's. Put each one to the Human and wait for the answer.
+The decisions that change something the Human would notice are the Human's. Put each one to the Human and wait for the answer; decide the rest yourself and record it on the Epic, as above.
 
 ## When it ends
 
