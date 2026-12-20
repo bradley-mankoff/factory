@@ -1032,15 +1032,18 @@ fi
 # names none): every fresh or adopting start and every resume goes through bin/run-slots,
 # which leaves a background holder holding one slot lock, starts the Run under Archon's
 # own detached owner so `archon workflow cancel` can stop it, and waits on it in the
-# foreground for the Run's whole life. A call is accepted only on Archon's own output (a
+# foreground for the Run's whole life. A holder told to stop cancels its Run first and
+# keeps the slot until Archon no longer lists it; a SIGKILL cannot be caught, so its slot
+# frees at once and its Run keeps building uncounted, and `archon workflow cancel` is the
+# way to stop a Run. A call is accepted only on Archon's own output (a
 # start's transcript or Run id line naming its Run id, or a detached resume's acceptance
 # line); the call returns after its holder reports that Archon accepted it, refused it,
 # or its place in the queue, saying started with the Run's id only when accepted, queued
-# with its place otherwise, and refusing with Archon's error and a nonzero exit, naming
-# which starts hold the slots and where the holder's log is. A queued holder starts the
-# Run by itself when a slot frees, through the same Archon call below, and leaves the
-# starting pane a line naming the Run id once it does. The holder removes its log once
-# Archon accepted the call, even when the Run later fails, and keeps it only when Archon
+# with its place otherwise, and refusing with Archon's error and a nonzero exit; a queued
+# line names which starts hold the slots and where the holder's log is. A queued holder
+# starts the Run by itself when a slot frees, through the same Archon call below, and
+# leaves the starting pane a line naming the Run id once it does. The holder removes its
+# log once Archon accepted the call, even when the Run later fails, and keeps it only when Archon
 # refused it; a refusal of a start already reported queued leaves a Notice in the
 # starting pane naming the refusal and that log (an accepted call sends nothing else
 # from the holder). A Run paused at a Human gate holds no slot, and its resume takes one

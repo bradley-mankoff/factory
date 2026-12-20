@@ -168,15 +168,18 @@ FULL_CHECKS=2
 # Every Run start and resume through the archon wrapper goes through bin/run-slots, which
 # leaves a background holder per start holding one of these slots — a lock on one file
 # under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
-# the operating system frees the slot when the holder ends for any reason. The holder
-# starts the Run under Archon's own detached owner, so `archon workflow cancel` can stop
-# it, and waits on it in the foreground for the Run's whole life, machine-wide across
-# every project, research Runs and epic reviews included, so the Mac stays responsive. A
+# the operating system frees the slot when the holder ends. The holder starts the Run
+# under Archon's own detached owner, so `archon workflow cancel` can stop it, and waits
+# on it in the foreground for the Run's whole life, machine-wide across every project,
+# research Runs and epic reviews included, so the Mac stays responsive. A holder told to
+# stop (SIGTERM, SIGINT, SIGHUP) cancels its Run first and keeps the slot until Archon
+# no longer lists it; a SIGKILL cannot be caught, so its slot frees at once and its Run
+# keeps building uncounted, and `archon workflow cancel` is the way to stop a Run. A
 # call is accepted only on Archon's own output, and the starting call returns after its
 # holder reports that Archon accepted it, refused it, or its place in the queue: started
 # with the Run's id only when accepted, queued with its place otherwise, and a refusal
-# with Archon's error and a nonzero exit. The line names which starts hold the slots and
-# the holder's log; a start that finds every slot held leaves its holder waiting in one
+# with Archon's error and a nonzero exit. A queued line names which starts hold the slots
+# and the holder's log; a start that finds every slot held leaves its holder waiting in one
 # queue in order of its Bead's priority, then its Epic's, then the order it asked (a
 # start whose priorities are not read yet waits behind every start that has them), and
 # the holder starts the Run by itself when a slot frees and leaves the starting pane a
