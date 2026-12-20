@@ -1032,10 +1032,12 @@ fi
 # names none): every fresh or adopting start and every resume goes through bin/run-slots,
 # which leaves a background holder holding one slot lock, starts the Run under Archon's
 # own detached owner so `archon workflow cancel` can stop it, and waits on it in the
-# foreground for the Run's whole life. A holder told to stop cancels its Run first and
-# keeps the slot until Archon no longer lists it; a SIGKILL cannot be caught, so its slot
-# frees at once and its Run keeps building uncounted, and `archon workflow cancel` is the
-# way to stop a Run. A call is accepted only on Archon's own output (a
+# foreground for the Run's whole life. Once Archon accepted the Run, the holder ignores
+# SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
+# been resumed: the Run's process dies with the session and the SIGKILL that follows
+# frees the slot then. `archon workflow cancel` is the way to stop a Run; a SIGKILL
+# cannot be caught, so its slot frees at once and its Run keeps building uncounted. A
+# call is accepted only on Archon's own output (a
 # start's transcript or Run id line naming its Run id, or a detached resume's acceptance
 # line); the call returns after its holder reports that Archon accepted it, refused it,
 # or its place in the queue, saying started with the Run's id only when accepted, queued

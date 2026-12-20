@@ -17,11 +17,13 @@ the process `archon workflow cancel` can stop, and waits on it in the foreground
 the Run's whole life, so the operating system frees the slot when the holder ends: the
 Run finishes, pauses (a paused Run uses no machine and holds no slot; its resume takes
 one like any start), or the Mac restarts. No record of a slot is ever written or
-pruned, because the lock is the slot. A holder told to stop (SIGTERM, SIGINT, SIGHUP)
-cancels its Run first and keeps the slot until Archon no longer lists the Run, retrying
-its wait, so a stopped Run never outlives its slot. A SIGKILL cannot be caught: its
-slot frees at once while its Run keeps building uncounted, which is why `archon
-workflow cancel` is the way to stop a Run.
+pruned, because the lock is the slot. Once Archon accepted the Run, the holder ignores
+SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
+been resumed: the Run's own process dies with the session, and the SIGKILL that
+follows frees the slot at the same moment. `archon workflow cancel` is the way to stop
+a Run: the holder sees the cancel through its wait and exits, freeing the slot. A
+SIGKILL cannot be caught: its slot frees at once while its Run keeps building
+uncounted.
 
 The holder writes its own queue entry naming its own pid and does every slow lookup
 itself (bd priorities, a resumed Run's Bead), so a starter killed early leaves
@@ -314,9 +316,13 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
     clean_args = [arg for arg in args if arg not in ("--detach", "--json")]
     child = None
     def forward(signum, _frame):
+        # Before Archon accepted the Run a stop signal ends the holder; after it, the
+        # holder ignores the signal, so a logout or restart never cancels a Run that
+        # could have been resumed. `archon workflow cancel` is the way to stop a Run.
+        if accepted: return
         signalled.append(signum)
         if child is not None and child.poll() is None: child.send_signal(signum)
-        elif not accepted: raise SystemExit(128 + signum)
+        elif child is None: raise SystemExit(128 + signum)
     for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name): signal.signal(getattr(signal, name), forward)
     try:
@@ -332,17 +338,16 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
             if reported == "queued": tell(pane, f"run-slots: the {who} you queued is now Run {accepted}, holding a Run slot.")
             log_path.unlink(missing_ok=True)
             # Let the slot go when the Run ends or pauses; a paused Run uses no machine.
-            # A signal after acceptance stops the Run: the wait is woken, the Run is
-            # cancelled, and the wait is retried while Archon still lists it. SIGKILL
-            # cannot be caught, so its slot frees at once and its Run keeps building
-            # uncounted: `archon workflow cancel` is the way to stop a Run.
+            # Stop signals are ignored here, so only the Run's own end frees the slot,
+            # and a wait that ends early on an error is retried while Archon still
+            # lists the Run. SIGKILL cannot be caught, so its slot frees at once and
+            # its Run keeps building uncounted: `archon workflow cancel` is the way to
+            # stop a Run.
             while True:
                 child = subprocess.Popen([archon, "workflow", "wait", accepted], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=clean_env)
                 child.wait()
-                if not signalled and child.returncode == 0: break
-                if signalled:
-                    subprocess.run([archon, "workflow", "cancel", accepted], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=clean_env); signalled.clear()
-                if not listed_running(archon, accepted, clean_env) and not signalled: break
+                if child.returncode == 0: break
+                if not listed_running(archon, accepted, clean_env): break
                 time.sleep(poll)
         else:
             excerpt = error_excerpt(log_path, archon_offset)

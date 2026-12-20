@@ -424,6 +424,9 @@ case "$waitee_args" in
 	# cancel touches ARCHON_STUB_CANCEL_FILE, shows a Human gate with
 	# ARCHON_STUB_GATE_PAUSES, or fails the Run with ARCHON_STUB_FAIL_AFTER_SECONDS.
 	if [ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ]; then printf 'Workflow paused — waiting for approval\\n'; exit 0; fi
+	# A test listing the Run as running in ARCHON_STUB_STATUS_FILE keeps the wait
+	# running too, so a holder never sees the Run end before Archon stops listing it.
+	if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then while [ -e "$ARCHON_STUB_STATUS_FILE" ]; do sleep 0.05; done; fi
 	if [ -n "\${ARCHON_STUB_CANCEL_FILE-}" ]; then while [ ! -e "$ARCHON_STUB_CANCEL_FILE" ]; do sleep 0.05; done; fi
 	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
 	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }

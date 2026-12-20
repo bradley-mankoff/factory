@@ -29,7 +29,7 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    it, at the cap that it is queued with its place and which starts hold the slots, and
    refusing with Archon's error and a nonzero exit when Archon refused it. Its detached
    holder starts the Run by itself when a slot frees, under Archon's own detached owner
-   so `archon workflow cancel <run id>` can stop it, waits on it in the foreground for
+   so `archon workflow cancel <run id>` is the way to stop it, waits on it in the foreground for
    the Run's whole life, and leaves a Notice here naming the Run id once a queued start
    begins: treat a queued line as started-and-waiting, never as a Run to re-issue, and
    do not wait on the call; write step 5's comment when that Notice names the Run id.

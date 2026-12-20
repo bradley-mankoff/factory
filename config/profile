@@ -171,11 +171,13 @@ FULL_CHECKS=2
 # the operating system frees the slot when the holder ends. The holder starts the Run
 # under Archon's own detached owner, so `archon workflow cancel` can stop it, and waits
 # on it in the foreground for the Run's whole life, machine-wide across every project,
-# research Runs and epic reviews included, so the Mac stays responsive. A holder told to
-# stop (SIGTERM, SIGINT, SIGHUP) cancels its Run first and keeps the slot until Archon
-# no longer lists it; a SIGKILL cannot be caught, so its slot frees at once and its Run
-# keeps building uncounted, and `archon workflow cancel` is the way to stop a Run. A
-# call is accepted only on Archon's own output, and the starting call returns after its
+# research Runs and epic reviews included, so the Mac stays responsive. Once Archon
+# accepted the Run, the holder ignores SIGTERM, SIGINT and SIGHUP, so a logout or
+# restart never cancels a Run that could have been resumed: the Run's process dies with
+# the session, and the SIGKILL that follows frees the slot then. `archon workflow cancel`
+# is the way to stop a Run; a SIGKILL cannot be caught, so its slot frees at once and its
+# Run keeps building uncounted. A call is accepted only on Archon's own output, and the
+# starting call returns after its
 # holder reports that Archon accepted it, refused it, or its place in the queue: started
 # with the Run's id only when accepted, queued with its place otherwise, and a refusal
 # with Archon's error and a nonzero exit. A queued line names which starts hold the slots
