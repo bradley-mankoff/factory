@@ -529,3 +529,24 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	assert.doesNotMatch(spec, /until the Project Manager's answer Notice arrives/, "the spec no longer waits on the Project Manager's answer unqualified");
 	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
 });
+
+void test("every Manager file that starts or resumes a Run says what a queued start does at the Mac's building cap (fac-as77.105.1)", () => {
+	const files: Array<[string, string]> = [
+		["instructions.md (Project Manager)", pm()],
+		["eo.md (Epic Owner)", eo()],
+		["em.md (Epic Manager)", em()],
+	];
+
+	for (const [name, text] of files) {
+		const flatText = flat(text);
+		assert.match(flatText, /MAX_RUNS/, `${name} names the Profile's MAX_RUNS cap`);
+		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
+		assert.match(flatText, /detached holder/, `${name} says a detached holder starts it by itself`);
+		assert.match(flatText, /slot lock/, `${name} says the holder runs the call under a slot lock`);
+		assert.match(flatText, /returns/, `${name} says what the call returns`);
+		assert.match(flatText, /names the holder's log/, `${name} says the line names the holder's log`);
+		assert.match(flatText, /removes once Archon accepted the call/, `${name} says the holder removes its log once Archon accepted the call`);
+		assert.match(flatText, /keeps only when Archon refused it/, `${name} says the log stays only when Archon refused it`);
+		assert.match(flatText, /Notice .* names/, `${name} says a Notice names the refusal and the log`);
+	}
+});
