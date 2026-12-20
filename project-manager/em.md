@@ -34,8 +34,9 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    the holder removes once Archon accepted the call, even when the Run later fails, and
    keeps only when Archon refused it, a later refusal leaving a Notice in this pane that
    names it and that log; an accepted call sends nothing from the holder. A Run paused at a Human
-   gate holds no slot, and its resume and its gate answer (`approve`/`reject`, with which
-   `factory answer` resumes it) take one like any start (fac-as77.105.1).
+   gate holds no slot, and its resume takes one like any start; a gate answer
+   (`approve`/`reject`, with which `factory answer` resumes it) goes straight to Archon
+   and takes no slot, so an answer is never queued (fac-as77.105.1).
    `start` names this pane `pm-<folder>` for the checkout `start` was run in (an EM's pane is
    `em-<project>-<epic id>`), and exports that name as `FACTORY_PM_AGENT`. The Workflows read the Bead from the end of
    that message, so the last field must be its id. A Run's last node reads your pane from the

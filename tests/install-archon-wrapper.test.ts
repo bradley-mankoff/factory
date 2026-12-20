@@ -919,7 +919,6 @@ void test("a factory-register start never waits, even at the cap", async () => {
 		await untilStarted(mac, "args=workflow run factory-build");
 
 		const args = wrapperArgs(mac, ["workflow", "run", "factory-register", "--no-wait", "register"], {
-			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 		});
 
@@ -950,7 +949,6 @@ void test("a dry run never waits, even at the cap", async () => {
 
 		const args = wrapperArgs(mac, ["workflow", "run", "factory-build", "--dry-run", "--detach", "pm-repo · fac-epic.1"], {
 			PATH: bdOnPath(mac),
-			ARCHON_STUB_RUNS_FILE: join(dirname(mac.home), "running.json"),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 		});
 
@@ -1054,6 +1052,7 @@ void test("a queued start Archon refuses leaves a Notice naming the error and th
 
 		assert.ok(refusal.test(notice), "a Notice was left for the pane that queued the start");
 		assert.match(notice, /stub Archon refuses this call/, "the Notice names Archon's refusal");
+		assert.doesNotMatch(notice, /queued for a free Run slot/, "the Notice quotes Archon, not the holder's own queue line");
 		assert.match(notice, /\.log/, "the Notice names the kept log");
 
 		assert.ok(queueLogs(mac).length > 0, "the refused start's log is kept");
@@ -1100,7 +1099,7 @@ void test("a refused gate answer exits nonzero with Archon's refusal, so factory
 	// a gate Archon refuses (already answered, or a cancelled Run) must exit nonzero with
 	// Archon's error, as it did before the cap, never a zero 'started' line
 	// (fac-as77.105.1).
-	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
@@ -1108,16 +1107,12 @@ void test("a refused gate answer exits nonzero with Archon's refusal, so factory
 
 		const refused = runWrapper(mac, ["workflow", "approve", "77777777-9999", "--detach"], {
 			PATH: bdOnPath(mac),
-			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
-			FACTORY_RUN_POLL_SECONDS: "0.05",
-			ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-epic.1" }),
 			ARCHON_STUB_REFUSES: "workflow approve",
 		});
 
 		assert.notEqual(refused.status, 0, "the refused gate answer exits nonzero");
-		assert.match(refused.stderr, /Archon never started approve of Run 77777777/, "the refusal names the answer");
-		assert.match(refused.stderr, /stub Archon refuses this call/, "the refusal quotes Archon");
-		assert.doesNotMatch(refused.stderr, /Approved workflow/, "nothing says the gate was answered");
+		assert.match(refused.stderr, /stub Archon refuses this call/, "Archon's refusal reaches the caller");
+		assert.doesNotMatch(refused.stdout, /Approved workflow/, "nothing says the gate was answered");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -1277,39 +1272,37 @@ void test("a Run paused at a Human gate holds no slot, and its resume takes a sl
 	}
 });
 
-void test("approving a Human gate beyond the cap is queued and takes a slot like a resume", async () => {
-	// factory answer resumes a gate with `archon workflow approve <run> --detach`, so that
-	// call goes through the cap too: with MAX_RUNS=1 held, it returns at once queued and
-	// its holder approves the gate by itself when the slot frees (fac-as77.105.1).
+void test("approving a Human gate at the cap goes straight to Archon and takes no slot", async () => {
+	// factory answer resumes a gate with `archon workflow approve <run> --detach`. A gate
+	// answer uses no machine of its own, and the landing that follows holds a full-check
+	// slot: the answer is never queued behind the Run cap, even with every slot held
+	// (fac-as77.105.1).
 	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const env = {
+		const holding = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
 			PATH: bdOnPath(mac),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 			FACTORY_RUN_POLL_SECONDS: "0.05",
 			ARCHON_STUB_SLOW_SECONDS: "8",
-		};
-
-		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
-		await untilStarted(mac, "args=workflow run factory-build");
-
-		const queued = runWrapper(mac, ["workflow", "approve", "77777777-9999", "--detach"], {
-			...env,
-			ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-epic.1" }),
 		});
 
-		assert.equal(queued.status, 0, "the queued approve returns at once, well");
-		assert.match(queued.stderr, /queued for a free Run slot/, "the approve is queued at the cap");
-		assert.match(queued.stderr, /held by factory-build Run for Bead fac-epic\.1/, "the queued line names the holder");
-		assert.doesNotMatch(logOf(mac.logs.archon), /args=workflow approve /, "Archon was not asked to approve yet");
+		assert.match(holding.stderr, /started factory-build Run for Bead fac-epic\.1/, "the holding start took the one slot");
+		await untilStarted(mac, "args=workflow run factory-build");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		const answered = runWrapper(mac, ["workflow", "approve", "77777777-9999", "--detach"], {
+			PATH: bdOnPath(mac),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+		});
 
-		await untilStarted(mac, "args=workflow approve 77777777-9999");
+		assert.equal(answered.status, 0, "the gate answer returns well");
+		assert.doesNotMatch(answered.stderr, /queued for a free Run slot/, "the answer is never queued behind the cap");
+		assert.match(logOf(mac.logs.archon), /args=workflow approve 77777777-9999/, "Archon was asked to approve at once");
+		assert.equal(queuePids(mac).length, 1, "the answer leaves no holder of its own");
 	} finally {
 		await stopWaiters(mac);
 		rmSync(dirname(mac.home), { recursive: true, force: true });

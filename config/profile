@@ -165,7 +165,7 @@ LANDING=pull-request
 FULL_CHECKS=2
 
 # How many Runs may build at the same moment on this Mac. Default: 4, the value below.
-# Every Run start, resume and gate answer (approve/reject) through the archon wrapper goes through bin/run-slots, which
+# Every Run start and resume through the archon wrapper goes through bin/run-slots, which
 # leaves a background holder per start holding one of these slots — a lock on one file
 # under ~/.local/share/factory/run-slots, the way bin/full-check holds a check slot, so
 # the operating system frees the slot when the holder ends for any reason — and running
@@ -182,9 +182,10 @@ FULL_CHECKS=2
 # queued start refused later leaves a Notice in the starting pane naming the refusal and
 # that log (an accepted call sends nothing from the holder). The holder writes its own
 # queue entry and does every slow lookup itself, so a starter killed early leaves
-# nothing behind. A Run paused at a Human gate holds no slot, and its resume and its
-# gate answer take one like any start. A registration Run and a dry run start nothing
-# and never wait.
+# nothing behind. A Run paused at a Human gate holds no slot, and its resume takes
+# one like any start; a gate answer (approve/reject, with which factory answer resumes
+# it) goes straight to Archon and takes no slot, so an answer is never queued. A
+# registration Run and a dry run start nothing and never wait.
 # Hand-edited; no setup step writes it.
 MAX_RUNS=4
 

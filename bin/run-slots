@@ -4,40 +4,40 @@
     run-slots -- <archon> <args...>
 
 The archon wrapper runs every `archon workflow run` (fresh or adopting) and every
-`archon workflow resume`/`approve`/`reject` through this helper, the one place the
-Mac's building cap (fac-as77.105.1) is enforced: at most the Profile's MAX_RUNS Runs —
-four when it names none — may build at once across every project, research Runs and
-epic reviews included.
+`archon workflow resume` through this helper, the one place the Mac's building cap
+(fac-as77.105.1) is enforced: at most the Profile's MAX_RUNS Runs — four when it names
+none — may build at once across every project, research Runs and epic reviews included.
+A gate answer (`workflow approve`/`reject`, which `factory answer` gives) goes straight
+to Archon and takes no slot: an answer is never queued.
 
 Every start leaves a detached holder that holds one building slot — a lock on one of
 the MAX_RUNS slot files in ~/.local/share/factory/run-slots, the way bin/full-check
 holds a full-check slot — and runs the Archon call in the foreground for the Run's
 whole life, so the operating system frees the slot when the holder ends for any
 reason: the Run finishes, pauses at a Human gate (a paused Run uses no machine and
-holds no slot; its resume, and `factory answer`'s approve/reject of its gate, take
-one like any start), the holder is killed, or the Mac restarts. No record of a slot
-is ever written or pruned, because the lock is the slot.
+holds no slot; its resume takes one like any start), the holder is killed, or the Mac
+restarts. No record of a slot is ever written or pruned, because the lock is the slot.
 
 The holder writes its own queue entry naming its own pid and does every slow lookup
-itself (bd priorities, a resumed or gate-answered Run's Bead), so a starter killed
-early leaves nothing behind and loses no start. It accepts a call only on Archon's own
-output: the transcript line that names a new Run's id, or the acceptance line a
-resume, approve or reject prints. The holder writes each state it reaches to its
-entry (waiting, holding a slot, accepted, ended or refused with Archon's error), and
-the starting call waits for accepted, refused or waiting: it says `started` only when
-Archon accepted the call, `queued` with its place otherwise, and refuses with Archon's
-error and a nonzero exit when Archon refused it, so no Manager's bash tool blocks on
-the queue and `factory answer` still sees a refused gate answer. A queued start whose
-holder is later refused by Archon gets a Notice through bin/tell-pm in the starting
-pane naming the error and the kept log; a call Archon accepted sends nothing from the
-holder, even when its Run later fails (bin/finish reports that), and its log is
-removed. No variable the holder uses reaches the Run.
+itself (bd priorities, a resumed Run's Bead), so a starter killed early leaves
+nothing behind and loses no start. It accepts a call only on Archon's own output: the
+transcript line that names a new Run's id, or the acceptance line a resume prints.
+The holder writes each state it reaches to its entry (waiting, holding a slot,
+accepted, ended or refused with Archon's error), and the starting call waits for
+accepted, refused or waiting: it says `started` only when Archon accepted the call,
+`queued` with its place otherwise, and refuses with Archon's error and a nonzero exit
+when Archon refused it, so no Manager's bash tool blocks on the queue. A queued start
+whose holder is later refused by Archon gets a Notice through bin/tell-pm in the
+starting pane naming the error and the kept log; a call Archon accepted sends nothing
+from the holder, even when its Run later fails (bin/finish reports that), and its log
+is removed. A refusal quotes Archon's own last words, never the holder's queue lines
+before them. No variable the holder uses reaches the Run.
 
 When no slot is free, holders wait in one queue on disk — one entry file per start in
 ~/.local/share/factory/run-queue, naming the holder's pid — in order of their Bead's
 priority, then their Epic's, then the order they asked, and only the queue's head
 takes a freed slot. A start asks bd for its priorities only when it must wait; a
-resumed or gate-answered Run's Bead is read from the message it was started with, and
+resumed Run's Bead is read from the message it was started with, and
 a Bead bd cannot answer for counts as the P2 a root Bead with no priority counts as
 elsewhere. An entry whose holder has died is removed by the next holder or start
 that reads the queue, so nothing waits forever behind the dead. Decisions about the
@@ -61,9 +61,9 @@ from pathlib import Path
 DEFAULT_RUNS, DEFAULT_POLL, HOLDER_ENV = 4, 2.0, "FACTORY_RUN_HOLDER"
 BEAD_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 # Archon's own acceptance: a start names its new Run in the transcript path, and a
-# resume or gate answer prints one of these lines before it touches the Run.
+# resume prints its acceptance line before it touches the Run.
 START_LINE = re.compile(r"Transcript:\s*\S*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl")
-ANSWER_LINES = {"resume": re.compile(r"^Resuming workflow:"), "approve": re.compile(r"^Approved workflow:"), "reject": re.compile(r"^Rejected workflow:")}
+ANSWER_LINES = {"resume": re.compile(r"^Resuming workflow:")}
 
 
 def run_cap(home):
@@ -205,10 +205,16 @@ def running_holders(found):
     return [held.get("who", "another Run") for _, held in found if held.get("state") in ("running", "accepted")]
 
 
-def error_excerpt(log_path, limit=240):
-    """The last lines Archon wrote, for a refusal or a Notice."""
-    try: lines = [line.strip() for line in log_path.read_text(errors="replace").splitlines() if line.strip()]
+def error_excerpt(log_path, start=0, limit=240):
+    """The last lines Archon wrote after start, for a refusal or a Notice.
+
+    start is where Archon's own output begins in the log; the holder's queue lines
+    before it are its own words, not the refusal being quoted.
+    """
+    try:
+        with open(log_path, "rb") as log: log.seek(start); text = log.read().decode(errors="replace")
     except OSError: return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     return re.sub(r"\s+", " ", " ".join(lines[-3:]))[-limit:]
 
 
@@ -226,9 +232,8 @@ def accepted_by(verb, text):
     found = START_LINE.search(text); return found.group(1) if found else ""
 
 
-def refused_notice(data, log_path):
+def refused_notice(data, log_path, excerpt):
     """Tell the pane that queued the start that Archon refused it, naming the error and log."""
-    excerpt = error_excerpt(log_path)
     line = f"run-slots: Archon never started {data.get('who', 'the start')} after it was queued" + (f": {excerpt}" if excerpt else "") + f". Its log is kept at {log_path}; fix the cause and start it again."
     print(line, file=sys.stderr, flush=True); tell = Path(__file__).resolve().with_name("tell-pm")
     if data.get("pane") and tell.is_file():
@@ -278,10 +283,10 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
         if child is not None and child.poll() is None: child.send_signal(signum)
     for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name): signal.signal(getattr(signal, name), forward)
-    offset, code = 0, 1
+    offset, archon_offset, excerpt, code = 0, 0, "", 1
     try:
         with open(log_path, "ab") as log:
-            offset = log.tell()
+            offset = archon_offset = log.tell()
             try: child = subprocess.Popen([archon, *clean_args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=clean_env)
             except OSError as error: print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
             while child is not None and child.poll() is None and not accepted:
@@ -294,13 +299,14 @@ def holder_main(folder, slots_dir, order, archon, args, cap, poll):
         for handle in handles: handle.close()
         handles = []
         reported = read_entry(entry).get("reported")
+        excerpt = error_excerpt(log_path, archon_offset)
         if accepted: update_entry(folder, entry, state="ended", accepted=accepted)
-        else: update_entry(folder, entry, state="refused", error=error_excerpt(log_path))
+        else: update_entry(folder, entry, state="refused", error=excerpt)
         # Give the starter time to read the end before the entry goes; a dead
         # starter or a starter already told 'started' leaves nothing to wait for.
         deadline = time.time() + 5
         while entry.exists() and time.time() < deadline and alive(starter): time.sleep(0.02)
-        if not accepted and not signalled and reported == "queued": refused_notice(data, log_path)
+        if not accepted and not signalled and reported == "queued": refused_notice(data, log_path, excerpt)
     finally:
         entry.unlink(missing_ok=True)
         if accepted or signalled: log_path.unlink(missing_ok=True)

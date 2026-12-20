@@ -382,10 +382,10 @@ fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 waitee_args="$1 $2"
 printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
-# What the pinned Archon prints when it accepts one of the capped calls: a start's
-# transcript path names its new Run id, and a resume or gate answer prints its own
-# acceptance line. A refused call prints an error and no acceptance, so bin/run-slots
-# (and a test) can tell a refusal from a Run that started and later failed.
+# What the pinned Archon prints when it accepts a call: a start's transcript path
+# names its new Run id, and a resume or gate answer prints its own acceptance line. A
+# refused call prints an error and no acceptance, so bin/run-slots (and a test) can
+# tell a refusal from a Run that started and later failed.
 case "$waitee_args" in
 "workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
 	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
@@ -454,12 +454,10 @@ SKILL
 		# The Runs in flight install asks about before removing a bundled copy from the
 		# Runs' folder (fac-as77.68.1): a test setting ARCHON_STUB_RUNS_JSON names the
 		# JSON the stand-in answers, and an unset one answers no runs, as a Mac with
-		# none in flight does. A test of the run cap (fac-as77.105.1) instead names a
-		# file per status through ARCHON_STUB_RUNS_FILE (running), ARCHON_STUB_PENDING_FILE
-		# (pending) or ARCHON_STUB_PAUSED_FILE (paused) and rewrites one while a start
-		# waits, so the stand-in answers a slot freeing without the test sleeping on the
-		# wall clock; --status picks the file, and a call with no --status reads the
-		# running one.
+		# none in flight does. A test that needs a status's own answer names a file
+		# through ARCHON_STUB_RUNS_FILE (running), ARCHON_STUB_PENDING_FILE (pending) or
+		# ARCHON_STUB_PAUSED_FILE (paused); --status picks the file, and a call with no
+		# --status reads the running one.
 		status=
 		prev_arg=
 		for arg in "$@"; do
