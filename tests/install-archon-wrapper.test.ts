@@ -1013,11 +1013,120 @@ void test("a holder killed mid-Run frees its slot, and a killed waiter does not 
 	}
 });
 
-void test("a start Archon refuses leaves a Notice naming the error and the kept log, and keeps that log", async () => {
-	// The start's holder runs the Archon call in the background, so a refusal — an
-	// unknown Workflow, a held branch, a bad --adopt — reaches no caller: the holder
-	// leaves a Notice through bin/tell-pm to the pane that asked, naming Archon's
-	// refusal and the log, and that log stays (fac-as77.105.1).
+void test("a queued start Archon refuses leaves a Notice naming the error and the kept log", async () => {
+	// MAX_RUNS=1 held by a running start: a second start is queued and its call returns;
+	// when the slot frees Archon refuses it, so no caller is left to hear it: the holder
+	// leaves a Notice through bin/tell-pm to the pane that queued it, naming Archon's
+	// refusal and the kept log (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const env = {
+			PATH: bdOnPath(mac),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_PM_AGENT: "pm-repo",
+		};
+
+		const holding = runWrapper(mac, ["workflow", "run", "factory-research", "--detach", "pm-repo · fac-epic.1"], { ...env, ARCHON_STUB_SLOW_SECONDS: "8" });
+
+		assert.match(holding.stderr, /started factory-research Run for Bead fac-epic\.1/, "the holding start took the slot");
+		await untilStarted(mac, "args=workflow run factory-research");
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], { ...env, ARCHON_STUB_REFUSES: "workflow run factory-build" });
+
+		assert.equal(queued.status, 0, "the queued call returns at once, well");
+		assert.match(queued.stderr, /queued for a free Run slot/, "the start waited for the slot");
+
+		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+
+		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
+		const refusal = /Archon never started factory-build Run for Bead fac-epic\.1 after it was queued/;
+		let notice = "";
+
+		for (let tries = 0; tries < 1000 && !refusal.test(notice); tries++) {
+			notice = existsSync(notices) ? readFileSync(notices, "utf8") : "";
+			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
+		}
+
+		assert.ok(refusal.test(notice), "a Notice was left for the pane that queued the start");
+		assert.match(notice, /stub Archon refuses this call/, "the Notice names Archon's refusal");
+		assert.match(notice, /\.log/, "the Notice names the kept log");
+
+		assert.ok(queueLogs(mac).length > 0, "the refused start's log is kept");
+		const kept = readFileSync(join(queueDirOf(mac), queueLogs(mac)[0]), "utf8");
+		assert.match(kept, /refuses this call/, "the kept log holds Archon's refusal");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a refused adopting start exits nonzero with Archon's refusal and keeps its log", async () => {
+	// An --adopt Archon refuses (an unknown Run, say) is a refusal of the start itself:
+	// the call exits nonzero saying what Archon said, so the caller hears it, and no
+	// Notice is left; the log stays (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const refused = runWrapper(mac, ["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "pm-repo · fac-epic.1"], {
+			PATH: bdOnPath(mac),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_PM_AGENT: "pm-repo",
+			ARCHON_STUB_REFUSES: "--adopt",
+		});
+
+		assert.notEqual(refused.status, 0, "the refused adopting start exits nonzero");
+		assert.match(refused.stderr, /Archon never started factory-build Run for Bead fac-epic\.1/, "the refusal names the start");
+		assert.match(refused.stderr, /stub Archon refuses this call/, "the refusal quotes Archon");
+		assert.match(refused.stderr, /Its log is at /, "the refusal names the log");
+		assert.equal(existsSync(join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md")), false, "no Notice repeats a refusal the caller was told");
+		assert.ok(queueLogs(mac).length > 0, "the refused start's log is kept");
+	} finally {
+		await stopWaiters(mac);
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a refused gate answer exits nonzero with Archon's refusal, so factory answer sees it", () => {
+	// factory answer checks the approve call's exit status before it records the answer:
+	// a gate Archon refuses (already answered, or a cancelled Run) must exit nonzero with
+	// Archon's error, as it did before the cap, never a zero 'started' line
+	// (fac-as77.105.1).
+	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const refused = runWrapper(mac, ["workflow", "approve", "77777777-9999", "--detach"], {
+			PATH: bdOnPath(mac),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-epic.1" }),
+			ARCHON_STUB_REFUSES: "workflow approve",
+		});
+
+		assert.notEqual(refused.status, 0, "the refused gate answer exits nonzero");
+		assert.match(refused.stderr, /Archon never started approve of Run 77777777/, "the refusal names the answer");
+		assert.match(refused.stderr, /stub Archon refuses this call/, "the refusal quotes Archon");
+		assert.doesNotMatch(refused.stderr, /Approved workflow/, "nothing says the gate was answered");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("a start whose Archon call ends before the first poll says started, not queued", () => {
+	// The poll interval is long beside the stub's life, so acceptance is read after the
+	// call has already ended: the starter still reports what Archon's output said, never
+	// a 'queued' line for a call that is over (fac-as77.105.1).
 	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
 
 	try {
@@ -1026,35 +1135,14 @@ void test("a start Archon refuses leaves a Notice naming the error and the kept 
 
 		const started = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
 			PATH: bdOnPath(mac),
-			ARCHON_STUB_FAIL_AFTER_SECONDS: "1",
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
-			FACTORY_RUN_POLL_SECONDS: "0.05",
-			FACTORY_PM_AGENT: "pm-repo",
+			FACTORY_RUN_POLL_SECONDS: "2",
 		});
 
-		assert.equal(started.status, 0, "the starting call returns at once, well");
-		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1, holding a Run slot/, "the returned line says the start went to its holder");
-		assert.match(started.stderr, /its log is at /, "the returned line names the holder's log");
-
-		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
-		const refusal = /Archon never started factory-build Run for Bead fac-epic\.1/;
-		let notice = "";
-
-		for (let tries = 0; tries < 1000 && !refusal.test(notice); tries++) {
-			notice = existsSync(notices) ? readFileSync(notices, "utf8") : "";
-			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
-		}
-
-		assert.ok(refusal.test(notice), "a Notice was left for the pane that asked");
-		assert.match(notice, /Archon never started factory-build Run for Bead fac-epic\.1/, "the Notice says Archon never started that Run");
-		assert.match(notice, /\.log/, "the Notice names the kept log");
-
-		assert.ok(queueLogs(mac).length > 0, "the refused start's log is kept");
-		const kept = readFileSync(join(queueDirOf(mac), queueLogs(mac)[0]), "utf8");
-		assert.match(kept, /fails this call/, "the kept log holds Archon's refusal");
-		assert.equal(startedRuns(mac), 1, "Archon was asked once, and refused it");
+		assert.equal(started.status, 0, "the start returns well");
+		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1, holding a Run slot/, "the starter says started");
+		assert.doesNotMatch(started.stderr, /queued/, "a call that ended is never reported as queued");
 	} finally {
-		await stopWaiters(mac);
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
 });
@@ -1228,24 +1316,19 @@ void test("approving a Human gate beyond the cap is queued and takes a slot like
 	}
 });
 
-void test("a Run Archon lists and then fails sends no refusal Notice and keeps no log", async () => {
+void test("a Run Archon accepted and then failed sends no refusal Notice and keeps no log", async () => {
 	// The holder runs the Archon call in the foreground for the Run's whole life, so a
-	// call that fails after the Run started is that Run failing, which bin/finish already
-	// reports: the holder sends nothing and drops its log (fac-as77.105.1).
+	// call that fails after Archon accepted it is that Run failing, which bin/finish
+	// already reports: the holder sends nothing and drops its log (fac-as77.105.1).
 	const mac = makeMac({ profile: squashProfile, profileExtra: "MAX_RUNS=1\n" });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		const runId = "12345678-aaaa-bbbb";
-		const runsFile = join(dirname(mac.home), "runs.json");
-		writeFileSync(runsFile, JSON.stringify({ runs: [{ id: runId, status: "running", user_message: "pm-repo · fac-epic.1" }] }));
-
 		const started = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], {
 			PATH: bdOnPath(mac),
 			ARCHON_STUB_FAIL_AFTER_SECONDS: "2",
-			ARCHON_STUB_RUNS_JSON: JSON.stringify({ runs: [{ id: runId, status: "running", user_message: "pm-repo · fac-epic.1" }] }),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 			FACTORY_RUN_POLL_SECONDS: "0.05",
 			FACTORY_PM_AGENT: "pm-repo",

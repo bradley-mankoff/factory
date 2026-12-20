@@ -382,9 +382,26 @@ fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
 waitee_args="$1 $2"
 printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
-[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && case "$waitee_args" in "workflow run"|"workflow resume") exec sleep "$ARCHON_STUB_SLOW_SECONDS" ;; esac
-[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
-[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && case "$waitee_args" in "workflow run"|"workflow resume"|"workflow approve"|"workflow reject") sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1 ;; esac
+# What the pinned Archon prints when it accepts one of the capped calls: a start's
+# transcript path names its new Run id, and a resume or gate answer prints its own
+# acceptance line. A refused call prints an error and no acceptance, so bin/run-slots
+# (and a test) can tell a refusal from a Run that started and later failed.
+case "$waitee_args" in
+"workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
+	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
+		case "$*" in *"$ARCHON_STUB_REFUSES"*) printf 'Error: stub Archon refuses this call\\n' >&2; exit 1 ;; esac
+	fi
+	case "$waitee_args" in
+	"workflow run") printf '[workflow] Transcript: %s/11111111-1111-1111-1111-111111111111.jsonl\\n' "$ARCHON_LOG" ;;
+	"workflow resume") printf 'Resuming workflow: stub\\n' ;;
+	"workflow approve") printf 'Approved workflow: stub\\n' ;;
+	"workflow reject") printf 'Rejected workflow: stub\\n' ;;
+	esac
+	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
+	[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
+	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	;;
+esac
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")

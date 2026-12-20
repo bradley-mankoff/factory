@@ -57,9 +57,9 @@ like every start and resume, instead returns after its holder reports its place,
 place and which starts hold the slots, and its detached holder, running the Archon call
 in the foreground under a slot lock, starts it by itself when a slot frees — a queued
 line is the second pass started-and-waiting, not one to re-issue. The line names the
-holder's log, which the holder removes when its call ends without error and keeps only
-when Archon never listed the Run it was asked to start, when a Notice in the starting pane names that refusal and that log
-(fac-as77.105.1).
+holder's log, which the holder removes once Archon accepted the call, even when the Run
+later fails, and keeps only when Archon refused it, a later refusal leaving a Notice in
+the starting pane that names it and that log (fac-as77.105.1).
 
 Archon reuses the withheld Run's worktree, or checks out its branch when the worktree is
 gone, so the second pass starts from the commits that already stand; it also sets

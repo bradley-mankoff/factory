@@ -20,16 +20,18 @@ is ever written or pruned, because the lock is the slot.
 
 The holder writes its own queue entry naming its own pid and does every slow lookup
 itself (bd priorities, a resumed or gate-answered Run's Bead), so a starter killed
-early leaves nothing behind and loses no start. The starting call returns only after
-the holder reports holding a slot or its place in the queue, saying `started` only to
-have taken a slot, `queued` with its place otherwise, and naming which starts hold
-the slots and where the holder's log is, so no Manager's bash tool blocks and no
-aborted tool call loses a start. The holder's output and the Archon call's output go
-to that log. It is removed when the call ends without error, and kept only when
-Archon never listed the Run it was asked to start — a refused start — when the holder
-leaves a Notice through bin/tell-pm in the starting pane naming the refusal and the
-log. A Run Archon listed and that later failed sends nothing from the holder: its
-ending is bin/finish's Notice. No variable the holder uses reaches the Run.
+early leaves nothing behind and loses no start. It accepts a call only on Archon's own
+output: the transcript line that names a new Run's id, or the acceptance line a
+resume, approve or reject prints. The holder writes each state it reaches to its
+entry (waiting, holding a slot, accepted, ended or refused with Archon's error), and
+the starting call waits for accepted, refused or waiting: it says `started` only when
+Archon accepted the call, `queued` with its place otherwise, and refuses with Archon's
+error and a nonzero exit when Archon refused it, so no Manager's bash tool blocks on
+the queue and `factory answer` still sees a refused gate answer. A queued start whose
+holder is later refused by Archon gets a Notice through bin/tell-pm in the starting
+pane naming the error and the kept log; a call Archon accepted sends nothing from the
+holder, even when its Run later fails (bin/finish reports that), and its log is
+removed. No variable the holder uses reaches the Run.
 
 When no slot is free, holders wait in one queue on disk — one entry file per start in
 ~/.local/share/factory/run-queue, naming the holder's pid — in order of their Bead's
@@ -37,12 +39,12 @@ priority, then their Epic's, then the order they asked, and only the queue's hea
 takes a freed slot. A start asks bd for its priorities only when it must wait; a
 resumed or gate-answered Run's Bead is read from the message it was started with, and
 a Bead bd cannot answer for counts as the P2 a root Bead with no priority counts as
-elsewhere. An entry whose holder has died is removed, with its log, by the next holder
-or start that reads the queue, so nothing waits forever behind the dead. Decisions
-about the queue are taken under one lock on the queue folder. FACTORY_RUN_QUEUE_DIR
-names another queue folder, as tests use; FACTORY_RUN_POLL_SECONDS names how often a
-waiting holder re-reads the queue (two seconds) and a holder checks whether Archon
-has listed its Run; both exist only for tests.
+elsewhere. An entry whose holder has died is removed by the next holder or start
+that reads the queue, so nothing waits forever behind the dead. Decisions about the
+queue are taken under one lock on the queue folder. FACTORY_RUN_QUEUE_DIR names
+another queue folder, as tests use; FACTORY_RUN_POLL_SECONDS names how often a
+waiting holder re-reads the queue (two seconds) and a holder looks for Archon's
+acceptance; both exist only for tests.
 
 The Profile is a shell file, so MAX_RUNS is read by sourcing it in `sh`, the way
 bin/full-check reads FULL_CHECKS: a missing Profile or one naming no MAX_RUNS gets
@@ -58,6 +60,10 @@ from pathlib import Path
 
 DEFAULT_RUNS, DEFAULT_POLL, HOLDER_ENV = 4, 2.0, "FACTORY_RUN_HOLDER"
 BEAD_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
+# Archon's own acceptance: a start names its new Run in the transcript path, and a
+# resume or gate answer prints one of these lines before it touches the Run.
+START_LINE = re.compile(r"Transcript:\s*\S*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl")
+ANSWER_LINES = {"resume": re.compile(r"^Resuming workflow:"), "approve": re.compile(r"^Approved workflow:"), "reject": re.compile(r"^Rejected workflow:")}
 
 
 def run_cap(home):
@@ -113,6 +119,17 @@ def priorities(bead, cache={}):
     return own, epic_of(current)
 
 
+def start_names(args):
+    """What a start is called and the pane that asked, read from its arguments alone."""
+    bead, message = bead_in(args)
+    workflow = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "run" else ""
+    verb = args[1] if len(args) > 1 and args[0] == "workflow" and args[1] in ANSWER_LINES else ""
+    target = args[2] if verb and len(args) > 2 and not args[2].startswith("-") else ""
+    who = f"{workflow} Run for Bead {bead}" if bead else f"{verb} of Run {target[:8]}" if target else f"{workflow or verb or 'workflow'} Run"
+    pane = (message.split(" · ")[0].strip() if message else "") or os.environ.get("FACTORY_PM_AGENT", "")
+    return who, pane, bead, workflow, verb, target
+
+
 @contextmanager
 def queue_locked(folder):
     """The queue lock, held across a read of the queue and the decision after it."""
@@ -147,13 +164,18 @@ def alive(pid):
 
 
 def entries(folder):
-    """Every live queue entry as (path, JSON); a dead holder's entry goes with its log."""
+    """Every live queue entry as (path, JSON); a dead holder's entry is removed.
+
+    Its log goes with it, except a refusal's: that log is kept for the Notice that names
+    it, so a reader never deletes the only account of a start Archon refused.
+    """
     found = []
     for path in sorted(folder.iterdir()):
         if not re.match(r"^\d{8}-\d+$", path.name): continue
         data = read_entry(path); pid = data.get("pid")
         if isinstance(pid, int) and pid > 0 and pid != os.getpid() and not alive(pid):
-            path.unlink(missing_ok=True); (folder / f"{path.name[:8]}.log").unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+            if data.get("state") != "refused": (folder / f"{path.name[:8]}.log").unlink(missing_ok=True)
         else: found.append((path, data))
     return found
 
@@ -179,56 +201,58 @@ def take_slot(slots_dir, cap):
 
 
 def running_holders(found):
-    """What the queued line names: each running holder's who, from the queue's running entries."""
-    return [held.get("who", "another Run") for _, held in found if held.get("state") == "running"]
+    """What the queued line names: each start holding a slot, from the queue's entries."""
+    return [held.get("who", "another Run") for _, held in found if held.get("state") in ("running", "accepted")]
+
+
+def error_excerpt(log_path, limit=240):
+    """The last lines Archon wrote, for a refusal or a Notice."""
+    try: lines = [line.strip() for line in log_path.read_text(errors="replace").splitlines() if line.strip()]
+    except OSError: return ""
+    return re.sub(r"\s+", " ", " ".join(lines[-3:]))[-limit:]
+
+
+def new_output(log_path, offset):
+    """The log's text after offset, and the offset after it."""
+    try:
+        with open(log_path, "rb") as log: log.seek(offset); data = log.read()
+    except OSError: return "", offset
+    return data.decode(errors="replace"), offset + len(data)
+
+
+def accepted_by(verb, text):
+    """Archon's own acceptance in text: the Run id for a start, else its acceptance line."""
+    if verb in ANSWER_LINES: return verb if any(ANSWER_LINES[verb].match(line) for line in text.splitlines()) else ""
+    found = START_LINE.search(text); return found.group(1) if found else ""
 
 
 def refused_notice(data, log_path):
-    """Tell the pane that asked that Archon never started its Run, naming the error and log."""
-    try: excerpt = re.sub(r"\s+", " ", " ".join(line.strip() for line in log_path.read_text(errors="replace").splitlines() if line.strip())[-3:]).strip()[-240:]
-    except OSError: excerpt = ""
-    line = f"run-slots: Archon never started {data.get('who', 'the start')}" + (f": {excerpt}" if excerpt else "") + f". Its log is kept at {log_path}; fix the cause and start it again."
+    """Tell the pane that queued the start that Archon refused it, naming the error and log."""
+    excerpt = error_excerpt(log_path)
+    line = f"run-slots: Archon never started {data.get('who', 'the start')} after it was queued" + (f": {excerpt}" if excerpt else "") + f". Its log is kept at {log_path}; fix the cause and start it again."
     print(line, file=sys.stderr, flush=True); tell = Path(__file__).resolve().with_name("tell-pm")
     if data.get("pane") and tell.is_file():
         try: subprocess.run([str(tell), "--known", data["pane"], line], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired): pass
 
 
-def listed_runs(archon, env):
-    """The Runs Archon lists across every project (`workflow runs --all`), or [] unreadable."""
-    try:
-        answered = subprocess.run([archon, "workflow", "runs", "--all", "--json"], capture_output=True, text=True, timeout=60, env=env); runs = json.loads(answered.stdout).get("runs") if answered.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError): return []
-    return runs if isinstance(runs, list) else []
-
-
-def run_listed(archon, env, target, bead, workflow):
-    """Whether Archon lists the Run this call starts, by id for resume/approve/reject, else by its message."""
-    for one in listed_runs(archon, env):
-        if not isinstance(one, dict): continue
-        if target and str(one.get("id", "")).startswith(target): return True
-        message = one.get("user_message", "")
-        if bead and bead_in([message])[0] == bead and (not workflow or not one.get("workflow_name") or workflow in str(one.get("workflow_name"))): return True
-    return False
-
-
-def holder_main(folder, slots_dir, entry_name, archon, args, cap, poll):
+def holder_main(folder, slots_dir, order, archon, args, cap, poll):
     """A background holder's life: take its slot when its turn comes, then run Archon in it.
 
     The holder is its own session with no terminal, so nothing a Manager does to its
-    bash tool can reach it. It takes a slot only as the queue's head, then runs the
-    Archon call in the foreground without --detach, so the call ends when its Run
-    ends or pauses at a Human gate and the slot is held for exactly that life.
+    bash tool can reach it. It writes its own entry with its own pid, takes a slot only
+    as the queue's head, then runs the Archon call in the foreground without --detach,
+    so the call ends when its Run ends or pauses at a Human gate and the slot is held
+    for exactly that life. Archon's own output decides whether the call was accepted.
     """
-    entry, data = folder / entry_name, read_entry(folder / entry_name)
-    if not data: return 1
-    log_path, handles, slot, said = folder / f"{data.get('order', 0):08d}.log", [], None, None
-    with queue_locked(folder): update_entry(folder, entry, pid=os.getpid(), state="waiting")
-    prioritised = bool(data.get("priorities_done"))
+    entry, starter = folder / f"{order:08d}-{os.getpid()}", os.getppid()
+    who, pane, bead, workflow, verb, target = start_names(args)
+    data = {"bead_priority": 2, "epic_priority": 2, "bead": bead, "pane": pane, "who": who, "slot": 0, "target": target, "workflow": workflow}
+    with queue_locked(folder): write_entry(folder, entry, {**data, "state": "waiting", "order": order, "pid": os.getpid()})
+    log_path, handles, slot, said, prioritised, accepted, signalled = folder / f"{order:08d}.log", [], None, None, False, "", []
     while slot is None:
         with queue_locked(folder):
-            found, waiting = entries(folder), None
-            waiting = waiting_first(found); is_head = bool(waiting and waiting[0][0] == entry)
+            found = entries(folder); waiting = waiting_first(found); is_head = bool(waiting and waiting[0][0] == entry)
             if is_head:
                 slot, handles = take_slot(slots_dir, cap)
                 if slot is not None: update_entry(folder, entry, state="running", slot=slot)
@@ -236,10 +260,9 @@ def holder_main(folder, slots_dir, entry_name, archon, args, cap, poll):
         if slot is not None: break
         if not prioritised:
             # Only a start that must wait asks bd, or Archon for a resumed Run's Bead.
-            bead = data.get("bead", "")
-            if data.get("target") and not bead:
+            if target and not bead:
                 try:
-                    answered = subprocess.run([archon, "workflow", "get", data["target"], "--json"], capture_output=True, text=True, timeout=60); record = json.loads(answered.stdout) if answered.returncode == 0 else None
+                    answered = subprocess.run([archon, "workflow", "get", target, "--json"], capture_output=True, text=True, timeout=60); record = json.loads(answered.stdout) if answered.returncode == 0 else None
                 except (OSError, ValueError, subprocess.TimeoutExpired): record = None
                 bead = bead_in([(record or {}).get("user_message", "")])[0] if isinstance(record, dict) else ""
             bead_priority, epic_priority = priorities(bead); prioritised = True
@@ -248,30 +271,40 @@ def holder_main(folder, slots_dir, entry_name, archon, args, cap, poll):
         line = f"archon: queued for a free Run slot: place {place} of {len(waiting)}; {len(holders)} Runs hold the slots" + (f", held by {'; '.join(holders)}" if holders else "") + "."
         if line != said: print(line, file=sys.stderr, flush=True); said = line
         time.sleep(poll)
-    clean_env = {key: value for key, value in os.environ.items() if key != HOLDER_ENV}; clean_args = [arg for arg in args if not arg.startswith("--detach")]; os.environ.pop(HOLDER_ENV, None)
-    child, signalled = None, []
+    clean_env = {key: value for key, value in os.environ.items() if key != HOLDER_ENV}; clean_args = [arg for arg in args if not arg.startswith("--detach")]
+    child = None
     def forward(signum, _frame):
         signalled.append(signum)
         if child is not None and child.poll() is None: child.send_signal(signum)
     for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name): signal.signal(getattr(signal, name), forward)
-    code, listed = 1, False
+    offset, code = 0, 1
     try:
-        try: child = subprocess.Popen([archon, *clean_args], stdin=subprocess.DEVNULL, env=clean_env)
-        except OSError as error: print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
-        while child is not None and child.poll() is None and not listed:
-            listed = run_listed(archon, clean_env, data.get("target", ""), data.get("bead", ""), data.get("workflow", "")); time.sleep(poll) if not listed else None
-        if child is not None:
-            if not listed:
-                deadline = time.time() + max(3 * poll, 0.3)
-                while time.time() < deadline and not listed:
-                    listed = run_listed(archon, clean_env, data.get("target", ""), data.get("bead", ""), data.get("workflow", "")); time.sleep(poll) if not listed else None
-            status = child.wait(); code = 128 - status if status < 0 else status
+        with open(log_path, "ab") as log:
+            offset = log.tell()
+            try: child = subprocess.Popen([archon, *clean_args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=clean_env)
+            except OSError as error: print(f"run-slots: could not run {archon}: {error}", file=sys.stderr, flush=True)
+            while child is not None and child.poll() is None and not accepted:
+                text, offset = new_output(log_path, offset); accepted = accepted or accepted_by(verb, text)
+                if accepted: update_entry(folder, entry, state="accepted", accepted=accepted)
+                time.sleep(poll) if not accepted else None
+            if child is not None:
+                text, offset = new_output(log_path, offset); accepted = accepted or accepted_by(verb, text)
+                status = child.wait(); code = 128 - status if status < 0 else status
+        for handle in handles: handle.close()
+        handles = []
+        reported = read_entry(entry).get("reported")
+        if accepted: update_entry(folder, entry, state="ended", accepted=accepted)
+        else: update_entry(folder, entry, state="refused", error=error_excerpt(log_path))
+        # Give the starter time to read the end before the entry goes; a dead
+        # starter or a starter already told 'started' leaves nothing to wait for.
+        deadline = time.time() + 5
+        while entry.exists() and time.time() < deadline and alive(starter): time.sleep(0.02)
+        if not accepted and not signalled and reported == "queued": refused_notice(data, log_path)
     finally:
         entry.unlink(missing_ok=True)
-        if code == 0 or listed: log_path.unlink(missing_ok=True)
+        if accepted or signalled: log_path.unlink(missing_ok=True)
         for handle in handles: handle.close()
-    if code != 0 and not signalled and not listed: refused_notice(data, log_path)
     return code
 
 
@@ -283,37 +316,46 @@ def main(argv):
     except ValueError: poll = DEFAULT_POLL
     slots_dir = home / ".local" / "share" / "factory" / "run-slots"; slots_dir.mkdir(parents=True, exist_ok=True)
     folder = Path(os.environ.get("FACTORY_RUN_QUEUE_DIR") or home / ".local" / "share" / "factory" / "run-queue"); folder.mkdir(parents=True, exist_ok=True)
-    if os.environ.get(HOLDER_ENV): return holder_main(folder, slots_dir, os.environ[HOLDER_ENV], archon, args, cap, poll)
-    bead, message = bead_in(args)
-    workflow = args[2] if len(args) > 2 and args[0] == "workflow" and args[1] == "run" else ""
-    verb = args[1] if len(args) > 1 and args[0] == "workflow" and args[1] in ("resume", "approve", "reject") else ""
-    target = args[2] if verb and len(args) > 2 and not args[2].startswith("-") else ""
-    who = f"{workflow} Run for Bead {bead}" if bead else f"{verb} of Run {target[:8]}" if target else f"{workflow or verb or 'workflow'} Run"
-    pane = (message.split(" · ")[0].strip() if message else "") or os.environ.get("FACTORY_PM_AGENT", "")
-    data = {"state": "waiting", "bead_priority": 2, "epic_priority": 2, "bead": bead, "pane": pane, "who": who, "slot": 0, "target": target, "workflow": workflow}
+    if os.environ.get(HOLDER_ENV):
+        try: order = int(os.environ[HOLDER_ENV])
+        except ValueError: order = 0
+        return holder_main(folder, slots_dir, order, archon, args, cap, poll)
+    who, _, _, _, _, _ = start_names(args)
     with queue_locked(folder):
         counter = folder / "seq"
         try: order = int(counter.read_text().strip() or "0") + 1
         except (OSError, ValueError): order = 1
-        counter.write_text(f"{order}\n"); entry_name = f"{order:08d}-{os.getpid()}"; write_entry(folder, folder / entry_name, {**data, "order": order, "pid": 0})
+        counter.write_text(f"{order}\n")
     log_path = folder / f"{order:08d}.log"
     try:
-        with open(log_path, "ab") as log: holder = subprocess.Popen([sys.executable or "/usr/bin/python3", str(Path(__file__).resolve()), "--", archon, *args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, HOLDER_ENV: entry_name})
+        with open(log_path, "ab") as log: holder = subprocess.Popen([sys.executable or "/usr/bin/python3", str(Path(__file__).resolve()), "--", archon, *args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, HOLDER_ENV: str(order)})
     except OSError as error:
-        (folder / entry_name).unlink(missing_ok=True); print(f"run-slots: could not leave a holder for {who}: {error}", file=sys.stderr, flush=True); return 1
-    deadline = time.time() + 65
-    while time.time() < deadline:
-        current = read_entry(folder / entry_name)
-        if current.get("state") == "running": print(f"archon: started {who}, holding a Run slot; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
+        print(f"run-slots: could not leave a holder for {who}: {error}", file=sys.stderr, flush=True); return 1
+    entry = folder / f"{order:08d}-{holder.pid}"
+    def terminal(current):
+        state = current.get("state")
+        if state in ("accepted", "ended"):
+            if state == "ended": entry.unlink(missing_ok=True)
+            print(f"archon: started {who}, holding a Run slot; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
+        if state == "refused":
+            entry.unlink(missing_ok=True)
+            print(f"archon: Archon never started {who}: {current.get('error') or 'no reason in its log'}. Its log is at {log_path}.", file=sys.stderr, flush=True); return 1
+        return None
+    while True:
+        current = read_entry(entry); told = terminal(current)
+        if told is not None: return told
         if current.get("state") == "waiting" and current.get("pid") == holder.pid and current.get("priorities_done") and holder.poll() is None:
             with queue_locked(folder):
-                found = entries(folder); waiting = waiting_first(found); place = next((i + 1 for i, (path, _) in enumerate(waiting) if path == folder / entry_name), None); holders = running_holders(found)
-            if place is not None: print(f"archon: queued for a free Run slot: {who} is place {place} of {len(waiting)} in the queue; {cap} Runs may build at once and {len(holders)} already do" + (f", held by {'; '.join(holders)}" if holders else "") + f"; it starts by itself when a slot frees; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
-        if holder.poll() is not None: break
+                found = entries(folder); waiting = waiting_first(found)
+                place = next((i + 1 for i, (path, _) in enumerate(waiting) if path == entry), None); holders = running_holders(found)
+                if place is not None: update_entry(folder, entry, reported="queued")
+            if place is not None:
+                print(f"archon: queued for a free Run slot: {who} is place {place} of {len(waiting)} in the queue; {cap} Runs may build at once and {len(holders)} already do" + (f", held by {'; '.join(holders)}" if holders else "") + f"; it starts by itself when a slot frees; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
+        if holder.poll() is not None:
+            told = terminal(read_entry(entry))
+            if told is not None: return told
+            print(f"archon: the holder for {who} ended before Archon accepted the start; its log is at {log_path}.", file=sys.stderr, flush=True); return 1
         time.sleep(0.05)
-    current = read_entry(folder / entry_name)
-    if current.get("state") == "running": print(f"archon: started {who}, holding a Run slot; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
-    print(f"archon: queued for a free Run slot: {who}; it starts by itself when a slot frees; its log is at {log_path}.", file=sys.stderr, flush=True); return 0
 
 
 if __name__ == "__main__":

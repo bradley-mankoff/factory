@@ -1002,17 +1002,20 @@ fi
 # names none): every fresh or adopting start, every resume, and every gate answer
 # (approve/reject, which factory answer uses to resume a gated Run), goes through
 # bin/run-slots, which leaves a background holder holding one slot lock and running the
-# Archon call in the foreground for the Run's whole life; the call returns after
-# its holder reports holding a slot or its place (started only when it took a slot),
-# naming which starts hold the
-# slots and where the holder's log is, and a queued holder starts the Run by itself when
-# a slot frees, through the same Archon call below. The holder removes its log when its
-# call ends without error and keeps it only when the call fails, when a Notice in the
-# starting pane names that refusal and that log (a listed Run that later failed sends
-# nothing from the holder); a Run paused at a Human gate holds no slot, and its resume
-# and its gate answer take one like any start. A dry run starts nothing and a
-# registration Run takes moments beside a held checkout, so neither waits; when the
-# helper is not there, the call passes through as it did before the cap.
+# Archon call in the foreground for the Run's whole life. A call is accepted only on
+# Archon's own output (a start's transcript line naming its Run id, or a resume or gate
+# answer's acceptance line); the call returns after its holder reports that Archon
+# accepted it, refused it, or its place in the queue, saying started only when accepted,
+# queued with its place otherwise, and refusing with Archon's error and a nonzero exit,
+# naming which starts hold the slots and where the holder's log is. A queued holder
+# starts the Run by itself when a slot frees, through the same Archon call below. The
+# holder removes its log once Archon accepted the call, even when the Run later fails,
+# and keeps it only when Archon refused it; a refusal of a start already reported queued
+# leaves a Notice in the starting pane naming the refusal and that log. A Run paused at a
+# Human gate holds no slot, and its resume and its gate answer take one like any start. A
+# dry run starts nothing and a registration Run takes moments beside a held checkout, so
+# neither waits; when the helper is not there, the call passes through as it did before
+# the cap.
 if [ "\${1:-}" = workflow ] && { [ "\${2:-}" = resume ] || [ "\${2:-}" = approve ] || [ "\${2:-}" = reject ]; } && [ "\$#" -ge 3 ]; then
 	if [ -x "$factory/bin/run-slots" ]; then
 		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"

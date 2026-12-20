@@ -543,10 +543,10 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
 		assert.match(flatText, /detached holder/, `${name} says a detached holder starts it by itself`);
 		assert.match(flatText, /slot lock/, `${name} says the holder runs the call under a slot lock`);
-		assert.match(flatText, /returns at once/, `${name} says the call returns at once`);
+		assert.match(flatText, /returns/, `${name} says what the call returns`);
 		assert.match(flatText, /names the holder's log/, `${name} says the line names the holder's log`);
-		assert.match(flatText, /removes when its call ends without error/, `${name} says the holder removes its log when its call ends without error`);
-		assert.match(flatText, /keeps only when Archon never listed/, `${name} says the log stays only when Archon never listed the Run`);
-		assert.match(flatText, /Notice .* names that refusal/, `${name} says a Notice names that refusal and the log`);
+		assert.match(flatText, /removes once Archon accepted the call/, `${name} says the holder removes its log once Archon accepted the call`);
+		assert.match(flatText, /keeps only when Archon refused it/, `${name} says the log stays only when Archon refused it`);
+		assert.match(flatText, /Notice .* names/, `${name} says a Notice names the refusal and the log`);
 	}
 });
