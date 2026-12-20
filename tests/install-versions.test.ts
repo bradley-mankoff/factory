@@ -492,7 +492,21 @@ void test("install removes Archon's empty plugin lock after a timed-out first at
 	// install's timeout kills it, as the real attempt did. Clearing the stale lock
 	// before the retry -- when no Archon plugin command is still running -- is the only
 	// way the retry can succeed, and the receipt read back is the proof it did.
-	const mac = makeMac({ archonVersion: "v0.14.0", providerAddLeavesLock: "empty", providerAddHangFirst: true });
+	// The process list is the test's own, not the Mac's: it holds what every live Run
+	// holds, a pi provider program and an Archon workflow command whose prompt mentions
+	// plugins and providers, and neither takes the plugin lock, so the lock is still
+	// install's to clear (fac-as77.55).
+	const mac = makeMac({
+		archonVersion: "v0.14.0",
+		providerAddLeavesLock: "empty",
+		providerAddHangFirst: true,
+		processListing: [
+			"1 0 /sbin/launchd",
+			"41000 1 /Users/someone/.local/share/factory/archon/plugins/archon-provider-pi",
+			"41001 1 /Users/someone/.local/share/factory/archon/bin/archon workflow run factory-build --prompt 'read the plugin and provider docs'",
+		].join("\n"),
+	});
+
 	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
 
 	try {
