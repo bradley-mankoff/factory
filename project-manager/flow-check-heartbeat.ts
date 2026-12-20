@@ -33,6 +33,15 @@
  * same order and would fail. A tick that throws is swallowed: a heartbeat that could fail a
  * turn would be worse than the timeout it prevents.
  *
+ * The heartbeat is capped, because reporting a running check as activity for as long as it
+ * runs would keep a hanging check's node alive forever, holding its worktree and Run slot,
+ * where the idle timeout used to end it (fac-as77.106.2). Once one settle's checks have had
+ * an hour, longer than the longest full check seen (44 minutes under load, 2026-12-16), the
+ * interval stops without another tick, so Archon's idle watchdog (20 minutes on a build's
+ * work node, five on the others) catches the node shortly after. A check that finishes
+ * inside the cap keeps the node alive exactly as before; the next settle starts a fresh
+ * cap. The study fac-as77.110 may tune the number.
+ *
  * No marker is read here: a checked node's checks are its settle work, and a node with no
  * marker has no checks to wait for, so its settle boundary returns at once and the interval
  * is cleared at `agent_settled` before it can tick.
@@ -51,16 +60,23 @@ import type { AgentSettledEvent, AgentStartEvent, ExtensionAPI, ExtensionContext
  * instead of sixty (fac-as77.106.1). */
 const DEFAULT_HEARTBEAT_MS = 60_000;
 
-/** How often this settle reports: the default, or the short interval a test sets through
- * FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS. Read at each settle, like pane-name's interval,
- * so a test can shorten one session without a production config naming the variable. */
-function heartbeatMs(): number {
-	const raw = Number(process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS);
+/** How long one settle's checks may be reported: an hour, well past the longest full check
+ * seen (44 minutes under load, 2026-12-16), so a slow but working check keeps its node alive
+ * while a hanging one stops resetting the watchdog and meets the node's idle timeout
+ * (fac-as77.106.2). The study fac-as77.110 may tune it. */
+const DEFAULT_CAP_MS = 60 * 60 * 1000;
 
-	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HEARTBEAT_MS;
+/** A test-only setting in milliseconds: the fallback unless the named variable holds a
+ * positive number. Read at each settle, like pane-name's interval, so a test can shorten
+ * one session without a production config naming the variable. */
+function settingMs(name: string, fallback: number): number {
+	const raw = Number(process.env[name]);
+
+	return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 
-/** The heartbeat one session sends while its checks run, cleared when its checks end. */
+/** The heartbeat one session sends while its checks run, cleared when its checks end or its
+ * cap is reached. */
 type Heartbeat = { timer: ReturnType<typeof setInterval> };
 
 /** One session per id, because a Run's nodes share this module, as pi-flows keeps its own. */
@@ -90,7 +106,17 @@ export default function flowCheckHeartbeat(pi: ExtensionAPI): void {
 		const id = ctx.sessionManager.getSessionId();
 		stop(id);
 
+		const startedAt = Date.now();
+		const cap = settingMs("FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS", DEFAULT_CAP_MS);
+
 		const timer = setInterval(() => {
+			if (Date.now() - startedAt >= cap) {
+				// The cap is spent: stop reporting, so the idle timeout ends a check that hangs.
+				stop(id);
+
+				return;
+			}
+
 			try {
 				// "info" is the level pi's notify takes, but Archon's pi UI context turns every
 				// notify into a warning chunk (code pi.extension_notify), whatever the level, and
@@ -100,7 +126,7 @@ export default function flowCheckHeartbeat(pi: ExtensionAPI): void {
 			} catch {
 				// A tick that cannot report must never fail the turn it is keeping alive.
 			}
-		}, heartbeatMs());
+		}, settingMs("FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS", DEFAULT_HEARTBEAT_MS));
 
 		timer.unref?.();
 		sessions.set(id, { timer });

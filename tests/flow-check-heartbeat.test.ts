@@ -14,7 +14,8 @@
  * ticks during both settles, none while the rework turn between them is held open, and none
  * after the node settles. A short interval is set through the variable the extension reads,
  * because production ticks once a minute, well inside the shortest idle timeout a checked
- * node sets; the default is checked against a mock clock in the same file. Every tick asks pi
+ * node sets; the default is checked against a mock clock in the same file. A short cap is
+ * set the same way, and one test shows the ticks stop once it is reached. Every tick asks pi
  * for info level, though Archon's UI context still shows it as a warning line: it maps every
  * notify to a warning chunk, and that chunk is what resets the watchdog.
  *
@@ -24,7 +25,9 @@
  * at the model edge (its fixture answers one line and calls no tools). The extension under
  * test is this repo's own, copied into the scratch pi folder the way install copies it, so
  * the Run reads back only what a caller sees: the node completed in one attempt, and the
- * next node ran. The provider registration also needs the models.json entry the direct-pi
+ * next node ran. A second Run with a short cap reads back the other side: the heartbeat
+ * stops at the cap and the idle timeout ends the node, so a hanging check cannot hold it
+ * forever. The provider registration also needs the models.json entry the direct-pi
  * tests never need, because Archon's bundled pi reads the catalog first.
  */
 import assert from "node:assert/strict";
@@ -331,25 +334,42 @@ async function heartbeatUnderTest() {
 	return { notifies, settle: () => invoke("agent_before_settle"), settled: () => invoke("agent_settled") };
 }
 
-/** Runs one heartbeat test with the interval variable set as given (undefined removes it),
- * then puts back whatever the shell had, so neither test reads the other's setting or the
- * shell's. */
-async function withHeartbeatInterval(value: string | undefined, run: () => Promise<void>): Promise<void> {
-	const previous = process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;
+/** The test-only settings the heartbeat reads: how often it ticks and how long one check's
+ * heartbeat may run. */
+const HEARTBEAT_VARIABLES = ["FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS", "FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS"] as const;
 
-	if (value === undefined) {delete process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;}
-	else {process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS = value;}
+/** The two settings by the short names the tests use for them. */
+type HeartbeatSettings = { interval?: string; cap?: string };
+
+/** Runs one heartbeat test with these variables set (an absent entry removes it), then puts
+ * back whatever the shell had, so neither test reads the other's setting or the shell's. */
+async function withHeartbeatSettings(settings: HeartbeatSettings, run: () => Promise<void>): Promise<void> {
+	const previous = new Map(HEARTBEAT_VARIABLES.map((name) => [name, process.env[name]]));
+
+	const values: Record<typeof HEARTBEAT_VARIABLES[number], string | undefined> = {
+		FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: settings.interval,
+		FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS: settings.cap,
+	};
+
+	for (const name of HEARTBEAT_VARIABLES) {
+		const value = values[name];
+
+		if (value === undefined) {delete process.env[name];}
+		else {process.env[name] = value;}
+	}
 
 	try {
 		await run();
 	} finally {
-		if (previous === undefined) {delete process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS;}
-		else {process.env.FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS = previous;}
+		for (const [name, value] of previous) {
+			if (value === undefined) {delete process.env[name];}
+			else {process.env[name] = value;}
+		}
 	}
 }
 
 void test("the heartbeat ticks once a minute by default, at info level", async () => {
-	await withHeartbeatInterval(undefined, async () => {
+	await withHeartbeatSettings({}, async () => {
 		mock.timers.enable({ apis: ["setInterval"] });
 
 		const heartbeat = await heartbeatUnderTest();
@@ -371,8 +391,30 @@ void test("the heartbeat ticks once a minute by default, at info level", async (
 	});
 });
 
+void test("the heartbeat stops ticking at the cap, leaving a hanging check to the node's idle timeout", async () => {
+	await withHeartbeatSettings({ interval: "1000", cap: "3000" }, async () => {
+		mock.timers.enable({ apis: ["setInterval", "Date"] });
+
+		const heartbeat = await heartbeatUnderTest();
+
+		try {
+			heartbeat.settle();
+			mock.timers.tick(1000);
+			mock.timers.tick(1000);
+			assert.equal(heartbeat.notifies.length, 2, "one tick each interval before the cap");
+			mock.timers.tick(1000);
+			assert.equal(heartbeat.notifies.length, 2, "the tick at the cap stops the heartbeat instead of reporting");
+			mock.timers.tick(10_000);
+			assert.equal(heartbeat.notifies.length, 2, "no tick after the cap");
+		} finally {
+			heartbeat.settled();
+			mock.timers.reset();
+		}
+	});
+});
+
 void test("the heartbeat takes its interval from the variable a test sets", async () => {
-	await withHeartbeatInterval(SHORT_HEARTBEAT_MS, async () => {
+	await withHeartbeatSettings({ interval: SHORT_HEARTBEAT_MS }, async () => {
 		mock.timers.enable({ apis: ["setInterval"] });
 
 		const heartbeat = await heartbeatUnderTest();
@@ -412,7 +454,7 @@ async function waitIdle(session: Session): Promise<void> {
 }
 
 /** One live Run of the probe Workflow; the checked node's starts are counted from its transcript. */
-function runProbe(machine: Machine): ProbeRun {
+function runProbe(machine: Machine, extraEnv: NodeJS.ProcessEnv = {}): ProbeRun {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: join(machine.home, "home"),
@@ -422,6 +464,7 @@ function runProbe(machine: Machine): ProbeRun {
 		DO_NOT_TRACK: "1",
 		PI_SKIP_VERSION_CHECK: "1",
 		FACTORY_FLOW_CHECK_HEARTBEAT_INTERVAL_MS: SHORT_HEARTBEAT_MS,
+		...extraEnv,
 	};
 
 	delete env.LIBRARY;
@@ -512,6 +555,20 @@ void test("a Flow check longer than the node's idle timeout completes the node i
 		assert.equal(run.completed, true, `the Run completes instead of timing out:\n${run.output}`);
 		assert.equal(run.starts, 1, "the checked node is not retried while its Flow check still runs");
 		assert.equal(existsSync(machine.afterLog) && readFileSync(machine.afterLog, "utf8").includes("after ran"), true, "the node after the checked node runs");
+	} finally {
+		rmSync(join(machine.home, ".."), { recursive: true, force: true });
+	}
+});
+
+void test("a check that hangs past the cap is caught by the node's idle timeout", () => {
+	const machine = makeMachine();
+
+	try {
+		writeWorkflow(machine, true);
+		const run = runProbe(machine, { FACTORY_FLOW_CHECK_HEARTBEAT_CAP_MS: "1000" });
+
+		assert.equal(run.completed, false, `the Run fails at the idle timeout once the heartbeat stops:\n${run.output}`);
+		assert.match(run.output, /timed out|idle/, "the failure is the idle timeout the heartbeat no longer prevents");
 	} finally {
 		rmSync(join(machine.home, ".."), { recursive: true, force: true });
 	}

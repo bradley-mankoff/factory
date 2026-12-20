@@ -32,7 +32,9 @@ built around. Prompt `work` (`prompts/work.md`); role `@work`; tools: all of pi'
 `flows/work`: `changed-files`, `check-passes`, `closing-account`. On a Run started with `--adopt`
 on a withheld Run, `bin/node-prompts` adds `prompts/second-pass.md` to that prompt, so the agent
 reads the withholding review in the Bead's comments first and does not redo work that stands (see
-"Continuing a withheld Run" in the router).
+"Continuing a withheld Run" in the router). Its `idle_timeout` is 20 minutes, not the five the
+other checked nodes keep, because its check runs silently after the agent's last message and a
+loaded full check has taken longer than five (fac-ppq).
 
 ```yaml
   - id: work
@@ -40,7 +42,7 @@ reads the withholding review in the Bead's comments first and does not redo work
     model: ["@work", medium]
     pi:
       interactive: true
-    idle_timeout: 300000
+    idle_timeout: 1200000
     prompt: |
       $prompts.output.marker_work
       $prompts.output.work
