@@ -35,7 +35,7 @@
 here=$(dirname "$(readlink -f "$0")")
 factory=$(cd "$here/.." && pwd)
 
-# The Factory's own pi, which install pins in the Factory's root and links as commands/pi,
+# The Factory's own pi, which install pins in the Factory's root and runs through the commands/pi script,
 # so the GM runs the version the Factory set and never the person's own. A checkout
 # with no install behind it falls back to the pi on PATH, which the tests use.
 pi=$factory/commands/pi
