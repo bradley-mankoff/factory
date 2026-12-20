@@ -252,7 +252,7 @@ void test("the models step without a yes explains each role with its model, name
 		assert.notEqual(result.status, 0, "without a yes the step changes nothing");
 		const printed = result.stdout;
 		assert.ok(
-			printed.includes("pm: plans the project and starts its Runs (test-provider/pm-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
 		);
 		assert.ok(
@@ -383,7 +383,7 @@ void test("a blank answer at the models step keeps the role's whole Chain and wr
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, currentState());
 		const printed = runModelsAsking(mac, standin, ["", "1 medium", "", "", "", "", "", ""].join("\n") + "\n");
-		assert.ok(printed.includes("pm: plans the project and starts its Runs (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
+		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
 		assert.deepEqual(setDocuments(standin), [
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 		], "only the role the person answered for is written");
@@ -407,7 +407,7 @@ void test("an answer at the models step names a role's models in order and repla
 			"the Chain the person is replacing is shown whole before they answer",
 		);
 		assert.ok(
-			printed.includes("pm: plans the project and starts its Runs (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
 			"the written Chain is shown in the order the person typed it",
 		);
 		assert.deepEqual(setDocuments(standin), [

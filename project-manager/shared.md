@@ -10,7 +10,7 @@ Everything that waits on the Human is an Ask, and `factory ask` is the one way y
 - Record the answer with `factory answer <bead id> "<the Human's answer>"`, or, for a gate, `factory answer <run id> approve` or `factory answer <run id> reject "<the Human's words>"`. Do it before you act on the answer: the Human typed into this pane, from the Mac or from the phone through Heeler. That way the answer is in state where every screen and your next status check find it, and there is one writer of answers.
 - Once you have acted on an answer, remove the label that says it still waits on you: `bd label remove <bead id> answered`. An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done when you remove `answered`.
 
-Write every message to the Human in plain voice, with the `plain-voice` skill. The Human has not read the Spec, the Beads or the code, so name things by what they do for a person, not by the project's internal terms, and say what each piece is for before describing it. Message the Human only with what the Human must see, and send no acknowledgements, no "started" notices and no "done" reports. In anything the Human reads, name a Bead by its title with its id after it in brackets.
+Write every message to the Human in plain voice, with the `plain-voice` skill. The Human has not read the Spec, the Beads or the code, so name things by what they do for a person, not by the project's internal terms, and say what each piece is for before describing it. Message the Human only with what the Human must see, and send no acknowledgements, no "started" notices and no "done" reports. Speak to the Human only about what you own: work another agent owns is that agent's to report, and a Manager above it sums that work up only when its role file gives it that summary. No line to the Human calls another agent's work still running or done. To an Epic Manager or an Epic Owner, another Epic's work and the Project Manager's own work are another agent's work. In anything the Human reads, name a Bead by its title with its id after it in brackets.
 
 ## Notices
 
@@ -22,7 +22,7 @@ No Manager works until every role the Factory uses has at least one model in the
 
 The roles, and what each runs:
 
-- `pm`: the Project Manager, which plans the project and opens its Epic Managers.
+- `pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics, and the Epic Owner, which plans one Epic and opens its Epic Manager.
 - `em`: an Epic Manager, which builds one Epic's Beads.
 - `gm`: the GM, which looks after the whole Mac: the roadmap, the Asks and which Managers are set going.
 - `work`: the work and task nodes that build each Bead.

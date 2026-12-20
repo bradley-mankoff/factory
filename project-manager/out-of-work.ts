@@ -15,9 +15,9 @@
  *
  * A Project Manager's session only. Every Manager loads the extensions in the
  * Managers' folder, so the session tells which Manager it is by the pane `start`
- * named it: a Project Manager's pane starts `pm-`, an Epic Manager's `em-` and the
- * GM's is `gm`. An Epic Manager sees only its own Epic and never runs its project's
- * check, and the GM is the one told, never the teller. A Run node is ruled out
+ * named it, as bin/pm-pane --kind reads it: a Project Manager's pane is of kind `pm`, an
+ * Epic Manager's `em` and the GM's `gm`. An Epic Manager sees only its own Epic and
+ * never runs its project's check, and the GM is the one told, never the teller. A Run node is ruled out
  * first, by WORKFLOW_ID as the activity recorder rules it out: a Run inherits its
  * Project Manager's pane name, and `pm-` alone would run the check from inside the
  * Run that is building the work.
@@ -31,7 +31,21 @@
  * again and sends then if the project is still out of work.
  */
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+/** The Factory root this file lives in, through its install link: `bin/` sits in it. */
+const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
+
+/** The Manager kind a pane name carries (`pm`, `em`, `eo`, `gm`), or "" for none, as bin/pm-pane --kind, the one reader of the name grammar, answers. */
+function paneKind(pane: string): string {
+	try {
+		return execFileSync(join(factoryRoot, "bin", "pm-pane"), ["--kind", pane], { encoding: "utf8" }).trim();
+	} catch {
+		return "";
+	}
+}
 
 export default function outOfWork(pi: ExtensionAPI): void {
 	pi.on("agent_settled", (_event, ctx) => {
@@ -39,7 +53,7 @@ export default function outOfWork(pi: ExtensionAPI): void {
 
 		const pane = process.env.FACTORY_PM_AGENT;
 
-		if (!pane?.startsWith("pm-")) {return;}
+		if (!pane || paneKind(pane) !== "pm") {return;}
 
 		try {
 			execFileSync("factory", ["out-of-work", "--project", ctx.cwd], {

@@ -1,17 +1,21 @@
 name: factory-epic-review
 description: >-
   Review a whole Epic as one change before it lands: the Epic branch joined with the base
-  branch the Project Manager names with --base, with a spec review against the
+  branch named with --base, with a spec review against the
   Epic's Spec and every Bead under it in its own node and a standards review in another,
-  as in factory-build. A withheld review ends the Run with its findings on the Epic. On
+  as in factory-build. A withheld review ends the Run with its findings on the Epic, for
+  the Epic's Owner to send back to the Epic Manager as a Notice for rework where the Epic
+  has an Owner, and for its Project Manager to send back where the Epic was opened before
+  Owners existed. On
   both approvals the Run records the approval of the Epic branch head it reviewed and
   lands the Epic through `factory land <epic id> --onto <base branch>`, on the base it
   judged — unless the base is one the Profile's `PROTECTED_TARGETS` protects, in which
   case it records its verdict and approval, lands nothing, and ends as a recorded
-  verdict. The Project Manager starts it when the
-  Epic Manager says its Epic is ready to land, from the Epic branch with its landing
-  target as base:
-  `archon workflow run factory-epic-review --from <epic branch> --base <landing target> --detach "<pane> · <epic id>"`.
+  verdict. The Epic's Owner starts it when its Epic Manager says its Epic is ready to
+  land, for an Epic opened with an Owner, and its Project Manager starts it the same way
+  for an Epic opened before Owners existed, from the Epic branch with its landing target
+  as base:
+  `archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"`.
   No landing Ask is put to the Human for an Epic: each piece's demo approval approved
   that piece, and this review is the whole Epic's validation.
 provider: pi
@@ -422,7 +426,8 @@ nodes:
   # saved for the reviews, so the review lands on the branch it judged even where factory
   # land's by-hand landing-branch choice would pick another. It lands the Epic
   # Manager's worktree's branch on that base, closes the Epic Bead with the landing as
-  # its reason, closes the Epic Manager's tab and removes its worktree only when it
+  # its reason, closes the Epic's whole tab (its Epic Owner's and Epic Manager's panes
+  # together, where it has an Owner) and removes its worktree only when it
   # holds no uncommitted or untracked file and no commit origin does not have — holding
   # any, it keeps the worktree and names it with what it holds, the Epic and tab still
   # closed (fac-as77.71.2). When every open child Bead carries `after-landing`,
@@ -430,9 +435,10 @@ nodes:
   # of closing it, and still closes the tab and removes the worktree only when it is
   # clean the same way (fac-mre8.49, fac-as77.71.2). Its last line, without its
   # `factory:` prefix, is left in the `landing` note bin/finish reads; that last line
-  # names the landing's reason, the outcome and every step left for the Project
-  # Manager — the merged branch left on origin included — so the Notice carries them
-  # all and the Project Manager finishes those steps from the Notice (fac-as77.77).
+  # names the landing's reason, the outcome and every step left, the merged branch
+  # left on origin included, so the Notice carries them all; where bin/finish sends a
+  # landed review's Notice is stated in bin/finish's header
+  # (fac-as77.77, fac-as77.81.7, fac-as77.81.8).
   # `factory land`
   # gives its bin/land call this Run's artifacts folder, so a failing squash check there
   # saves its whole output as `squash-check-output` in this Run's artifacts, at the path
@@ -481,8 +487,10 @@ nodes:
       printf '%s\n' "$out" | tail -1 | sed 's/^factory: //' >"$ARTIFACTS_DIR/landing"
       printf '%s\n' "$out"
 
-  # A withheld review's findings go on the Epic, so the Project Manager can send them back
-  # to the Epic Manager as a Notice for rework, and the note `withheld` names the review
+  # A withheld review's findings go on the Epic, so the Epic's Owner can send them back
+  # to the Epic Manager as a Notice for rework where the Epic has an Owner, and its
+  # Project Manager can send them back where the Epic was opened before Owners existed,
+  # and the note `withheld` names the review
   # for bin/finish, as in factory-build. The comment is this ending's verdict: it names
   # the Run, base branch and commit, Epic head, joined tree and check result beside the
   # withholding review's verdict, as record-verdict's comment names both approvals. The

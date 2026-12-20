@@ -228,7 +228,7 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	].join("\n");
 
 	writeFileSync(join(stubBin, "bd"), bdStub, { mode: 0o755 });
-	// herdr, at the edge: a real `factory land` closes the Epic Manager's tab through
+	// herdr, at the edge: a real `factory land` closes the Epic's whole tab through
 	// it, and a pane list naming no pane is the whole of its part here.
 	writeFileSync(join(stubBin, "herdr"), "#!/bin/sh\nif [ \"$1 $2\" = \"pane list\" ]; then printf '{\"result\":{\"panes\":[]}}\\n'; fi\nexit 0\n", { mode: 0o755 });
 
