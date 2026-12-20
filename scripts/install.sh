@@ -146,17 +146,46 @@ models_refresh_interval=3600
 # catch.
 tmp_sweep_interval=21600
 
+# Each entry of a colon-separated list ($1) in order, printed one per line with the
+# suffix ($2) appended when the caller gives one, so a list of folders and a list of
+# programs walk the same way. An empty entry is passed on, never dropped, so the
+# caller decides what it means: with a suffix it prints ./suffix (./node for a PATH
+# walk), which the caller absolutises against where it stands; with no suffix it
+# prints an empty line. first_executable_in skips that line, because an empty entry
+# in its lists names no program to run; choose_node's PATH walk gives that entry
+# its suffix, so it stands for the current directory there, as it does in PATH.
+# This is the one walker first_executable_in and choose_node both use, so neither
+# re-walks a colon list its own way.
+each_candidate_in() {
+	candidates_rest=$1
+	candidates_suffix=${2-}
+	while :; do
+		case $candidates_rest in
+		*:*) candidates_entry=${candidates_rest%%:*}; candidates_rest=${candidates_rest#*:}; candidates_last=0 ;;
+		*) candidates_entry=$candidates_rest; candidates_last=1 ;;
+		esac
+		if [ -n "$candidates_entry" ]; then
+			printf '%s%s\n' "$candidates_entry" "$candidates_suffix"
+		elif [ -n "$candidates_suffix" ]; then
+			printf '.%s\n' "$candidates_suffix"
+		else
+			printf '\n'
+		fi
+		[ "$candidates_last" = 1 ] && break
+	done
+}
+
 # The first executable program in a colon-separated list ($1), printed for the caller, or
 # nothing with failure when none of the list is executable. Homebrew and Claude Code are
 # looked for in their candidate folders this way, so a test names stand-in candidates
 # with FACTORY_BREW_CANDIDATES or FACTORY_CLAUDE_CANDIDATES.
 first_executable_in() {
-	old_ifs=$IFS
-	IFS=:
-	for candidate in $1; do
-		if [ -x "$candidate" ]; then printf '%s\n' "$candidate"; IFS=$old_ifs; return 0; fi
-	done
-	IFS=$old_ifs
+	while IFS= read -r candidate; do
+		[ -n "$candidate" ] || continue
+		if [ -x "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
+	done <<EOF_CANDIDATES
+$(each_candidate_in "$1")
+EOF_CANDIDATES
 	return 1
 }
 
@@ -2198,6 +2227,10 @@ install_versions() {
 	write_archon_retention
 	seed_archon_update_check
 	mkdir -p "$pi_root" "$factory/commands"
+	# Writing the launcher also changes this shell for the rest of install: it leads
+	# PATH with the shim for the node it chose and removes that folder when install
+	# ends. The npm install below is the first step that needs it, so install_versions
+	# states the effect here rather than hiding it inside write_pi_launcher.
 	write_pi_launcher
 	[ "$("$factory/commands/pi" --version 2>/dev/null)" = "$manager_pi_version" ] ||
 		npm install --prefix "$pi_root" --silent "@earendil-works/pi-coding-agent@$manager_pi_version" >/dev/null
@@ -2205,24 +2238,27 @@ install_versions() {
 }
 
 # The first node that starts, as an absolute path: each node on PATH in order, then the
-# folders a Mac keeps node in. A bare "env node" launcher takes whatever node is first on
-# the PATH of whoever starts pi, and Homebrew's node 26.5.0 has not started since
-# 2026-12-10 (libllhttp.9.4.dylib missing), which crashed every pi herdr spawned
-# (fac-as77.55). Each candidate must answer --version; a broken one is skipped. A test
-# names stand-in fallbacks with FACTORY_NODE_FALLBACKS, a colon-separated list like
-# FACTORY_BREW_CANDIDATES and FACTORY_CLAUDE_CANDIDATES take.
+# folders a Mac keeps node in. An empty PATH segment stands for the current directory,
+# as it does in PATH itself, so it is walked too and made absolute against where
+# install stands; skipping it silently would break the promise above. A bare "env
+# node" launcher takes whatever node is first on the PATH of whoever starts pi, and
+# Homebrew's node 26.5.0 has not started since 2026-12-10 (libllhttp.9.4.dylib
+# missing), which crashed every pi herdr spawned (fac-as77.55). Each candidate must
+# answer --version; a broken one is skipped. A test names stand-in fallbacks with
+# FACTORY_NODE_FALLBACKS, a colon-separated list like FACTORY_BREW_CANDIDATES and
+# FACTORY_CLAUDE_CANDIDATES take.
 choose_node() {
 	candidates=$(
-		printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
-			[ -n "$dir" ] && printf '%s/node\n' "$dir"
-		done
-		printf '%s\n' "${FACTORY_NODE_FALLBACKS-/opt/homebrew/opt/node@22/bin/node:/opt/homebrew/bin/node:/usr/local/bin/node}" | tr ':' '\n'
+		each_candidate_in "$PATH" /node
+		each_candidate_in "${FACTORY_NODE_FALLBACKS-/opt/homebrew/opt/node@22/bin/node:/opt/homebrew/bin/node:/usr/local/bin/node}"
 	)
 	while IFS= read -r candidate; do
+		[ -n "$candidate" ] || continue
 		[ -x "$candidate" ] || continue
 		"$candidate" --version >/dev/null 2>&1 || continue
 		case $candidate in
 		/*) printf '%s\n' "$candidate" ;;
+		./*) printf '%s/%s\n' "$(pwd)" "${candidate#./}" ;;
 		*) printf '%s/%s\n' "$(pwd)" "$candidate" ;;
 		esac
 		return 0
@@ -2254,8 +2290,14 @@ shim_node() {
 # commands/pi runs the Factory's pi with the node install chose, so a broken node elsewhere
 # on PATH never stops a Manager or a Run. It is a script, not a link to the package's
 # bin/pi, whose first line is "#!/usr/bin/env node". The old link is removed first: writing
-# through it would overwrite the package's own file. The shim folder it makes leads PATH
-# for the rest of install and goes when install ends, so the caller sees both effects.
+# through it would overwrite the package's own file.
+#
+# Interface: this writes $factory/commands/pi and, beyond writing it, changes the
+# caller's shell for the rest of install. It exports a PATH led by the shim folder it
+# makes for the chosen node, so every tool install runs afterwards, npm first, starts
+# with that node however its first line names one; and it installs an EXIT trap that
+# removes the shim folder when install ends. A caller that does not want either effect
+# must not call it. install_versions makes the call and states both effects there.
 write_pi_launcher() {
 	pi_node=$(choose_node) || {
 		echo "error: no node on this Mac starts (every node it tried failed node --version), so the Factory's pi cannot run; install a working node with brew install node@22 and run scripts/install.sh again." >&2
