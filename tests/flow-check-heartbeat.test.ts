@@ -14,10 +14,11 @@
  * ticks during both settles, none while the rework turn between them is held open, and none
  * after the node settles. A short interval is set through the variable the extension reads,
  * because production ticks once a minute, well inside the shortest idle timeout a checked
- * node sets; the default is checked against a mock clock in the same file. A short cap is
- * set the same way, and one test shows the ticks stop once it is reached. Every tick asks pi
- * for info level, though Archon's UI context still shows it as a warning line: it maps every
- * notify to a warning chunk, and that chunk is what resets the watchdog.
+ * node sets; the default is checked against a mock clock in the same file, as is the
+ * 90-minute default cap. A short cap is set the same way, and one test shows the ticks stop
+ * once it is reached. Every tick asks pi for info level, though Archon's UI context still
+ * shows it as a warning line: it maps every notify to a warning chunk, and that chunk is
+ * what resets the watchdog.
  *
  * The end-to-end seam is a live fixture Run: a scratch Workflow shaped like a build's work node -- one
  * checked node whose check outlasts a two-second idle timeout, then a node that must run --
@@ -406,6 +407,27 @@ void test("the heartbeat stops ticking at the cap, leaving a hanging check to th
 			assert.equal(heartbeat.notifies.length, 2, "the tick at the cap stops the heartbeat instead of reporting");
 			mock.timers.tick(10_000);
 			assert.equal(heartbeat.notifies.length, 2, "no tick after the cap");
+		} finally {
+			heartbeat.settled();
+			mock.timers.reset();
+		}
+	});
+});
+
+void test("the heartbeat stops at 90 minutes by default", async () => {
+	await withHeartbeatSettings({}, async () => {
+		mock.timers.enable({ apis: ["setInterval", "Date"] });
+
+		const heartbeat = await heartbeatUnderTest();
+
+		try {
+			heartbeat.settle();
+			mock.timers.tick(89 * 60_000);
+			assert.equal(heartbeat.notifies.length, 89, "one tick a minute through the 89th minute");
+			mock.timers.tick(60_000);
+			assert.equal(heartbeat.notifies.length, 89, "the tick at the 90th minute stops the heartbeat instead of reporting");
+			mock.timers.tick(10 * 60_000);
+			assert.equal(heartbeat.notifies.length, 89, "no tick after the cap");
 		} finally {
 			heartbeat.settled();
 			mock.timers.reset();

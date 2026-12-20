@@ -36,11 +36,17 @@
  * The heartbeat is capped, because reporting a running check as activity for as long as it
  * runs would keep a hanging check's node alive forever, holding its worktree and Run slot,
  * where the idle timeout used to end it (fac-as77.106.2). Once one settle's checks have had
- * an hour, longer than the longest full check seen (44 minutes under load, 2026-12-16), the
- * interval stops without another tick, so Archon's idle watchdog (20 minutes on a build's
- * work node, five on the others) catches the node shortly after. A check that finishes
- * inside the cap keeps the node alive exactly as before; the next settle starts a fresh
- * cap. The study fac-as77.110 may tune the number.
+ * 90 minutes, the interval stops without another tick, so Archon's idle watchdog (20 minutes
+ * on a build's work node, five on the others) catches the node within 110 minutes. A check
+ * that finishes inside the cap keeps the node alive exactly as before; the next settle
+ * starts a fresh cap. The Project Manager chose 90 minutes (fac-as77.106.3) from the
+ * idle-timeout study's measurements (fac-as77.110,
+ * ~/.local/share/factory/research/idle-timeout-study/findings.md): the nine checks it could
+ * time from killed Runs kept running 20.2 to 116.1 minutes after the final message (median
+ * 59.5, lock waits included), so a 60-minute cap would still have killed about a third of
+ * the finished kills. The study left the cap open, its first scout preferring 45 to 60
+ * minutes and its second 90, and the Project Manager judged a false kill a whole rework pass
+ * against a hung check, which is rare and holds its slot at most 110 minutes.
  *
  * No marker is read here: a checked node's checks are its settle work, and a node with no
  * marker has no checks to wait for, so its settle boundary returns at once and the interval
@@ -60,11 +66,15 @@ import type { AgentSettledEvent, AgentStartEvent, ExtensionAPI, ExtensionContext
  * instead of sixty (fac-as77.106.1). */
 const DEFAULT_HEARTBEAT_MS = 60_000;
 
-/** How long one settle's checks may be reported: an hour, well past the longest full check
- * seen (44 minutes under load, 2026-12-16), so a slow but working check keeps its node alive
- * while a hanging one stops resetting the watchdog and meets the node's idle timeout
- * (fac-as77.106.2). The study fac-as77.110 may tune it. */
-const DEFAULT_CAP_MS = 60 * 60 * 1000;
+/** How long one settle's checks may be reported: 90 minutes, so a slow but working check
+ * keeps its node alive while a hanging one stops resetting the watchdog and meets the node's
+ * idle timeout within 110 minutes (fac-as77.106.2). The Project Manager chose 90
+ * (fac-as77.106.3) from the idle-timeout study's measurements (fac-as77.110): nine checks
+ * from killed Runs kept running 20.2 to 116.1 minutes after the final message (median 59.5,
+ * lock waits included), so 60 would still have killed about a third of them. The study left
+ * the cap open, its first scout preferring 45 to 60 and its second 90; the Project Manager
+ * judged a false kill a whole rework pass against a hung check, which is rare. */
+const DEFAULT_CAP_MS = 90 * 60 * 1000;
 
 /** A test-only setting in milliseconds: the fallback unless the named variable holds a
  * positive number. Read at each settle, like pane-name's interval, so a test can shorten
