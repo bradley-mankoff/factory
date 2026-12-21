@@ -12,6 +12,7 @@ reads it from there instead of from a label.
 
     factory ask <bead id> <kind> <question>                        put an Ask on a Bead
     factory answer <ask> <words>                                   record the Human's answer
+    factory acted [--all] <bead id> [--close "<reason>"]          mark an answer acted on, closing with --close
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory out-of-work --project <repo>                           has this project run out of work?
@@ -32,8 +33,8 @@ reads it from there instead of from a label.
 
 `factory asks` reads the projects in ~/.config/factory/projects and lists each Ask with its
 project, kind, Bead, status, question, how to answer, when it was asked and the pane that
-asked it: the open Asks, and the answered ones beside them until their Project Manager acts on
-the answer and removes the label, so an answer whose Notice was lost still shows. An Ask is
+asked it: the open Asks, and the answered ones beside them until their Manager marks the
+answer acted on with `factory acted`, so an answer whose Notice was lost still shows. An Ask is
 listed whatever its Bead's status, closed Beads included, so an open question never vanishes
 when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
@@ -116,6 +117,36 @@ also appended to `decided` beside the grants: one line with what was decided,
 when, why — the reason given, or the standing grant itself — and the undo where
 one exists, reopening the Ask. A GM-marked answer is a Bead Ask's answer only:
 the GM answers no Human gate under a grant (fac-as77.31.7).
+
+`factory acted [--all] <bead id> [--close "<reason>"]` is the Manager's one explicit
+"I have acted on this answer", run in the project's folder like `factory answer`. It refuses,
+writing nothing, a Bead carrying no `answered` label: a mistyped id never closes or changes
+the wrong Bead, not even with --close. The answers it marks are the answer comments on the
+Bead ("The Human's answer, <date>: ..." and the GM's form) that no genuine acted-on comment
+has taken off the waiting list. Reading the Bead's comments in order, an acted-on comment
+counts only in the exact whole-comment shape `factory acted` itself writes — `Acted on
+<each answer's date>'s answer, <the acting date>`, with `, by <pane>` when the caller named
+one — and it takes one answer off the waiting list for each answer it names, the earliest
+waiting answer with that date first, so a second answer in the same minute stays waiting.
+Any other comment, follow-through prose beginning "Acted on" included, takes nothing off,
+so prose between two answers never hides the newer one. When two or more answers have not
+been marked acted on and --all was not given, it refuses, writes nothing, and names each
+answer with its date and words, so acting on an older answer never hides a newer one;
+--all marks them all when the Manager has acted on each. Otherwise it writes one dated
+comment first, `Acted on <the answer's date>'s answer, <now>` with the acting pane from
+`FACTORY_PM_AGENT` when the caller names one (with --all, naming each answer's date), then
+removes the `answered` label, then, with --close, closes the Bead with the given reason.
+Comment first and label second follows `factory answer`'s order, so a Bead without the label
+always carries the record of why. Where genuine acted-on comments have already taken every
+answer present off the waiting list while the `answered` label remains — a run interrupted
+after its comment and before the label came off — rerunning writes no second comment: it
+removes the label and, with --close, closes the Bead. A waiting list emptied by no genuine
+comment naming an answer present is refused with nothing written. It never touches
+`waiting-on-human`: a newer open Ask on the same Bead stays open, and its answer puts
+`answered` back when it comes. It works on a Bead that is already closed, and --close on
+one leaves it closed. Nothing else ever marks an
+answer acted on: not the Bead closing, not a comment saying the work was done, not a Notice
+delivered, not time passing, so an answer nobody acted on stays listed even on a closed Bead.
 
 `factory land <epic id>` lands a finished Epic on the project's landing branch (its
 `FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
@@ -560,8 +591,36 @@ GM_GRANTS_BY_KIND = {"spec-review": SPEC_APPROVAL_GRANT}
 # person's: `factory asks` reads a GM answer back by this opening and the grant
 # it names, so an answered Ask shows as the GM's rather than the person's.
 GM_ANSWER_PREFIX = "The GM's answer, "
+# How an acted-on comment opens on the Bead, written by `factory acted`. The opening alone
+# never counts: only the exact whole-comment shape below marks an answer acted on.
+ACTED_ON_PREFIX = "Acted on "
+# The date every dated comment carries, named once so the comments `factory acted`
+# writes and the patterns that read them back cannot drift apart.
+_DATE_STAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
+# One answer comment as `factory answer` writes it, the person's or the GM's on its grant:
+# its date and its words, which `factory acted` names when it marks the answer acted on.
+ANSWER_PATTERN = re.compile(
+    r"^The (?:Human|GM)'s answer, "
+    r"(?P<date>" + _DATE_STAMP + r")"
+    r"(?:, on the standing grant \"[^\"]*\")?: (?P<words>.*)$",
+    re.DOTALL,
+)
+# One acted-on comment in the exact whole-comment shape `factory acted` writes: `Acted on`
+# and each answer it acted on named by its date, joined by " and ", then the acting date,
+# then ", by <pane>" when the caller named a pane, and nothing else. Follow-through prose
+# beginning "Acted on" is not this shape and takes no answer off the waiting list.
+ACTED_ON_PATTERN = re.compile(
+    r"^" + re.escape(ACTED_ON_PREFIX)
+    + r"(?P<named>(?:" + _DATE_STAMP + r"'s answer)"
+    + r"(?: and (?:" + _DATE_STAMP + r"'s answer))*)"
+    + r", (?:" + _DATE_STAMP + r")"
+    + r"(?:, by \S+)?$"
+)
+# The dates one acted-on comment names, in the order it names them.
+ACTED_ON_NAMED_DATE = re.compile(r"(" + _DATE_STAMP + r")'s answer")
 USAGE = (
     "usage: factory ask <bead id> <kind> <question> | factory answer [--gm [--reason <why>]] <ask> <words> "
+    "| factory acted [--all] <bead id> [--close \"<reason>\"] "
     "| factory asks [--json] [--open] [--project <repo>] "
     "| factory quiet --project <repo> "
     "| factory out-of-work --project <repo> | factory stuck <words> "
@@ -3141,6 +3200,163 @@ def answer(argv):
     tell_asking_pane(ask_id, joined, asking_pane, grant)
 
 
+def parse_answer(text):
+    """One answer comment as its date and words, or None when it is no answer.
+
+    `factory answer` writes every answer dated, the person's as "The Human's answer,
+    <date>: <words>" and a GM-marked one as "The GM's answer, <date>, on the standing
+    grant \"<grant>\": <words>", so one pattern reads both back (fac-as77.31.7).
+    """
+    found = ANSWER_PATTERN.match(text)
+    if not found:
+        return None
+    return found.group("date"), found.group("words").strip()
+
+
+def parse_acted_on(text):
+    """The answer dates one genuine acted-on comment names, or None when it is not one.
+
+    Only the exact whole-comment shape `factory acted` writes counts (ACTED_ON_PATTERN):
+    each answer named by its date, then the acting date, then the acting pane when the
+    caller named one. Any other comment, follow-through prose beginning "Acted on"
+    included, names nothing and takes no answer off the waiting list.
+    """
+    found = ACTED_ON_PATTERN.match(text)
+    if not found:
+        return None
+    return ACTED_ON_NAMED_DATE.findall(found.group("named"))
+
+
+def unacted_answers(comments):
+    """The answers on a Bead not yet marked acted on, and whether a genuine one named an answer present.
+
+    Reading the comments in order builds the waiting list of answer comments. A genuine
+    acted-on comment (parse_acted_on) takes one answer off that list for each answer it
+    names, the earliest waiting answer with that date first, so an acted-on comment naming
+    only the older of two answers in the same minute leaves the newer one waiting alone.
+    Any other comment takes nothing off, so acting on an older answer — and prose like it —
+    never hides a newer one.
+    """
+    pending = []
+    named_an_answer = False
+    for comment in comments:
+        text = comment_text(comment)
+        parsed = parse_answer(text)
+        if parsed:
+            pending.append(parsed)
+            continue
+        named_dates = parse_acted_on(text)
+        if named_dates is None:
+            continue
+        for date in named_dates:
+            for index, (waiting_date, _words) in enumerate(pending):
+                if waiting_date == date:
+                    del pending[index]
+                    named_an_answer = True
+                    break
+    return pending, named_an_answer
+
+
+def acted_comment(answers, pane):
+    """The one dated comment `factory acted` writes before it removes the label.
+
+    It names each answer acted on by its date — one answer, or each of them with
+    --all — when it was acted on, and the acting pane when the caller named one,
+    so the Bead's history shows which answer was acted on and when.
+    """
+    named = " and ".join(f"{date}'s answer" for date, _words in answers)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    text = f"{ACTED_ON_PREFIX}{named}, {stamp}"
+    if pane:
+        text += f", by {pane}"
+    return text
+
+
+def acted(argv):
+    """Marks an answered Ask acted on, and closes its Bead in the same step with --close.
+
+    Acknowledgment is only ever the Manager's explicit act: this command writes one
+    dated comment naming the answer acted on, then removes the answered label, then
+    closes the Bead when asked to. A Bead carrying no answered label is refused with
+    nothing written, not even with --close. When two or more answers have not been
+    marked acted on and --all was not given, it refuses, writes nothing, and names
+    each answer with its date and words. It never touches waiting-on-human, and it
+    works on a Bead that is already closed. Only an acted-on comment in the exact
+    shape this command writes (unacted_answers) takes an answer off the waiting list;
+    where such comments have already named every answer present while the answered
+    label remains, rerunning removes only the label — and closes with --close —
+    writing no second comment.
+    """
+    all_answers = False
+    close_reason = None
+    bead = None
+    while argv:
+        if argv[0] == "--all":
+            all_answers = True
+            argv = argv[1:]
+        elif argv[0] == "--close":
+            if len(argv) < 2 or not argv[1].strip():
+                sys.exit(f"factory: --close needs the reason after it\n{USAGE}")
+            close_reason = argv[1].strip()
+            argv = argv[2:]
+        elif argv[0].startswith("--"):
+            sys.exit(f"factory: acted does not take '{argv[0]}'\n{USAGE}")
+        elif bead is None:
+            bead = argv[0]
+            argv = argv[1:]
+        else:
+            sys.exit(f"factory: acted takes one Bead id, not '{argv[0]}'\n{USAGE}")
+    if bead is None:
+        sys.exit(f"factory: acted needs a Bead id\n{USAGE}")
+    labels = bd_json("label", "list", bead, "--json")
+    if not isinstance(labels, list):
+        sys.exit(f"factory: could not read the labels on {bead}, so nothing was written")
+    if ANSWERED not in labels:
+        sys.exit(f"factory: {bead} has no answered label, so nothing was written")
+    comments = bd_json("comments", bead, "--json")
+    if not isinstance(comments, list):
+        sys.exit(f"factory: could not read the comments on {bead}, so nothing was written")
+    pending, named_an_answer = unacted_answers(comments)
+    if len(pending) > 1 and not all_answers:
+        named = "\n".join(f"  {date}: {words}" for date, words in pending)
+        closing = f' --close "{close_reason}"' if close_reason is not None else ""
+        sys.exit(
+            f"factory: {bead} has {len(pending)} answers not yet marked acted on, so nothing was written:\n"
+            f"{named}\n"
+            f"Act on each answer, then run: factory acted --all {bead}{closing}"
+        )
+    if not pending and not named_an_answer:
+        sys.exit(f"factory: {bead} carries answered but no answer comment, so nothing was written")
+    # Whether the Bead already stands closed is read before anything is written, so
+    # --close on an already closed Bead leaves it closed instead of asking bd to
+    # close it again.
+    already_closed = False
+    if close_reason is not None:
+        record = bead_record(os.getcwd(), bead)
+        already_closed = bool(record and record.get("status") == "closed")
+    pane = (os.environ.get("FACTORY_PM_AGENT") or "").strip() or None
+    # No pending answer with a genuine acted-on comment naming an answer present means
+    # a previous run wrote its comment and stopped before removing the label: only the
+    # label step (and --close) remains, so no second comment is written.
+    if pending:
+        bd_write(bead, "comments", "add", bead, acted_comment(pending, pane))
+    bd_write(bead, "label", "remove", bead, ANSWERED)
+    if close_reason is not None and not already_closed:
+        bd_write(bead, "close", bead, "--reason", close_reason)
+    if close_reason is None:
+        closed = ""
+    elif already_closed:
+        closed = f", leaving {bead} closed"
+    else:
+        closed = f" and closed {bead}"
+    if len(pending) == 1:
+        print(f"factory: marked {pending[0][0]}'s answer on {bead} acted on{closed}")
+    elif pending:
+        print(f"factory: marked {len(pending)} answers on {bead} acted on{closed}")
+    else:
+        print(f"factory: {bead}'s answer was already marked acted on; removed the answered label{closed}")
+
+
 def run_command(args, cwd):
     """Runs one command, returning its output and no error, or no output and its error."""
     try:
@@ -5592,6 +5808,8 @@ def main(argv):
         ask(rest)
     elif verb == "answer":
         answer(rest)
+    elif verb == "acted":
+        acted(rest)
     elif verb == "asks":
         asks(rest)
     elif verb == "quiet":
