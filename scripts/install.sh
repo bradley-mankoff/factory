@@ -1134,18 +1134,26 @@ if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" =
 fi
 # The Mac builds at most the Profile's MAX_RUNS Runs at once (fac-as77.105.1, four when it
 # names none): every fresh or adopting start and every resume goes through bin/run-slots,
-# which leaves a background holder holding one slot lock and running the Archon call in
-# the foreground for the Run's whole life. A call is accepted only on Archon's own output
-# (a start's transcript line naming its Run id, or a resume's acceptance line); the call
-# returns after its holder reports that Archon accepted it, refused it, or its place in
-# the queue, saying started only when accepted, queued with its place otherwise, and
-# refusing with Archon's error and a nonzero exit, naming which starts hold the slots and
-# where the holder's log is. A queued holder starts the Run by itself when a slot frees,
-# through the same Archon call below. The holder removes its log once Archon accepted the
-# call, even when the Run later fails, and keeps it only when Archon refused it; a refusal
-# of a start already reported queued leaves a Notice in the starting pane naming the
-# refusal and that log. A Run paused at a Human gate holds no slot, and its resume takes
-# one like any start; a gate answer (approve/reject, with which factory answer resumes a
+# which leaves a background holder holding one slot lock, starts the Run under Archon's
+# own detached owner so \`archon workflow cancel\` can stop it, and waits on it in the
+# foreground for the Run's whole life. Once Archon accepted the Run, the holder ignores
+# SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
+# been resumed: the Run's process dies with the session and the SIGKILL that follows
+# frees the slot then. \`archon workflow cancel\` is the way to stop a Run; a SIGKILL
+# cannot be caught, so its slot frees at once and its Run keeps building uncounted. A
+# call is accepted only on Archon's own output (a
+# start's transcript or Run id line naming its Run id, or a detached resume's acceptance
+# line); the call returns after its holder reports that Archon accepted it, refused it,
+# or its place in the queue, saying started with the Run's id only when accepted, queued
+# with its place otherwise, and refusing with Archon's error and a nonzero exit; a queued
+# line names which starts hold the slots and where the holder's log is. A queued holder
+# starts the Run by itself when a slot frees, through the same Archon call below, and
+# leaves the starting pane a line naming the Run id once it does. The holder removes its
+# log once Archon accepted the call, even when the Run later fails, and keeps it only when Archon
+# refused it; a refusal of a start already reported queued leaves a Notice in the
+# starting pane naming the refusal and that log (an accepted call sends nothing else
+# from the holder). A Run paused at a Human gate holds no slot, and its resume takes one
+# like any start; a gate answer (approve/reject, with which factory answer resumes a
 # gated Run) goes straight to Archon and takes no slot, so an answer is never queued. A
 # dry run starts nothing and a registration Run takes moments beside a held checkout, so
 # neither waits; when the helper is not there, the call passes through as it did before
