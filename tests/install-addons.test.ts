@@ -4,11 +4,13 @@
  * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
  * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
  * server and the Beads board at login, refresh both model catalogs hourly and run the
- * watchdog every 2 minutes, and the `hub` add-on writes the hub page's login
- * job and, where the Profile names Tailscale serving, forwards a path of the Mac's
- * Tailscale address to it (fac-ook.2). A neutral Profile names none of them, so its install
- * writes nothing outside the Factory's folders but the GM's login job and the /tmp sweep's,
- * which every Mac gets with no setting naming them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
+ * watchdog every 2 minutes (no model call except the triage agent it hands a fault
+ * no rule names — a pane's or a Run's — to on the em Chain), and the `hub` add-on
+ * writes the hub page's login job and, where the Profile names Tailscale serving,
+ * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
+ * names none of them, so its install writes nothing outside the Factory's folders but
+ * the GM's login job and the /tmp sweep's, which every Mac gets with no setting naming
+ * them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */

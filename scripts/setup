@@ -654,7 +654,7 @@ addon_reason() {
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
-	login-jobs) echo "starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes" ;;
+	login-jobs) echo "starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes (its only model call the triage agent it hands an unnamed fault to)" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
 	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
 	herdr-click-open) echo "control-click a link in a pane to open it beside the conversation" ;;

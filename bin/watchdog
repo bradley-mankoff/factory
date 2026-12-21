@@ -2,8 +2,9 @@
 """The watchdog: a short script that notices a stopped or failing
 Manager and sets it going again, and, for a fault no rule below names, starts one
 short-lived triage agent that sends one Notice to whoever owns it (fac-as77.104.1,
-fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5 and fac-as77.104.7,
-slices of Epic fac-as77.104). A pass makes no model call except that triage handoff.
+fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7 and
+fac-as77.104.8, slices of Epic fac-as77.104). A pass makes no model call except
+that triage handoff.
 
 It takes no argument: any argument it is given, `--help` included, prints one usage line
 (`usage: watchdog`) and runs no pass. A login job runs one pass every 2 minutes on every Factory
@@ -12,6 +13,20 @@ StartInterval 120). Each pass reads herdr's pane list, Archon's Runs, and — fo
 might act on — the
 Manager's session files, its Notice file and status and its project's Beads, for every project in
 the Factory's project list.
+
+Open work counts only work a Manager can act on (fac-as77.104.8): for an Epic Owner
+or Epic Manager, a child Bead in progress or blocked, or open and neither deferred
+nor labelled `after-landing`; for a Project Manager, a Bead in progress anywhere
+in the project or an Ask labelled `answered` — open but unstarted backlog alone
+counts for neither, though a Notice that has waited still counts as something to
+carry on for the failing-turns and standing-still restarts below. A project below
+this Mac's priority floor, or whose root Bead is paused or retired, is left alone
+entirely: the watchdog restarts no Manager there, nudges none, cancels no prompt
+and hands no pane or Run to triage, writing one log line per pane or Run it would
+otherwise have acted on naming why. The floor and the root Bead's state are read
+through bin/factory's priority_floor and project_roadmap, the reading the roadmap
+and bin/report-pm make; a Mac with no floor holds no project for the floor's sake,
+and a project with no root Bead, or whose Beads cannot be read, is not held.
 
 It handles five definite signals: a Manager pane (a Project Manager, Epic Owner or
 Epic Manager) whose pi has exited, leaving a shell prompt, while its Epic or project
@@ -113,9 +128,10 @@ project's root Bead for a Project Manager — and as one line in the Mac's watch
 (~/Library/Logs/factory/watchdog.log). A Notice that cannot be left is recorded in both
 places as a restart whose Notice could not be left, never as a Manager told; a comment
 that could not be left is said in the log line. Each fault pane left alone —
-under the restart rules, under the nudge's or the cancellation's own rules, or a
-Manager whose turns all failed or whose session stood still with neither open
-work nor a Notice that has waited to carry on — is written on its
+under the restart rules, under the nudge's or the cancellation's own rules, in a
+project below the priority floor or paused or retired, or a Manager whose turns
+all failed or whose session stood still with neither open work nor a Notice that
+has waited to carry on — is written on its
 own log line after any action lines, naming why it was
 left alone; a pass that finds nothing — no pane restarted and none left alone for a
 reason — writes one log line and nothing else. The Notice is left only after the restarted
@@ -241,9 +257,11 @@ guessed at. Every outcome of a Run handed to triage is one comment on the Run's
 Bead and one line in the watchdog log, as a pane fault's outcome is. The watchdog
 reads Archon's Runs each pass and names their count in flight in its log line.
 """
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -932,11 +950,24 @@ def branch_for(cwd, epic_bead):
     return None
 
 
-def has_open_work_under(beads, ancestor):
-    """Whether any Bead under an ancestor — its children, grandchildren and below — stands open."""
+def has_open_work_under(beads, ancestor, after_landing_label):
+    """Whether an Epic still has work a Manager can act on under it (fac-as77.104.8).
+
+    A Bead under the ancestor — its children, grandchildren and below — counts only
+    when it stands in progress or blocked, or open and not carrying
+    `after_landing_label`: a deferred Bead and an open one carrying that label are
+    steps no Manager here can start, so an Epic holding only those has no open work
+    to carry on with. The caller passes bin/factory's own AFTER_LANDING label, so
+    the one spelling lives in bin/factory alone.
+    """
     by_id = {bead.get("id"): bead for bead in beads if isinstance(bead, dict) and bead.get("id")}
     for bead in beads:
-        if not isinstance(bead, dict) or bead.get("status") == "closed":
+        if not isinstance(bead, dict):
+            continue
+        status = bead.get("status")
+        labels = bead.get("labels") or []
+        workable = status in ("in_progress", "blocked") or (status == "open" and after_landing_label not in labels)
+        if not workable:
             continue
         current = bead.get("parent")
         seen = set()
@@ -1111,42 +1142,117 @@ def beads_for_project(factory, beads_by_project, project):
     return beads_by_project[project]
 
 
+_held_reason_by_project = {}
+
+
+def project_held_reason(factory, project):
+    """Why this project is left alone with no restart, nudge, cancellation or triage
+    handoff, as one clause for a log line, or None when it is woken as today
+    (fac-as77.104.8).
+
+    bin/factory's own reading decides, the one bin/report-pm and the roadmap read
+    through: its priority_floor reads the Profile's PRIORITY_FLOOR line and its
+    project_roadmap reads the root Bead's priority (P2 when it names none) and its
+    state — paused when the root Bead is deferred, retired when it is closed. A
+    project below the floor, paused or retired is held; a project at or above the
+    floor, on a Mac with no floor, with no root Bead or with Beads bd cannot read
+    is not, so the floor never hides a project nobody could place, the answer
+    bin/report-pm gives for the same reading. Read once per project per pass and
+    kept until the next pass clears it, so a pass with many panes and Runs in one
+    project asks bd once for it.
+    """
+    if factory is None or not project:
+        return None
+    if project in _held_reason_by_project:
+        return _held_reason_by_project[project]
+    reason = None
+    try:
+        floor = factory.priority_floor()
+    except Exception:
+        floor = None
+    try:
+        # bin/factory reports Beads it could not read on stderr for its own
+        # readers; set that aside here, as bin/report-pm does, because this
+        # reading answers an unreadable project by not holding it.
+        with contextlib.redirect_stderr(io.StringIO()):
+            entry = factory.project_roadmap(project)
+    except Exception:
+        entry = None
+    if isinstance(entry, dict):
+        state = entry.get("state")
+        if state == "paused":
+            reason = "its project is paused (its root Bead is deferred)"
+        elif state == "retired":
+            reason = "its project is retired (its root Bead is closed)"
+        elif floor is not None:
+            priority = entry.get("priority")
+            if isinstance(priority, int) and not isinstance(priority, bool) and priority > floor:
+                reason = f"its project is below the priority floor P{floor} (its root Bead is P{priority})"
+    _held_reason_by_project[project] = reason
+    return reason
+
+
+def held_line(subject, held_reason, not_done=None):
+    """One held project's log line: the pane or Run named, why its project is left
+    alone, and what was not done to it where the caller names that (fac-as77.104.8).
+
+    Every held branch logs through this one wording, so the lines cannot drift
+    apart. Each caller still decides where the held check stands among its own
+    rules, which is what keeps a held line to a pane or Run a pass would otherwise
+    have acted on.
+    """
+    line = f"{subject} was left alone because {held_reason}"
+    return f"{line}, so {not_done}" if not_done else line
+
+
 def resolve_target(factory, beads_by_project, pane, kind, label):
-    """(project, target, epic_bead, open_work) for a Manager pane, or
-    (None, None, None, False) with the reason as a fifth value: the project and Bead
-    a restart or nudge is commented on — the Epic for an Epic's Managers, the
-    project's root Bead for its Project Manager — and whether that Epic or project
-    still has open work, read through bin/factory the one way every caller reads it.
+    """(project, target, epic_bead, open_work, reason, held_reason) for a Manager pane.
+
+    The project and Bead a restart or nudge is commented on — the Epic for an
+    Epic's Managers, the project's root Bead for its Project Manager — whether
+    that Epic or project still has open work a Manager can act on
+    (fac-as77.104.8), the reason it could not be read as a fifth value when it
+    could not, and why the project is held below the priority floor or paused or
+    retired as a sixth, either fifth or sixth standing alone. Open work read
+    through bin/factory the one way every caller reads it: for an Epic's
+    Managers, has_open_work_under's workable children; for a Project Manager, a
+    Bead in progress anywhere in the project or an Ask labelled `answered` —
+    bin/factory's own label — because a Project Manager starts no open backlog
+    on its own, while an answered Ask is work it acts on. A Notice that has
+    waited is not counted here: the failing and standing-still restarts already
+    weigh it beside open work at their call sites.
     """
     if factory is None:
-        return None, None, None, False, f"{label}'s project could not be read (bin/factory could not be loaded)"
+        return None, None, None, False, f"{label}'s project could not be read (bin/factory could not be loaded)", None
     try:
         project = factory.pane_project(pane)
     except Exception:
         project = None
     if not project:
-        return None, None, None, False, f"{label}'s project could not be read"
+        return None, None, None, False, f"{label}'s project could not be read", None
     beads = beads_for_project(factory, beads_by_project, project)
     if not isinstance(beads, list):
-        return None, None, None, False, f"{label}'s Beads could not be read"
+        return None, None, None, False, f"{label}'s Beads could not be read", None
+    held_reason = project_held_reason(factory, project)
     if kind == "pm":
         root = root_bead_of(beads, factory)
         if root is None:
-            return None, None, None, False, f"{label}'s project holds no root Bead"
+            return None, None, None, False, f"{label}'s project holds no root Bead", None
         target = str(root.get("id"))
         open_work = any(
-            isinstance(bead, dict) and bead.get("status") != "closed" and bead.get("id") != target
+            isinstance(bead, dict)
+            and (bead.get("status") == "in_progress" or factory.ANSWERED in (bead.get("labels") or []))
             for bead in beads
         )
-        return project, target, None, open_work, None
+        return project, target, None, open_work, None, held_reason
     try:
         epic_bead = factory.epic_bead(project, pane)
     except Exception:
         epic_bead = None
     if not isinstance(epic_bead, dict) or not epic_bead.get("id"):
-        return None, None, None, False, f"{label}'s Epic could not be read"
+        return None, None, None, False, f"{label}'s Epic could not be read", None
     target = str(epic_bead.get("id"))
-    return project, target, epic_bead, has_open_work_under(beads, target), None
+    return project, target, epic_bead, has_open_work_under(beads, target, factory.AFTER_LANDING), None, held_reason
 
 
 def wait_for_session(label, opened_at):
@@ -2263,6 +2369,14 @@ def run_fault(factory, row, beads_by_project):
         "bead": bead,
         "pane": pane_label,
     }
+    # Below the priority floor, or paused or retired (fac-as77.104.8), no Run is
+    # handed to triage either: left alone and logged, after the fault itself
+    # stands and no earlier, so a Run in no fault state logs nothing. An ended
+    # Run named in its pane's files never reaches here, so it costs no
+    # project or roadmap read.
+    held_reason = project_held_reason(factory, project)
+    if held_reason is not None:
+        return None, held_line(f"Run {run_id}", held_reason, "it was not handed to triage")
     return fault, None
 
 
@@ -2319,6 +2433,7 @@ def main(argv=None):
     if argv:
         print(USAGE, file=sys.stderr)
         return 2
+    _held_reason_by_project.clear()
     factory = factory_command()
     # The count in flight stays on runs_in_flight's list, the one it has always
     # named, so the log line counts what it counted before; the wider list is
@@ -2399,7 +2514,7 @@ def main(argv=None):
                 # again once any dialog has closed: a dialog's own rows stand
                 # between its rules and are not typed text, and the editor the
                 # dialog replaced is visible again only after it closes.
-                project, target, epic_bead, open_work, reason = resolve_target(
+                project, target, epic_bead, open_work, reason, held_reason = resolve_target(
                     factory, beads_by_project, pane, kind, label
                 )
                 cwd = None
@@ -2430,6 +2545,14 @@ def main(argv=None):
                     blocker = live_restart_blocker(label, pane_id)
                     if blocker is not None:
                         skipped.append(blocker)
+                        continue
+                    if held_reason is not None:
+                        # Held project (fac-as77.104.8): logged only where a
+                        # restart would otherwise have happened — open work or a
+                        # waited Notice, and no restart rule against it — and
+                        # before any key can be sent below, so no Escape or /quit
+                        # reaches a held project's pane.
+                        skipped.append(held_line(label, held_reason, "its stood-still session was not restarted"))
                         continue
                     # Typed text is weighed before any key is sent too: with no
                     # recognised dialog standing, a pane holding typed text (or
@@ -2502,7 +2625,7 @@ def main(argv=None):
             shown_text = pane_text(pane_id) if pane_id else None
             signature = dialog_signature(shown_text)
             if signature is not None:
-                project, target, epic_bead, open_work, reason = resolve_target(
+                project, target, epic_bead, open_work, reason, held_reason = resolve_target(
                     factory, beads_by_project, pane, kind, label
                 )
                 dialog_cwd = None
@@ -2530,6 +2653,12 @@ def main(argv=None):
                             blocker = pi_foreground_blocker(label, pane_id)
                             if blocker is not None:
                                 skipped.append(blocker)
+                            elif held_reason is not None:
+                                # Held project (fac-as77.104.8): logged only where
+                                # the cancellation would otherwise have happened —
+                                # an aged dialog no Ask names, unfocused, outside
+                                # the cooldown and with pi in the foreground.
+                                skipped.append(held_line(label, held_reason, "its dialog was not cancelled"))
                             else:
                                 outcome, line, fix = cancel_unseen_prompt(pane, kind, project, target)
                                 if outcome == "cancelled":
@@ -2565,7 +2694,7 @@ def main(argv=None):
                 status_value = pane.get("agent_status")
                 status = status_value if isinstance(status_value, str) and status_value else None
                 signature = status or "unnamed"
-                project, target, epic_bead, open_work, reason = resolve_target(
+                project, target, epic_bead, open_work, reason, held_reason = resolve_target(
                     factory, beads_by_project, pane, kind, label
                 )
                 first_seen = record_triage_seen(label, signature)
@@ -2595,6 +2724,9 @@ def main(argv=None):
                 if not open_work:
                     clear_triage_seen(label)
                     continue
+                if held_reason is not None:
+                    skipped.append(held_line(label, held_reason, "its unclassified state was not handed to triage"))
+                    continue
                 outcome, line = triage_fault(pane, kind, project, target, status, evidence, factory, shown_text, beads_by_project)
                 if outcome in ("started", "failed"):
                     restarted.append(line)
@@ -2607,7 +2739,7 @@ def main(argv=None):
                     skipped.append(line if line else f"{label}'s unclassified fault was already handed to a triage agent within 24 hours, so it was not handed again")
                 continue
             clear_triage_seen(label)
-            project, target, epic_bead, open_work, reason = resolve_target(
+            project, target, epic_bead, open_work, reason, held_reason = resolve_target(
                 factory, beads_by_project, pane, kind, label
             )
             cwd = None
@@ -2624,7 +2756,16 @@ def main(argv=None):
             if reason is not None:
                 skipped.append(reason)
                 continue
-            if failed and (open_work or notice_waited):
+            if failed and not (open_work or notice_waited):
+                # Neither open work nor a Notice that has waited: a restart would
+                # give this Manager nothing to carry on, and a nudge would only
+                # start another turn on the model its session cannot reach, so a
+                # failing Manager is never nudged. This stands before the held
+                # check below, so a held project's failing Manager with nothing
+                # to carry on logs this reason, not the held project's.
+                skipped.append(f"{label}'s last turns all ended in a provider error but {target} has no open work and no Notice has waited for it to carry on")
+                continue
+            if failed:
                 blocker = restart_rule_blocker(pane, label, pane_id)
                 if blocker is not None:
                     skipped.append(blocker)
@@ -2632,6 +2773,11 @@ def main(argv=None):
                 blocker = live_restart_blocker(label, pane_id)
                 if blocker is not None:
                     skipped.append(blocker)
+                    continue
+                if held_reason is not None:
+                    # Held project (fac-as77.104.8): no restart for failed turns,
+                    # logged only where the restart would otherwise have happened.
+                    skipped.append(held_line(label, held_reason))
                     continue
                 line, fix = restart_pane(
                     pane, kind, project, target, epic_bead, str(cwd), quit_first=True, session=session
@@ -2642,13 +2788,6 @@ def main(argv=None):
                 restarted.append(line)
                 log_line(line)
                 note_fault("manager-turns-failed", label, fix)
-                continue
-            if failed:
-                # Neither open work nor a Notice that has waited: a restart would
-                # give this Manager nothing to carry on, and a nudge would only
-                # start another turn on the model its session cannot reach, so a
-                # failing Manager is never nudged.
-                skipped.append(f"{label}'s last turns all ended in a provider error but {target} has no open work and no Notice has waited for it to carry on")
                 continue
             if nudge_needed:
                 # The nudge's own rules, not the restart rules: never a focused pane
@@ -2671,6 +2810,11 @@ def main(argv=None):
                 if fresh.get("focused") is not False:
                     skipped.append(f"{label} is focused or its focus could not be read")
                     continue
+                if held_reason is not None:
+                    # Held project (fac-as77.104.8): no nudge either, logged only
+                    # where the nudge would otherwise have been left.
+                    skipped.append(held_line(label, held_reason))
+                    continue
                 line, fix = nudge_pane(pane, kind, project, target)
                 restarted.append(line)
                 log_line(line)
@@ -2680,13 +2824,16 @@ def main(argv=None):
         if blocker is not None:
             skipped.append(blocker)
             continue
-        project, target, epic_bead, open_work, reason = resolve_target(
+        project, target, epic_bead, open_work, reason, held_reason = resolve_target(
             factory, beads_by_project, pane, kind, label
         )
         if reason is not None:
             skipped.append(reason)
             continue
         if not open_work:
+            # No workable Beads (fac-as77.104.8): no restart would happen, so the
+            # pane is silent — ahead of the held check below, a held project
+            # with nothing to carry on logs no left-alone line on any pass.
             continue
         cwd = factory.pane_folder(pane)
         if not cwd:
@@ -2705,6 +2852,11 @@ def main(argv=None):
             continue
         if foreground != "shell":
             skipped.append(f"{label}'s foreground process is not a shell at its prompt")
+            continue
+        if held_reason is not None:
+            # Held project (fac-as77.104.8): logged only where the restart would
+            # otherwise have happened — open work, and every restart rule passed.
+            skipped.append(held_line(label, held_reason, "its exited pi was not restarted"))
             continue
         line, fix = restart_pane(pane, kind, project, target, epic_bead, str(cwd))
         if line is None:

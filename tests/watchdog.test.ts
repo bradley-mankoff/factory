@@ -14,7 +14,14 @@
  * faults handed to the same triage agent: a running Run whose transcript log has not changed
  * for 60 minutes, a paused Run no open Ask names, and a Run ended between 10 minutes and
  * 24 hours ago whose starting pane's Notice file and its .held file hold no line naming it
- * (a cancelled Run excepted). The seam
+ * (a cancelled Run excepted). The fac-as77.104.8 slice leaves a project below the Mac's
+ * priority floor or paused or retired entirely alone — no restart, nudge, dialog
+ * cancellation or triage handoff for its panes or Runs, one log line naming why where
+ * it would otherwise have acted on the pane and no line where it would have done
+ * nothing — and counts as open work only work a Manager can act on (an Epic's child
+ * in progress or blocked, or open and neither deferred nor labelled after-landing; a
+ * project's Bead in progress or an Ask labelled answered), never deferred or
+ * after-landing children alone or a Project Manager's unstarted backlog. The seam
  * is the command, run with stand-ins for herdr, bd,
  * Archon and pi on PATH, a scratch HOME holding the projects list, Notice files, restart
  * stamps and watchdog log, and scratch session files: the tests read the herdr calls, the
@@ -53,6 +60,7 @@ type Bead = {
 	parent?: string | null;
 	labels?: Array<string>;
 	created_at?: string;
+	priority?: number;
 };
 
 /** One Archon Run as `archon workflow runs --all --json` lists it, with the fields the watchdog reads. */
@@ -890,6 +898,17 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	/** The copies report-pm saves for the GM beside its Notice file, which only a report sent through report-pm leaves. */
 	const accumulated = (): Array<string> => linesOf(join(noticesDir, "gm.accumulated"));
 
+	/** The Mac's priority floor as the Profile names it, or no floor at all when null names none, as `factory floor` would leave it. */
+	const setPriorityFloor = (floorValue: string | null): void => {
+		const profileFile = join(configDir, "profile");
+
+		if (floorValue === null) {
+			rmSync(profileFile, { force: true });
+		} else {
+			writeFileSync(profileFile, `PRIORITY_FLOOR=${floorValue}\n`);
+		}
+	};
+
 	/** Adds the Factory's own project folder to the Mac's project list, so a chronic report has a Factory Project Manager to go to. */
 	const listFactoryProject = (): void => {
 		writeFileSync(join(configDir, "projects"), `${realProject}\n${realFactoryProject}\n`);
@@ -925,7 +944,7 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
-		bdCalls, setHeldNotices,
+		bdCalls, setHeldNotices, setPriorityFloor,
 		setArchonRuns, runRow, addTranscript, setRunDetail,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack,
 	};
@@ -1106,6 +1125,396 @@ void test("one pass restarts a Project Manager whose pi exited, commenting on th
 	assert.match(m.notices("pm-repo")[0], /carry on from your last instructions/);
 	assert.equal(m.log().length, 1);
 	assert.match(m.log()[0], /restarted pm-repo/);
+});
+
+void test("one pass leaves alone an exited Manager in a project below the priority floor, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a Manager below the priority floor is not restarted, though its Epic has work in progress");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /below the priority floor P2/, "the log line names the floor as the reason");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an exited Manager in a project at the priority floor", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 2 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "a project at the floor is woken as today");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an exited Manager in a low-priority project on a Mac with no priority floor", () => {
+	const m = makeMachine();
+	m.setPriorityFloor(null);
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 4 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "with no floor every project is woken, as today");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an exited Manager in a paused project, logging why", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "deferred", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 0 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a paused project's Manager is not restarted, however high its priority");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /paused/, "the log line names the pause as the reason");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an exited Manager in a retired project, logging why", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "closed", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 0 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a retired project's Manager is not restarted");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /retired/, "the log line names the retirement as the reason");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass writes only the nothing-restarted line for an exited Manager in a paused project with no workable Beads", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "deferred", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 0 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "the deferred piece", status: "deferred", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is restarted for a paused project with no workable Beads");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1, "a pane with nothing to carry on is silent, not logged as left alone for its paused project");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.doesNotMatch(m.log()[0], /paused/, "the held-project reason is not logged for a pane nothing would have been done to");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass writes only the nothing-restarted line for an exited Manager below the priority floor with no workable Beads", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "the steps after landing", status: "open", issue_type: "task", parent: "fac-99", labels: ["after-landing"], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is restarted below the floor for work a Manager cannot act on");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1, "a pane with nothing to carry on is silent, not logged as left alone for the floor");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.doesNotMatch(m.log()[0], /below the priority floor/, "the held-project reason is not logged for a pane nothing would have been done to");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass logs no open work, not the held project, for a stood-still Manager below the floor with nothing to carry on", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a stood-still session with nothing to carry on is not restarted");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /stood still for 35 minutes/);
+	assert.match(m.log()[0], /has no open work and no Notice has waited/);
+	assert.doesNotMatch(m.log()[0], /below the priority floor/, "the held-project reason is not logged where no restart would have happened");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass logs no open work, not the held project, for a failing Manager in a paused project with nothing to carry on", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "deferred", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 0 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a failing Manager with nothing to carry on is not restarted and never nudged");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /last turns all ended in a provider error/);
+	assert.match(m.log()[0], /has no open work and no Notice has waited/);
+	assert.doesNotMatch(m.log()[0], /paused/, "the held-project reason is not logged where no restart would have happened");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an exited Epic Manager whose Epic holds only deferred and after-landing children", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "the deferred piece", status: "deferred", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+		{ id: "fac-99.2", title: "the steps after landing", status: "open", issue_type: "task", parent: "fac-99", labels: ["after-landing"], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "deferred and after-landing children are work the Epic Manager cannot act on, so it is not restarted to carry on with them");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nothing restarted/, "an Epic with no workable child is no fault for an exited pi");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an exited Epic Manager whose Epic has a child in progress", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "the piece under way", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+		{ id: "fac-99.2", title: "the steps after landing", status: "open", issue_type: "task", parent: "fac-99", labels: ["after-landing"], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "a child in progress counts as open work");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an exited Epic Manager whose Epic has a blocked child", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "the blocked piece", status: "blocked", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+		{ id: "fac-99.2", title: "the deferred piece", status: "deferred", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([m.targetPane]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "a blocked child counts as open work");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an exited Project Manager whose project holds only unstarted backlog", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "backlog", status: "open", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p9", label: "pm-repo", cwd: m.project, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.seedNoticeStatus("pm-repo");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "open but unstarted backlog is not work a Project Manager starts on its own, so it is not restarted for it");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("pm-repo"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an exited Project Manager whose project holds an answered Ask", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "backlog", status: "open", issue_type: "task", parent: "fac-99", labels: ["answered"], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p9", label: "pm-repo", cwd: m.project, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.seedNoticeStatus("pm-repo");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "an Ask labelled answered counts as open work for the Project Manager that acts on the answer");
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-1", "the restart is commented on the project's root Bead");
+	assert.equal(m.notices("pm-repo").length, 1);
+	assert.match(m.log()[0], /restarted pm-repo/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass does not nudge an idle Manager in a project below the priority floor, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "no watchdog nudge joins the waiting Notice below the floor");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /below the priority floor P2/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass does not cancel a dialog in a project below the priority floor, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "no Escape reaches a dialog below the priority floor");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /below the priority floor P2/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass does not hand a blocked pane in a project below the priority floor to triage, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.piCalls(), [], "a state first seen on this pass starts no triage agent yet");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.piCalls(), [], "no triage agent is started below the priority floor");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /below the priority floor P2/);
+});
+
+void test("one pass does not hand a stale Run in a project below the priority floor to triage, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+	const transcript = m.addTranscript("run-stale-1", 70 * 60);
+	m.setArchonRuns([m.runRow({ id: "run-stale-1", status: "running", last_activity_at: isoAgo(70 * 60) })]);
+	m.setRunDetail("run-stale-1", { transcript_path: transcript });
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.piCalls(), [], "no triage agent is started for a Run below the priority floor");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone Run run-stale-1/);
+	assert.match(m.log()[0], /below the priority floor P2/);
 });
 
 void test("one pass restarts an Epic Owner whose pi exited, on its own conversation in its Epic's worktree", () => {

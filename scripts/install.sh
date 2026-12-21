@@ -20,14 +20,21 @@
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, refresh both pi folders' model
-# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which restarts a
-# Manager whose pi has exited with work open, nudges an idle Manager with a Notice that
-# has waited, restarts a Manager whose turns all failed with work open or a Notice that
-# has waited, cancels a dialog no Ask shows the person, restarts a Manager marked
-# working whose session stood still 35 minutes, and reports a fault kind it has fixed
-# three times in 24 hours — or one needing a Factory machinery change at its first
-# instance — once to the Factory's Project Manager until the Bead filed for it closes
-# (fac-as77.104.1, fac-as77.104.2, fac-as77.104.4, fac-as77.104.3), and
+# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which
+# restarts a Manager whose pi has exited with work it can act on, nudges an
+# idle Manager with a Notice that has waited, restarts a Manager whose turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person, restarts a Manager marked working whose
+# session stood still 35 minutes, hands a fault no rule names — a Manager
+# pane in a state no rule names or a Run in a state no rule names — to one
+# short-lived triage agent on the em Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind it has fixed three times in 24 hours — or one needing a Factory
+# machinery change at its first instance — once to the Factory's Project
+# Manager until the Bead filed for it closes (fac-as77.104.1, fac-as77.104.2,
+# fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7,
+# fac-as77.104.8), and
 # `archon-web` writes the launchd job that starts Archon's web page at login, and
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
@@ -163,7 +170,8 @@ models_refresh_interval=3600
 # How often the launchd job factory.watchdog runs bin/watchdog after it runs at load, in
 # seconds (fac-as77.104.1): every 2 minutes, the Human's choice for the watchdog in Epic
 # fac-as77.104, so a Manager whose pi has exited is set going again within minutes while
-# each pass stays a short script with no model call. Loading the job runs it at once as
+# each pass stays a short script, with no model call except when it hands a fault no
+# rule names to the triage agent. Loading the job runs it at once as
 # well (RunAtLoad).
 watchdog_interval=120
 
@@ -1504,7 +1512,8 @@ WRAPPER
 	mkdir -p "$factory/demos"
 	publish_demos
 	# The login jobs that start the herdr server and the board, refresh both pi
-	# folders' model catalogs and run the watchdog every 2 minutes, only where the
+	# folders' model catalogs and run the watchdog every 2 minutes (with no model call
+	# except its triage handoff), only where the
 	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
 	# (fac-amz.5, fac-as77.104.1).
 	if addon_on login-jobs; then herdr_job; fi
@@ -1937,16 +1946,24 @@ PLIST
 	login_job factory.models "$new"
 }
 
-# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's panes,
-# Archon's Runs and each Manager's Beads, and restarts a Manager whose pi has exited
-# with work open, nudges a Manager idle with a Notice that has waited longer than one
-# pass, restarts a Manager whose last turns all failed with work open or a Notice that
-# has waited, cancels a dialog no Ask shows the person with Escape, restarts a
-# Manager marked working whose session stood still 35 minutes — each restart on its
-# own conversation, all with no model call — and reports a fault kind three times in
-# 24 hours, or one needing a Factory machinery change at its first instance, once to
-# the Factory's Project Manager until the Bead filed for it closes
-# (fac-as77.104.2, fac-as77.104.4, fac-as77.104.3). It starts at load and then every
+# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's
+# panes, Archon's Runs and each Manager's Beads, and restarts a Manager whose
+# pi has exited with work it can act on, nudges a Manager idle with a Notice
+# that has waited longer than one pass, restarts a Manager whose last turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person with Escape, restarts a Manager marked
+# working whose session stood still 35 minutes — each restart on its own
+# conversation — hands a fault no rule names, a Manager pane in a state no
+# rule names or a Run in a state no rule names (a transcript unstirred 60
+# minutes, a gate no Ask names, an ended Run no Notice names), to one
+# short-lived triage agent on the em Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind three times in 24 hours, or one needing a Factory machinery
+# change at its first instance, once to the Factory's Project Manager until
+# the Bead filed for it closes (fac-as77.104.2, fac-as77.104.4,
+# fac-as77.104.3, fac-as77.104.5, fac-as77.104.7, fac-as77.104.8). It starts
+# at load and then every
 # watchdog_interval seconds; loading the job runs a pass at
 # once, so an exited Manager is set going at login too. login_job writes the file
 # again and reloads the job only
