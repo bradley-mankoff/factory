@@ -22,7 +22,12 @@
 #                 branch, fetched fresh, so a main checkout nobody pulled since the last
 #                 landing cannot strand it on a stale local branch and have the push
 #                 refused; a repo with no origin has no such tip, so its local base
-#                 branch is the one.
+#                 branch is the one. The push names that fetched tip as its expected
+#                 old value, so a base that changed after the fetch — a rewind to an
+#                 ancestor included, which a plain push would take as a fast-forward
+#                 and undo — is refused in one plain sentence, moves nothing and
+#                 leaves the approval unused; a push refused for any other reason
+#                 carries git's own reason instead (fac-as77.118).
 #   epic branch   when the base branch is the branch some open Epic names in its
 #                 epic-branch label, the Run lands by squash onto that branch and pushes
 #                 it, whatever the project's own landing is, and never through a pull
@@ -243,6 +248,22 @@ for bead in beads:
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
+}
+# git_failure_reason <git output>: git's own reason for a failed push, in one place, so
+# the squash push and the branch deletion after a pull-request landing cannot drift
+# apart on what that reason is: its last remote: line where origin refused, else its
+# first fatal: or error: line with that prefix taken off, else its last line, with
+# trailing spaces and one final period taken off so the sentence carrying it ends
+# itself. The fatal: step matters because a push that cannot reach origin ends with
+# git's help text, so its last line names the help text ("and the repository
+# exists"), never the reason (fac-as77.118).
+git_failure_reason() {
+	git_reason=$(printf '%s\n' "$1" | awk '/^remote:/{line=$0} END{print line}')
+	if [ -z "$git_reason" ]; then
+		git_reason=$(printf '%s\n' "$1" | awk '/^(fatal|error):/ && !line {line=$0; sub(/^(fatal|error):[[:space:]]*/, "", line)} END{print line}')
+	fi
+	[ -n "$git_reason" ] || git_reason=$(printf '%s\n' "$1" | awk 'NF{line=$0} END{print line}')
+	printf '%s' "$git_reason" | sed 's/[[:space:]]*$//; s/\.$//'
 }
 
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || refuse "$PWD is not in a git repo"
@@ -521,14 +542,12 @@ pull-request)
 	# The landing note stands before the merged branch is deleted on origin: deleting it is
 	# tidying after the merge, so a refusal there (a network loss to GitHub, as on
 	# 2026-12-18) leaves the branch on origin, says so in one plain sentence carrying git's
-	# own reason — its `remote:` line where origin refused, else its last error line, so a
-	# network loss and a branch-protection refusal do not read alike — and never turns a
+	# own reason, taken by git_failure_reason above, so a network loss and a
+	# branch-protection refusal do not read alike — and never turns a
 	# landing that happened into a failed one; the checkout update still runs (fac-as77.77).
 	if [ -z "$keep_branch" ]; then
 		if ! delete_out=$(git push -q origin --delete "$branch" 2>&1); then
-			delete_reason=$(printf '%s\n' "$delete_out" | awk '/^remote:/{line=$0} END{print line}')
-			[ -n "$delete_reason" ] || delete_reason=$(printf '%s\n' "$delete_out" | awk 'NF{line=$0} END{print line}')
-			delete_reason=$(printf '%s' "$delete_reason" | sed 's/[[:space:]]*$//; s/\.$//')
+			delete_reason=$(git_failure_reason "$delete_out")
 			if [ -n "$delete_reason" ]; then
 				printf 'The merged branch %s was left on origin because deleting it failed: %s.\n' "$branch" "$delete_reason"
 			else
@@ -550,13 +569,17 @@ squash)
 		base_commit=refs/remotes/origin/$base
 	fi
 	git rev-parse --verify -q "$base_commit" >/dev/null || refuse "there is no $base branch to land on"
-	[ -n "$(git rev-list "$base_commit..HEAD")" ] || refuse "the Run made no commits to land"
+	# The tip the squash is built on, read once here while it is the fetched tip: the push
+	# below names it as its expected old value, so a base that moves after this read is
+	# refused, never overwritten (fac-as77.118).
+	base_tip=$(git rev-parse "$base_commit")
+	[ -n "$(git rev-list "$base_tip..HEAD")" ] || refuse "the Run made no commits to land"
 
 	# The squash is built in a worktree of its own, so the base branch need not be free and
 	# the Run's worktree is left as it is.
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"; git worktree prune 2>/dev/null' EXIT
-	git worktree add -q --detach "$tmp/tree" "$base_commit"
+	git worktree add -q --detach "$tmp/tree" "$base_tip"
 	if ! out=$(git -C "$tmp/tree" merge --squash "$branch" 2>&1); then
 		fail "$out" "the Run's commits do not apply cleanly to $base"
 	fi
@@ -626,7 +649,27 @@ squash)
 		printf '%s\n' "$held"
 		exit 0
 	fi
-	git -C "$tmp/tree" push -q origin "HEAD:refs/heads/$base"
+	# The push names the tip it built on as the expected old value, so a base that changed
+	# in any way since it was read — rewound to an ancestor included, which a plain push
+	# takes as a fast-forward — is refused rather than overwritten, and the approval stays
+	# unused (fac-as77.118). Git's own rejection decides which sentence refuses it: only a
+	# lease rejection, which git reports as "(stale info)", is a base that changed after it
+	# was fetched. Any other failure — a hook declining the push, branch protection, a
+	# network loss, a repo with no origin to push to — carries git's own reason instead,
+	# taken by git_failure_reason above, so a base that never moved is never blamed for
+	# one (fac-as77.118, fac-as77.77).
+	if ! push_out=$(git -C "$tmp/tree" push -q origin --force-with-lease="refs/heads/$base:$base_tip" "HEAD:refs/heads/$base" 2>&1); then
+		case $push_out in
+		*"(stale info)"*)
+			fail "$push_out" "$base changed after it was fetched, so the squash was not pushed and nothing was landed"
+			;;
+		esac
+		push_reason=$(git_failure_reason "$push_out")
+		if [ -n "$push_reason" ]; then
+			fail "$push_out" "the squash was not pushed to $base: $push_reason"
+		fi
+		fail "$push_out" "the squash was not pushed to $base"
+	fi
 	note landing "squashed onto $base and pushed it$skipped_words"
 	printf 'squashed onto %s and pushed it%s\n' "$base" "$skipped_words"
 	update_landed_worktree
