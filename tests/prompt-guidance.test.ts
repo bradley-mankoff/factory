@@ -763,7 +763,7 @@ void test("the EM preamble puts only the demo gate to the Human, shown in full i
 
 void test("the EM preamble sends a question a Bead's Run that ended without landing leaves to its Epic Owner, not to the Human from the Epic Manager itself (fac-as77.81.7)", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /what to do after a Run ended without landing — to your Epic Owner by Notice, to your Project Manager when this Epic has no Owner, then wait/, "an unlanded Run's question goes to the Epic Owner, or the Project Manager when there is no Owner");
+	assert.match(flat, /what to do after a Run ended without landing apart from a first known machine failure, which step 9 has you adopt or resume at once without asking — to your Epic Owner by Notice, to your Project Manager when this Epic has no Owner, then wait/, "an unlanded Run's question, apart from a first known machine failure, goes to the Epic Owner, or the Project Manager when there is no Owner");
 	assert.doesNotMatch(flat, /reaches the Human through your Project Manager's answer, not from you/, "no question reaches the Human through the Project Manager's answer unqualified");
 });
 
@@ -801,13 +801,14 @@ void test("the EM preamble says to run epic-ready before the ready-to-land Notic
 
 void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
+	assert.match(flat, /a Bead's Run ended without landing apart from step 9's first known machine failure \(a second failure of that Run is this case\), naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
 });
 
 void test("the EM preamble says the EM records an unlanded Run, sends one Notice to its Epic Owner, ends its turn, and waits for that answer (fac-as77.81.7)", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /you record the Run on its Bead first, send your Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — your Project Manager instead when this Epic has no Owner — and end your turn/);
-	assert.match(flat, /You do not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
+	assert.match(flat, /apart from a first known machine failure, which step 9 adopts or resumes at once, once per Run, without asking your Epic Owner/);
+	assert.match(flat, /you do not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
 	assert.match(flat, /then you do the next step it names/);
 });
 
@@ -927,9 +928,9 @@ void test("an EM carries on with its ready Beads and sends a status check's find
 	assert.doesNotMatch(check, /how it will finish it/, "the old follow-up wording is gone: the EM does not say how it will finish an unlanded Run");
 });
 
-void test("the Project Manager's instructions say the EM decides nothing and sends every ending without landing to its Epic Owner, to the Project Manager only when there is no Owner (fac-as77.81.7)", () => {
+void test("the Project Manager's instructions say the EM decides nothing and sends every ending without landing — apart from a first failure for a known machine reason it adopts or resumes at once, once per Run — to its Epic Owner, to the Project Manager only when there is no Owner (fac-as77.81.7, fac-as77.104.6)", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
-	assert.match(flat, /It decides nothing: it puts no Ask but a Bead's demo gate, and sends every question, clash and ending without landing to its Epic Owner — to you when its Epic has no Owner — then waits for the answer\./);
+	assert.match(flat, /It decides nothing: it puts no Ask but a Bead's demo gate, and sends every question, clash and ending without landing — apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking its Epic Owner or you — to its Epic Owner — to you when its Epic has no Owner — then waits for the answer\./);
 	assert.doesNotMatch(flat, /decides what comes next inside its Epic/, "the old line that the EM decides what comes next inside its Epic is gone");
 });
 
@@ -959,7 +960,7 @@ void test("the Epic Manager's instructions give every build Run on a project wit
 	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
 });
 
-void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
+void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing apart from a first known machine failure, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
 	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /you record the Run on its Bead first, send your Epic Owner one Notice with the Run id/);
 	assert.match(flat, /send your Epic Owner one Notice with the Run id/);
@@ -972,7 +973,9 @@ void test("the Building steps adopt a withheld Run only on the Epic Owner's answ
 });
 
 void test("the Factory spec states the new rule for a Run that ends without landing", () => {
-	assert.match(factorySpec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits/);
+	assert.match(factorySpec, /a first failure for a known machine reason, which the Epic Manager records on its Bead and adopts or resumes at once, once per Run, without asking its Epic Owner/);
+	assert.match(factorySpec, /A second failure of that Run goes to its Epic Owner as the next sentences say/);
+	assert.match(factorySpec, /Apart from that one first machine failure, when a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits/);
 	assert.match(factorySpec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
 	assert.match(factorySpec, /Then its Epic Owner \(its Project Manager when the Epic has no Owner\) reads the Run and the Bead, decides the next step and the rework, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
 	assert.doesNotMatch(factorySpec, /exactly two cases|only in the two cases/);
@@ -993,7 +996,7 @@ void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on
 
 void test("the GM's instructions say an EM reports back in three cases", () => {
 	const gm = readFileSync(join(root, "project-manager", "gm.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing — and to its Project Manager instead for an Epic opened before Owners existed/);
+	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way — and to its Project Manager instead for an Epic opened before Owners existed/);
 	assert.match(gm, /while its Owner's pane is down reaches its Project Manager instead, who brings the Owner back in its Epic Manager's tab and sends it on and decides nothing on it/, "the GM file carries the same fallback as the Project Manager file (fac-as77.81.7)");
 });
 
