@@ -1725,6 +1725,158 @@ void test("factory land skips the squash check when the caller names a pass reco
 	}
 });
 
+void test("factory land lands a base that moved forward before its fetch, checking the new joined tree", () => {
+	// A base that moved before the landing fetched it is no race: the squash is built on
+	// the fetched tip, so it is checked as a new joined tree and landed. The lease the push
+	// carries names that fetched tip, so it passes here and refuses only a base that
+	// changes after the fetch (fac-as77.118).
+	const mac = makeMac();
+
+	try {
+		const base = ref(mac, "develop");
+		const head = ref(mac, epicBranch);
+		const reviewedTree = git(mac.epicWorktree, "rev-parse", "HEAD^{tree}");
+		const check = 'git rev-parse "HEAD^{tree}" >> "$CHECK_LOG"';
+		const log = join(mac.dir, "checked-tree");
+		const artifacts = join(mac.dir, "artifacts");
+		mkdirSync(artifacts);
+
+		const checked = spawnSync(join(root, "bin", "full-check"), ["checks", check], {
+			cwd: mac.epicWorktree,
+			encoding: "utf8",
+			env: { ...process.env, HOME: mac.home, ARTIFACTS_DIR: artifacts, CHECK_LOG: log },
+		});
+
+		assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+		assert.equal(readFileSync(log, "utf8").trim(), reviewedTree);
+		mac.approveEpicReview(head, "develop");
+		git(mac.repo, "checkout", "-qb", "other-writer", base);
+		writeFileSync(join(mac.repo, "other.txt"), "another writer's work\n");
+		git(mac.repo, "add", "other.txt");
+		git(mac.repo, "commit", "-qm", "Another writer's change");
+		git(mac.repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
+		const changed = ref(mac, "develop");
+		assert.notEqual(changed, base);
+
+		const result = mac.run(["land", epic, "--onto", "develop"], { env: {
+			FACTORY_CHECK: check,
+			CHECK_LOG: log,
+			FULL_CHECK_PASSED_FILE: join(artifacts, "full-check-passed"),
+		} });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const pushed = ref(mac, "develop");
+		assert.equal(git(mac.remote, "rev-parse", `${pushed}^`), changed, "the squash sits on the base as the other writer left it");
+		const pushedTree = git(mac.remote, "rev-parse", `${pushed}^{tree}`);
+		assert.notEqual(pushedTree, reviewedTree, "the moved base makes a tree the review never saw");
+		assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [reviewedTree, pushedTree], "the new joined tree was checked before it was pushed");
+		assert.equal(ref(mac, epicBranch), head, "the Epic branch does not move");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval landed once");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses a destination rewound during the check before the squash push, keeps the rewind and leaves the approval unused", () => {
+	// Another writer moves the destination after the landing fetched its tip and before
+	// the push: a rewind to an ancestor is a fast-forward for a plain push, which would
+	// undo the rewind. The push names the fetched tip as its expected old value, so it is
+	// refused instead, and the refusal comes before the approval is marked used.
+	const mac = makeMac();
+
+	try {
+		const base = ref(mac, "develop");
+		const older = ref(mac, "main");
+		assert.notEqual(older, base);
+		git(mac.remote, "merge-base", "--is-ancestor", older, base);
+		mac.approveEpicReview(ref(mac, epicBranch), "develop");
+		// The disposable remote models a different writer changing the destination after
+		// the landing made its squash commit and before the push reads the remote ref.
+		const check = 'git -C "$REMOTE" update-ref refs/heads/develop "$REWIND" "$EXPECTED_OLD"';
+
+		const result = mac.run(["land", epic, "--onto", "develop"], { env: {
+			FACTORY_CHECK: check,
+			REWIND: older,
+			EXPECTED_OLD: base,
+		} });
+
+		assert.notEqual(result.status, 0, "the landing is refused rather than undoing the rewind");
+		assert.match(result.stderr, /develop changed after it was fetched/, "the refusal is one plain sentence naming the moved branch");
+		assert.equal(ref(mac, "develop"), older, "the rewound destination stays where the other writer put it");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval is left unused");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refused by a remote hook carries the hook's reason, not a moved base, and leaves the approval unused", () => {
+	// A push origin refuses for a reason other than a moved base — here a pre-receive hook
+	// declining it — is not a base that changed after its fetch: the refusal carries git's
+	// own reason (the hook's remote: line) rather than blaming a branch that never moved
+	// (fac-as77.118).
+	const mac = makeMac();
+
+	try {
+		const base = ref(mac, "develop");
+		mac.approveEpicReview(ref(mac, epicBranch), "develop");
+		writeFileSync(
+			join(mac.remote, "hooks", "pre-receive"),
+			`#!/bin/sh
+while read -r old new ref; do
+	case $ref in
+	refs/heads/develop) echo "squash push refused by the test remote" >&2; exit 1 ;;
+	esac
+done
+exit 0
+`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.run(["land", epic, "--onto", "develop"]);
+
+		assert.notEqual(result.status, 0, "the landing is refused when origin declines the push");
+		assert.doesNotMatch(result.stderr, /changed after it was fetched/, "the refusal does not blame a base that never moved");
+		assert.match(result.stderr, /squash push refused by the test remote/, "the refusal carries the remote's own reason");
+		assert.equal(ref(mac, "develop"), base, "the destination stays where it stood");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval is left unused");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refused when origin cannot be reached at the squash push carries git's reason, not a moved base, and leaves the approval unused", () => {
+	// A push that cannot reach origin at all — here origin is repointed at a folder
+	// that is not there after the landing fetched its tip, which the check stands in
+	// for — is not a base that changed after its fetch. Git ends that output with
+	// its help text ("Please make sure you have the correct access rights / and the
+	// repository exists"), so the refusal carries git's first fatal line as its
+	// reason, never the help text's last line and never a moved base (fac-as77.118).
+	const mac = makeMac();
+
+	try {
+		const base = ref(mac, "develop");
+		mac.approveEpicReview(ref(mac, epicBranch), "develop");
+		const check = 'git remote set-url origin "$MISSING_ORIGIN"';
+
+		const result = mac.run(["land", epic, "--onto", "develop"], { env: {
+			FACTORY_CHECK: check,
+			MISSING_ORIGIN: join(mac.dir, "no-such-remote.git"),
+		} });
+
+		assert.notEqual(result.status, 0, "the landing is refused when origin cannot be reached at the push");
+		assert.doesNotMatch(result.stderr, /changed after it was fetched/, "the refusal does not blame a base that never moved");
+		assert.match(result.stderr, /the squash was not pushed to develop: [^\n]*does not appear to be a git repository/, "the refusal carries git's first fatal line as its reason");
+		assert.doesNotMatch(result.stderr, /the squash was not pushed to develop: and the repository exists/, "the refusal does not quote the end of git's help text");
+		assert.equal(ref(mac, "develop"), base, "the destination stays where it stood");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval is left unused");
+		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 /** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
 const failingSquashCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
 
