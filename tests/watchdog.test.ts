@@ -112,6 +112,29 @@ const noticeLine = (ageSeconds: number, text: string): string => {
 	return `${when.getFullYear()}-${padTwo(when.getMonth() + 1)}-${padTwo(when.getDate())} ${padTwo(when.getHours())}:${padTwo(when.getMinutes())} ${text}`;
 };
 
+/**
+ * What pi's own TUI draws for an extension editor overlay — the Prompt Shaper's round — taken from the
+ * installed pi source (ExtensionEditorComponent in pi-coding-agent's interactive mode: bordered box,
+ * title, editor, then the hint line with its default keybindings), with ANSI colour stripped as herdr
+ * pane read returns it. The watchdog must recognise a dialog by this text, never by herdr's agent status.
+ */
+const editorDialog = `${"─".repeat(40)}\n Round 1: choose the story\n${"─".repeat(40)}\n a draft answer\n${"─".repeat(40)}\n enter submit  shift+enter/ctrl+j newline  escape/ctrl+c cancel  ctrl+g external editor\n${"─".repeat(40)}\n`;
+
+/** What pi draws for an extension selector (a confirm is one with Yes and No): bordered box, a \u2192 row, and the navigate/select/cancel hint line (ExtensionSelectorComponent). */
+const selectorDialog = `${"─".repeat(40)}\n\n Which voice?\n\n \u2192 Warm and plain\n   Bright and quick\n\n \u2191\u2193 navigate  enter select  escape/ctrl+c cancel\n\n${"─".repeat(40)}\n`;
+
+/** An ordinary empty pi editor after a dialog closes: its box between two rules, nothing standing in it. */
+const plainEditor = `${"─".repeat(40)}\n\n${"─".repeat(40)}\n`;
+
+/** A working Manager's screen: a transcript line holding submit and cancel above its empty editor, which is between two rules at the bottom. The line is conversation text, never pi's dialog overlay. */
+const transcriptAboveEditor = `Read the form: the submit button and the cancel link sit side by side.\n${"─".repeat(40)}\n\n${"─".repeat(40)}\n`;
+
+/** What pi draws for an extension text input (ExtensionInputComponent in the installed pi source): a bordered box, its title, the input line, then the hint line as its last non-blank line — the enter/escape keybindings with submit then cancel, two spaces apart, and nothing else on the line. */
+const inputDialog = `${"─".repeat(40)}\n\n Which title?\n\n \n enter submit  escape/ctrl+c cancel\n\n${"─".repeat(40)}\n`;
+
+/** Pi's main editor holding a person's draft that happens to hold the words submit and cancel: its box between two rules at the bottom, with no dialog open. The draft is typed text, never a dialog. */
+const draftInEditor = `${"─".repeat(40)}\nplease submit it or cancel\n${"─".repeat(40)}\n`;
+
 /** Stand-ins for the system's edges: herdr answers its pane list and reads from fixture files
  * and, for `pane run`, takes the pane's Notices as a starting session does; bd answers show,
  * list and comments add from a scratch Beads state; archon answers its Runs read; pi only logs,
@@ -183,6 +206,13 @@ elif args[:2] == ["pane", "run"]:
         if path:
             json.dump(foreground, open(path, "w"))
     print('{"result":{}}')
+elif args[:2] == ["pane", "send-keys"]:
+    after_esc = os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".after-esc.txt")
+    if os.path.exists(after_esc):
+        target = os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".txt")
+        with open(target, "w") as read_file:
+            read_file.write(open(after_esc).read())
+    print('{"result":{}}')
 else:
     print('{"result":{}}')
 `;
@@ -196,6 +226,13 @@ if args[:1] == ["-C"]:
     args = args[2:]
 with open(os.environ["BD_LOG"], "a") as log:
     log.write(json.dumps({"repo": repo, "args": args}) + "\\n")
+if args[:1] == ["comments"] and len(args) > 1 and args[1] != "add":
+    ask_comments = {}
+    comments_path = os.environ.get("BD_ASK_COMMENTS_FILE", "")
+    if comments_path and os.path.exists(comments_path):
+        ask_comments = json.load(open(comments_path))
+    print(json.dumps(ask_comments.get(args[1], [])))
+    sys.exit(0)
 beads = json.load(open(os.environ["BD_BEADS_FILE"]))
 if args[:1] == ["show"] and len(args) > 1:
     found = [b for b in beads if b["id"] == args[1]]
@@ -218,13 +255,24 @@ else:
     print("[]")
 `;
 
-const archonStub = `#!/bin/sh
-printf '%s\\n' "$*" >> "$ARCHON_LOG"
-case "$1 $2" in
-"workflow runs") printf '{"runs":[{"id":"run-1","status":"running"}]}\\n' ;;
-*) printf '{}\\n' ;;
-esac
-exit 0
+const archonStub = `#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["ARCHON_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+def fixture(name, default):
+    path = os.environ.get(name, "")
+    if path and os.path.exists(path):
+        return json.load(open(path))
+    return default
+if args[:2] == ["workflow", "runs"]:
+    print('{"runs":[{"id":"run-1","status":"running"}]}')
+elif args[:2] == ["workflow", "attention"]:
+    print(json.dumps(fixture("ARCHON_ATTENTION_FILE", {"items": []})))
+elif args[:2] == ["workflow", "get"] and len(args) > 2:
+    print(json.dumps(fixture("ARCHON_RUN_FILE", {}).get(args[2], {})))
+else:
+    print("{}")
 `;
 
 const piStub = `#!/bin/sh
@@ -259,6 +307,9 @@ function makeMachine() {
 	const commentsFile = join(root, "bd-comments.jsonl");
 	const archonLog = join(root, "archon.log");
 	const piLog = join(root, "pi.log");
+	const bdAskCommentsFile = join(root, "bd-ask-comments.json");
+	const archonAttentionFile = join(root, "archon-attention.json");
+	const archonRunFile = join(root, "archon-runs.json");
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 	const watchdogLog = join(home, "Library", "Logs", "factory", "watchdog.log");
 	const stampDir = join(home, ".local", "share", "factory", "watchdog");
@@ -267,6 +318,7 @@ function makeMachine() {
 	mkdirSync(readsDir, { recursive: true });
 	mkdirSync(noticesDir, { recursive: true });
 	mkdirSync(project, { recursive: true });
+	mkdirSync(join(project, ".beads"), { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", project]);
 	git(project, "config", "user.name", "Test");
 	git(project, "config", "user.email", "test@example.com");
@@ -291,6 +343,9 @@ function makeMachine() {
 	writeFileSync(join(configDir, "projects"), `${realProject}\n`);
 
 	writeFileSync(beadsFile, JSON.stringify(defaultBeads()));
+	writeFileSync(bdAskCommentsFile, "{}");
+	writeFileSync(archonAttentionFile, JSON.stringify({ items: [] }));
+	writeFileSync(archonRunFile, "{}");
 
 	const setPanes = (panes: Array<Pane>): void => {
 		writeFileSync(panesFile, JSON.stringify(panes));
@@ -310,6 +365,44 @@ function makeMachine() {
 
 	const setRead = (paneId: string, text: string): void => {
 		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.txt`), text);
+	};
+
+	/** What the pane shows after Escape reaches it: the stand-in herdr swaps this in for the pane's read when the watchdog sends esc. */
+	const setReadAfterEsc = (paneId: string, text: string): void => {
+		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.after-esc.txt`), text);
+	};
+
+	const askComments: Record<string, Array<{ text: string }>> = {};
+
+	/** An Ask comment on a Bead as bin/factory writes it and reads it back, naming the pane that asked it. */
+	const setAskComment = (bead: string, askingPane: string): void => {
+		askComments[bead] = [{ text: `Ask: grilling\nAsked: 2026-12-20 05:00\nAsked by: ${askingPane}\nHow to answer: factory answer ${bead} "<your answer>"\nQuestion: which voice?` }];
+		writeFileSync(bdAskCommentsFile, JSON.stringify(askComments));
+	};
+
+	/** A paused Human gate in Archon's queue whose Run names its asking pane in its starting message, as bin/factory lists it. */
+	const setGate = (askingPane: string, bead: string, run: string): void => {
+		writeFileSync(archonAttentionFile, JSON.stringify({ items: [{ kind: "attention", form: "approval", run: { id: run }, message: "approve the demo?", pausedAt: "2026-12-20T00:00:00.000Z" }] }));
+		writeFileSync(archonRunFile, JSON.stringify({ [run]: { user_message: `${askingPane} · ${bead}` } }));
+	};
+
+	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. A pane whose first pass saw no dialog left no stamp, so it has nothing to age. */
+	const agePromptSeen = (pane: string, secondsAgo: number): void => {
+		const file = join(stampDir, `${pane}.prompt-seen`);
+
+		if (!existsSync(file)) {
+			return;
+		}
+
+		const then = Date.now() / 1000 - secondsAgo;
+		utimesSync(file, then, then);
+	};
+
+	/** Clears one pass's recorded calls and log so the next pass in a test reads back its own alone. */
+	const clearPassFiles = (): void => {
+		for (const file of [herdrLog, bdLog, commentsFile, archonLog, piLog, watchdogLog]) {
+			writeFileSync(file, "");
+		}
 	};
 
 	const foreground: Record<string, string> = {};
@@ -377,13 +470,22 @@ function makeMachine() {
 		utimesSync(join(noticesDir, `${pane}.status`), old, old);
 	};
 
-	/** A restart stamp naming when the watchdog last restarted a pane, in seconds ago. */
-	const stampRestarted = (pane: string, secondsAgo: number): void => {
+	/** Writes one stamp file naming a moment secondsAgo ago, making the stamp folder first. */
+	const writeStamp = (file: string, secondsAgo: number): void => {
 		mkdirSync(stampDir, { recursive: true });
-		const file = join(stampDir, `${pane}.restarted`);
 		writeFileSync(file, "");
 		const then = Date.now() / 1000 - secondsAgo;
 		utimesSync(file, then, then);
+	};
+
+	/** A restart stamp naming when the watchdog last restarted a pane, in seconds ago. */
+	const stampRestarted = (pane: string, secondsAgo: number): void => {
+		writeStamp(join(stampDir, `${pane}.restarted`), secondsAgo);
+	};
+
+	/** A cancellation stamp naming when the watchdog last cancelled a dialog in a pane, in seconds ago. */
+	const stampCancelled = (pane: string, secondsAgo: number): void => {
+		writeStamp(join(stampDir, `${pane}.cancelled`), secondsAgo);
 	};
 
 	/** The Epic Manager's session, older than its Owner's in the same worktree folder. */
@@ -449,6 +551,9 @@ function makeMachine() {
 				BD_LOG: bdLog,
 				BD_BEADS_FILE: beadsFile,
 				BD_COMMENTS_FILE: commentsFile,
+				BD_ASK_COMMENTS_FILE: bdAskCommentsFile,
+				ARCHON_ATTENTION_FILE: archonAttentionFile,
+				ARCHON_RUN_FILE: archonRunFile,
 				ARCHON_LOG: archonLog,
 				PI_LOG: piLog,
 				FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
@@ -457,6 +562,14 @@ function makeMachine() {
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
+
+	/** Runs the next pass as a two-pass test finds it: the pane's first-seen dialog stamp aged five minutes, and one pass's recorded calls and log cleared, so the second pass reads back alone. */
+	const agedSecondRun = (pane: string): RunResult => {
+		agePromptSeen(pane, 300);
+		clearPassFiles();
+
+		return run();
+	};
 
 	const herdrCalls = (): Array<string> => linesOf(herdrLog);
 	const piCalls = (): Array<string> => linesOf(piLog);
@@ -471,7 +584,8 @@ function makeMachine() {
 	return {
 		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
 		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run,
-		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices,
+		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
+		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun,
 	};
 }
 
@@ -1048,5 +1162,382 @@ void test("one pass leaves alone a Manager whose turns all failed but whose Epic
 	assert.match(m.log()[0], /last turns all ended in a provider error/);
 	assert.match(m.log()[0], /no open work/);
 	assert.match(m.log()[0], /no Notice has waited/, "the log line names the real reason: neither open work nor a waited Notice gives it anything to carry on");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass cancels an input prompt no Ask shows the person, such as a Prompt Shaper round, once the same dialog stood on the previous pass, and tells the Manager to carry on", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a dialog first seen on this pass is left for the next pass: it has not waited two minutes yet");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written on the first sighting");
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), ["pane send-keys w1:p1 esc"], `the unseen input prompt is cancelled once with Escape: ${m.herdrCalls().join("; ")}`);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no restart command is typed into the pane");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the Manager is told by one Notice beside nothing else, once Escape closed the dialog");
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1, "the cancellation is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /watchdog/i);
+	assert.match(m.comments()[0].text, /cancelled/);
+	assert.match(m.comments()[0].text, /input prompt/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /cancelled em-repo-fac-99/);
+	assert.match(m.log()[0], /fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a dialog pane an open Human gate names, though herdr names the pane blocked", () => {
+	const m = makeMachine();
+	m.setGate("em-repo-fac-99", "fac-99.1", "run-gate");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a gate Ask naming this pane is shown to the person, so its pane is never sent Escape");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "waiting on a visible gate is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a dialog pane an open Ask on a closed Bead names, though herdr names the pane blocked", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "closed", issue_type: "task", parent: "fac-99", labels: ["waiting-on-human"], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setAskComment("fac-99.1", "em-repo-fac-99");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "factory asks still lists an Ask on a closed Bead, so its pane is never sent Escape");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "waiting on a visible Ask is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone and logs a dialog still showing after Escape, recording no cancellation", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), ["pane send-keys w1:p1 esc"], "Escape is sent once at the aged dialog");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the Manager is not told to carry on from a prompt that still stands");
+	assert.deepEqual(m.comments(), [], "no cancellation is commented on for a dialog still showing");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /still showing/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a Manager marked working whose session file stood still 35 minutes, on its own conversation, and tells it to carry on", () => {
+	const m = makeMachine();
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, "the live pi is quit first, then the Manager started again in its pane");
+	assert.match(runs[0], /^pane run w1:p1 \/quit$/);
+	assert.match(runs[1], /^pane run w1:p1 /);
+	assert.match(runs[1], /FACTORY_EM_EPIC=fac-99/);
+	assert.ok(runs[1].includes(`--session ${session}`), `the restart resumes the stale Manager's own conversation by its full session path: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 1);
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1, "the restart is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /watchdog/i);
+	assert.match(m.comments()[0].text, /stood still/);
+	assert.match(m.comments()[0].text, /35 minutes/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.match(m.log()[0], /fac-99/);
+	assert.ok(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), "the restart is stamped, so a second restart waits ten minutes");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a Manager marked working whose session file moved 20 minutes ago", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-busy.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1200, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a session that moved 20 minutes ago may still be running one long command, so nothing is restarted");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a working Manager inside the bound is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a dialog still standing in a focused pane, logging why", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: true, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "the person at a focused pane can see the prompt and answer it");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99 is focused/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a stale working Manager whose dialog still shows after Escape, never typing /quit into the dialog", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), ["pane send-keys w1:p1 esc"], "the dialog is cancelled before any restart is typed");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit or start command reaches a pane whose dialog still shows: the text would go into the dialog");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /dialog/);
+	assert.match(m.log()[0], /still showing/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a stale working Manager once Escape closes its dialog, the Escape sent before /quit", () => {
+	const m = makeMachine();
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const calls = m.herdrCalls();
+	const escAt = calls.indexOf("pane send-keys w1:p1 esc");
+	const quitAt = calls.indexOf("pane run w1:p1 /quit");
+	assert.ok(escAt >= 0 && quitAt > escAt, `Escape closes the dialog before /quit is typed: ${calls.join("; ")}`);
+	const runs = calls.filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, "the live pi is quit first, then the Manager started again in its pane");
+	assert.ok(runs[1].includes(`--session ${session}`), `the restart resumes the stale Manager's own conversation: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 1);
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /stood still/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("two passes send no Escape to a working Manager whose transcript holds a submit and cancel line above its empty editor", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-busy.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 60, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", transcriptAboveEditor);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a hint-like line in the transcript above the editor is not pi's dialog overlay at the bottom of the screen, so no Escape aborts its live turn");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a working Manager is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass sends no key to a focused stale working Manager showing a dialog", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: true, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "no key ever goes to a focused pane, so no Escape is typed into the person's dialog");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit is typed into the dialog either");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99 is focused/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an anchored dialog whose session moved between the two passes that saw it", () => {
+	const m = makeMachine();
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-live.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 300, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a dialog first seen on this pass is left for the next pass");
+	const moved = Date.now() / 1000;
+	utimesSync(session, moved, moved);
+
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a live turn writes to its session between passes, so a dialog whose session moved is not a Manager waiting on input and gets no Escape");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a moved session is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("two passes send no Escape to an unfocused working Manager whose main editor holds a submit and cancel draft", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-draft.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 60, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", draftInEditor);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a person's draft in the main editor is not pi's input dialog, whose hint line is its exact enter submit and escape cancel line, so no Escape aborts the Manager's work");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a working Manager holding a draft is no fault, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass cancels a pi text input dialog that stood on the previous pass with its session unmoved, and tells the Manager to carry on", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", inputDialog);
+	m.setReadAfterEsc("w1:p1", plainEditor);
+
+	const first = m.run();
+
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a dialog first seen on this pass is left for the next pass: it has not waited two minutes yet");
+	const result = m.agedSecondRun("em-repo-fac-99");
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), ["pane send-keys w1:p1 esc"], "the text input dialog is cancelled once with Escape");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no restart command is typed into the pane");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the Manager is told by one Notice, once Escape closed the dialog");
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1, "the cancellation is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /cancelled/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /cancelled em-repo-fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass sends no Escape and no restart to a stale working Manager whose main editor holds typed text", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale-draft.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", draftInEditor);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "the typed-text restart rule is weighed before any key, so no Escape goes into a pane holding a person's draft");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit or start command reaches a pane holding typed text");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /typed text/, "the pane is left alone for its typed text, and the log line says so");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a stale working Manager whose dialog cancellation is inside the ten minute cooldown, logging the skipped cancellation", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-stale-cooldown.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 2400, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", selectorDialog);
+	m.stampCancelled("em-repo-fac-99", 60);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane send-keys ")), [], "a cancellation inside the ten minute cooldown sends no Escape");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit is typed into a dialog that still stands");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /cancellation was skipped/);
+	assert.match(m.log()[0], /within 10 minutes/);
+	assert.doesNotMatch(m.log()[0], /after Escape/, "no Escape was sent, so the log line never says the dialog still shows after Escape");
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });

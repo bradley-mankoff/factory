@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The watchdog: a short script, with no model call, that notices a stopped or failing
-Manager and sets it going again (fac-as77.104.1 and fac-as77.104.2, slices of Epic
-fac-as77.104).
+Manager and sets it going again (fac-as77.104.1, fac-as77.104.2 and fac-as77.104.4,
+slices of Epic fac-as77.104).
 
 A login job runs one pass every 2 minutes on every Factory Mac where the Profile names the
 login-jobs add-on (the launchd job factory.watchdog, StartInterval 120). Each pass reads
@@ -9,7 +9,7 @@ herdr's pane list, Archon's Runs in flight, and — for every pane it might act 
 Manager's session files, its Notice file and status and its project's Beads, for every project in
 the Factory's project list.
 
-It handles three definite signals: a Manager pane (a Project Manager, Epic Owner or
+It handles five definite signals: a Manager pane (a Project Manager, Epic Owner or
 Epic Manager) whose pi has exited, leaving a shell prompt, while its Epic or project
 still has open work; a Manager sitting idle (herdr names its agent idle or done) while
 a Notice has waited for it in its Notice file for longer than one pass — its status
@@ -29,9 +29,53 @@ work nor a Notice that has waited is left alone and logged, because a restart
 would give it nothing to carry on. The failed-turns restart comes first where
 both stand, because a restarted session redelivers its waiting Notices as it
 starts, and a failing Manager is never nudged, because a nudge starts another
-turn on the model its session cannot reach. A Manager herdr names working, however
-long its command runs, an idle Manager with nothing waiting and no failed turns,
-and a Notice that has just arrived, are not faults and are left alone without a log line. A restart starts that Manager in
+turn on the model its session cannot reach; a Manager whose pane shows a pi dialog waiting for input that no Ask shows
+the person — a selector, a confirm, an input or an editor overlay, recognised by a
+hint line pi's own TUI draws for them inside the last bordered block at the
+bottom of the pane text (herdr pane read) — between the last two rules pi
+draws around that block, with a selector's arrow row inside that block, and
+an input only when its block's last non-blank line is pi's exact hint —
+enter submit, two spaces, escape/ctrl+c cancel, and nothing else —
+such as the Prompt Shaper's editor round, which held four Epic Managers for
+hours on 2026-12-19; text anywhere above that block, such as a transcript
+line holding submit and cancel above the empty editor, never counts, and a
+person's submit-and-cancel draft in the main editor never counts either. The
+same dialog must have stood on the previous pass too and the Manager's
+session file must not have moved between those passes (a live turn writes
+to its session; a Manager waiting on a dialog does not), so it has waited
+at least two minutes, and no open Ask in factory asks --open
+names this pane for (Human gates and Asks on closed Beads included, so a pane
+herdr names blocked because an Ask is showing is never this fault), which it
+cancels with Escape, waits briefly for pi to redraw and reads again a few
+times over a few seconds to confirm the dialog closed, and then tells
+by Notice to carry on from its last instructions, unless the pane is focused
+(or its focus cannot be read), a cancellation already went there within ten
+minutes, or pi is not its foreground process (or cannot be read), so the Escape
+would reach the wrong program; a dialog still showing after Escape is left
+alone and logged, with no cancellation recorded; and a Manager herdr names working whose session file has not moved for
+35 minutes — silence alone counts only past what legitimate work takes, and one
+command may run 30 minutes — which it restarts by quitting its pi first, under
+the same restart rules as the other restarts, and tells by Notice to carry on,
+while its Epic or project still has open work or a Notice has waited for it (one
+with neither is left alone and logged, as a restart would give it nothing to
+carry on, the failing-turns rule again). A Manager herdr names working inside
+that bound, however long its command runs, an idle Manager with nothing waiting
+and no failed turns, a Notice that has just arrived, a dialog first seen on
+this pass, one whose session moved between the passes that saw it, and a
+Manager an open Ask names are not faults and are left alone without a log
+line. Before typing /quit for a standing-still restart, the restart rules a
+pane showing a dialog can be judged by — focus, the ten-minute cooldown,
+running elsewhere and pi in the foreground — are weighed before any key is
+sent, so no Escape ever goes to a focused pane; typed text is weighed before
+any key too — with no recognised dialog standing, a pane holding typed text
+is left alone here, and a recognised dialog's own rows are not typed text in
+the main editor it replaced — then the pane is read the same way, a dialog
+standing there is cancelled with Escape (never while a cancellation in this
+pane is inside its ten-minute cooldown, logged as a cancellation skipped for
+that cooldown) and read again after a brief wait for pi to redraw (retried a
+few times), typed text is weighed again once any dialog has closed, and the
+restart is skipped and logged when the dialog is still there, so /quit can
+never be typed into a dialog. A restart starts that Manager in
 the same pane on its own conversation — `project-manager/pm --session <session file's full path>` for a Project
 Manager, and `FACTORY_EM_EPIC=<epic> FACTORY_PM_BRANCH=<branch>
 project-manager/start --session <session file's full path>` (with FACTORY_EO_EPIC for an
@@ -56,17 +100,18 @@ Manager, close the dead pane and move the person's focus — nor unless the pane
 foreground process, read with herdr pane process-info as the hand restart read it, is a
 shell at its prompt for an exited pi, or pi itself for a live one being quit first: any
 other program in the foreground, or an answer that cannot be read, leaves the pane
-alone. These restart rules bind the two restarts only; the nudge carries its own
-rules above. The restart rules weigh only once a fault stands, so a healthy idle pane is
+alone. These restart rules bind the three restarts only; the nudge and the prompt
+cancellation carry their own rules above. The restart rules weigh only once a fault stands, so a healthy idle pane is
 left alone silently rather than logged on every pass.
 
-Every restart and every nudge is recorded as a comment on the Epic concerned — on the
+Every restart, nudge and cancellation is recorded as a comment on the Epic concerned — on the
 project's root Bead for a Project Manager — and as one line in the Mac's watchdog log
 (~/Library/Logs/factory/watchdog.log). A Notice that cannot be left is recorded in both
 places as a restart whose Notice could not be left, never as a Manager told; a comment
 that could not be left is said in the log line. Each fault pane left alone —
-under the restart rules, under the nudge's own rules, or a failing Manager with
-neither open work nor a Notice that has waited to carry on — is written on its
+under the restart rules, under the nudge's or the cancellation's own rules, or a
+Manager whose turns all failed or whose session stood still with neither open
+work nor a Notice that has waited to carry on — is written on its
 own log line after any action lines, naming why it was
 left alone; a pass that finds nothing — no pane restarted and none left alone for a
 reason — writes one log line and nothing else. The Notice is left only after the restarted
@@ -81,10 +126,10 @@ an Ask and never closes a pane. The live restart follows the hand restart of 202
 an empty editor, the watchdog types /quit, waits until pi leaves the foreground, then
 starts the Manager on the session herdr names for the pane (agent_session) or its own
 last session, and tells it to carry on once that session has taken its Notices, as an
-exited pi's restart does. Later slices of the Epic add the other signals (a Manager
-working a stale pane, an Ask nobody shows the person, and a fault nobody can classify);
-this slice reads Archon's Runs each pass and names their count in its log line, and
-acts on none of them yet.
+exited pi's restart does. Later slices of the Epic add the pattern rule that makes
+a repeating fault chronic (fac-as77.104.3) and the triage agent for a fault nobody
+can classify (fac-as77.104.5); the watchdog reads Archon's Runs each pass and names
+their count in its log line, and acts on none of them yet.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose sessions/ the restart
 resumes from, and exists only for tests; the installed default is the folder beside this
@@ -112,6 +157,11 @@ SESSION_TIMEOUT = 60
 RESTART_COOLDOWN = 600
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
 FAILED_TURNS = 3
+STALE_WORKING_SECONDS = 35 * 60
+CANCEL_COOLDOWN = 600
+PROMPT_MIN_WAIT_SECONDS = 120
+DIALOG_CLOSE_ATTEMPTS = 5
+DIALOG_CLOSE_DELAY_SECONDS = 0.5
 IDLE_STATUSES = {"idle", "done"}
 NUDGE_PREFIX = "Watchdog nudge:"
 NUDGE_MIN_WAIT_SECONDS = 120
@@ -221,6 +271,65 @@ def manager_kind(label, factory):
     return (done.stdout.strip() or None) if done.returncode == 0 else None
 
 
+def pane_text(pane_id):
+    """What a pane shows, read with herdr pane read, or None when herdr did not answer."""
+    return herdr("pane", "read", pane_id, "--source", "visible")
+
+
+def dialog_signature(text):
+    """A signature for the pi dialog a pane shows, or None when it shows none.
+
+    A dialog is recognised only by a hint line pi's own TUI draws inside the
+    last bordered block at the bottom of the screen, between the last two
+    rules (\u2500 lines) pi draws around that block: a selector (a confirm is one
+    showing Yes and No) ends in its navigate/select/cancel hints beside a
+    \u2192 row inside that block, an editor overlay in its
+    submit/newline/cancel hints naming the external editor, and a text input
+    whose block's last non-blank line is pi's exact hint from its
+    extension-input component — enter submit, two spaces,
+    escape/ctrl+c cancel, and nothing else on the line. Any other line
+    holding submit and cancel never counts, so a person's draft in the main
+    editor — whose own block is the editor when no dialog is open — is typed
+    text, not a dialog. Text anywhere above that block never counts,
+    so a transcript line holding submit and cancel above the empty editor is
+    conversation, not a dialog. Herdr's agent status never names a dialog: in
+    a pi pane blocked means an open Ask is showing, the case to leave alone.
+    The signature hashes the kind and its hint line, so the same dialog read
+    on the next pass matches.
+    """
+    if text is None:
+        return None
+    lines = text.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line.strip()) <= set("\u2500")]
+    if len(rules) < 2:
+        return None
+    block = lines[rules[-2] + 1 : rules[-1]]
+    for line in block:
+        if "newline" in line and "external editor" in line:
+            return hashlib.sha256(f"editor\n{line.strip()}".encode("utf8")).hexdigest()[:16]
+    if any(line.lstrip().startswith("\u2192") for line in block):
+        for line in block:
+            if "navigate" in line and "select" in line and "cancel" in line:
+                return hashlib.sha256(f"selector\n{line.strip()}".encode("utf8")).hexdigest()[:16]
+    nonblank = [line.strip() for line in block if line.strip()]
+    if nonblank and nonblank[-1] == "enter submit  escape/ctrl+c cancel":
+        return hashlib.sha256(f"input\n{nonblank[-1]}".encode("utf8")).hexdigest()[:16]
+    return None
+
+
+def wait_for_dialog_close(pane_id):
+    """Whether pi's dialog is gone after Escape: waits briefly for pi to redraw
+    before each read and retries a few times over a few seconds, so a read too
+    early after Escape never calls a closed dialog still showing. A read that
+    cannot answer never counts as closed."""
+    for _ in range(DIALOG_CLOSE_ATTEMPTS):
+        time.sleep(DIALOG_CLOSE_DELAY_SECONDS)
+        shown = pane_text(pane_id)
+        if shown is not None and dialog_signature(shown) is None:
+            return True
+    return False
+
+
 def typed_text_or_unreadable(pane_id):
     """Whether a pane holds typed text, or could not be read at all.
 
@@ -229,7 +338,7 @@ def typed_text_or_unreadable(pane_id):
     A pane that cannot be read counts the same way, so a restart never types into a pane
     nobody looked at.
     """
-    out = herdr("pane", "read", pane_id, "--source", "visible")
+    out = pane_text(pane_id)
     if out is None:
         return True
     lines = out.splitlines()
@@ -318,37 +427,148 @@ def stamp_path(label):
     return os.path.join(STAMP_DIR, f"{label}.restarted")
 
 
-def recently_restarted(label):
-    """Whether the watchdog restarted this label's pane within the ten-minute cooldown."""
+def recently_stamped(path, cooldown):
+    """Whether the stamp file at path names a moment within cooldown seconds of now. A stamp file that cannot be read names no recent moment."""
     try:
-        return time.time() - os.path.getmtime(stamp_path(label)) < RESTART_COOLDOWN
+        return time.time() - os.path.getmtime(path) < cooldown
     except OSError:
         return False
 
 
-def stamp_restart(label):
-    """Stamps a pane restarted now, so no second restart follows within ten minutes."""
+def stamp_now(path):
+    """Stamps path now, so the moment it names starts a fresh cooldown."""
     os.makedirs(STAMP_DIR, exist_ok=True)
-    with open(stamp_path(label), "w", encoding="utf8") as stamp:
+    with open(path, "w", encoding="utf8") as stamp:
         stamp.write(iso_now() + "\n")
 
 
-def restart_rule_blocker(pane, label, pane_id):
+def cancel_stamp_path(label):
+    """The file naming when the watchdog last cancelled a prompt in this label's pane."""
+    return os.path.join(STAMP_DIR, f"{label}.cancelled")
+
+
+def prompt_seen_path(label):
+    """The file naming the dialog a pane showed when the watchdog last saw it."""
+    return os.path.join(STAMP_DIR, f"{label}.prompt-seen")
+
+
+def session_fingerprint(session):
+    """What names a Manager's session file as it stood when its dialog was
+    seen: its path, write time and size, or '' when no session can be read.
+    A live turn writes to its session file, so a changed fingerprint between
+    passes means the Manager is not waiting on the dialog."""
+    if not session:
+        return ""
+    try:
+        stat = os.stat(session)
+    except OSError:
+        return ""
+    return f"{session}\t{stat.st_mtime_ns}\t{stat.st_size}"
+
+
+def record_prompt_seen(label, signature, fingerprint=""):
+    """When this same dialog was first seen standing in the pane, the stamp file's write time, writing this pass as its first sighting when this dialog is not the one standing there or when the Manager's session file has moved since it was first seen. The stamp holds the signature and the session fingerprint on its second line, so a dialog counts as waited on only when the same dialog stood there and the session stood still across both passes; a Manager with no readable session is never aged."""
+    path = prompt_seen_path(label)
+    try:
+        with open(path, encoding="utf8") as seen:
+            stored = seen.read().splitlines()
+        if fingerprint and stored and stored[0].strip() == signature and len(stored) > 1 and stored[1].strip() == fingerprint:
+            return os.path.getmtime(path)
+    except OSError:
+        pass
+    now = time.time()
+    try:
+        os.makedirs(STAMP_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf8") as seen:
+            seen.write(f"{signature}\n{fingerprint}\n")
+        os.utime(path, (now, now))
+    except OSError:
+        pass
+    return now
+
+
+def clear_prompt_seen(label):
+    """Forgets a pane's seen dialog, so a dialog showing again later waits two passes anew."""
+    try:
+        os.remove(prompt_seen_path(label))
+    except OSError:
+        pass
+
+
+_OPEN_ASKS_UNREAD = object()
+_open_asks_cache = _OPEN_ASKS_UNREAD
+
+
+def open_asks():
+    """Every open Ask on the Mac as factory asks --open --json lists it, read once a pass, or None when that command cannot answer. A failed read is cached too, so a pass that cannot read Asks does not ask again for every pane."""
+    global _open_asks_cache
+    if _open_asks_cache is _OPEN_ASKS_UNREAD:
+        try:
+            done = subprocess.run(
+                [os.path.join(BIN, "factory"), "asks", "--open", "--json"], capture_output=True, text=True
+            )
+            listed = json.loads(done.stdout) if done.returncode == 0 else None
+        except (OSError, ValueError):
+            listed = None
+        _open_asks_cache = listed if isinstance(listed, list) else None
+    return _open_asks_cache
+
+
+def pane_has_open_ask(label, asks):
+    """Whether an open Ask names this pane: its asking pane is this pane's label, or names none, so it cannot be proved another pane's."""
+    for ask in asks:
+        if not isinstance(ask, dict):
+            continue
+        asking = ask.get("asking_pane")
+        if asking is None or asking == label:
+            return True
+    return False
+
+
+def restart_rule_blocker(pane, label, pane_id, check_typed_text=True):
     """The first restart rule that leaves this pane alone, as the reason to log, or None.
 
     The rules weighed before a restart's own other checks, in their order for both
     restarts: a focused pane (or one whose focus herdr does not name), a pane
     restarted within ten minutes, and a pane holding typed text (or one that
     cannot be read). The running-elsewhere and foreground checks stand in their
-    callers, where each restart weighs them in its own place.
+    callers, where each restart weighs them in its own place. The standing-still
+    restart passes check_typed_text=False before it looks for a dialog: with
+    no recognised dialog standing it weighs typed text itself before any key,
+    a pane holding a draft is left alone there; a dialog's own rows stand
+    between its rules, so they are not typed text, and the main editor the
+    dialog replaced can be read for typed text only once the dialog has
+    closed, still before /quit is typed. Focus, the ten-minute cooldown,
+    running elsewhere and the foreground are still weighed before any key is
+    sent.
     """
     if pane.get("focused") is not False:
         return f"{label} is focused or its focus could not be read"
-    if recently_restarted(label):
+    if recently_stamped(stamp_path(label), RESTART_COOLDOWN):
         return f"{label} was restarted by the watchdog within 10 minutes"
-    if not pane_id or typed_text_or_unreadable(pane_id):
+    if check_typed_text and (not pane_id or typed_text_or_unreadable(pane_id)):
         return f"{label} has typed text in its editor or its pane could not be read"
     return None
+
+
+def pi_foreground_blocker(label, pane_id):
+    """Why no key may be typed into this pane because pi is not its foreground process, as the reason to log, or None when pi stands in its foreground. A foreground that cannot be read names the same blocker, so a key never reaches a program nobody named."""
+    names = foreground_names(pane_id)
+    if names is None:
+        return f"{label}'s foreground process could not be read"
+    if "pi" not in names:
+        return f"{label}'s foreground process is not pi"
+    return None
+
+
+def live_restart_blocker(label, pane_id):
+    """The running-elsewhere and pi-foreground rules for a live Manager's restart, in their order, as the reason to log, or None when both pass. Focus, the ten-minute cooldown and typed text stand outside it, weighed by restart_rule_blocker and, on the standing-still path, by the caller before any key is sent."""
+    running = running_elsewhere(label, pane_id)
+    if running is True:
+        return f"a Manager labelled {label} runs in another pane"
+    if running is None:
+        return f"whether a Manager labelled {label} runs elsewhere could not be read"
+    return pi_foreground_blocker(label, pane_id)
 
 
 def pm_agent_dir():
@@ -701,7 +921,7 @@ def start_command(kind, target, epic_bead, cwd, session):
     )
 
 
-def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, session=None):
+def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, session=None, reason_you=None, reason_it=None):
     """Restarts one Manager in its pane on its own conversation, tells it to carry
     on, and comments the restart. Returns the log line for the restart, or None when
     the restart itself was refused. A failing Manager whose pi still runs
@@ -725,14 +945,16 @@ def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, 
     opened_at = time.time()
     if herdr("pane", "run", pane_id, command) is None:
         return None
-    stamp_restart(label)
+    stamp_now(stamp_path(label))
     waited = wait_for_session(label, opened_at)
-    if quit_first:
-        reason_you = "your last turns all ended in a provider error"
-        reason_it = "its last turns all ended in a provider error"
-    else:
-        reason_you = "your pi had exited"
-        reason_it = f"its pi had exited while {target} still had open work"
+    if reason_you is None:
+        reason_you = "your last turns all ended in a provider error" if quit_first else "your pi had exited"
+    if reason_it is None:
+        reason_it = (
+            "its last turns all ended in a provider error"
+            if quit_first
+            else f"its pi had exited while {target} still had open work"
+        )
     told = False
     if waited:
         notice = (
@@ -759,6 +981,55 @@ def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, 
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
     return f"restarted {label} ({kind}) for {target} on its own conversation{suffix}{comment_suffix}"
+
+
+def escape_dialog(pane_id, label):
+    """Cancels a pane's dialog with Escape and waits for pi to redraw: "closed" once a re-read confirms it gone, "still-showing" when it stands (or cannot be read again), and "refused" when herdr refused the Escape itself. A sent Escape stamps the cancellation, so no second follows within ten minutes; the seen-dialog stamp is forgotten only once the dialog has closed."""
+    if herdr("pane", "send-keys", pane_id, "esc") is None:
+        return "refused"
+    stamp_now(cancel_stamp_path(label))
+    if not wait_for_dialog_close(pane_id):
+        return "still-showing"
+    clear_prompt_seen(label)
+    return "closed"
+
+
+def cancel_unseen_prompt(pane, kind, project, target):
+    """Cancels the dialog a Manager waits on with Escape and, once a re-read
+    after a brief wait for pi to redraw (retried a few times) confirms it
+    closed, tells it by Notice to carry on and comments the
+    cancellation. Returns (outcome, log line): outcome is "cancelled" with the
+    line, "still-showing" when the dialog stands after Escape (or cannot be
+    read again), and "refused" when herdr refused the Escape itself. Escape
+    cancels pi's dialogs (a selector, a confirm, an input, an editor), the
+    Prompt Shaper's editor round among them, and the turn carries on as if the
+    round had been dismissed."""
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+    outcome = escape_dialog(pane_id, label)
+    if outcome != "closed":
+        return outcome, None
+    notice = (
+        "Watchdog: you were waiting on an input prompt that no Ask shows the person, "
+        f"so the watchdog cancelled it; carry on from your last instructions: read "
+        f"{target} and continue the open work there."
+    )
+    told = leave_notice(label, notice)
+    if told:
+        ending = " and told it by Notice to carry on from its last instructions"
+        suffix = " and told it to carry on"
+    else:
+        ending = ", but the Notice telling it to carry on from its last instructions could not be left"
+        suffix = "; the Notice telling it to carry on could not be left"
+    commented = comment_target(
+        factory_command(),
+        project,
+        target,
+        f"Watchdog cancelled {label}'s input prompt ({iso_now()[:10]}): it was waiting on "
+        f"an input prompt no Ask shows the person, so the watchdog cancelled it{ending}.",
+    )
+    comment_suffix = "" if commented else f"; its comment on {target} could not be left"
+    return "cancelled", f"cancelled {label}'s unseen input prompt ({kind}) for {target}{suffix}{comment_suffix}"
 
 
 def nudge_pane(pane, kind, project, target):
@@ -816,11 +1087,184 @@ def main():
             continue
         pane_id = str(pane.get("pane_id") or "")
         if pane.get("agent"):
-            # A live Manager: only idle or done can be a fault. Working — however
-            # long the command open — and a status herdr does not name are left
-            # alone silently. A fault (failed turns, or a Notice waiting) is found
-            # before any restart rule is weighed, so a healthy idle pane logs
-            # nothing; the rules are then applied and logged as an exited pi's are.
+            # A Manager herdr names working may be standing still (below), or
+            # may only look working while a dialog holds it (the dialog check
+            # after this block). Only the standing-still fault is weighed here.
+            stale_session = None
+            if pane.get("agent_status") == "working":
+                # A Manager herdr names working whose session file has not moved
+                # for 35 minutes: silence alone counts only past what legitimate
+                # work takes, and one command may run 30 minutes, so the bound
+                # is 35. A fresher session \u2014 however long its command runs \u2014 and
+                # a pane with no readable session are no standing-still fault and
+                # fall through to the dialog check. Past the bound the fault
+                # stands before any restart rule is weighed, as for the other
+                # restarts, and a Manager with neither open work nor a Notice
+                # that has waited is left alone and logged, because a restart
+                # would give it nothing to carry on. The restart rules that a
+                # pane showing a dialog can be judged by \u2014 focus, the ten-minute
+                # cooldown, running elsewhere and pi in the foreground \u2014 are
+                # weighed before any key is sent, so no Escape ever goes to a
+                # focused pane. Then, before /quit is typed, the pane is read
+                # for a dialog the same way the dialog check reads it and typed
+                # text is weighed before any key too: with no recognised dialog
+                # standing, a pane holding typed text is left alone here, so no
+                # Escape goes into a draft in the main editor. A dialog standing
+                # there is cancelled with Escape and read again (after a brief
+                # wait for pi to redraw, retried a few times) — never while a
+                # cancellation in this pane is inside its ten-minute cooldown,
+                # which is logged as a cancellation skipped for the cooldown —
+                # and the restart is skipped and logged when it is still there,
+                # so /quit can never go into a dialog. Typed text is weighed
+                # again once any dialog has closed: a dialog's own rows stand
+                # between its rules and are not typed text, and the editor the
+                # dialog replaced is visible again only after it closes.
+                project, target, epic_bead, open_work, reason = resolve_target(
+                    factory, beads_by_project, pane, kind, label
+                )
+                cwd = None
+                if factory is not None:
+                    try:
+                        cwd = factory.pane_folder(pane)
+                    except Exception:
+                        cwd = None
+                session = live_session(pane, cwd, kind, target)
+                if session:
+                    try:
+                        if time.time() - os.path.getmtime(session) >= STALE_WORKING_SECONDS:
+                            stale_session = session
+                    except OSError:
+                        pass
+                if stale_session:
+                    if reason is not None:
+                        skipped.append(reason)
+                        continue
+                    _, notice_waited = waiting_notices(label)
+                    if not open_work and not notice_waited:
+                        skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but {target} has no open work and no Notice has waited for it to carry on")
+                        continue
+                    blocker = restart_rule_blocker(pane, label, pane_id, check_typed_text=False)
+                    if blocker is not None:
+                        skipped.append(blocker)
+                        continue
+                    blocker = live_restart_blocker(label, pane_id)
+                    if blocker is not None:
+                        skipped.append(blocker)
+                        continue
+                    # Typed text is weighed before any key is sent too: with no
+                    # recognised dialog standing, a pane holding typed text (or
+                    # one that cannot be read) is left alone here, so no Escape
+                    # ever goes into a person's draft in the main editor. A
+                    # recognised dialog's own rows are not typed text in the
+                    # main editor it replaced, so when one stands the pane is
+                    # read for typed text again below, once it has closed and
+                    # still before /quit is typed. A dialog whose cancellation
+                    # is inside the ten-minute cooldown sends no Escape here;
+                    # its log line says the cancellation was skipped for the
+                    # cooldown, never that it still shows after an Escape that
+                    # was never sent.
+                    shown_text = pane_text(pane_id)
+                    dialog_closed = False
+                    if dialog_signature(shown_text) is None:
+                        if not pane_id or typed_text_or_unreadable(pane_id):
+                            skipped.append(f"{label} has typed text in its editor or its pane could not be read")
+                            continue
+                    else:
+                        if recently_stamped(cancel_stamp_path(label), CANCEL_COOLDOWN):
+                            skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but a dialog is still showing in its pane and its cancellation was skipped because the watchdog cancelled a dialog in this pane within 10 minutes, so /quit was not typed into the dialog")
+                            continue
+                        outcome = escape_dialog(pane_id, label)
+                        if outcome == "refused":
+                            skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but its dialog could not be cancelled, so /quit was not typed into the dialog")
+                            continue
+                        if outcome == "still-showing":
+                            skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but a dialog is still showing in its pane after Escape, so /quit was not typed into the dialog")
+                            continue
+                        dialog_closed = True
+                    if dialog_closed and (not pane_id or typed_text_or_unreadable(pane_id)):
+                        skipped.append(f"{label} has typed text in its editor or its pane could not be read")
+                        continue
+                    line = restart_pane(
+                        pane,
+                        kind,
+                        project,
+                        target,
+                        epic_bead,
+                        str(cwd),
+                        quit_first=True,
+                        session=stale_session,
+                        reason_you="your session stood still for 35 minutes while you were marked working",
+                        reason_it="its session stood still for 35 minutes while it was marked working",
+                    )
+                    if line is None:
+                        skipped.append(f"{label} could not be restarted (no session file or its restart command was refused)")
+                        continue
+                    restarted.append(line)
+                    log_line(line)
+                    continue
+            # The unseen-dialog check, for every live Manager pane this pass has
+            # not already handled as standing still: what the pane shows, never
+            # herdr's agent status (blocked in a pi pane means an open Ask is
+            # showing). A dialog first seen this pass, one whose session file
+            # moved since it was first seen (a live turn writes to its session;
+            # a Manager waiting on a dialog does not), or an open Ask naming
+            # this pane, is no fault and the pane is left alone silently. An
+            # aged dialog with no Ask naming the pane is cancelled with Escape
+            # and confirmed closed by a second read (after a brief wait for pi
+            # to redraw, retried a few times), unless the pane is focused
+            # or its focus cannot be read (the person there can see the
+            # prompt), a cancellation already went there within ten minutes (an
+            # Escape a dialog ignores is not repeated every pass), or pi is not
+            # the pane's foreground process (or cannot be read), so the Escape
+            # would reach the wrong program.
+            shown_text = pane_text(pane_id) if pane_id else None
+            signature = dialog_signature(shown_text)
+            if signature is not None:
+                project, target, epic_bead, open_work, reason = resolve_target(
+                    factory, beads_by_project, pane, kind, label
+                )
+                dialog_cwd = None
+                if factory is not None and reason is None:
+                    try:
+                        dialog_cwd = factory.pane_folder(pane)
+                    except Exception:
+                        dialog_cwd = None
+                dialog_session = live_session(pane, dialog_cwd, kind, target) if reason is None else None
+                first_seen = record_prompt_seen(label, signature, session_fingerprint(dialog_session))
+                if time.time() - first_seen >= PROMPT_MIN_WAIT_SECONDS:
+                    if reason is not None:
+                        skipped.append(reason)
+                    else:
+                        asks = open_asks()
+                        if asks is None:
+                            skipped.append(f"{label}'s open Asks could not be read, so its dialog was left alone")
+                        elif pane_has_open_ask(label, asks):
+                            pass  # The person can see this wait as an Ask: no fault.
+                        elif pane.get("focused") is not False:
+                            skipped.append(f"{label} is focused or its focus could not be read")
+                        elif recently_stamped(cancel_stamp_path(label), CANCEL_COOLDOWN):
+                            skipped.append(f"{label}'s input prompt was cancelled by the watchdog within 10 minutes")
+                        else:
+                            blocker = pi_foreground_blocker(label, pane_id)
+                            if blocker is not None:
+                                skipped.append(blocker)
+                            else:
+                                outcome, line = cancel_unseen_prompt(pane, kind, project, target)
+                                if outcome == "cancelled":
+                                    restarted.append(line)
+                                    log_line(line)
+                                elif outcome == "still-showing":
+                                    skipped.append(f"{label}'s input dialog is still showing after Escape, so no cancellation was recorded")
+                                else:
+                                    skipped.append(f"{label}'s unseen input prompt could not be cancelled")
+                continue
+            if shown_text is not None:
+                clear_prompt_seen(label)
+            # A live Manager: only idle or done can be a fault here. A status
+            # herdr does not name above is left alone silently. A fault (failed
+            # turns, or a Notice waiting) is found before any restart rule is
+            # weighed, so a healthy idle pane logs nothing; the rules are then
+            # applied and logged as an exited pi's are.
             if pane.get("agent_status") not in IDLE_STATUSES:
                 continue
             project, target, epic_bead, open_work, reason = resolve_target(
@@ -845,19 +1289,9 @@ def main():
                 if blocker is not None:
                     skipped.append(blocker)
                     continue
-                running = running_elsewhere(label, pane_id)
-                if running is True:
-                    skipped.append(f"a Manager labelled {label} runs in another pane")
-                    continue
-                if running is None:
-                    skipped.append(f"whether a Manager labelled {label} runs elsewhere could not be read")
-                    continue
-                names = foreground_names(pane_id)
-                if names is None:
-                    skipped.append(f"{label}'s foreground process could not be read")
-                    continue
-                if "pi" not in names:
-                    skipped.append(f"{label}'s foreground process is not pi")
+                blocker = live_restart_blocker(label, pane_id)
+                if blocker is not None:
+                    skipped.append(blocker)
                     continue
                 line = restart_pane(
                     pane, kind, project, target, epic_bead, str(cwd), quit_first=True, session=session
@@ -939,7 +1373,7 @@ def main():
     for reason in skipped:
         log_line(f"watchdog pass: left alone {reason}")
     if not restarted and not skipped:
-        log_line(f"watchdog pass: nothing restarted (no Manager pane needing a restart or a nudge; {run_note})")
+        log_line(f"watchdog pass: nothing restarted (no Manager pane needing a restart, a nudge or a cancellation; {run_note})")
     return 0
 
 
