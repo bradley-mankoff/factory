@@ -13,7 +13,7 @@
  * logged; a failing Manager is never nudged). The fac-as77.104.7 slice adds the three Run
  * faults handed to the same triage agent: a running Run whose transcript log has not changed
  * for 60 minutes, a paused Run no open Ask names, and a Run ended between 10 minutes and
- * 24 hours ago whose starting pane's Notice file and its .held file hold no line naming it
+ * 24 hours ago whose id no Notice file in the notices folder holds a line naming it
  * (a cancelled Run excepted). The fac-as77.104.8 slice leaves a project below the Mac's
  * priority floor or paused or retired entirely alone — no restart, nudge, dialog
  * cancellation or triage handoff for its panes or Runs, one log line naming why where
@@ -946,7 +946,7 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
 		bdCalls, setHeldNotices, setPriorityFloor,
 		setArchonRuns, runRow, addTranscript, setRunDetail,
-		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack,
+		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack, noticesDir,
 	};
 }
 
@@ -2970,7 +2970,7 @@ void test("a paused Run no open Ask names is handed to triage once, reaching the
 	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/, "the second pass logs that the Run was already handed to triage");
 });
 
-void test("a Run that ended 30 minutes ago with no line naming it in its starting pane's Notice file is handed to triage once, reaching the Factory's Project Manager, and a second pass hands it nothing new", async () => {
+void test("a Run that ended 30 minutes ago with no line naming it in any Notice file is handed to triage once, reaching the Factory's Project Manager, and the Notice that sends settles it on a second pass", async () => {
 	const m = makeMachine();
 	m.useTriageProvider();
 	m.listFactoryProject();
@@ -2993,10 +2993,10 @@ void test("a Run that ended 30 minutes ago with no line naming it in its startin
 	const requests = m.triageRequests();
 	assert.ok(requests.includes("run-ended-1"), "the triage task names the Run");
 	assert.ok(requests.includes("completed"), "the triage task names the Run's state");
-	assert.ok(requests.includes("Notice file and its .held file hold no line naming it"), "the triage task carries the ended evidence");
+	assert.ok(requests.includes("no Notice file holds a line naming it"), "the triage task carries the ended evidence");
 	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager, whose Notice machinery lost the ending");
 	assert.match(m.notices("pm-factory")[0], /run-ended-1/, "the Notice names the ended Run");
-	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the starting pane gets no Notice for an ending its Notice file never recorded");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the starting pane gets no Notice for an ending no Notice file recorded");
 	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Run's Bead");
 	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
 	assert.match(m.log().join("\n"), /triaged Run run-ended-1/);
@@ -3006,7 +3006,8 @@ void test("a Run that ended 30 minutes ago with no line naming it in its startin
 	const again = m.run();
 	assert.equal(again.status, 0, again.stderr || again.stdout);
 	assert.equal(m.triageCalls().length, 0, "the same Run is not handed to triage again on a second pass");
-	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/, "the second pass logs that the Run was already handed to triage");
+	assert.equal(m.log().length, 1, "the second pass writes only its nothing-found line: the triage Notice now names the Run in the Factory Project Manager's file, so the ended Run is settled");
+	assert.match(m.log()[0], /nothing restarted/, "no Run is logged as a fault on the second pass");
 });
 
 void test("a running Run with a log changed 20 minutes ago, a paused Run with its open gate Ask, a Run that ended with its Notice and a cancelled Run are all left alone", () => {
@@ -3090,7 +3091,7 @@ void test("a pass counts Runs in flight on runs_in_flight's list and reads the w
 	assert.ok(m.archonCalls().some((call) => call === "workflow runs --all --json --limit 100"), "Run faults read the wider hundred-Run list");
 });
 
-void test("many ended Runs each named in their pane's Notice file or its .held file need no project or Beads read, and one unnamed Run is still handed to triage", async () => {
+void test("many ended Runs each named in some pane's Notice file or its .held file need no project or Beads read, and one unnamed Run is still handed to triage", async () => {
 	const m = makeMachine();
 	m.useTriageProvider();
 	m.listFactoryProject();
@@ -3107,7 +3108,7 @@ void test("many ended Runs each named in their pane's Notice file or its .held f
 
 	const first = m.run();
 	assert.equal(first.status, 0, first.stderr || first.stdout);
-	assert.deepEqual(m.bdCalls(), [], "no Beads were read for an ended Run its pane's files already name, so no project was resolved for it either");
+	assert.deepEqual(m.bdCalls(), [], "no Beads were read for an ended Run any Notice file already names, so no project was resolved for it either");
 	assert.deepEqual(m.triageCalls(), [], "no triage agent starts for a named ended Run");
 	assert.deepEqual(m.comments(), [], "no Bead comment is written for a named ended Run");
 	assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
@@ -3141,4 +3142,101 @@ void test("many ended Runs each named in their pane's Notice file or its .held f
 	assert.match(m.comments()[0].text, /run-ended-missing/, "the comment names the unnamed Run");
 	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager for the unnamed Run");
 	assert.match(m.notices("pm-factory")[0], /run-ended-missing/, "the Notice names the unnamed Run");
+});
+
+void test("a landed epic review started from an eo- pane whose Notice sits in the Project Manager's file and a rejected gated Run whose Notice sits in its Epic Owner's file are left alone, and a Run named in no Notice file is handed to triage once", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	// bin/finish sends a landed epic review an Epic Owner started to the Project Manager
+	// (fac-as77.81.8) and a rejected gated Run whose Epic Owner runs to that Owner
+	// (fac-as77.81.4), never to the pane either Run started from. Neither starting pane's
+	// file names its Run; some other pane's file does.
+	m.setNotices("pm-repo", [{ line: noticeLine(3600, "Run run-epic-review-landed (factory-epic-review) for Bead fac-99.1 ended.") }]);
+	m.setHeldNotices("eo-repo-fac-99", ["Run run-rejected-gated (factory-build-gated) for Bead fac-99.1 was rejected at the gate and did not land."]);
+	m.setPanes([]);
+	const goneWorktree = join(m.root, "gone-worktree");
+
+	const routedRows = [
+		m.runRow({ id: "run-epic-review-landed", status: "completed", workflow_name: "factory-epic-review", user_message: "eo-repo-fac-99 \u00b7 fac-99.1", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800), working_path: goneWorktree }),
+		m.runRow({ id: "run-rejected-gated", status: "failed", workflow_name: "factory-build-gated", user_message: "em-repo-fac-99 \u00b7 fac-99.1", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800), working_path: goneWorktree }),
+	];
+
+	m.setArchonRuns(routedRows);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.bdCalls(), [], "no Beads were read for a routed ended Run some other pane's Notice file already names, so no project was resolved for it either");
+	assert.deepEqual(m.triageCalls(), [], "no triage agent starts for a routed ended Run whose Notice landed in another pane's file");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written for a routed ended Run");
+	assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/, "neither routed ended Run is logged as a fault");
+	assert.equal(m.log().join("\n").includes("run-epic-review-landed"), false, "the landed epic review is not logged");
+	assert.equal(m.log().join("\n").includes("run-rejected-gated"), false, "the rejected gated Run is not logged");
+
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([
+		...routedRows,
+		m.runRow({ id: "run-ended-nowhere", status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800) }),
+	]);
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the Run named in no Notice file is handed to triage exactly once");
+	assert.match(m.log().join("\n"), /started triage agent for Run run-ended-nowhere/, "the starting pass logs that it handed the unnamed Run to triage");
+	assert.equal(m.log().join("\n").includes("run-epic-review-landed"), false, "the routed epic review is still not logged as a fault");
+	assert.equal(m.log().join("\n").includes("run-rejected-gated"), false, "the routed rejected Run is still not logged as a fault");
+
+	await m.finishTriage();
+	assert.equal(m.triageCalls().length, 1, "still exactly one triage agent ran: neither routed Run was handed over");
+	assert.ok(m.triageRequests().includes("run-ended-nowhere"), "the triage task names the unnamed Run");
+	assert.equal(m.triageRequests().includes("run-epic-review-landed"), false, "the triage task never names the routed epic review");
+	assert.equal(m.triageRequests().includes("run-rejected-gated"), false, "the triage task never names the routed rejected Run");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented only on the unnamed Run's Bead");
+	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
+	assert.match(m.comments()[0].text, /run-ended-nowhere/, "the comment names the unnamed Run");
+	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager, for the unnamed Run alone");
+	assert.match(m.notices("pm-factory")[0], /run-ended-nowhere/, "the Notice names the unnamed Run");
+});
+
+void test("a pass reads each Notice file at most once however many ended Runs it settles", () => {
+	const m = makeMachine();
+	// The Notice file stands in for a pane no live pane names, so nothing but the ended-Run
+	// scan reads it this pass. It is a FIFO fed by a writer that supplies its lines once and
+	// then supplies nothing on every later opening, so a pass that opened the file again for
+	// a later ended Run would find those Runs named nowhere and resolve their projects:
+	// settling every Run with no Beads read is what reading the file once looks like from
+	// outside the pass.
+	const fifo = join(m.noticesDir, "other-pane.md");
+	execFileSync("mkfifo", [fifo]);
+	const ids = Array.from({ length: 40 }, (_, index) => `run-fifo-named-${index + 1}`);
+	const lines = ids.map((id) => `Run ${id} (factory-build) for Bead fac-99.1 ended.`).join("\n");
+	// Detached, so the finally below can kill the writer's whole process group: a shell that
+	// forks a subshell blocked opening the FIFO would otherwise leave that subshell behind.
+	const writer = spawn("sh", ["-c", `printf '%s\\n' '${lines}' > '${fifo}'; while true; do : > '${fifo}'; done`], { detached: true, stdio: "ignore" });
+
+	try {
+		m.setPanes([]);
+		const goneWorktree = join(m.root, "gone-worktree");
+		m.setArchonRuns(ids.map((id) => m.runRow({ id, status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800), working_path: goneWorktree })));
+
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(m.bdCalls(), [], "no Beads were read, so the one supply the FIFO gave settled every ended Run and the file was never opened again for a later one");
+		assert.deepEqual(m.triageCalls(), [], "no triage agent starts for an ended Run the FIFO's one supply named");
+		assert.deepEqual(m.comments(), [], "no Bead comment is written for a named ended Run");
+		assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
+		assert.match(m.log()[0], /nothing restarted/, "no named ended Run is logged as a fault");
+	} finally {
+		try {
+			if (writer.pid) {process.kill(-writer.pid, "SIGKILL");}
+		} catch {
+			writer.kill("SIGKILL");
+		}
+	}
 });

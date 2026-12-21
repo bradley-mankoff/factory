@@ -237,12 +237,18 @@ has not changed for 60 minutes — the longest legitimate quiet stretch seen is 
 44-minute full check under load, so a log changed 20 minutes ago is no fault; a Run
 paused at a Human gate that no open Ask in factory asks --open names, which leaves
 the person's gate invisible; and a Run that ended between 10 minutes and 24 hours
-ago, completed or failed in Archon's list, whose starting pane's Notice file and
-its `.held` file hold no line naming the Run — the Run failed to start, or its
-ending Notice was lost. A cancelled Run sends no Notice by design and is never
-this fault. An ended Run is settled from its message alone before its project is
-resolved: a Run named in either of its pane's files, or naming no pane, is done
-with there, and only an unnamed Run inside that window has its project and Beads
+ago, completed or failed in Archon's list, whose id no Notice file holds a line
+naming it — the Run failed to start, or its ending Notice was lost. bin/finish
+sends some endings to a pane other than the one the Run started from (a landed
+epic review an Epic Owner started to the Project Manager, a rejected gated Run
+whose Epic Owner runs to that Owner), so the pass collects every word every
+Notice file in the notices folder names — each `.md` and `.held` file, read
+once a pass — and settles an ended Run, whose id stands among those words
+when a line named it, from that set alone, copying none of
+bin/finish's routing here. A cancelled Run sends no Notice by design and is
+never this fault. An ended Run is settled before its project is resolved: a
+Run named in any Notice file, or naming no pane, is done with there, and only
+a Run named in no Notice file inside that window has its project and Beads
 read, so a pass spends no more on ended Runs however long this Mac's history of
 them grows. Each Run fault is handed to
 triage once, under a stamp file per Run id beside the pane stamps and the same
@@ -2264,36 +2270,53 @@ def run_transcript_changed(factory, project, row):
     return None, None
 
 
-def notice_file_names(label, needle):
-    """Whether a pane's Notice file or its .held file holds a line naming needle.
+def notice_named_words(named_words_by_pass):
+    """Every word any Notice file names, read once a pass and kept in named_words_by_pass for the pass's other reads.
 
-    A report kept in <pane>.held while its project stood below the priority floor
-    reaches the pane's next session from there, so a line naming the Run in either
-    file is that Run's Notice landed. A file that cannot be read holds no such line.
+    Every `.md` and `.held` file in the notices folder is read the first time a pass
+    asks, however many ended Runs it then settles, and the words its lines name are kept
+    in the dict the caller passes empty at the pass's start and passes again for every
+    Run in it, so no file is read twice for them. A Run's id settles its Run when it
+    stands among those words, as the word a line naming it makes it. A report kept in
+    <pane>.held while its project stood below the priority floor reaches the pane's next
+    session from there, so a line naming the Run in any file is that Run's Notice landed,
+    wherever bin/finish sent it. A folder or file that cannot be read names no word.
     """
-    for suffix in (".md", ".held"):
+    if "words" not in named_words_by_pass:
+        named_words = set()
         try:
-            with open(os.path.join(NOTICES, f"{label}{suffix}"), encoding="utf8", errors="ignore") as notices:
-                if any(needle in line for line in notices):
-                    return True
+            names = os.listdir(NOTICES)
         except OSError:
-            continue
-    return False
+            names = []
+        for name in sorted(names):
+            if not name.endswith((".md", ".held")):
+                continue
+            try:
+                with open(os.path.join(NOTICES, name), encoding="utf8", errors="ignore") as notices:
+                    text = notices.read()
+            except OSError:
+                continue
+            for token in re.findall(r"[A-Za-z0-9_.-]+", text):
+                word = token.strip(".")
+                if word:
+                    named_words.add(word)
+        named_words_by_pass["words"] = named_words
+    return named_words_by_pass["words"]
 
 
-def run_fault(factory, row, beads_by_project):
+def run_fault(factory, row, beads_by_project, named_words_by_pass):
     """The fault one Run stands in, as (fault, skip line), either of which may be None for silence.
 
     Three states, each a fault no rule above fixes (fac-as77.104.7): Archon marks
     the Run running while its transcript log has not changed for 60 minutes; the
     Run is paused at a Human gate no open Ask in factory asks --open names; or the
-    Run ended between 10 minutes and 24 hours ago, completed or failed, while its
-    starting pane's Notice file and its .held file hold no line naming the Run.
-    A cancelled Run is silent, as is a Run naming no Bead among its project's
-    Beads (a research Run has none to comment a triage outcome on). An ended Run
-    whose message names no pane, or one named in either of its pane's files, is
-    done with before its project is ever resolved, and only an unnamed ended Run
-    inside that window pays for its project and Beads to be read. A project,
+    Run ended between 10 minutes and 24 hours ago, completed or failed, while no
+    Notice file holds a line naming it. A cancelled Run is silent, as is a Run
+    naming no Bead among its project's Beads (a research Run has none to comment
+    a triage outcome on). An ended Run whose message names no pane, or one named
+    in any Notice file, is done with before its project is ever resolved, and
+    only an ended Run named in no Notice file inside that window pays for its
+    project and Beads to be read. A project,
     Beads list, Ask list or transcript log that cannot be read answers the skip
     line, so the Run is left alone and logged rather than sent to triage on
     evidence nobody read.
@@ -2305,15 +2328,15 @@ def run_fault(factory, row, beads_by_project):
     workflow = str(row.get("workflow") or "unknown")
     pane_label, bead = run_message_parts(row.get("user_message"))
     # Only a state a rule below names can be a fault, and an ended Run is settled
-    # before its project is resolved: the pane its message names is read first,
-    # and that pane's Notice file and its .held file either name the Run — its
-    # ending landed, in the file or held for the next session — or the message
-    # names no pane at all, and either way the Run is done with at the cost of
-    # two file reads. Only an unnamed ended Run, and only one that ended between
-    # 10 minutes and 24 hours ago, goes on to have its project and Beads resolved
-    # below, so the work a pass spends on ended Runs does not grow with the Mac's
-    # history of them. A running or paused Run is one of the few in flight, so it
-    # resolves its project here as before.
+    # before its project is resolved: every word every Notice file names is
+    # collected once a pass (see notice_named_words), so an ended Run is done
+    # with there when any file names it — its ending landed wherever bin/finish
+    # sent it, in a file or held for the next session — or when its message names
+    # no pane at all. Only an ended Run named in no Notice file, and only one
+    # that ended between 10 minutes and 24 hours ago, goes on to have its project
+    # and Beads resolved below, so the work a pass spends on ended Runs does not
+    # grow with the Mac's history of them. A running or paused Run is one of the
+    # few in flight, so it resolves its project here as before.
     ended_at = moment_seconds(row.get("completed_at"))
     ended_in_window = (
         status not in RUN_IN_FLIGHT_STATUSES
@@ -2323,7 +2346,7 @@ def run_fault(factory, row, beads_by_project):
     )
     if status not in ("running", "paused") and not ended_in_window:
         return None, None
-    if ended_in_window and (not pane_label or notice_file_names(pane_label, run_id)):
+    if ended_in_window and (not pane_label or run_id in notice_named_words(named_words_by_pass)):
         return None, None
     project = run_project(factory, row, pane_label)
     if not project:
@@ -2352,12 +2375,12 @@ def run_fault(factory, row, beads_by_project):
         fault_kind = "run-gate-unlisted"
         evidence = "Archon marks it paused at a Human gate while no open Ask in factory asks --open names it"
     else:
-        # The pre-filter above already read this ending, its age and its pane's
-        # Notice and .held files: this Run stands here only because neither file
+        # The pre-filter above already read this ending, its age and every word
+        # every Notice file names: this Run stands here only because no file
         # names it, so its project and Beads are the only reads still owed.
         age = now - ended_at
         fault_kind = "run-ended-no-notice"
-        evidence = f"Archon marks it {status}, ended {int(age // 60)} minutes ago, while {pane_label}'s Notice file and its .held file hold no line naming it"
+        evidence = f"Archon marks it {status}, ended {int(age // 60)} minutes ago, while no Notice file holds a line naming it"
     fault = {
         "run_id": run_id,
         "workflow": workflow,
@@ -2372,7 +2395,7 @@ def run_fault(factory, row, beads_by_project):
     # Below the priority floor, or paused or retired (fac-as77.104.8), no Run is
     # handed to triage either: left alone and logged, after the fault itself
     # stands and no earlier, so a Run in no fault state logs nothing. An ended
-    # Run named in its pane's files never reaches here, so it costs no
+    # Run named in any Notice file never reaches here, so it costs no
     # project or roadmap read.
     held_reason = project_held_reason(factory, project)
     if held_reason is not None:
@@ -2458,6 +2481,7 @@ def main(argv=None):
     # file its Notice tools wrote — before it looks at any pane. An agent still
     # running keeps its stamp, and the pane loop below hands its fault nothing new.
     beads_by_project = {}
+    named_words_by_pass = {}
     finalized_triage = finalize_triage_agents(factory, beads_by_project)
 
     skipped = []
@@ -2872,7 +2896,7 @@ def main(argv=None):
     for row in run_rows or []:
         if not isinstance(row, dict):
             continue
-        fault, skip_line = run_fault(factory, row, beads_by_project)
+        fault, skip_line = run_fault(factory, row, beads_by_project, named_words_by_pass)
         if skip_line:
             skipped.append(skip_line)
             continue

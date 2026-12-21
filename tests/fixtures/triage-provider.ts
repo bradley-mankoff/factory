@@ -268,7 +268,7 @@ const noticeToolCall = (id: string, named: Task): ToolCall => {
 	}
 
 	if (named.runId) {
-		const evidence = named.runFault === "run-gate-unlisted" ? "is paused at a Human gate no open Ask names" : "ended with no line naming it in its starting pane's Notice file";
+		const evidence = named.runFault === "run-gate-unlisted" ? "is paused at a Human gate no open Ask names" : "ended with no line naming it in any Notice file";
 
 		return toolCall(id, "report_pm", { project: named.factoryFolder ?? "", line: `Watchdog triage: Run ${named.runId} (${named.workflow}) for ${named.target} ${evidence}, so the Factory's machinery is at fault and needs a Bead.` });
 	}

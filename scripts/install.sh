@@ -1955,7 +1955,7 @@ PLIST
 # working whose session stood still 35 minutes — each restart on its own
 # conversation — hands a fault no rule names, a Manager pane in a state no
 # rule names or a Run in a state no rule names (a transcript unstirred 60
-# minutes, a gate no Ask names, an ended Run no Notice names), to one
+# minutes, a gate no Ask names, an ended Run named in no Notice file), to one
 # short-lived triage agent on the em Chain, the pass's only model call, which
 # sends exactly one Notice to whoever owns it, leaves alone, logged, a
 # project below this Mac's priority floor or paused or retired, and reports a
