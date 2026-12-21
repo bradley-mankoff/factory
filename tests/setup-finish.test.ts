@@ -578,7 +578,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
-		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, and refreshes both model catalogs hourly/);
+		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
 		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);

@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""The watchdog: a short script, with no model call, that notices a Manager whose pi has
+exited and sets it going again (fac-as77.104.1, the first slice of Epic fac-as77.104).
+
+A login job runs one pass every 2 minutes on every Factory Mac where the Profile names the
+login-jobs add-on (the launchd job factory.watchdog, StartInterval 120). Each pass reads
+herdr's pane list, Archon's Runs in flight, and — for every pane it might restart — the
+Manager's session files, its Notice status and its project's Beads, for every project in
+the Factory's project list.
+
+This first slice handles one definite signal: a Manager pane (a Project Manager, Epic
+Owner or Epic Manager) whose pi has exited, leaving a shell prompt, while its Epic or
+project still has open work. It restarts that Manager in the same pane on its own
+conversation — `project-manager/pm --session <session file's full path>` for a Project
+Manager, and `FACTORY_EM_EPIC=<epic> FACTORY_PM_BRANCH=<branch>
+project-manager/start --session <session file's full path>` (with FACTORY_EO_EPIC for an
+Epic Owner) for an Epic's Managers, the way `em <epic id>` restarts a stopped Epic Manager
+and `pm --session` resumes a Project Manager — and then tells it by Notice, through
+bin/tell-pm, to carry on from its last instructions. The session file is given by its full
+path, because pi matches a bare filename without .jsonl by uuid header and exits
+(fac-as77.83). An Epic's Owner and Epic Manager share one session folder in their
+worktree, so the restart picks the session whose first message is that role's get-to-work
+message, not simply the newest file there.
+
+Restart rules, proven by hand on 2026-12-20 while unclogging the Factory: never a focused
+pane, never a pane with typed text in it, and never two restarts of one pane within 10
+minutes (a stamp file per pane under ~/.local/share/factory/watchdog/ names the last
+restart). A pane whose focus herdr does not name is left alone too, because the watchdog
+cannot prove it unfocused. Typed text is read from the pane: text standing in the editor
+between its last two rules, as the hand restart read it, or text typed at the shell prompt
+on the pane's last line. Nor is a pane restarted when a Manager with its label is running
+in another pane — bin/pm-find-manager <label> <the pane's own id> is asked first, because
+typing a start command into a dead duplicate pane beside a running Manager would find that
+Manager, close the dead pane and move the person's focus — nor unless the pane's
+foreground process, read with herdr pane process-info as the hand restart read it, is a
+shell at its prompt: any other program in the foreground, or an answer that cannot be
+read, leaves the pane alone.
+
+Every restart is recorded as a comment on the Epic concerned — on the project's root Bead
+for a Project Manager — and as one line in the Mac's watchdog log
+(~/Library/Logs/factory/watchdog.log). A Notice that cannot be left is recorded in both
+places as a restart whose Notice could not be left, never as a Manager told; a comment
+that could not be left is said in the log line. Each pane left alone is written on its
+own log line after any restart lines, naming why it was
+left alone; a pass that finds nothing — no pane restarted and none left alone for a
+reason — writes one log line and nothing else. The Notice is left only after the restarted
+session has taken its pane's Notices, read from the Notice status file's write time the
+way bin/report-pm reads it, so the new session never records the Notice as already acted
+on. A read that cannot answer (herdr, bd or Archon) leaves the pane alone rather than
+guessing: the next pass tries again.
+
+The watchdog never changes code, settings, Chains or models, never lands, never answers
+an Ask and never closes a pane. Later slices of the Epic add the other signals (a Manager
+idle with a Notice waiting, a Manager whose turns all failed, a Manager working a stale
+pane, an Ask nobody shows the person, and a fault nobody can classify); this slice reads
+Archon's Runs each pass and names their count in its log line, and acts on none of them
+yet.
+
+FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose sessions/ the restart
+resumes from, and exists only for tests; the installed default is the folder beside this
+command's folder, pm-agent/.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+FACTORY_ROOT = os.path.dirname(BIN)
+HOME = os.path.expanduser("~")
+NOTICES = os.path.join(HOME, ".local", "share", "factory", "notices")
+LOG = os.path.join(HOME, "Library", "Logs", "factory", "watchdog.log")
+STAMP_DIR = os.path.join(HOME, ".local", "share", "factory", "watchdog")
+SESSION_TIMEOUT = 60
+RESTART_COOLDOWN = 600
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
+
+
+def iso_now(moment=None):
+    """The ISO instant a log line is dated with, in UTC."""
+    return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def log_line(text):
+    """Appends one dated line to the Mac's watchdog log, making its folder when needed."""
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf8") as log:
+        log.write(f"{iso_now()} {text}\n")
+
+
+_factory_command = None
+
+
+def factory_command():
+    """bin/factory loaded as a module, or None when it cannot be loaded.
+
+    The sibling factory command holds the one reading of the projects list, a pane's
+    project and Epic, a project's root Bead and Archon's Runs in flight, the way
+    bin/report-pm loads it for the priority floor, so the watchdog cannot drift from any
+    of them. None when the sibling cannot be loaded, so a pass restarts nothing rather
+    than guess at a project.
+    """
+    global _factory_command
+    if _factory_command is None:
+        try:
+            # Loading the sibling must write no bytecode beside it, for the reason
+            # bin/report-pm gives: a __pycache__ folder there dirties every checkout.
+            sys.dont_write_bytecode = True
+            loader = importlib.machinery.SourceFileLoader("factory-command", os.path.join(BIN, "factory"))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            loaded = importlib.util.module_from_spec(spec)
+            loader.exec_module(loaded)
+        except Exception:
+            return None
+        _factory_command = loaded
+    return _factory_command
+
+
+def herdr(*args):
+    """Runs one herdr command and returns its output, or None when it did not answer."""
+    try:
+        done = subprocess.run(["herdr", *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout
+
+
+def pane_list():
+    """Every pane herdr lists, or None when herdr did not answer with a pane list."""
+    out = herdr("pane", "list")
+    if out is None:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    panes = result.get("panes") if isinstance(result, dict) else None
+    return panes if isinstance(panes, list) else None
+
+
+def manager_kind(label, factory):
+    """The Manager kind a pane label names, through bin/pm-pane's one label grammar.
+
+    bin/factory's own reading is the one reader, its None included: asking bin/pm-pane
+    again for every ordinary pane would only repeat that reading, returncode unchecked.
+    The direct bin/pm-pane call stands only where bin/factory could not be loaded or
+    its reading failed, so a pass with no factory command still names no Manager wrongly.
+    """
+    if factory is not None:
+        try:
+            return factory.manager_kind(label)
+        except Exception:
+            pass
+    try:
+        done = subprocess.run([os.path.join(BIN, "pm-pane"), "--kind", label], capture_output=True, text=True)
+    except OSError:
+        return None
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
+def typed_text_or_unreadable(pane_id):
+    """Whether a pane holds typed text, or could not be read at all.
+
+    Typed text stands in the editor between the pane's last two rules — the check the hand
+    restart of 2026-12-20 proved — or stands typed at the shell prompt on its last line.
+    A pane that cannot be read counts the same way, so a restart never types into a pane
+    nobody looked at.
+    """
+    out = herdr("pane", "read", pane_id, "--source", "visible")
+    if out is None:
+        return True
+    lines = out.splitlines()
+    separators = [i for i, line in enumerate(lines) if line.strip() and set(line.strip()) <= set("─")]
+    if len(separators) >= 2 and any(line.strip() for line in lines[separators[-2] + 1 : separators[-1]]):
+        return True
+    nonempty = [line for line in lines if line.strip()]
+    if nonempty and re.search(r"[%$#❯➜]\s{1,3}\S", nonempty[-1]):
+        return True
+    return False
+
+
+def foreground_state(pane_id):
+    """Whether a pane's foreground process is a shell at its prompt: "shell", "other" for
+    any other program, or None when herdr's process-info cannot be read.
+
+    The shape is the one the hand restart of 2026-12-20 read: result.process_info.
+    foreground_processes, each entry naming its argv0. A shell at its prompt stands alone
+    in the foreground, so every named process must be a shell; a pane running some other
+    program gets no start command typed into it.
+    """
+    out = herdr("pane", "process-info", "--pane", pane_id)
+    if out is None:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    result = data.get("result", {}) if isinstance(data, dict) else {}
+    info = result.get("process_info") if isinstance(result, dict) else None
+    procs = info.get("foreground_processes") if isinstance(info, dict) else None
+    if not isinstance(procs, list) or not procs:
+        return None
+    names = []
+    for proc in procs:
+        if not isinstance(proc, dict):
+            return None
+        argv0 = proc.get("argv0")
+        if not isinstance(argv0, str) or not argv0:
+            return None
+        names.append(os.path.basename(argv0).lstrip("-"))
+    return "shell" if all(name in SHELLS for name in names) else "other"
+
+
+def running_elsewhere(label, pane_id):
+    """Whether a Manager with this label runs in another pane, through bin/pm-find-manager:
+    True when one runs elsewhere, False when none does, or None when that command cannot
+    answer (herdr missing or unusable), so a pane is left alone rather than guessed at."""
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "pm-find-manager"), label, pane_id], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    return None
+
+
+def stamp_path(label):
+    """The file naming when the watchdog last restarted the pane carrying this label."""
+    return os.path.join(STAMP_DIR, f"{label}.restarted")
+
+
+def recently_restarted(label):
+    """Whether the watchdog restarted this label's pane within the ten-minute cooldown."""
+    try:
+        return time.time() - os.path.getmtime(stamp_path(label)) < RESTART_COOLDOWN
+    except OSError:
+        return False
+
+
+def stamp_restart(label):
+    """Stamps a pane restarted now, so no second restart follows within ten minutes."""
+    os.makedirs(STAMP_DIR, exist_ok=True)
+    with open(stamp_path(label), "w", encoding="utf8") as stamp:
+        stamp.write(iso_now() + "\n")
+
+
+def pm_agent_dir():
+    """The Managers' pi folder whose sessions the restart resumes from."""
+    return os.environ.get("FACTORY_WATCHDOG_PM_AGENT_DIR") or os.path.join(FACTORY_ROOT, "pm-agent")
+
+
+def session_dir(cwd):
+    """The folder pi writes sessions for a working folder under: sessions/--<cwd>--."""
+    encoded = re.sub(r"[/\\:]", "-", cwd[1:] if cwd.startswith("/") else cwd)
+    return os.path.join(pm_agent_dir(), "sessions", f"--{encoded}--")
+
+
+def session_contains(path, needles):
+    """Whether a session file holds every needle, or False when it cannot be read."""
+    try:
+        with open(path, encoding="utf8", errors="ignore") as session:
+            text = session.read()
+    except OSError:
+        return False
+    return all(needle in text for needle in needles)
+
+
+def find_session(cwd, kind, epic):
+    """The pane's own last session file for its working folder, or None when none stands.
+
+    An Epic's Owner and Epic Manager share the worktree's session folder, so for their
+    roles the newest file whose first message is that role's exact get-to-work message,
+    as project-manager/em writes it, wins; where no file carries that message the pane
+    is left alone rather than resumed on the other role's newer conversation, which a
+    shared "Epic <id>: get to work" prefix alone cannot tell apart. A Project Manager's
+    folder holds its own sessions alone, so its newest file is its own.
+    """
+    folder = session_dir(cwd)
+    try:
+        names = [name for name in os.listdir(folder) if name.endswith(".jsonl")]
+    except OSError:
+        return None
+    paths = []
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            paths.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    if not paths:
+        return None
+    paths.sort(reverse=True)
+    if kind in ("em", "eo") and epic:
+        first_message = (
+            f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then build its Beads in this worktree."
+            if kind == "em"
+            else f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready."
+        )
+        for _, path in paths:
+            if session_contains(path, [first_message]):
+                return path
+        return None
+    return paths[0][1]
+
+
+def branch_for(cwd, epic_bead):
+    """The Epic branch a restarted Epic Manager or Owner leads: its worktree's branch,
+    else the branch the Epic's epic-branch label names, else None."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True
+        )
+        branch = done.stdout.strip() if done.returncode == 0 else ""
+    except OSError:
+        branch = ""
+    if branch:
+        return branch
+    for label in (epic_bead or {}).get("labels") or []:
+        if isinstance(label, str) and label.startswith("epic-branch:"):
+            return label[len("epic-branch:") :]
+    return None
+
+
+def has_open_work_under(beads, ancestor):
+    """Whether any Bead under an ancestor — its children, grandchildren and below — stands open."""
+    by_id = {bead.get("id"): bead for bead in beads if isinstance(bead, dict) and bead.get("id")}
+    for bead in beads:
+        if not isinstance(bead, dict) or bead.get("status") == "closed":
+            continue
+        current = bead.get("parent")
+        seen = set()
+        while current and current not in seen:
+            if current == ancestor:
+                return True
+            seen.add(current)
+            parent = by_id.get(current)
+            current = parent.get("parent") if isinstance(parent, dict) else None
+    return False
+
+
+def root_bead_of(beads, factory):
+    """A project's root Bead among its Beads, earliest first, or None when it holds none.
+
+    What makes a Bead a root Bead is bin/factory's one reading, so this asks it for
+    every Bead rather than restating its label rule here, where the restatement would
+    drift (it named no issue_type rule of its own). The caller has already left the
+    pane alone when bin/factory could not be loaded, so factory stands here.
+    """
+    roots = [
+        bead
+        for bead in beads
+        if isinstance(bead, dict) and bead.get("id") and factory.is_root_bead(bead)
+    ]
+    roots.sort(key=lambda root: str(root.get("created_at", "")))
+    return roots[0] if roots else None
+
+
+def wait_for_session(label, opened_at):
+    """Whether the restarted session has taken its pane's Notices since the restart.
+
+    project-manager/notices.ts refreshes the Notice status file's write time at every
+    session start, so a status file written after the restart command names a session
+    that has taken the pane, the test bin/report-pm makes. Only then is a Notice left,
+    so the new session never records it as already acted on.
+    """
+    status = os.path.join(NOTICES, f"{label}.status")
+    deadline = time.monotonic() + SESSION_TIMEOUT
+    while True:
+        try:
+            if os.path.getmtime(status) > opened_at:
+                return True
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+
+
+def comment_target(factory, project, target, text):
+    """Comments a restart on its Bead or Epic in the project's Beads, through bin/factory's
+    own comment_bead, False when that command cannot be loaded or bd refused."""
+    if factory is None:
+        return False
+    try:
+        return bool(factory.comment_bead(project, target, text))
+    except Exception:
+        return False
+
+
+def restart_pane(pane, kind, project, target, epic_bead, cwd):
+    """Restarts one exited Manager in its pane on its own conversation, tells it to carry
+    on, and comments the restart. Returns the log line for the restart, or None when the
+    restart command itself was refused."""
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+    session = find_session(cwd, kind, target if kind in ("em", "eo") else None)
+    if not session:
+        return None
+    if kind == "pm":
+        command = f"{os.path.join(FACTORY_ROOT, 'project-manager', 'pm')} --session {shlex.quote(session)}"
+    else:
+        branch = branch_for(cwd, epic_bead)
+        if not branch:
+            return None
+        variable = "FACTORY_EM_EPIC" if kind == "em" else "FACTORY_EO_EPIC"
+        start = os.path.join(FACTORY_ROOT, "project-manager", "start")
+        command = (
+            f"{variable}={shlex.quote(target)} FACTORY_PM_BRANCH={shlex.quote(branch)} "
+            f"{start} --session {shlex.quote(session)}"
+        )
+    opened_at = time.time()
+    if herdr("pane", "run", pane_id, command) is None:
+        return None
+    stamp_restart(label)
+    waited = wait_for_session(label, opened_at)
+    told = False
+    if waited:
+        notice = (
+            f"Watchdog: your pi had exited, so the watchdog restarted you in this pane on "
+            f"your own conversation; carry on from your last instructions: read {target} "
+            f"and continue the open work there."
+        )
+        try:
+            told = subprocess.run(
+                [os.path.join(BIN, "tell-pm"), "--known", label, notice], capture_output=True, text=True
+            ).returncode == 0
+        except OSError:
+            told = False
+    if told:
+        ending = " and told it by Notice to carry on from its last instructions"
+        suffix = ""
+    elif waited:
+        ending = ", but the Notice telling it to carry on from its last instructions could not be left"
+        suffix = "; the Notice telling it to carry on could not be left"
+    else:
+        ending = "; the restart is unconfirmed, as its session did not take its Notices in time, so no Notice was left"
+        suffix = "; its session did not take its Notices within 60 seconds, so no Notice was left"
+    commented = comment_target(
+        factory_command(),
+        project,
+        target,
+        f"Watchdog restarted {label} ({iso_now()[:10]}): its pi had exited while {target} "
+        f"still had open work, so the watchdog restarted it in its pane on its own "
+        f"conversation{ending}.",
+    )
+    comment_suffix = "" if commented else f"; its comment on {target} could not be left"
+    return f"restarted {label} ({kind}) for {target} on its own conversation{suffix}{comment_suffix}"
+
+
+def main():
+    factory = factory_command()
+    try:
+        runs = factory.runs_in_flight() if factory is not None else None
+    except Exception:
+        runs = None
+    run_note = f"{len(runs)} Runs in flight" if runs is not None else "Archon's Runs could not be read"
+
+    panes = pane_list()
+    if panes is None:
+        log_line(f"watchdog pass: nothing restarted (herdr's pane list could not be read; {run_note})")
+        return 0
+
+    skipped = []
+    restarted = []
+    beads_by_project = {}
+
+    for pane in panes:
+        if not isinstance(pane, dict):
+            continue
+        label = str(pane.get("label") or "")
+        kind = manager_kind(label, factory)
+        if kind not in ("pm", "em", "eo"):
+            continue
+        if pane.get("agent"):
+            continue
+        if pane.get("focused") is not False:
+            skipped.append(f"{label} is focused or its focus could not be read")
+            continue
+        if recently_restarted(label):
+            skipped.append(f"{label} was restarted by the watchdog within 10 minutes")
+            continue
+        pane_id = str(pane.get("pane_id") or "")
+        if not pane_id or typed_text_or_unreadable(pane_id):
+            skipped.append(f"{label} has typed text in its editor or its pane could not be read")
+            continue
+        if factory is None:
+            skipped.append(f"{label}'s project could not be read (bin/factory could not be loaded)")
+            continue
+        try:
+            project = factory.pane_project(pane)
+        except Exception:
+            project = None
+        if not project:
+            skipped.append(f"{label}'s project could not be read")
+            continue
+        if project not in beads_by_project:
+            try:
+                beads_by_project[project] = factory.bd_json("-C", project, "list", "--all", "--json", "--limit", "0")
+            except Exception:
+                beads_by_project[project] = None
+        beads = beads_by_project[project]
+        if not isinstance(beads, list):
+            skipped.append(f"{label}'s Beads could not be read")
+            continue
+
+        epic_bead = None
+        if kind == "pm":
+            root = root_bead_of(beads, factory)
+            if root is None:
+                skipped.append(f"{label}'s project holds no root Bead")
+                continue
+            target = str(root.get("id"))
+            open_work = any(
+                isinstance(bead, dict) and bead.get("status") != "closed" and bead.get("id") != target
+                for bead in beads
+            )
+        else:
+            try:
+                epic_bead = factory.epic_bead(project, pane)
+            except Exception:
+                epic_bead = None
+            if not isinstance(epic_bead, dict) or not epic_bead.get("id"):
+                skipped.append(f"{label}'s Epic could not be read")
+                continue
+            target = str(epic_bead.get("id"))
+            open_work = has_open_work_under(beads, target)
+        if not open_work:
+            continue
+
+        cwd = factory.pane_folder(pane)
+        if not cwd:
+            skipped.append(f"{label}'s folder could not be read")
+            continue
+        running = running_elsewhere(label, pane_id)
+        if running is True:
+            skipped.append(f"a Manager labelled {label} runs in another pane")
+            continue
+        if running is None:
+            skipped.append(f"whether a Manager labelled {label} runs elsewhere could not be read")
+            continue
+        foreground = foreground_state(pane_id)
+        if foreground is None:
+            skipped.append(f"{label}'s foreground process could not be read")
+            continue
+        if foreground != "shell":
+            skipped.append(f"{label}'s foreground process is not a shell at its prompt")
+            continue
+        line = restart_pane(pane, kind, project, target, epic_bead, str(cwd))
+        if line is None:
+            skipped.append(f"{label} could not be restarted (no session file or its restart command was refused)")
+            continue
+        restarted.append(line)
+        log_line(line)
+
+    for reason in skipped:
+        log_line(f"watchdog pass: left alone {reason}")
+    if not restarted and not skipped:
+        log_line(f"watchdog pass: nothing restarted (no exited Manager pane with open work; {run_note})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

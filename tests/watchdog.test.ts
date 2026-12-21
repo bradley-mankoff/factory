@@ -1,0 +1,660 @@
+/**
+ * The watchdog (fac-as77.104.1) in its first slice: one pass of bin/watchdog finds a Manager
+ * pane whose pi has exited while its Epic or project still has open work, restarts that
+ * Manager in the same pane on its own conversation, and tells it by Notice to carry on from
+ * its last instructions. Focused panes, panes with typed text, panes restarted within
+ * ten minutes, panes whose foreground process is not a shell at its prompt (or cannot be
+ * read), and panes whose label a running Manager already carries in another pane are left
+ * alone, each restartable in every other respect so only its own rule stops it. The seam
+ * is the command, run with stand-ins for herdr, bd,
+ * Archon and pi on PATH, a scratch HOME holding the projects list, Notice files, restart
+ * stamps and watchdog log, and scratch session files: the tests read the herdr calls, the
+ * bead comments, the Notice files and the log back, never the command's internals.
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { scratchDir } from "./fixtures/scratch.ts";
+
+const repoRoot = join(import.meta.dirname, "..");
+const watchdog = join(repoRoot, "bin", "watchdog");
+
+/** One herdr pane as `herdr pane list` prints it: a pane whose pi has exited carries no agent. */
+type Pane = {
+	pane_id: string;
+	label: string;
+	cwd?: string;
+	focused?: boolean;
+	agent?: string;
+	agent_status?: string;
+	workspace_id?: string;
+	tab_id?: string;
+};
+
+/** One Bead as bd's JSON lists carry it. */
+type Bead = {
+	id: string;
+	title: string;
+	status: string;
+	issue_type: string;
+	parent?: string | null;
+	labels?: Array<string>;
+	created_at?: string;
+};
+
+/** What one watchdog pass reported: its exit code, what it printed and its error output. */
+type RunResult = { status: number | null; stdout: string; stderr: string };
+
+const linesOf = (file: string): Array<string> =>
+	existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
+/** A guard that checks a text value before the test reads it. */
+function isText(value: unknown): value is string {
+
+	return typeof value === "string";
+}
+
+/** A guard that checks one comment the stand-in bd recorded before the test reads it. */
+function isComment(value: unknown): value is { bead: string; text: string } {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"bead" in value &&
+		"text" in value &&
+		isText(value.bead) &&
+		isText(value.text)
+	);
+}
+
+/** One recorded bd comment, read through its guard. */
+const readComment = (line: string): { bead: string; text: string } => {
+	const parsed: unknown = JSON.parse(line);
+
+	if (!isComment(parsed)) {
+
+		throw new Error("the stand-in bd holds no readable comment");
+	}
+
+	return parsed;
+};
+
+/** The session folder pi writes for a working folder: sessions/--<cwd with slashes dashed>--. */
+const sessionDirFor = (pmAgentDir: string, cwd: string): string =>
+	join(pmAgentDir, "sessions", `--${cwd.replace(/^\//, "").replaceAll(/[/\\:]/g, "-")}--`);
+
+/** The get-to-work first message project-manager/em writes for the role that leads an Epic. */
+const firstMessage = (role: "em" | "eo", epic: string): string =>
+	role === "em"
+		? `*Epic ${epic}: get to work. Read the Epic with bd show ${epic}, then build its Beads in this worktree.`
+		: `*Epic ${epic}: get to work. Read the Epic with bd show ${epic}, then plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready.`;
+
+const git = (repo: string, ...args: Array<string>): void => {
+	execFileSync("git", ["-C", repo, ...args]);
+};
+
+/** Stand-ins for the system's edges: herdr answers its pane list and reads from fixture files
+ * and, for `pane run`, takes the pane's Notices as a starting session does; bd answers show,
+ * list and comments add from a scratch Beads state; archon answers its Runs read; pi only logs,
+ * so a pass that called it made a model call. */
+const herdrStub = `#!/usr/bin/env python3
+import json, os, sys, time
+with open(os.environ["HERDR_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if args[:2] == ["pane", "list"]:
+    panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
+    print(json.dumps({"result": {"panes": panes}}))
+elif args[:2] == ["pane", "read"]:
+    path = os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".txt")
+    sys.stdout.write(open(path).read() if os.path.exists(path) else "fac-99 % \\n")
+elif args[:2] == ["pane", "process-info"]:
+    foreground = {}
+    path = os.environ.get("HERDR_FOREGROUND_FILE", "")
+    if path and os.path.exists(path):
+        foreground = json.load(open(path))
+    pane = args[args.index("--pane") + 1] if "--pane" in args else ""
+    entry = foreground.get(pane, "zsh")
+    if entry == "unreadable":
+        print("herdr: process-info could not be read", file=sys.stderr)
+        sys.exit(1)
+    if isinstance(entry, str):
+        entry = {"argv0": entry, "pid": 4242}
+    print(json.dumps({"result": {"process_info": {"foreground_processes": [entry]}}}))
+elif args[:2] == ["pane", "run"]:
+    panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
+    label = next((p["label"] for p in panes if p["pane_id"] == args[2]), "")
+    if label:
+        folder = os.path.join(os.environ["HOME"], ".local", "share", "factory", "notices")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, label + ".status"), "a"):
+            pass
+        now = time.time()
+        os.utime(os.path.join(folder, label + ".status"), (now, now))
+    print('{"result":{}}')
+else:
+    print('{"result":{}}')
+`;
+
+const bdStub = `#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+repo = ""
+if args[:1] == ["-C"]:
+    repo = args[1]
+    args = args[2:]
+with open(os.environ["BD_LOG"], "a") as log:
+    log.write(json.dumps({"repo": repo, "args": args}) + "\\n")
+beads = json.load(open(os.environ["BD_BEADS_FILE"]))
+if args[:1] == ["show"] and len(args) > 1:
+    found = [b for b in beads if b["id"] == args[1]]
+    if not found:
+        print("bd: no such Bead", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(found))
+elif args[:1] == ["list"]:
+    label = None
+    for i, arg in enumerate(args[:-1]):
+        if arg == "--label":
+            label = args[i + 1]
+    if label:
+        beads = [b for b in beads if label in (b.get("labels") or [])]
+    print(json.dumps(beads))
+elif args[:2] == ["comments", "add"]:
+    with open(os.environ["BD_COMMENTS_FILE"], "a") as comments:
+        comments.write(json.dumps({"bead": args[2], "text": args[3] if len(args) > 3 else ""}) + "\\n")
+else:
+    print("[]")
+`;
+
+const archonStub = `#!/bin/sh
+printf '%s\\n' "$*" >> "$ARCHON_LOG"
+case "$1 $2" in
+"workflow runs") printf '{"runs":[{"id":"run-1","status":"running"}]}\\n' ;;
+*) printf '{}\\n' ;;
+esac
+exit 0
+`;
+
+const piStub = `#!/bin/sh
+printf '%s\\n' "$*" >> "$PI_LOG"
+exit 0
+`;
+
+const defaultBeads = (): Array<Bead> => [
+	{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+	{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+	{ id: "fac-99.1", title: "open work", status: "open", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	{ id: "fac-98", title: "another epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+	{ id: "fac-98.1", title: "more open work", status: "in_progress", issue_type: "task", parent: "fac-98", labels: [], created_at: "2026-12-03T00:00:00Z" },
+];
+
+function makeMachine() {
+	const root = scratchDir("factory-watchdog-");
+	const home = join(root, "home");
+	const stubBin = join(root, "stub-bin");
+	const project = join(root, "Projects", "repo");
+	const epicsRoot = join(home, ".local", "share", "factory", "epics", "repo");
+	const epicWorktree = join(epicsRoot, "fac-99");
+	const epic98Worktree = join(epicsRoot, "fac-98");
+	const foregroundFile = join(root, "foreground.json");
+	const pmAgentDir = join(root, "pm-agent");
+	const panesFile = join(root, "panes.json");
+	const readsDir = join(root, "reads");
+	const beadsFile = join(root, "beads.json");
+	const herdrLog = join(root, "herdr.log");
+	const bdLog = join(root, "bd.log");
+	const commentsFile = join(root, "bd-comments.jsonl");
+	const archonLog = join(root, "archon.log");
+	const piLog = join(root, "pi.log");
+	const noticesDir = join(home, ".local", "share", "factory", "notices");
+	const watchdogLog = join(home, "Library", "Logs", "factory", "watchdog.log");
+	const stampDir = join(home, ".local", "share", "factory", "watchdog");
+
+	mkdirSync(stubBin, { recursive: true });
+	mkdirSync(readsDir, { recursive: true });
+	mkdirSync(noticesDir, { recursive: true });
+	mkdirSync(project, { recursive: true });
+	execFileSync("git", ["init", "-q", "-b", "main", project]);
+	git(project, "config", "user.name", "Test");
+	git(project, "config", "user.email", "test@example.com");
+	writeFileSync(join(project, "README.md"), "the repo\n");
+	git(project, "add", "README.md");
+	git(project, "commit", "-q", "-m", "first");
+	execFileSync("git", ["-C", project, "worktree", "add", "-q", "-b", "fac-99-build", epicWorktree]);
+	execFileSync("git", ["-C", project, "worktree", "add", "-q", "-b", "fac-98-build", epic98Worktree]);
+
+	const realProject = realpathSync(project);
+	const realEpicWorktree = realpathSync(epicWorktree);
+	const realEpic98Worktree = realpathSync(epic98Worktree);
+
+	for (const [name, body] of [["herdr", herdrStub], ["bd", bdStub], ["archon", archonStub], ["pi", piStub]] as const) {
+		const file = join(stubBin, name);
+		writeFileSync(file, body);
+		chmodSync(file, 0o755);
+	}
+
+	const configDir = join(home, ".config", "factory");
+	mkdirSync(configDir, { recursive: true });
+	writeFileSync(join(configDir, "projects"), `${realProject}\n`);
+
+	writeFileSync(beadsFile, JSON.stringify(defaultBeads()));
+
+	/** Adds one session file under the folder pi writes for cwd, with the session's first message. */
+	const addSession = (cwd: string, name: string, message: string, mtime: number): string => {
+		const dir = sessionDirFor(pmAgentDir, cwd);
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, name);
+		const header = JSON.stringify({ type: "session", version: 3, id: name.replace(".jsonl", ""), timestamp: "2026-12-20T00:00:00.000Z", cwd });
+		const user = JSON.stringify({ type: "message", timestamp: "2026-12-20T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: message }] } });
+		writeFileSync(file, `${header}\n${user}\n`);
+		utimesSync(file, mtime, mtime);
+
+		return file;
+	};
+
+	const setPanes = (panes: Array<Pane>): void => {
+		writeFileSync(panesFile, JSON.stringify(panes));
+	};
+
+	const setRead = (paneId: string, text: string): void => {
+		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.txt`), text);
+	};
+
+	const foreground: Record<string, string> = {};
+
+	/** The foreground process herdr names for a pane, as process-info reads it: a shell at its prompt unless a test names another program. */
+	const setForeground = (paneId: string, argv0: string): void => {
+		foreground[paneId] = argv0;
+		writeFileSync(foregroundFile, JSON.stringify(foreground));
+	};
+
+	/** A pane whose foreground process herdr cannot answer for. */
+	const setForegroundUnreadable = (paneId: string): void => {
+		foreground[paneId] = "unreadable";
+		writeFileSync(foregroundFile, JSON.stringify(foreground));
+	};
+
+	/** A Notice file herdr cannot write: a folder stands where tell-pm appends its line, so leaving the Notice fails. */
+	const blockNotice = (pane: string): void => {
+		mkdirSync(join(noticesDir, `${pane}.md`), { recursive: true });
+	};
+
+	/** The earlier session's Notice status for a pane, as a session that has taken the pane leaves it. */
+	const seedNoticeStatus = (pane: string): void => {
+		writeFileSync(join(noticesDir, `${pane}.status`), "");
+		const old = Date.now() / 1000 - 3600;
+		utimesSync(join(noticesDir, `${pane}.status`), old, old);
+	};
+
+	/** A restart stamp naming when the watchdog last restarted a pane, in seconds ago. */
+	const stampRestarted = (pane: string, secondsAgo: number): void => {
+		mkdirSync(stampDir, { recursive: true });
+		const file = join(stampDir, `${pane}.restarted`);
+		writeFileSync(file, "");
+		const then = Date.now() / 1000 - secondsAgo;
+		utimesSync(file, then, then);
+	};
+
+	/** The Epic Manager's session, older than its Owner's in the same worktree folder. */
+	const emSession = addSession(realEpicWorktree, "2026-12-20T01-00-00-000Z_em-session.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 7200);
+	addSession(realEpicWorktree, "2026-12-20T02-00-00-000Z_eo-session.jsonl", firstMessage("eo", "fac-99"), Date.now() / 1000 - 3600);
+	addSession(realEpic98Worktree, "2026-12-20T01-00-00-000Z_em98-session.jsonl", firstMessage("em", "fac-98"), Date.now() / 1000 - 7200);
+	addSession(realEpic98Worktree, "2026-12-20T02-00-00-000Z_eo98-session.jsonl", firstMessage("eo", "fac-98"), Date.now() / 1000 - 3600);
+	addSession(realProject, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", Date.now() / 1000 - 7200);
+
+	const targetPane: Pane = {
+		pane_id: "w1:p1",
+		label: "em-repo-fac-99",
+		cwd: realEpicWorktree,
+		focused: false,
+		agent_status: "unknown",
+		workspace_id: "w1",
+		tab_id: "w1:t1",
+	};
+
+	// The three guard panes are each restartable in every other respect — an open Epic or
+	// project, their worktree folder, their own session file, an old Notice status and a
+	// shell foreground by default — so only the one rule under test stops each one.
+	const panes: Array<Pane> = [
+		targetPane,
+		{ pane_id: "w1:p2", label: "pm-repo", cwd: realProject, focused: true, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p3", label: "em-repo-fac-98", cwd: realEpic98Worktree, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p4", label: "eo-repo-fac-98", cwd: realEpic98Worktree, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" },
+	];
+
+	setPanes(panes);
+	seedNoticeStatus("em-repo-fac-99");
+	seedNoticeStatus("pm-repo");
+	seedNoticeStatus("em-repo-fac-98");
+	seedNoticeStatus("eo-repo-fac-98");
+	setRead("w1:p3", `${"─".repeat(40)}\na half-typed draft\n${"─".repeat(40)}\n`);
+	stampRestarted("eo-repo-fac-98", 300);
+
+	function run(): RunResult {
+		const base: NodeJS.ProcessEnv = { ...process.env };
+
+		for (const key of Object.keys(base)) {
+			if (key.startsWith("HERDR_")) {delete base[key];}
+		}
+
+		delete base.FACTORY_PM_AGENT;
+		delete base.WORKFLOW_ID;
+		delete base.ARTIFACTS_DIR;
+		delete base.PI_CODING_AGENT_DIR;
+		delete base.PYTHONDONTWRITEBYTECODE;
+
+		const result = spawnSync(watchdog, [], {
+			cwd: home,
+			encoding: "utf8",
+			env: {
+				...base,
+				HOME: home,
+				PATH: `${stubBin}:${base.PATH ?? ""}`,
+				HERDR_LOG: herdrLog,
+				HERDR_PANES_FILE: panesFile,
+				HERDR_READS_DIR: readsDir,
+				HERDR_FOREGROUND_FILE: foregroundFile,
+				BD_LOG: bdLog,
+				BD_BEADS_FILE: beadsFile,
+				BD_COMMENTS_FILE: commentsFile,
+				ARCHON_LOG: archonLog,
+				PI_LOG: piLog,
+				FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
+			},
+		});
+
+		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+	}
+
+	const herdrCalls = (): Array<string> => linesOf(herdrLog);
+	const piCalls = (): Array<string> => linesOf(piLog);
+	const archonCalls = (): Array<string> => linesOf(archonLog);
+
+	const comments = (): Array<{ bead: string; text: string }> =>
+		linesOf(commentsFile).map((line) => readComment(line));
+
+	const notices = (pane: string): Array<string> => linesOf(join(noticesDir, `${pane}.md`));
+	const log = (): Array<string> => linesOf(watchdogLog);
+
+	return {
+		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
+		targetPane, setPanes, setRead, setForeground, setForegroundUnreadable, blockNotice, addSession, seedNoticeStatus, stampRestarted, run,
+		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir,
+	};
+}
+
+void test("one pass restarts an Epic Manager whose pi exited while its Epic has open Beads, tells it to carry on, and leaves a focused pane, a pane with typed text and a pane restarted 5 minutes ago alone", () => {
+	const m = makeMachine();
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 1, `only the exited Epic Manager's pane is restarted: ${m.herdrCalls().join("; ")}`);
+
+	for (const guardPane of ["w1:p2", "w1:p3", "w1:p4"]) {
+		assert.equal(runs.some((call) => call.includes(`pane run ${guardPane} `)), false, `no pane run call reaches ${guardPane}, stopped by its own rule alone`);
+	}
+
+	assert.match(runs[0], /^pane run w1:p1 /);
+	assert.match(runs[0], /FACTORY_EM_EPIC=fac-99/);
+	assert.match(runs[0], /FACTORY_PM_BRANCH=fac-99-build/);
+	assert.ok(runs[0].includes(`--session ${m.emSession}`), `the restart resumes the Epic Manager's own conversation by its full session path: ${runs[0]}`);
+	assert.ok(runs[0].includes("project-manager/start"), `the restart starts through the Manager launcher: ${runs[0]}`);
+
+	assert.equal(m.notices("em-repo-fac-99").length, 1);
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.deepEqual(m.notices("pm-repo"), [], "the focused pane gets no Notice");
+	assert.deepEqual(m.notices("em-repo-fac-98"), [], "the pane with typed text gets no Notice");
+	assert.deepEqual(m.notices("eo-repo-fac-98"), [], "the pane restarted 5 minutes ago gets no Notice");
+
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99", "the restart is commented on the Epic");
+	assert.match(m.comments()[0].text, /watchdog/i);
+	assert.match(m.comments()[0].text, /pi had exited/);
+
+	assert.equal(m.log().length, 4, "the restart and each pane left alone are one line in the watchdog log");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.match(m.log()[0], /fac-99/);
+	assert.match(m.log()[1], /left alone pm-repo is focused/);
+	assert.match(m.log()[2], /left alone em-repo-fac-98 has typed text/);
+	assert.match(m.log()[3], /left alone eo-repo-fac-98 was restarted by the watchdog within 10 minutes/);
+	assert.ok(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), "the restart is stamped, so a second restart waits ten minutes");
+
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+	assert.ok(m.archonCalls().some((call) => call.includes("workflow runs")), "a pass reads Archon's Runs");
+});
+
+void test("one pass leaves alone a pane whose foreground process is not a shell at its prompt", () => {
+	const m = makeMachine();
+	m.setPanes([m.targetPane]);
+	m.setForeground(m.targetPane.pane_id, "vim");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no start command is typed into a pane running another program");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone/);
+	assert.match(m.log()[0], /foreground process is not a shell/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass that restarts one pane still logs why it left a non-shell pane alone", () => {
+	const m = makeMachine();
+	m.setPanes([
+		m.targetPane,
+		{ pane_id: "w1:p5", label: "em-repo-fac-98", cwd: m.epic98Worktree, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setForeground("w1:p5", "vim");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 1, "only the shell-prompt pane is restarted");
+	assert.match(runs[0], /^pane run w1:p1 /);
+	assert.equal(m.comments().length, 1, "only the restarted pane is commented on");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.equal(m.log().length, 2, "the restart and the pane left alone are each one log line");
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.match(m.log()[1], /left alone em-repo-fac-98/);
+	assert.match(m.log()[1], /foreground process is not a shell/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a pane whose foreground process cannot be read", () => {
+	const m = makeMachine();
+	m.setPanes([m.targetPane]);
+	m.setForegroundUnreadable(m.targetPane.pane_id);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no start command is typed into a pane nobody could read");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone/);
+	assert.match(m.log()[0], /foreground process could not be read/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a dead pane whose label a running Manager carries in another pane", () => {
+	const m = makeMachine();
+	m.setPanes([
+		m.targetPane,
+		{ pane_id: "w1:p7", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "running", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no start command is typed into the dead duplicate pane, which would close it and move the person's focus");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone/);
+	assert.match(m.log()[0], /another pane/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a restart whose Notice cannot be left is recorded as restarted with its Notice not left", () => {
+	const m = makeMachine();
+	m.setPanes([m.targetPane]);
+	m.blockNotice("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 1, "the exited Manager is still restarted in its pane");
+	assert.match(runs[0], /^pane run w1:p1 /);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /restarted em-repo-fac-99/);
+	assert.match(m.comments()[0].text, /Notice.*could not be left/);
+	assert.doesNotMatch(m.comments()[0].text, /told it by Notice/, "the comment does not claim a Notice that was never left");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.match(m.log()[0], /could not be left/);
+	assert.ok(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), "the restart is still stamped");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a pass that finds nothing writes one log line and nothing else", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no pane is restarted");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("pm-repo"), [], "no Notice is written");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a Project Manager whose pi exited, commenting on the project's root Bead", () => {
+	const m = makeMachine();
+	const pmSession = m.addSession(m.project, "2026-12-20T03-00-00-000Z_pm-session.jsonl", "work on the project", Date.now() / 1000 - 1800);
+	m.setPanes([{ pane_id: "w1:p9", label: "pm-repo", cwd: m.project, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.seedNoticeStatus("pm-repo");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 1);
+	assert.ok(runs[0].includes(`--session ${pmSession}`), `the restart resumes the Project Manager's own conversation: ${runs[0]}`);
+	assert.ok(runs[0].includes("project-manager/pm"), `the restart starts through pm: ${runs[0]}`);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-1", "the restart is commented on the project's root Bead");
+	assert.equal(m.notices("pm-repo").length, 1);
+	assert.match(m.notices("pm-repo")[0], /carry on from your last instructions/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted pm-repo/);
+});
+
+void test("one pass restarts an Epic Owner whose pi exited, on its own conversation in its Epic's worktree", () => {
+	const m = makeMachine();
+	// The Owner's session stands in the shared worktree folder beside the Epic Manager's newest
+	// one: the newest file there is the Epic Manager's, so the restart must pick the Owner's own
+	// by its first message, as project-manager/em picks a restarted Owner's session.
+	const eoSession = m.addSession(m.epicWorktree, "2026-12-20T04-00-00-000Z_eo-own.jsonl", firstMessage("eo", "fac-99"), Date.now() / 1000 - 300);
+	m.addSession(m.epicWorktree, "2026-12-20T05-00-00-000Z_em-newest.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 60);
+	m.setPanes([{ pane_id: "w1:p8", label: "eo-repo-fac-99", cwd: m.epicWorktree, focused: false, agent_status: "unknown", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.seedNoticeStatus("eo-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 1);
+	assert.match(runs[0], /FACTORY_EO_EPIC=fac-99/);
+	assert.match(runs[0], /FACTORY_PM_BRANCH=fac-99-build/);
+	assert.ok(runs[0].includes(`--session ${eoSession}`), `the restart resumes the Owner's own conversation, not the newest session in the folder: ${runs[0]}`);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.equal(m.notices("eo-repo-fac-99").length, 1);
+	assert.match(m.notices("eo-repo-fac-99")[0], /carry on from your last instructions/);
+});
+
+type WatchdogJob = { Label: string; RunAtLoad: boolean; StartInterval: number; ProgramArguments: Array<string> };
+
+/** A guard that checks a number value before the test reads it. */
+function isCount(value: unknown): value is number {
+
+	return typeof value === "number";
+}
+
+/** A guard that checks the launchd job before the test reads its schedule and program. */
+function isWatchdogJob(value: unknown): value is WatchdogJob {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"Label" in value &&
+		"RunAtLoad" in value &&
+		"StartInterval" in value &&
+		"ProgramArguments" in value &&
+		isText(value.Label) &&
+		value.RunAtLoad === true &&
+		isCount(value.StartInterval) &&
+		Array.isArray(value.ProgramArguments) &&
+		value.ProgramArguments.every(isText)
+	);
+}
+
+/** The factory.watchdog launchd job as launchd reads it. */
+const watchdogJobAt = (macHome: string): WatchdogJob => {
+	const plist = join(macHome, "Library", "LaunchAgents", "factory.watchdog.plist");
+	const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", plist], { encoding: "utf8" }));
+
+	if (!isWatchdogJob(parsed)) {
+
+		throw new Error("plutil did not print the watchdog job");
+	}
+
+	return parsed;
+};
+
+void test("install writes the watchdog login job every 2 minutes where the Profile names login-jobs", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const job = watchdogJobAt(mac.home);
+		assert.equal(job.Label, "factory.watchdog");
+		assert.equal(job.RunAtLoad, true, "the watchdog runs at login");
+		assert.equal(job.StartInterval, 120, "the watchdog runs every 2 minutes");
+		assert.equal(job.ProgramArguments.length, 1);
+		assert.match(job.ProgramArguments[0], /bin\/watchdog$/);
+		assert.ok(existsSync(job.ProgramArguments[0]), "the job's program is the installed watchdog");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install writes no watchdog login job where the Profile names no login-jobs", () => {
+	const mac = makeMac({});
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(existsSync(join(mac.home, "Library", "LaunchAgents", "factory.watchdog.plist")), false, "a neutral install writes no watchdog job");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});

@@ -19,8 +19,9 @@
 # Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
-# that start the herdr server and the board at login and refresh both pi folders' model
-# catalogs hourly (fac-as77.52), and `archon-web` writes the launchd
+# that start the herdr server and the board at login, refresh both pi folders' model
+# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which restarts a
+# Manager whose pi has exited (fac-as77.104.1), and `archon-web` writes the launchd
 # job that starts Archon's web page at login, and `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
@@ -151,6 +152,13 @@ hub_port=8794
 # session, so an hour costs nothing and a provider's rename reaches the Runs within
 # the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
 models_refresh_interval=3600
+
+# How often the launchd job factory.watchdog runs bin/watchdog after it runs at load, in
+# seconds (fac-as77.104.1): every 2 minutes, the Human's choice for the watchdog in Epic
+# fac-as77.104, so a Manager whose pi has exited is set going again within minutes while
+# each pass stays a short script with no model call. Loading the job runs it at once as
+# well (RunAtLoad).
+watchdog_interval=120
 
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
 # seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
@@ -1477,15 +1485,20 @@ WRAPPER
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
-	# The login jobs that start the herdr server and the board and refresh both pi
-	# folders' model catalogs, only where the Profile names the login-jobs add-on, so a
-	# neutral install writes no LaunchAgent (fac-amz.5).
+	# The login jobs that start the herdr server and the board, refresh both pi
+	# folders' model catalogs and run the watchdog every 2 minutes, only where the
+	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
+	# (fac-amz.5, fac-as77.104.1).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
 	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
 	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
 	# model breaks every Run while Managers keep working.
 	if addon_on login-jobs; then models_job; fi
+	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
+	# Manager whose pi has exited sits stopped until the person looks, which is the
+	# clog the watchdog Epic exists to end.
+	if addon_on login-jobs; then watchdog_job; fi
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
@@ -1904,6 +1917,36 @@ models_job() {
 PLIST
 )
 	login_job factory.models "$new"
+}
+
+# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's panes,
+# Archon's Runs and each Manager's Beads, and restarts a Manager whose pi has exited on
+# its own conversation, with no model call. It starts at load and then every
+# watchdog_interval seconds; loading the job runs a pass at once, so an exited Manager
+# is set going at login too. login_job writes the file again and reloads the job only
+# when its text changes, so a second install leaves the schedule standing. The job's
+# PATH carries the Factory's commands folder first, ahead of Homebrew's and the person's
+# own bin folder, the way the hub job's does: bin/watchdog asks a bare `archon` about
+# Runs through bin/factory, which finds the wrapper install keeps in that folder with
+# no commands add-on needed, and herdr and bd by name in the folders after it.
+watchdog_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.watchdog</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/watchdog</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>$factory/commands:/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$watchdog_interval</integer>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.watchdog "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon
