@@ -75,6 +75,13 @@ const receiptProtocol = (home: string): number => {
 /** How many times a test's Archon stand-in was asked to add the pi provider. */
 const providerAddAttempts = (log: string): number => logOf(log).trim().split("\n").length;
 
+/** When each `provider add pi` attempt began, in epoch milliseconds, from the Archon stand-in's own clock: the download's start, so a test can bound the download itself rather than the whole install around it. */
+const providerAddStarts = (log: string): Array<number> =>
+	logOf(log)
+		.split("\n")
+		.filter((line) => line !== "")
+		.map(Number);
+
 void test("install moves a Mac on the previous Archon release to the pinned one and its provider", () => {
 	const mac = makeMac({ archonVersion: "v0.14.0" });
 	const pinned = `v${pinnedValue("archon_version")}`;
@@ -618,15 +625,26 @@ void test("install names the Archon binary download and says to run the installe
 	}
 });
 
+/** How long install may spend giving up on the hung plugin download, counted from the download's own start: the 1-second timeout, the kill grace and the retry, with room for a loaded Mac. The stand-in hangs 60 seconds, so an install that waited on it instead would run past this bound and fail. */
+const hungDownloadBoundMs = 20_000;
+
 void test("install bounds a hung Archon pi plugin download instead of waiting for it", () => {
-	const mac = makeMac({ archonVersion: "v0.14.0", providerAddHangs: true });
+	const mac = makeMac({ archonVersion: "v0.14.0", providerAddHangs: true, providerAddRecordsStart: true });
 	mac.env.FACTORY_PROVIDER_ADD_TIMEOUT = "1";
 
 	try {
-		const started = Date.now();
 		const result = mac.install();
+		const returnedAt = Date.now();
 		assert.notEqual(result.status, 0, "install fails when the download hangs");
-		assert.ok(Date.now() - started < 20_000, "install gives up on the hung download promptly");
+		// The bound runs from the download's start, never install's: at load 12 on
+		// 2026-12-20 the rest of the scratch install took the whole run past 20 seconds,
+		// failing rechecks of Beads that never touch the download (fac-as77.109).
+		const [downloadStartedAt] = providerAddStarts(mac.logs.providerAddStarted);
+		assert.ok(downloadStartedAt !== undefined, "the hung download started");
+		assert.ok(
+			returnedAt - downloadStartedAt < hungDownloadBoundMs,
+			`install gives up on the hung download within ${hungDownloadBoundMs} ms of its start (it took ${returnedAt - downloadStartedAt} ms)`,
+		);
 		assert.match(
 			result.stderr,
 			/the Archon pi plugin download from GitHub failed because it ran out of time after 1 seconds, which usually means a slow connection, so set FACTORY_PROVIDER_ADD_TIMEOUT to a larger number of seconds and run scripts\/install\.sh again to resume the install\./,
