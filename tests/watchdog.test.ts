@@ -10,7 +10,11 @@
  * pending, gets no nudge), the nudge's own rules (no focused pane, and a second status read
  * that finds the Manager working leaves it alone, each logged), and the failing-turns restart's
  * open-work condition (neither open work nor a Notice that has waited: left alone,
- * logged; a failing Manager is never nudged). The seam
+ * logged; a failing Manager is never nudged). The fac-as77.104.7 slice adds the three Run
+ * faults handed to the same triage agent: a running Run whose transcript log has not changed
+ * for 60 minutes, a paused Run no open Ask names, and a Run ended between 10 minutes and
+ * 24 hours ago whose starting pane's Notice file and its .held file hold no line naming it
+ * (a cancelled Run excepted). The seam
  * is the command, run with stand-ins for herdr, bd,
  * Archon and pi on PATH, a scratch HOME holding the projects list, Notice files, restart
  * stamps and watchdog log, and scratch session files: the tests read the herdr calls, the
@@ -49,6 +53,19 @@ type Bead = {
 	parent?: string | null;
 	labels?: Array<string>;
 	created_at?: string;
+};
+
+/** One Archon Run as `archon workflow runs --all --json` lists it, with the fields the watchdog reads. */
+type ArchonRun = {
+	id: string;
+	status: string;
+	workflow_name: string;
+	user_message: string;
+	started_at: string;
+	completed_at: string | null;
+	last_activity_at: string;
+	working_path: string;
+	codebase_name: string;
 };
 
 /** What one watchdog pass reported: its exit code, what it printed and its error output. */
@@ -145,6 +162,9 @@ const noticeLine = (ageSeconds: number, text: string): string => {
 
 	return `${when.getFullYear()}-${padTwo(when.getMonth() + 1)}-${padTwo(when.getDate())} ${padTwo(when.getHours())}:${padTwo(when.getMinutes())} ${text}`;
 };
+
+/** An Archon timestamp secondsAgo before now, in the ISO form Archon writes, so a Run's ages are the test's choice. */
+const isoAgo = (secondsAgo: number): string => new Date(Date.now() - secondsAgo * 1000).toISOString();
 
 /**
  * What pi's own TUI draws for an extension editor overlay — the Prompt Shaper's round — taken from the
@@ -303,7 +323,13 @@ def fixture(name, default):
         return json.load(open(path))
     return default
 if args[:2] == ["workflow", "runs"]:
-    print('{"runs":[{"id":"run-1","status":"running"}]}')
+    runs_path = os.environ.get("ARCHON_RUNS_FILE", "")
+    if runs_path and os.path.exists(runs_path):
+        print(json.dumps({"runs": json.load(open(runs_path))}))
+    else:
+        import datetime
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        print(json.dumps({"runs": [{"id": "run-1", "status": "running", "workflow_name": "factory-build", "user_message": "em-repo-fac-99 \u00b7 fac-99.1", "started_at": stamp, "completed_at": None, "last_activity_at": stamp, "working_path": "", "codebase_name": ""}]}))
 elif args[:2] == ["workflow", "attention"]:
     print(json.dumps(fixture("ARCHON_ATTENTION_FILE", {"items": []})))
 elif args[:2] == ["workflow", "get"] and len(args) > 2:
@@ -348,6 +374,8 @@ function makeMachine() {
 	const bdAskCommentsFile = join(root, "bd-ask-comments.json");
 	const archonAttentionFile = join(root, "archon-attention.json");
 	const archonRunFile = join(root, "archon-runs.json");
+	const archonRunsFile = join(root, "archon-runs-list.json");
+	const transcriptsDir = join(root, "transcripts");
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
 	const triageLog = join(root, "triage-requests.jsonl");
 	const triageToolsLog = join(root, "triage-tools.jsonl");
@@ -360,6 +388,7 @@ function makeMachine() {
 	const stampDir = join(home, ".local", "share", "factory", "watchdog");
 
 	mkdirSync(stubBin, { recursive: true });
+	mkdirSync(transcriptsDir, { recursive: true });
 	mkdirSync(readsDir, { recursive: true });
 	mkdirSync(noticesDir, { recursive: true });
 	mkdirSync(project, { recursive: true });
@@ -440,6 +469,43 @@ function makeMachine() {
 		writeFileSync(archonRunFile, JSON.stringify({ [run]: { user_message: `${askingPane} · ${bead}` } }));
 	};
 
+	/** The Archon Runs `archon workflow runs --all` lists, as a test sets them: every Run the watchdog pass reads. */
+	const setArchonRuns = (runs: Array<ArchonRun>): void => {
+		writeFileSync(archonRunsFile, JSON.stringify(runs));
+	};
+
+	/** One Run row with the fields a real Archon list carries, its starting pane and Bead in its message, overridden per test. */
+	const runRow = (overrides: Partial<ArchonRun>): ArchonRun => ({
+		id: "run-1",
+		status: "running",
+		workflow_name: "factory-build",
+		user_message: "em-repo-fac-99 \u00b7 fac-99.1",
+		started_at: isoAgo(7200),
+		completed_at: null,
+		last_activity_at: isoAgo(60),
+		working_path: realEpicWorktree,
+		codebase_name: "bradley-mankoff/repo",
+		...overrides,
+	});
+
+	/** A Run transcript log file whose last change is ageSeconds ago, as Archon's logs folder holds one per Run. */
+	const addTranscript = (runId: string, ageSeconds: number): string => {
+		const file = join(transcriptsDir, `${runId}.jsonl`);
+		writeFileSync(file, "{\"type\":\"workflow_start\"}\n");
+		const then = Date.now() / 1000 - ageSeconds;
+		utimesSync(file, then, then);
+
+		return file;
+	};
+
+	/** One field of `archon workflow get` for a Run, merged into the fixture the stand-in answers from, so a test names the transcript the Run writes. */
+	const setRunDetail = (runId: string, detail: Record<string, string>): void => {
+		const current: Record<string, Record<string, string>> = existsSync(archonRunFile) ? JSON.parse(readFileSync(archonRunFile, "utf8")) : {};
+
+		current[runId] = { ...(current[runId] ?? {}), ...detail };
+		writeFileSync(archonRunFile, JSON.stringify(current));
+	};
+
 	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. */
 	const agePromptSeen = (pane: string, secondsAgo: number): void => {
 		ageStampFile(join(stampDir, `${pane}.prompt-seen`), secondsAgo);
@@ -498,6 +564,11 @@ function makeMachine() {
 		const records = entries.flatMap((entry) => entry.status ? [JSON.stringify({ id: createHash("sha256").update(entry.line).digest("hex").slice(0, 16), status: entry.status, at: Date.now() - (entry.ageSeconds ?? 3600) * 1000 })] : []);
 
 		writeFileSync(join(noticesDir, `${pane}.status`), records.length ? `${records.join("\n")}\n` : "");
+	};
+
+	/** The reports kept in a pane's .held file, as report-pm with --held leaves them there beside its Notice file. */
+	const setHeldNotices = (pane: string, lines: Array<string>): void => {
+		writeFileSync(join(noticesDir, `${pane}.held`), `${lines.join("\n")}\n`);
 	};
 
 	/** A Notice file herdr cannot write: a folder stands where tell-pm appends its line, so leaving the Notice fails. */
@@ -604,6 +675,7 @@ function makeMachine() {
 			BD_ASK_COMMENTS_FILE: bdAskCommentsFile,
 			ARCHON_ATTENTION_FILE: archonAttentionFile,
 			ARCHON_RUN_FILE: archonRunFile,
+			ARCHON_RUNS_FILE: archonRunsFile,
 			ARCHON_LOG: archonLog,
 			PI_LOG: piLog,
 			TRIAGE_TEST_LOG: triageLog,
@@ -617,8 +689,8 @@ function makeMachine() {
 		};
 	};
 
-	function run(): RunResult {
-		const result = spawnSync(watchdog, [], { cwd: home, encoding: "utf8", env: childEnv() });
+	function run(args: Array<string> = []): RunResult {
+		const result = spawnSync(watchdog, args, { cwd: home, encoding: "utf8", env: childEnv() });
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
@@ -805,6 +877,7 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	};
 
 	const herdrCalls = (): Array<string> => linesOf(herdrLog);
+	const bdCalls = (): Array<string> => linesOf(bdLog);
 	const piCalls = (): Array<string> => linesOf(piLog);
 	const archonCalls = (): Array<string> => linesOf(archonLog);
 
@@ -852,6 +925,8 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
+		bdCalls, setHeldNotices,
+		setArchonRuns, runRow, addTranscript, setRunDetail,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack,
 	};
 }
@@ -2399,4 +2474,262 @@ void test("a fault whose triage sends nothing three times in 24 hours is reporte
 	assert.equal(m.triageCalls().length, 4, "a fourth none-sent triage still runs once 30 minutes pass");
 	assert.equal(m.comments().length, 1, "the fourth none-sent outcome leaves no further comment within 24 hours");
 	assert.equal(m.notices("pm-factory").length, 1, "the fourth none-sent triage sends no second chronic report");
+});
+
+void test("a running Run whose transcript log has not changed for 70 minutes is handed to triage once, its outcome commented on its Bead, and a second pass hands it nothing new", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	const transcript = m.addTranscript("run-stale-1", 70 * 60);
+	m.setArchonRuns([m.runRow({ id: "run-stale-1", status: "running", last_activity_at: isoAgo(70 * 60) })]);
+	m.setRunDetail("run-stale-1", { transcript_path: transcript });
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the stale running Run starts exactly one triage agent");
+	assert.match(m.log().join("\n"), /started triage agent for Run run-stale-1/, "the starting pass logs that it handed the Run to triage");
+	assert.deepEqual(m.comments(), [], "no outcome is commented while the agent still runs");
+
+	await m.finishTriage();
+
+	const requests = m.triageRequests();
+	assert.ok(requests.includes("run-stale-1"), "the triage task names the Run");
+	assert.ok(requests.includes("factory-build"), "the triage task names the Run's Workflow");
+	assert.ok(requests.includes("fac-99.1"), "the triage task names the Run's Bead");
+	assert.ok(requests.includes("running"), "the triage task names the Run's state");
+	assert.ok(requests.includes("has not changed for 70 minutes"), "the triage task carries the transcript evidence");
+
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "exactly one Notice reaches the Manager pane the Run's message names");
+	assert.match(m.notices("em-repo-fac-99")[0], /run-stale-1/, "the Notice names the stale Run");
+	assert.deepEqual(m.notices("pm-factory"), [], "the Factory Project Manager gets no Notice for a Run its Manager owns");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Run's Bead");
+	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
+	assert.match(m.comments()[0].text, /run-stale-1/, "the comment names the Run");
+	assert.match(m.log().join("\n"), /triaged Run run-stale-1/);
+	assert.match(m.log().join("\n"), /sent one Notice to em-repo-fac-99/);
+
+	m.clearPassFiles();
+	const again = m.run();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.equal(m.triageCalls().length, 0, "the same Run is not handed to triage again on a second pass");
+	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/, "the second pass logs that the Run was already handed to triage");
+});
+
+void test("a paused Run no open Ask names is handed to triage once, reaching the Factory's Project Manager, and a second pass hands it nothing new", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([m.runRow({ id: "run-paused-1", status: "paused", last_activity_at: isoAgo(1800) })]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the paused Run no Ask names starts exactly one triage agent");
+	assert.match(m.log().join("\n"), /started triage agent for Run run-paused-1/, "the starting pass logs that it handed the Run to triage");
+
+	await m.finishTriage();
+
+	const requests = m.triageRequests();
+	assert.ok(requests.includes("run-paused-1"), "the triage task names the Run");
+	assert.ok(requests.includes("paused"), "the triage task names the Run's state");
+	assert.ok(requests.includes("no open Ask"), "the triage task carries the gate evidence");
+	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager, whose Ask listing hides the gate");
+	assert.match(m.notices("pm-factory")[0], /run-paused-1/, "the Notice names the paused Run");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the starting pane gets no Notice for a machinery fault");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Run's Bead");
+	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
+	assert.match(m.log().join("\n"), /triaged Run run-paused-1/);
+	assert.ok(m.log().join("\n").includes(`sent one Notice to the Project Manager of ${m.factoryProject}`), "the log line names who got the Notice");
+
+	m.clearPassFiles();
+	const again = m.run();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.equal(m.triageCalls().length, 0, "the same Run is not handed to triage again on a second pass");
+	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/, "the second pass logs that the Run was already handed to triage");
+});
+
+void test("a Run that ended 30 minutes ago with no line naming it in its starting pane's Notice file is handed to triage once, reaching the Factory's Project Manager, and a second pass hands it nothing new", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([m.runRow({ id: "run-ended-1", status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800) })]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the ended Run with no Notice naming it starts exactly one triage agent");
+	assert.match(m.log().join("\n"), /started triage agent for Run run-ended-1/, "the starting pass logs that it handed the Run to triage");
+
+	await m.finishTriage();
+
+	const requests = m.triageRequests();
+	assert.ok(requests.includes("run-ended-1"), "the triage task names the Run");
+	assert.ok(requests.includes("completed"), "the triage task names the Run's state");
+	assert.ok(requests.includes("Notice file and its .held file hold no line naming it"), "the triage task carries the ended evidence");
+	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager, whose Notice machinery lost the ending");
+	assert.match(m.notices("pm-factory")[0], /run-ended-1/, "the Notice names the ended Run");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the starting pane gets no Notice for an ending its Notice file never recorded");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Run's Bead");
+	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
+	assert.match(m.log().join("\n"), /triaged Run run-ended-1/);
+	assert.ok(m.log().join("\n").includes(`sent one Notice to the Project Manager of ${m.factoryProject}`), "the log line names who got the Notice");
+
+	m.clearPassFiles();
+	const again = m.run();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.equal(m.triageCalls().length, 0, "the same Run is not handed to triage again on a second pass");
+	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/, "the second pass logs that the Run was already handed to triage");
+});
+
+void test("a running Run with a log changed 20 minutes ago, a paused Run with its open gate Ask, a Run that ended with its Notice and a cancelled Run are all left alone", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+	m.setGate("em-repo-fac-99", "fac-99.1", "run-gated-1");
+	const freshTranscript = m.addTranscript("run-fresh-1", 20 * 60);
+	m.setRunDetail("run-fresh-1", { transcript_path: freshTranscript });
+	m.setArchonRuns([
+		m.runRow({ id: "run-fresh-1", status: "running", last_activity_at: isoAgo(20 * 60) }),
+		m.runRow({ id: "run-gated-1", status: "paused", last_activity_at: isoAgo(1800) }),
+		m.runRow({ id: "run-ended-ok", status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800) }),
+		m.runRow({ id: "run-cancelled-1", status: "cancelled", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800) }),
+	]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(30, "Run run-ended-ok (factory-build) for Bead fac-99.1 ended; archon workflow get run-ended-ok names the node that failed.") }]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.deepEqual(m.piCalls(), [], "no Run standing here starts a triage agent");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the only Notice line is the ended Run's own, already there: no nudge and no triage Notice joins it");
+	assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/, "no Run is logged as a fault");
+	assert.equal(/Run run-(fresh-1|gated-1|ended-ok|cancelled-1)/.test(m.log().join("\n")), false, "no log line names any of the four Runs left alone");
+});
+
+void test("handing a stale Run to triage sends Archon no resume, cancel, adopt or abandon", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+	const transcript = m.addTranscript("run-stale-1", 70 * 60);
+	m.setArchonRuns([m.runRow({ id: "run-stale-1", status: "running", last_activity_at: isoAgo(70 * 60) })]);
+	m.setRunDetail("run-stale-1", { transcript_path: transcript });
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the stale Run does reach triage, so Archon felt the whole pass that hands it over");
+
+	await m.finishTriage();
+
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "triage sent its one Notice, so the pass up to the outcome is the one read back");
+
+	for (const forbidden of ["resume", "cancel", "adopt", "abandon"]) {
+		assert.equal(m.archonCalls().some((call) => new RegExp(`\\b${forbidden}\\b`).test(call)), false, `no Archon call sends ${forbidden} to the Run`);
+	}
+
+	assert.ok(m.archonCalls().some((call) => call.includes("workflow runs")), "the pass read Archon's Runs, the only Run read it needed beyond the transcript's own get");
+});
+
+void test("an argument such as --help is refused with one usage line and runs no pass", () => {
+	const m = makeMachine();
+
+	for (const arg of ["--help", "frobnicate"]) {
+		m.clearPassFiles();
+		const result = m.run([arg]);
+		assert.notEqual(result.status, 0, `${arg} is not a pass the watchdog runs, so it refuses: ${result.stdout}${result.stderr}`);
+		assert.equal(`${result.stdout}${result.stderr}`.trim(), "usage: watchdog", "the refusal is one usage line and nothing else");
+		assert.deepEqual(m.herdrCalls(), [], "no pane was read: no pass ran");
+		assert.deepEqual(m.archonCalls(), [], "no Run was read: no pass ran");
+		assert.deepEqual(m.bdCalls(), [], "no Bead was read: no pass ran");
+		assert.deepEqual(m.piCalls(), [], "no model call was made: no pass ran");
+		assert.deepEqual(m.log(), [], "no log line was written: no pass ran");
+		assert.deepEqual(m.comments(), [], "no Bead comment was written: no pass ran");
+	}
+});
+
+void test("a pass counts Runs in flight on runs_in_flight's list and reads the wider list only for Run faults", () => {
+	const m = makeMachine();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([]);
+
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.ok(m.archonCalls().some((call) => call === "workflow runs --all --json"), "the count in flight reads the list runs_in_flight has always read, with no --limit widening what install's guard sees");
+	assert.ok(m.archonCalls().some((call) => call === "workflow runs --all --json --limit 100"), "Run faults read the wider hundred-Run list");
+});
+
+void test("many ended Runs each named in their pane's Notice file or its .held file need no project or Beads read, and one unnamed Run is still handed to triage", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	const pane = "em-repo-fac-99";
+	const namedIds = Array.from({ length: 40 }, (_, index) => `run-ended-named-${index + 1}`);
+	const heldId = namedIds[39];
+	assert.ok(heldId);
+	m.setNotices(pane, namedIds.slice(0, -1).map((id) => ({ line: noticeLine(3600, `Run ${id} (factory-build) for Bead fac-99.1 ended.`), status: "acted on" as const })));
+	m.setHeldNotices(pane, [`Run ${heldId} (factory-build) for Bead fac-99.1 ended.`]);
+	m.setPanes([]);
+	const goneWorktree = join(m.root, "gone-worktree");
+	const namedRows = namedIds.map((id) => m.runRow({ id, status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800), working_path: goneWorktree }));
+	m.setArchonRuns(namedRows);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.bdCalls(), [], "no Beads were read for an ended Run its pane's files already name, so no project was resolved for it either");
+	assert.deepEqual(m.triageCalls(), [], "no triage agent starts for a named ended Run");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written for a named ended Run");
+	assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/, "no named ended Run is logged as a fault");
+
+	const missing = "run-ended-missing";
+	const tooOld = "run-ended-too-old";
+	m.setPanes([
+		{ pane_id: "w1:p1", label: pane, cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setArchonRuns([
+		...namedRows,
+		m.runRow({ id: missing, status: "completed", completed_at: isoAgo(1800), last_activity_at: isoAgo(1800) }),
+		m.runRow({ id: tooOld, status: "completed", completed_at: isoAgo(25 * 3600), last_activity_at: isoAgo(25 * 3600) }),
+	]);
+	m.clearPassFiles();
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the one unnamed ended Run inside the window is handed to triage exactly once");
+	assert.match(m.log().join("\n"), /started triage agent for Run run-ended-missing/, "the starting pass logs that it handed the unnamed Run to triage");
+	assert.equal(m.log().join("\n").includes(tooOld), false, "a Run ended more than 24 hours ago is outside the look window and is not handed to triage");
+
+	await m.finishTriage();
+	assert.equal(m.triageCalls().length, 1, "still exactly one triage agent ran: neither a named Run nor the too-old Run was handed over on a later pass");
+	assert.equal(m.triageRequests().includes(tooOld), false, "the triage task never names the too-old Run");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the unnamed Run's Bead");
+	assert.equal(m.comments()[0].bead, "fac-99.1", "the comment is on the Bead the Run's message names");
+	assert.match(m.comments()[0].text, /run-ended-missing/, "the comment names the unnamed Run");
+	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager for the unnamed Run");
+	assert.match(m.notices("pm-factory")[0], /run-ended-missing/, "the Notice names the unnamed Run");
 });

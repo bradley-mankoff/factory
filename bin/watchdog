@@ -2,12 +2,14 @@
 """The watchdog: a short script that notices a stopped or failing
 Manager and sets it going again, and, for a fault no rule below names, starts one
 short-lived triage agent that sends one Notice to whoever owns it (fac-as77.104.1,
-fac-as77.104.2, fac-as77.104.4, fac-as77.104.3 and fac-as77.104.5, slices of Epic
-fac-as77.104). A pass makes no model call except that triage handoff.
+fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5 and fac-as77.104.7,
+slices of Epic fac-as77.104). A pass makes no model call except that triage handoff.
 
-A login job runs one pass every 2 minutes on every Factory Mac where the Profile names the
-login-jobs add-on (the launchd job factory.watchdog, StartInterval 120). Each pass reads
-herdr's pane list, Archon's Runs in flight, and — for every pane it might act on — the
+It takes no argument: any argument it is given, `--help` included, prints one usage line
+(`usage: watchdog`) and runs no pass. A login job runs one pass every 2 minutes on every Factory
+Mac where the Profile names the login-jobs add-on (the launchd job factory.watchdog,
+StartInterval 120). Each pass reads herdr's pane list, Archon's Runs, and — for every pane it
+might act on — the
 Manager's session files, its Notice file and status and its project's Beads, for every project in
 the Factory's project list.
 
@@ -213,9 +215,31 @@ Epic or root Bead gets at most one none-sent comment per fault in 24 hours while
 every outcome still gets its log line, and a fault whose triage sent nothing
 three times in 24 hours is recorded as the chronic kind `triage-sent-nothing`
 through the fault log above, so it reaches the Factory's Project Manager once.
-The watchdog reads
-Archon's Runs each pass and names their count in its log line, and acts on none of
-them yet.
+A Run in a state no rule above covers is the same kind of fault, handed to that
+same triage agent (fac-as77.104.7): a Run Archon marks running whose transcript log
+has not changed for 60 minutes — the longest legitimate quiet stretch seen is a
+44-minute full check under load, so a log changed 20 minutes ago is no fault; a Run
+paused at a Human gate that no open Ask in factory asks --open names, which leaves
+the person's gate invisible; and a Run that ended between 10 minutes and 24 hours
+ago, completed or failed in Archon's list, whose starting pane's Notice file and
+its `.held` file hold no line naming the Run — the Run failed to start, or its
+ending Notice was lost. A cancelled Run sends no Notice by design and is never
+this fault. An ended Run is settled from its message alone before its project is
+resolved: a Run named in either of its pane's files, or naming no pane, is done
+with there, and only an unnamed Run inside that window has its project and Beads
+read, so a pass spends no more on ended Runs however long this Mac's history of
+them grows. Each Run fault is handed to
+triage once, under a stamp file per Run id beside the pane stamps and the same
+one-at-a-time and repeat bounds as a pane fault, with the Run's id, Workflow, Bead,
+state and the evidence the watchdog gathered in its task. The triage agent routes a
+Run fault the same way it routes a pane fault: to the Manager pane the Run's
+message names, or to the Factory's Project Manager when the machinery is at fault.
+The watchdog itself never resumes, cancels, adopts or abandons a Run — re-running a
+Run stays with its Epic Manager (fac-as77.104.6) — and a Run whose project, Beads,
+open Asks or transcript log cannot be read is left alone and logged rather than
+guessed at. Every outcome of a Run handed to triage is one comment on the Run's
+Bead and one line in the watchdog log, as a pane fault's outcome is. The watchdog
+reads Archon's Runs each pass and names their count in flight in its log line.
 """
 import hashlib
 import importlib.machinery
@@ -256,6 +280,11 @@ TRIAGE_TIMEOUT_SECONDS = 600
 TRIAGE_RESEND_SECONDS = 24 * 60 * 60
 TRIAGE_NONE_SENT_RETRY_SECONDS = 30 * 60
 TRIAGE_NONE_SENT_COMMENT_SECONDS = 24 * 60 * 60
+RUN_TRANSCRIPT_STALE_SECONDS = 60 * 60
+RUN_ENDED_NOTICE_WAIT_SECONDS = 10 * 60
+RUN_ENDED_LOOKBACK_SECONDS = 24 * 60 * 60
+RUN_IN_FLIGHT_STATUSES = {"running", "paused", "pending"}
+USAGE = "usage: watchdog"
 FAULT_LOG = os.path.join(STAMP_DIR, "faults.jsonl")
 # Every fault kind the watchdog records, as (its sentence, whether it needs a change to
 # the Factory's machinery). A kind whose fix needs a machinery change is chronic from
@@ -293,7 +322,7 @@ def factory_command():
     """bin/factory loaded as a module, or None when it cannot be loaded.
 
     The sibling factory command holds the one reading of the projects list, a pane's
-    project and Epic, a project's root Bead and Archon's Runs in flight, the way
+    project and Epic, a project's root Bead and Archon's Runs, the way
     bin/report-pm loads it for the priority floor, so the watchdog cannot drift from any
     of them. None when the sibling cannot be loaded, so a pass restarts nothing rather
     than guess at a project.
@@ -1227,8 +1256,13 @@ def factory_project(factory):
     return None
 
 
-def bead_created_at(value):
-    """When a Bead was created, in epoch seconds from its created_at, or None when that moment cannot be read. bd dates it "2026-12-20T07:04:29Z"; a fractional second reads the same way, and a moment with no zone reads as UTC, the way bd writes it."""
+def moment_seconds(value):
+    """When a timestamp was, in epoch seconds, or None when that moment cannot be read.
+
+    bd dates a Bead's created_at "2026-12-20T07:04:29Z" and Archon dates a Run's
+    completed_at and last_activity_at the same way; a fractional second reads the
+    same way, and a moment with no zone reads as UTC, the way bd writes it.
+    """
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     if not isinstance(value, str) or not value.strip():
@@ -1281,7 +1315,7 @@ def chronic_bead_for_report(factory, beads_by_project, kind, reported_at, record
         bead_id = bead.get("id")
         if not isinstance(bead_id, str) or not bead_id:
             continue
-        created = bead_created_at(bead.get("created_at"))
+        created = moment_seconds(bead.get("created_at"))
         if created is not None and created > float(reported_at):
             candidates.append((created, bead_id, bead))
     if not candidates:
@@ -1660,11 +1694,18 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
     target = str(info.get("target") or "")
     evidence = str(info.get("evidence") or info.get("signature") or "unnamed")
     signature = str(info.get("signature") or "unnamed")
+    display = str(info.get("display") or label)
     sent_entries = triage_sent_entries(info)
     final_line = triage_final_line(info)
     notices_file = info.get("notices_file")
     output_file = info.get("output_file")
-    fault = f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
+    # The sentence the comment and log lines share: the caller's own for the fault
+    # it handed over (a pane's unnamed herdr state, or a Run's state and evidence),
+    # and the pane sentence of the first triage slice for a record an older pass wrote.
+    fault = str(
+        info.get("fault")
+        or f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
+    )
     agent_phrase = "one short-lived triage agent on the em Chain"
     if sent_entries:
         first = sent_entries[0]
@@ -1680,7 +1721,7 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
             f"Watchdog triage ({iso_now()[:10]}): {fault}, so the watchdog started {agent_phrase}, "
             f"which sent one Notice to {to_whom}.{stopped_note}"
         )
-        line = f"triaged {label} ({kind}) for {target}: sent one Notice to {to_whom}"
+        line = f"triaged {display} ({kind}) for {target}: sent one Notice to {to_whom}"
         if stopped:
             line += " (stopped after ten minutes still running)"
         try:
@@ -1706,7 +1747,7 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
             f"Watchdog triage ({iso_now()[:10]}): {fault}, so the watchdog started {agent_phrase}, "
             f"but no Notice is known to have been sent: {why}."
         )
-        line = f"triage for {label} ({kind}) for {target} sent no Notice: {why}"
+        line = f"triage for {display} ({kind}) for {target} sent no Notice: {why}"
         try:
             write_signature_stamp(triage_none_sent_path(label), signature)
         except OSError:
@@ -1827,18 +1868,25 @@ def finalize_triage_agents(factory, beads_by_project=None):
     return lines
 
 
-def triage_fault(pane, kind, project, target, status, evidence, factory, shown_text=None, beads_by_project=None):
-    """Hands one unclassified fault to a detached triage agent, or waits, and returns (outcome, log line).
+def start_triage(record, task_text, factory, beads_by_project=None):
+    """Starts one detached triage agent for one fault, or waits, and returns (outcome, log line).
 
-    Outcomes: "started" once pi is running detached and the pass goes on to every
-    other pane, its outcome to be recorded by a later pass once it ends; "failed"
-    when no agent could start, its outcome recorded at once; "running" while this
-    pane's agent still runs; "waiting" while another pane's agent runs, because at
-    most one runs at a time on a Mac; and "already" while this same fault's sent
-    outcome still stands within a day, or its last triage sent nothing within
-    30 minutes. The running stamp is claimed before pi starts and names its
-    process once it does, so a concurrent pass hands nothing for this fault, and
-    the pass that started it never waits on the model.
+    Record is the fault's facts as the caller knows them — key (the stamp name),
+    display (the name log lines carry), kind, signature, project, target, evidence
+    and fault (the sentence its outcome comment speaks) — so no caller lines five
+    plain strings up in the order this start happens to read them.
+
+    Outcomes: "started" once pi is running detached and the pass goes on, its
+    outcome to be recorded by a later pass once it ends; "failed" when no agent
+    could start, its outcome recorded at once; "running" while this fault's agent
+    still runs; "waiting" while another fault's agent runs, because at most one
+    runs at a time on a Mac; and "already" while this same fault's sent outcome
+    still stands within a day, or its last triage sent nothing within 30 minutes.
+    The running stamp is claimed under key before pi starts and names its process
+    once it does, so a concurrent pass hands nothing for this fault, and the pass
+    that started it never waits on the model. Key is the pane label for a pane
+    fault and `run-<run id>` for a Run fault, so the stamps, the one-at-a-time
+    rule and the repeat bounds are the same for both.
 
     The agent is pi started the way only it is started: print mode, no session,
     with the Managers' pi folder as it is — extension discovery on, so pi-chains
@@ -1847,30 +1895,36 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
     beside the read tools, the allowlist holding it to those seven tools whatever
     else its folder's extensions register. Its definition's model (the em Chain)
     and prompt body are handed pi as the model and the appended system prompt,
-    and the task as its one message, in the fault's project folder so its
-    read-only commands read that project's Beads, carrying the pane text the pass
-    read as its last 60 lines so `look` is for more detail only. It carries no
-    Manager pane of its own: HERDR_PANE_ID, HERDR_ENV, FACTORY_NOTICES_FILE and
+    and the caller's task text as its one message, in the fault's project folder
+    so its read-only commands read that project's Beads. It carries no Manager
+    pane of its own: HERDR_PANE_ID, HERDR_ENV, FACTORY_NOTICES_FILE and
     PI_NOTICES_FILE are cleared from its environment, so no Manager extension
     acts on a pane or a Notice file for it. The watchdog names its evidence file
     and its bin folder through the environment, so the Notice tools record into
     the file this pass will later read.
     """
-    label = str(pane.get("label") or "")
-    pane_id = str(pane.get("pane_id") or "")
-    signature = status or "unnamed"
+    key = record["key"]
+    display = record["display"]
+    kind = record["kind"]
+    signature = record["signature"]
+    project = record["project"]
+    target = record["target"]
+    evidence = record["evidence"]
+    fault = record["fault"]
     running_now = triage_agents_running()
-    if label in running_now:
+    if key in running_now:
         return "running", None
-    if triage_already_handed(label, signature):
+    if triage_already_handed(key, signature):
         return "already", None
-    if signature_stamp_is_recent(triage_none_sent_path(label), signature, TRIAGE_NONE_SENT_RETRY_SECONDS):
-        return "already", f"{label}'s unclassified fault sent no Notice at its last triage within 30 minutes, so it was not handed again yet"
+    if signature_stamp_is_recent(triage_none_sent_path(key), signature, TRIAGE_NONE_SENT_RETRY_SECONDS):
+        return "already", f"{display}'s fault sent no Notice at its last triage within 30 minutes, so it was not handed again yet"
     if running_now:
         other = sorted(running_now)[0]
-        return "waiting", f"{label}'s unclassified fault waits for a later pass: a triage agent is already running for {other}, and at most one runs at a time"
+        return "waiting", f"{display}'s fault waits for a later pass: a triage agent is already running for {other}, and at most one runs at a time"
     info = {
-        "label": label,
+        "label": key,
+        "display": display,
+        "fault": fault,
         "kind": kind,
         "signature": signature,
         "status": signature,
@@ -1879,13 +1933,13 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
         "target": target,
         "pid": None,
         "started_at": time.time(),
-        "notices_file": triage_notices_path(label),
-        "output_file": triage_output_path(label),
+        "notices_file": triage_notices_path(key),
+        "output_file": triage_output_path(key),
         "prompt_file": None,
     }
     try:
         os.makedirs(STAMP_DIR, exist_ok=True)
-        with open(triage_running_path(label), "x", encoding="utf8") as stamp:
+        with open(triage_running_path(key), "x", encoding="utf8") as stamp:
             stamp.write(json.dumps(info) + "\n")
     except FileExistsError:
         return "running", None
@@ -1893,7 +1947,7 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
         return "running", None
 
     def fail(detail):
-        return "failed", finish_triage_agent(label, info, factory, failure=detail, beads_by_project=beads_by_project)
+        return "failed", finish_triage_agent(key, info, factory, failure=detail, beads_by_project=beads_by_project)
 
     definition = triage_agent_definition()
     if definition is None:
@@ -1922,19 +1976,6 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
     env["FACTORY_TRIAGE_NOTICES_FILE"] = info["notices_file"]
     for name in ("FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "HERDR_PANE_ID", "HERDR_ENV", "FACTORY_NOTICES_FILE", "PI_NOTICES_FILE"):
         env.pop(name, None)
-    factory_folder = factory_project(factory) or "none"
-    task_text = (
-        "Task: Watchdog triage for one fault it cannot classify. Decide whose it is and send exactly one Notice, as your instructions say.\n"
-        f"Pane: {label}\n"
-        f"Pane id: {pane_id}\n"
-        f"Manager kind: {kind}\n"
-        f"Herdr status: {status or 'unnamed'} ({evidence})\n"
-        f"Project folder: {project}\n"
-        f"Target Bead or Epic: {target}\n"
-        f"Factory project folder: {factory_folder}"
-    )
-    if shown_text:
-        task_text += "\nPane text the watchdog read (its last 60 lines):\n" + "\n".join(shown_text.splitlines()[-60:])
     args = [
         triage_pi(),
         "-p",
@@ -1965,19 +2006,332 @@ def triage_fault(pane, kind, project, target, status, evidence, factory, shown_t
     output_handle.close()
     info["pid"] = process.pid
     try:
-        write_triage_running(label, info)
+        write_triage_running(key, info)
     except OSError:
         pass
-    return "started", f"started triage agent for {label} ({kind}) for {target}: it runs detached (process {process.pid}) and a later pass will record its outcome"
+    return "started", f"started triage agent for {display} ({kind}) for {target}: it runs detached (process {process.pid}) and a later pass will record its outcome"
 
 
-def main():
-    factory = factory_command()
+def triage_fault(pane, kind, project, target, status, evidence, factory, shown_text=None, beads_by_project=None):
+    """Hands one unclassified pane fault to a detached triage agent through the shared start.
+
+    The task carries the pane, its id and Manager kind, the herdr status evidence,
+    the project folder, the target and the Factory project folder, and the pane
+    text the pass read as its last 60 lines so `look` is for more detail only.
+    """
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+    signature = status or "unnamed"
+    fault = f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
+    factory_folder = factory_project(factory) or "none"
+    task_text = (
+        "Task: Watchdog triage for one fault it cannot classify. Decide whose it is and send exactly one Notice, as your instructions say.\n"
+        f"Pane: {label}\n"
+        f"Pane id: {pane_id}\n"
+        f"Manager kind: {kind}\n"
+        f"Herdr status: {status or 'unnamed'} ({evidence})\n"
+        f"Project folder: {project}\n"
+        f"Target Bead or Epic: {target}\n"
+        f"Factory project folder: {factory_folder}"
+    )
+    if shown_text:
+        task_text += "\nPane text the watchdog read (its last 60 lines):\n" + "\n".join(shown_text.splitlines()[-60:])
+    return start_triage(
+        {
+            "key": label,
+            "display": label,
+            "kind": kind,
+            "signature": signature,
+            "project": project,
+            "target": target,
+            "evidence": evidence,
+            "fault": fault,
+        },
+        task_text,
+        factory,
+        beads_by_project,
+    )
+
+
+def read_all_runs(factory):
+    """Every Run Archon lists this pass, as bin/factory's all_runs rows, or None when Archon cannot be read.
+
+    A bin/factory without all_runs — an install mid-upgrade — answers None here: its
+    runs_in_flight pairs name no message, Bead or ending, so no Run fault could be
+    read from them anyway, and the pass's Runs-in-flight count still reads that list
+    in main.
+    """
+    if factory is None:
+        return None
+    listing = getattr(factory, "all_runs", None)
+    if not callable(listing):
+        return None
     try:
-        runs = factory.runs_in_flight() if factory is not None else None
+        rows = listing()
     except Exception:
-        runs = None
-    run_note = f"{len(runs)} Runs in flight" if runs is not None else "Archon's Runs could not be read"
+        return None
+    return rows if isinstance(rows, list) else None
+
+
+def run_stamp_key(run_id):
+    """The stamp key naming one Run's triage files: its id under a `run-` prefix, file-safe."""
+    return "run-" + re.sub(r"[^A-Za-z0-9_.-]", "-", str(run_id))
+
+
+def run_message_parts(message):
+    """(starting pane, Bead id) a Run's message names, as bin/finish reads them.
+
+    A Manager starts its Runs with "<pane> · <bead id>", so the pane is the first
+    field and the Bead the last. A message with no separator names no pane, and
+    its last field stands as the Bead only until the project's Beads say whether
+    such a Bead stands there at all.
+    """
+    text = str(message or "")
+    if " · " not in text:
+        return None, text.strip() or None
+    pane = text.split(" · ", 1)[0].strip()
+    bead = text.rpartition(" · ")[2].strip()
+    return (pane or None), (bead or None)
+
+
+def run_project(factory, row, pane_label):
+    """The project folder a Run belongs to, or None when it cannot be read.
+
+    The Run's working folder through bin/factory's pane reading — the synthetic
+    pane standing where the Run runs — so a Run worktree resolves to its main
+    checkout the way an Epic Manager's pane does; failing that, the listed
+    project its codebase name names; failing that, the working folder's own main
+    checkout.
+    """
+    if factory is None:
+        return None
+    synthetic = {"label": pane_label or "", "cwd": row.get("working_path") or None}
+    try:
+        project = factory.pane_project(synthetic)
+    except Exception:
+        project = None
+    if project:
+        return project
+    repo_name = str(row.get("codebase_name") or "").rsplit("/", 1)[-1]
+    if repo_name:
+        try:
+            repos = factory.listed_repos()
+        except Exception:
+            repos = []
+        for repo in repos or []:
+            try:
+                if factory.project_name(repo) == repo_name:
+                    return repo
+            except Exception:
+                continue
+    working = str(row.get("working_path") or "")
+    if working and os.path.isdir(working):
+        try:
+            return factory.main_checkout(working)
+        except Exception:
+            return working
+    return None
+
+
+def run_transcript_changed(factory, project, row):
+    """When a Run's transcript log last changed, as (moment, source), or (None, None) when neither reading answers.
+
+    The transcript file Archon's workflow get names, by its write time; where
+    that file cannot be read, the Run's last activity in Archon's list, which
+    Archon moves as the transcript moves.
+    """
+    run_id = str(row.get("id") or "")
+    detail = None
+    try:
+        detail = factory.archon_json(project, "workflow", "get", run_id, "--json")
+    except Exception:
+        detail = None
+    path = detail.get("transcript_path") if isinstance(detail, dict) else None
+    if isinstance(path, str) and path:
+        try:
+            return os.path.getmtime(path), f"its transcript log {path}"
+        except OSError:
+            pass
+    moment = moment_seconds(row.get("last_activity_at"))
+    if moment is not None:
+        return moment, "its last activity in Archon's Run list"
+    return None, None
+
+
+def notice_file_names(label, needle):
+    """Whether a pane's Notice file or its .held file holds a line naming needle.
+
+    A report kept in <pane>.held while its project stood below the priority floor
+    reaches the pane's next session from there, so a line naming the Run in either
+    file is that Run's Notice landed. A file that cannot be read holds no such line.
+    """
+    for suffix in (".md", ".held"):
+        try:
+            with open(os.path.join(NOTICES, f"{label}{suffix}"), encoding="utf8", errors="ignore") as notices:
+                if any(needle in line for line in notices):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def run_fault(factory, row, beads_by_project):
+    """The fault one Run stands in, as (fault, skip line), either of which may be None for silence.
+
+    Three states, each a fault no rule above fixes (fac-as77.104.7): Archon marks
+    the Run running while its transcript log has not changed for 60 minutes; the
+    Run is paused at a Human gate no open Ask in factory asks --open names; or the
+    Run ended between 10 minutes and 24 hours ago, completed or failed, while its
+    starting pane's Notice file and its .held file hold no line naming the Run.
+    A cancelled Run is silent, as is a Run naming no Bead among its project's
+    Beads (a research Run has none to comment a triage outcome on). An ended Run
+    whose message names no pane, or one named in either of its pane's files, is
+    done with before its project is ever resolved, and only an unnamed ended Run
+    inside that window pays for its project and Beads to be read. A project,
+    Beads list, Ask list or transcript log that cannot be read answers the skip
+    line, so the Run is left alone and logged rather than sent to triage on
+    evidence nobody read.
+    """
+    run_id = str(row.get("id") or "")
+    if not run_id or factory is None:
+        return None, None
+    status = str(row.get("status") or "")
+    workflow = str(row.get("workflow") or "unknown")
+    pane_label, bead = run_message_parts(row.get("user_message"))
+    # Only a state a rule below names can be a fault, and an ended Run is settled
+    # before its project is resolved: the pane its message names is read first,
+    # and that pane's Notice file and its .held file either name the Run — its
+    # ending landed, in the file or held for the next session — or the message
+    # names no pane at all, and either way the Run is done with at the cost of
+    # two file reads. Only an unnamed ended Run, and only one that ended between
+    # 10 minutes and 24 hours ago, goes on to have its project and Beads resolved
+    # below, so the work a pass spends on ended Runs does not grow with the Mac's
+    # history of them. A running or paused Run is one of the few in flight, so it
+    # resolves its project here as before.
+    ended_at = moment_seconds(row.get("completed_at"))
+    ended_in_window = (
+        status not in RUN_IN_FLIGHT_STATUSES
+        and status != "cancelled"
+        and ended_at is not None
+        and RUN_ENDED_NOTICE_WAIT_SECONDS < time.time() - ended_at <= RUN_ENDED_LOOKBACK_SECONDS
+    )
+    if status not in ("running", "paused") and not ended_in_window:
+        return None, None
+    if ended_in_window and (not pane_label or notice_file_names(pane_label, run_id)):
+        return None, None
+    project = run_project(factory, row, pane_label)
+    if not project:
+        return None, f"Run {run_id}'s project could not be read, so it was left alone"
+    beads = beads_for_project(factory, beads_by_project, project)
+    if not isinstance(beads, list):
+        return None, f"Run {run_id}'s project Beads could not be read, so it was left alone"
+    if not bead or bead not in {str(one.get("id")) for one in beads if isinstance(one, dict)}:
+        return None, None
+    now = time.time()
+    if status == "running":
+        changed, source = run_transcript_changed(factory, project, row)
+        if changed is None:
+            return None, f"Run {run_id}'s transcript log could not be read, so it was left alone"
+        age = now - changed
+        if age < RUN_TRANSCRIPT_STALE_SECONDS:
+            return None, None
+        fault_kind = "run-transcript-stale"
+        evidence = f"Archon marks it running while {source} has not changed for {int(age // 60)} minutes"
+    elif status == "paused":
+        asks = open_asks()
+        if asks is None:
+            return None, f"Run {run_id}'s open Asks could not be read, so it was left alone"
+        if any(isinstance(ask, dict) and ask.get("run") == run_id for ask in asks):
+            return None, None
+        fault_kind = "run-gate-unlisted"
+        evidence = "Archon marks it paused at a Human gate while no open Ask in factory asks --open names it"
+    else:
+        # The pre-filter above already read this ending, its age and its pane's
+        # Notice and .held files: this Run stands here only because neither file
+        # names it, so its project and Beads are the only reads still owed.
+        age = now - ended_at
+        fault_kind = "run-ended-no-notice"
+        evidence = f"Archon marks it {status}, ended {int(age // 60)} minutes ago, while {pane_label}'s Notice file and its .held file hold no line naming it"
+    fault = {
+        "run_id": run_id,
+        "workflow": workflow,
+        "status": status,
+        "fault_kind": fault_kind,
+        "signature": f"{fault_kind}:{status}",
+        "evidence": evidence,
+        "project": project,
+        "bead": bead,
+        "pane": pane_label,
+    }
+    return fault, None
+
+
+def triage_run_fault(fault, factory, beads_by_project=None):
+    """Hands one Run fault to a detached triage agent through the shared start.
+
+    The task names what fac-as77.104.7 requires — the Run's id, Workflow, Bead,
+    state and evidence — with the starting pane its message names and the Factory
+    project folder beside the target line its outcome is commented under, the
+    Bead itself. Nothing is resumed, cancelled, adopted or abandoned here: the
+    agent sends one Notice about the Run whose it is, and its Epic Manager
+    decides what happens to the Run itself.
+    """
+    run_id = fault["run_id"]
+    bead = fault["bead"]
+    evidence = fault["evidence"]
+    factory_folder = factory_project(factory) or "none"
+    sentence = f"Run {run_id} ({fault['workflow']}) for Bead {bead}: {evidence}"
+    task_text = (
+        "Task: Watchdog triage for one fault it cannot classify. Decide whose it is and send exactly one Notice, as your instructions say.\n"
+        f"Run: {run_id}\n"
+        f"Workflow: {fault['workflow']}\n"
+        f"Run state: {fault['status']} ({evidence})\n"
+        f"Run fault: {fault['fault_kind']}\n"
+        f"Starting pane: {fault['pane'] or 'none named in its message'}\n"
+        f"Run Bead: {bead}\n"
+        f"Target Bead or Epic: {bead}\n"
+        f"Project folder: {fault['project']}\n"
+        f"Factory project folder: {factory_folder}"
+    )
+    return start_triage(
+        {
+            "key": run_stamp_key(run_id),
+            "display": f"Run {run_id}",
+            "kind": "run",
+            "signature": fault["signature"],
+            "project": fault["project"],
+            "target": bead,
+            "evidence": evidence,
+            "fault": sentence,
+        },
+        task_text,
+        factory,
+        beads_by_project,
+    )
+
+
+def main(argv=None):
+    # The watchdog takes no argument: a person (or a script) typing one — `--help`
+    # included — gets the one usage line and no pass runs, so a stray argument can
+    # never set a real pass going by mistake.
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv:
+        print(USAGE, file=sys.stderr)
+        return 2
+    factory = factory_command()
+    # The count in flight stays on runs_in_flight's list, the one it has always
+    # named, so the log line counts what it counted before; the wider list is
+    # read only for the Run faults below, in read_all_runs.
+    try:
+        in_flight_rows = factory.runs_in_flight() if factory is not None else None
+    except Exception:
+        in_flight_rows = None
+    if in_flight_rows is not None:
+        run_note = f"{len(in_flight_rows)} Runs in flight"
+    else:
+        run_note = "Archon's Runs could not be read"
+    run_rows = read_all_runs(factory)
 
     panes = pane_list()
     if panes is None:
@@ -2359,12 +2713,35 @@ def main():
         restarted.append(line)
         log_line(line)
         note_fault("manager-pi-exited", label, fix)
+    # Every Run Archon lists, after every pane: a Run in a state no rule covers
+    # is handed to the same triage agent a pane fault goes to (fac-as77.104.7),
+    # once per Run id under the same bounds, and never resumed, cancelled,
+    # adopted or abandoned by the watchdog itself.
+    for row in run_rows or []:
+        if not isinstance(row, dict):
+            continue
+        fault, skip_line = run_fault(factory, row, beads_by_project)
+        if skip_line:
+            skipped.append(skip_line)
+            continue
+        if fault is None:
+            continue
+        outcome, line = triage_run_fault(fault, factory, beads_by_project)
+        if outcome in ("started", "failed"):
+            restarted.append(line)
+            log_line(line)
+        elif outcome == "running":
+            skipped.append(f"Run {fault['run_id']}'s fault was already handed to a triage agent that is still running, so it was not handed again")
+        elif outcome == "waiting":
+            skipped.append(line)
+        else:
+            skipped.append(line if line else f"Run {fault['run_id']}'s fault was already handed to a triage agent within 24 hours, so it was not handed again")
     for reason in skipped:
         log_line(f"watchdog pass: left alone {reason}")
     for chronic in chronic_lines:
         log_line(chronic)
     if not restarted and not skipped and not chronic_lines:
-        log_line(f"watchdog pass: nothing restarted (no Manager pane needing a restart, a nudge or a cancellation; {run_note})")
+        log_line(f"watchdog pass: nothing restarted (no Manager pane needing a restart, a nudge or a cancellation and no Run needing triage; {run_note})")
     return 0
 
 

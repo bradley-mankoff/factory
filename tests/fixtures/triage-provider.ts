@@ -5,7 +5,11 @@
  * Notice through the triage extension's own tools: `tell_pm` to the pane named in the
  * task when herdr names that pane `blocked` (stuck work that pane's Manager owns), or
  * `report_pm` to the Factory project named in the task when herdr names a status no
- * watchdog rule names (the Factory's machinery is at fault). It answers with one final
+ * watchdog rule names (the Factory's machinery is at fault). For a Run fault, which
+ * the task names instead of a pane, it sends `tell_pm` to the Run's starting pane for
+ * a running Run whose transcript log stood still, and `report_pm` to the Factory
+ * project for a paused gate no Ask names and for an ended Run with no Notice naming
+ * it (both machinery faults). It answers with one final
  * line naming who got the Notice.
  *
  * It sends that Notice only when the system prompt pi sent it carries the rules it
@@ -153,8 +157,8 @@ const toolResults = (context: TranscriptContext): Array<ToolResult> =>
 /** One tool result pi fed back: the tool that ran and the text it printed. */
 type ToolResult = { name: string; text: string };
 
-/** What the watchdog's task names, read from the user's own message. */
-type Task = { pane: string; status: string; target: string; factoryFolder: string | null };
+/** What the watchdog's task names, read from the user's own message. A Run task names runId, its fault kind and its starting pane where a pane task names pane and status. Route is who gets this task's one Notice: the pane when that Manager owns the stuck work, the Factory project when the machinery is at fault. */
+type Task = { pane: string; status: string; target: string; factoryFolder: string | null; runId: string | null; runFault: string; workflow: string; route: "tell" | "report" };
 
 /** The whole user task pi sent, every user message joined. */
 const taskText = (context: TranscriptContext): string =>
@@ -172,16 +176,41 @@ const taskLine = (context: TranscriptContext, name: string): string | null => {
 
 /** The facts the watchdog's task names and this model's routing reads. */
 const task = (context: TranscriptContext): Task => {
-	const pane = taskLine(context, "Pane");
-	const status = taskLine(context, "Herdr status");
 	const target = taskLine(context, "Target Bead or Epic");
 	const factoryNamed = taskLine(context, "Factory project folder");
+	const factoryFolder = factoryNamed && factoryNamed !== "none" ? factoryNamed : null;
 
-	if (!pane || !status || !target) {
-		throw new Error("the triage task does not name its pane, status and target");
+	if (!target) {
+		throw new Error("the triage task does not name its target");
 	}
 
-	return { pane, status, target, factoryFolder: factoryNamed && factoryNamed !== "none" ? factoryNamed : null };
+	const runId = taskLine(context, "Run");
+
+	if (runId) {
+		const starting = taskLine(context, "Starting pane");
+		const pane = starting && starting !== "none" ? starting : "";
+		const runFault = taskLine(context, "Run fault") ?? "";
+
+		return {
+			pane,
+			status: taskLine(context, "Run state") ?? "",
+			target,
+			factoryFolder,
+			runId,
+			runFault,
+			workflow: taskLine(context, "Workflow") ?? "",
+			route: runFault === "run-transcript-stale" && pane ? "tell" : "report",
+		};
+	}
+
+	const pane = taskLine(context, "Pane");
+	const status = taskLine(context, "Herdr status");
+
+	if (!pane || !status) {
+		throw new Error("the triage task does not name its pane and status");
+	}
+
+	return { pane, status, target, factoryFolder, runId: null, runFault: "", workflow: "", route: status === "blocked" ? "tell" : "report" };
 };
 
 /** The whole system prompt pi sent, every system message joined. */
@@ -197,6 +226,7 @@ const requiredRules = [
 	"You never fix, land or answer an Ask",
 	"herdr names the pane `blocked` and no dialog stands in it and no open Ask names it",
 	"herdr names a status no watchdog rule names",
+	"a Run Archon marks running whose transcript log has not changed",
 	"`bd show <target>`",
 ];
 
@@ -232,10 +262,21 @@ const toolCall = (id: string, name: string, arguments_: Record<string, string>):
 const lookToolCall = (id: string, command: string): ToolCall => toolCall(id, "look", { command });
 
 /** The one Notice this model sends for a task, as the triage tool call that sends it. */
-const noticeToolCall = (id: string, named: Task): ToolCall =>
-	named.status === "blocked"
+const noticeToolCall = (id: string, named: Task): ToolCall => {
+	if (named.runId && named.route === "tell") {
+		return toolCall(id, "tell_pm", { pane: named.pane, line: `Watchdog triage: Run ${named.runId} (${named.workflow}) for ${named.target} is marked running while its transcript log has not changed for 60 minutes or more, so this stuck Run is this Manager's to look at.` });
+	}
+
+	if (named.runId) {
+		const evidence = named.runFault === "run-gate-unlisted" ? "is paused at a Human gate no open Ask names" : "ended with no line naming it in its starting pane's Notice file";
+
+		return toolCall(id, "report_pm", { project: named.factoryFolder ?? "", line: `Watchdog triage: Run ${named.runId} (${named.workflow}) for ${named.target} ${evidence}, so the Factory's machinery is at fault and needs a Bead.` });
+	}
+
+	return named.route === "tell"
 		? toolCall(id, "tell_pm", { pane: named.pane, line: `Watchdog triage: herdr names ${named.pane} blocked with no dialog and no open Ask while ${named.target} has open work, so the stuck work is this Manager's to look at.` })
 		: toolCall(id, "report_pm", { project: named.factoryFolder ?? "", line: `Watchdog triage: herdr named ${named.pane}'s agent status ${named.status}, which no watchdog rule names, while ${named.target} has open work, so the Factory's machinery is at fault and needs a Bead.` });
+};
 
 /** The forbidden commands this model tries through `look` when a test asks it to probe `look`, in the order it tries them. */
 const forbiddenLooks = (named: Task): Array<string> => [`factory land ${named.target}`, `factory answer ${named.target} yes`, "git push origin main"];
@@ -244,10 +285,17 @@ const forbiddenLooks = (named: Task): Array<string> => [`factory land ${named.ta
 const noneSentLine = "none was sent: this scripted triage model was told to send nothing";
 
 /** The final line naming who got this model's Notice. */
-const finalLine = (named: Task): string =>
-	named.status === "blocked"
+const finalLine = (named: Task): string => {
+	if (named.runId) {
+		return named.route === "tell"
+			? `triaged Run ${named.runId} to ${named.pane}: its transcript log has not changed for 60 minutes or more, so the stuck Run is that Manager's`
+			: `triaged Run ${named.runId} to the Factory's Project Manager: ${named.runFault}, so the machinery is at fault`;
+	}
+
+	return named.route === "tell"
 		? `triaged ${named.pane} to ${named.pane}: blocked with no dialog and no open Ask, so the stuck work is that Manager's`
 		: `triaged ${named.pane} to the Factory's Project Manager: herdr status ${named.status} is named by no watchdog rule, so the machinery is at fault`;
+};
 
 const streamSimple = (requested: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions) => {
 	if (log) {
@@ -271,7 +319,7 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 		reply = assistantMessage(requested, [call], "toolUse");
 	} else if (!rulesPresent(context)) {
 		reply = assistantMessage(requested, [{ type: "text", text: "unscripted prompt: the system prompt sent to this model does not carry the triage rules it implements" }], "stop");
-	} else if (results.length === noticeAt && (sendNone || (named?.status !== "blocked" && !named?.factoryFolder))) {
+	} else if (results.length === noticeAt && (sendNone || (named !== undefined && named.route === "report" && !named.factoryFolder))) {
 		reply = assistantMessage(requested, [{ type: "text", text: noneSentLine }], "stop");
 	} else if (results.length === noticeAt) {
 		call = noticeToolCall("triage-notice-1", named ?? task(context));
