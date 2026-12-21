@@ -3464,17 +3464,23 @@ def find_run_scope():
     return None
 
 
-def runs_in_flight():
-    """Every Run Archon lists as running, paused or pending, or None when Archon cannot be read.
+def archon_runs_list(limit=None):
+    """Every Run row Archon's list answers with, across every project, or None when Archon cannot be read.
 
-    An install under a live Run breaks it: Archon snapshots a Run's Workflow at its
-    start, but the Run's nodes call the live helpers the install replaces, so a check
-    that cannot see the state refuses rather than guess. A Mac with no registered
-    project still gets an answer: Archon needs a git repository to run from, but
-    with `--all` it lists Runs across every project whatever folder it runs in
-    (verified against Archon 0.19.0 from an unregistered folder), so a throwaway
-    empty repository, removed as soon as Archon has answered, stands in for the
-    missing project instead of blaming Archon for a folder that is not there.
+    The one list both Runs reads share, so they cannot see different Runs: an install
+    under a live Run breaks it (Archon snapshots a Run's Workflow at its start, but
+    its nodes call the live helpers install replaces), so a check that cannot see
+    the state refuses rather than guess. A Mac with no registered project still
+    gets an answer: Archon needs a git repository to run from, but with `--all` it
+    lists Runs across every project whatever folder it runs in (verified against
+    Archon 0.19.0 from an unregistered folder), so a throwaway empty repository,
+    removed as soon as Archon has answered, stands in for the missing project
+    instead of blaming Archon for a folder that is not there. With no limit it is
+    the list runs_in_flight has always read, Archon's own cap and no `--limit`, so
+    install's guard sees the same Runs it saw before the wider read existed; with
+    a limit it is that many newest Runs, as all_runs asks for the hundred newest,
+    so a Run ended a little ago is still on it while a long-ended one has left it,
+    which the watchdog's ended-Run read relies on.
     """
     archon = find_archon()
     if not archon:
@@ -3494,10 +3500,11 @@ def runs_in_flight():
                 shutil.rmtree(throwaway_repo, ignore_errors=True)
             return None
         scope = throwaway_repo
+    list_args = [archon, "workflow", "runs", "--all", "--json"]
+    if limit is not None:
+        list_args += ["--limit", str(limit)]
     try:
-        result = subprocess.run(
-            [archon, "workflow", "runs", "--all", "--json"], cwd=scope, capture_output=True, text=True
-        )
+        result = subprocess.run(list_args, cwd=scope, capture_output=True, text=True)
     except OSError:
         return None
     finally:
@@ -3511,11 +3518,56 @@ def runs_in_flight():
         return None
     if not isinstance(runs, list):
         return None
+    return runs
+
+
+def runs_in_flight():
+    """Every Run Archon lists as running, paused or pending as (id, status) pairs, or None when Archon cannot be read.
+
+    On the list with no `--limit`, as it always read it, so the install and update
+    guards that ask it here see no more Runs than they saw before all_runs read wider.
+    """
+    runs = archon_runs_list()
+    if runs is None:
+        return None
     return [
         (str(one.get("id", "?")), str(one.get("status", "?")))
         for one in runs
         if isinstance(one, dict) and one.get("status") in ("running", "paused", "pending")
     ]
+
+
+def all_runs():
+    """Every Run Archon lists, in Archon's order, as the fields a reader of Runs needs, or None when Archon cannot be read.
+
+    The hundred newest Runs across every project, each normalised to its id, status,
+    Workflow, opening message, starting and ending moments, last activity, working
+    folder and codebase name, so the watchdog reads a Run it has never seen a pane
+    for the same way it reads one it has. A row naming no id is no Run and is left
+    out; a field Archon did not answer for is None, for the caller to leave that
+    Run alone rather than guess at it.
+    """
+    runs = archon_runs_list(100)
+    if runs is None:
+        return None
+    found = []
+    for one in runs:
+        if not isinstance(one, dict) or not one.get("id"):
+            continue
+        found.append(
+            {
+                "id": str(one.get("id")),
+                "status": str(one.get("status") or ""),
+                "workflow": str(one.get("workflow_name") or ""),
+                "user_message": str(one.get("user_message") or ""),
+                "started_at": one.get("started_at"),
+                "completed_at": one.get("completed_at"),
+                "last_activity_at": one.get("last_activity_at"),
+                "working_path": str(one.get("working_path") or ""),
+                "codebase_name": str(one.get("codebase_name") or ""),
+            }
+        )
+    return found
 
 
 def normalize_version(value):
