@@ -54,7 +54,9 @@ const wrapperArgs = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv
 		if (starts.length > runsBefore) {
 			const last = starts.at(-1) ?? "";
 
-			return last.slice(last.indexOf("args=") + "args=".length);
+			// The holder adds --detach so the Run is Archon's detached owner, which
+			// `archon workflow cancel` can stop; the test reads the caller's command.
+			return last.slice(last.indexOf("args=") + "args=".length).replace(/ --detach$/, "");
 		}
 
 		Atomics.wait(wait, 0, 0, 10);
@@ -220,6 +222,26 @@ const alive = (pid: number): boolean => {
 };
 
 /**
+ * Kill holders and the Archon calls they started, children first so none is orphaned,
+ * so none of them writes the Mac's files again.
+ */
+const killHolders = (pids: Array<number>): void => {
+	for (const pid of pids) {
+		try {
+			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
+		} catch {
+			// no children to stop
+		}
+
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// already gone
+		}
+	}
+};
+
+/**
  * Stop a Mac's detached holders and wait until none of them touches its files again, so
  * the cleanup removing the Mac races nothing: a waiter still polling recreates the queue
  * folder the removal just took, leaving a directory not empty. A start the stub Archon is
@@ -239,22 +261,8 @@ const stopWaiters = async (mac: Mac): Promise<void> => {
 
 	const queuePidsNow = queuePids(mac);
 
-	for (const pid of queuePidsNow) {
-		try {
-			process.kill(pid, "SIGTERM");
-		} catch {
-			// already gone
-		}
-	}
-
-	// A held Archon start is a child of its waiter; stop its process tree too.
-	for (const pid of queuePidsNow) {
-		try {
-			execFileSync("/usr/bin/pkill", ["-TERM", "-P", String(pid)], { stdio: "ignore" });
-		} catch {
-			// no children to stop
-		}
-	}
+	// A holder ignores SIGTERM once Archon accepted its Run, so cleanup stops it outright.
+	killHolders(queuePidsNow);
 
 	for (let tries = 0; tries < 500; tries++) {
 		if (!queuePids(mac).some(alive)) {return;}
@@ -264,28 +272,54 @@ const stopWaiters = async (mac: Mac): Promise<void> => {
 		});
 	}
 
-	for (const pid of [...queuePids(mac), ...queuePidsNow]) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// already gone
-		}
-	}
-
-	for (const pid of queuePidsNow) {
-		try {
-			execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(pid)], { stdio: "ignore" });
-		} catch {
-			// no children to stop
-		}
-	}
+	killHolders([...queuePids(mac), ...queuePidsNow]);
 };
 
 /** Stop a test Mac's detached holders, then remove it, so none recreates a folder
  * the removal just took. */
 const clearMac = async (mac: Mac): Promise<void> => {
 	await stopWaiters(mac);
-	rmSync(dirname(mac.home), { recursive: true, force: true });
+	removeMac(mac);
+};
+
+/**
+ * The same cleanup for a sync test: kill each holder standing in the queue, its
+ * children too, then remove the Mac. A detached holder outlives the wrapper call, so
+ * removing the folder under it races the files it still writes.
+ */
+const removeMac = (mac: Mac): void => {
+	const killed = new Set<number>();
+
+	for (let tries = 0; tries < 100; tries++) {
+		const pids = queuePids(mac).filter((pid) => !killed.has(pid) && alive(pid));
+
+		if (pids.length === 0) {break;}
+
+		for (const pid of pids) {
+			killed.add(pid);
+		}
+
+		killHolders(pids);
+
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+	}
+
+	// A child killed a moment ago may still be writing a log while the removal walks the
+	// folder, so a directory can gain an entry between its listing and its rmdir: retry
+	// until the writers are gone instead of failing on that race.
+	for (let tries = 0; ; tries++) {
+		try {
+			rmSync(dirname(mac.home), { recursive: true, force: true });
+
+			return;
+		} catch (error) {
+			const raced = error instanceof Error && "code" in error && error.code === "ENOTEMPTY";
+
+			if (tries >= 100 || !raced) {throw error;}
+
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+		}
+	}
 };
 
 /** Poll until Archon has been asked to start or resume the Run the test waits for. */
@@ -336,7 +370,7 @@ void test("install replaces a symlinked ~/.local/bin/archon rather than writing 
 		assert.ok(lstatSync(onPath(mac)).isSymbolicLink(), "~/.local/bin/archon is still a link");
 		assert.equal(realpathSync(onPath(mac)), realpathSync(installedWrapper(mac)), "the link resolves to the Factory's own wrapper");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -358,7 +392,7 @@ void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old wor
 			"the Run's base is the branch FACTORY_PM_BRANCH names",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -379,7 +413,7 @@ void test("WORKSPACE=worktree alone adds no --base, because no branch is named",
 			"the command passes through as it was given, with no --base invented",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -398,7 +432,7 @@ void test("the wrapper leaves an adopting Run alone when FACTORY_PM_BRANCH is se
 			"the adopting Run keeps the command its caller gave",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -417,7 +451,7 @@ void test("a --base the caller passed is kept, not doubled, when FACTORY_PM_BRAN
 			"a base the caller chose is not replaced",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -436,7 +470,7 @@ void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchange
 			"the command passes through as it was given",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -455,7 +489,7 @@ void test("in an EM's shell the wrapper starts a Run for a Bead two levels under
 			"the Run for the Epic's own Bead starts, on the Epic branch",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -472,7 +506,7 @@ void test("in an EM's shell the wrapper starts a Run for the Epic itself", () =>
 			"the Run for the Epic itself starts",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -489,7 +523,7 @@ void test("in an EM's shell the wrapper refuses a Run for a Bead outside its Epi
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");
 		assert.match(refused.stderr, /Project Manager plans other work/, "the refusal says the Project Manager plans other work");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -509,7 +543,7 @@ void test("in an EM's shell the wrapper refuses an adopting Run for a Bead outsi
 
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -532,7 +566,7 @@ void test("in an EM's shell the wrapper starts a research Run, whose message end
 			"the research Run starts",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -554,7 +588,7 @@ void test("outside an EM's shell the wrapper refuses nothing, even for another E
 			"the command passes through as it was given",
 		);
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -577,7 +611,7 @@ void test("in an EM's shell the wrapper refuses rather than guess when bd cannot
 		assert.match(refused.stderr, /fac-epic\.1/, "the refusal names the Bead");
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -593,7 +627,7 @@ void test("a Run start beyond the Profile's MAX_RUNS returns at once queued, and
 
 		const holding = runWrapper(mac, ["workflow", "run", "factory-research", "--detach", "pm-repo · fac-epic.1"], env);
 		assert.equal(holding.status, 0, "the holding start returns at once, well");
-		assert.match(holding.stderr, /started factory-research Run for Bead fac-epic\.1, holding a Run slot/, "the first start says it started holding a slot");
+		assert.match(holding.stderr, /started factory-research Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111, holding a Run slot/, "the first start says it started holding a slot, naming its Run");
 		await untilStarted(mac, "args=workflow run factory-research");
 
 		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
@@ -604,12 +638,13 @@ void test("a Run start beyond the Profile's MAX_RUNS returns at once queued, and
 		assert.match(queued.stderr, /its log is at /, "the returned line names the holder's log");
 		assert.equal(startedRuns(mac), 1, "Archon was not asked to start the waiting Run");
 
-		// The holding Run ends; its holder dies with its Archon call, freeing the slot.
+		// The holding Run's holder is killed: SIGKILL cannot be caught, so the operating
+		// system frees the slot at once (its Run keeps building uncounted in the stub).
 		// Queue entries stand in asking order, so the first holder pid is the running one.
 		const holdingPid = queuePids(mac)[0];
 		assert.ok(holdingPid, "the holding start left a holder");
 
-		try { process.kill(holdingPid, "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(holdingPid, "SIGKILL"); } catch { /* already gone */ }
 
 		await waitFor(() => startedRuns(mac) >= 2, "started the waiting Run");
 
@@ -641,7 +676,7 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 		assert.match(high.stderr, /place 1 of 2 in the queue/, "the P0 start stands ahead of the earlier P2 start");
 
 		// Freeing the holding Run lets the P0 start in, and only the P0 start.
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1.1");
 		assert.equal(startedRuns(mac), 2, "only the P0 start has started");
@@ -651,8 +686,9 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 
 		// The running holder is the P0 start's: kill it, and the P2 start takes the slot.
 		// queuePids sorts entries by the order they asked, and the P0 holder asked
-		// second, so it is the last of the two standing holders. SIGKILL frees the slot
-		// at once, where a forwarded SIGTERM can leave the stub's sleep holding it.
+		// second, so it is the last of the two standing holders. SIGKILL is used because
+		// it frees the slot at once, leaving that Run building uncounted: this test frees
+		// a slot, not stops a Run, which `archon workflow cancel` does.
 		// A holder can still be standing up when first read, so kill until a third
 		// start lands rather than trusting one reading.
 		for (let tries = 0; tries < 100 && startedRuns(mac) < 3; tries++) {
@@ -662,15 +698,13 @@ void test("a P0 start overtakes an earlier P2 one in the queue", async () => {
 			const holderPid = standingPids.at(-1) ?? 0;
 
 			if (holderPid > 0 && standingPids.length === 2) {
-				try { execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(holderPid)], { stdio: "ignore" }); } catch { /* no children */ }
-
-				try { process.kill(holderPid, "SIGKILL"); } catch { /* already gone */ }
+				killHolders([holderPid]);
 			}
 
 			await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
 		}
 
-		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1\n");
+		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1 --detach");
 		assert.equal(startedRuns(mac), 3, "the P2 start started second");
 	} finally {
 		await clearMac(mac);
@@ -695,7 +729,7 @@ void test("an adopting start queues behind a running one and starts by itself wh
 		assert.match(queued.stderr, /held by factory-build Run for Bead fac-epic\.1/, "the returned line names the Run holding the slot");
 		assert.equal(startedRuns(mac), 1, "Archon was not asked to start the adopting Run yet");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		await untilStarted(mac, "args=workflow run factory-build --adopt withheld-1");
 		assert.equal(startedRuns(mac), 2, "the adopting start is the one that started");
@@ -716,7 +750,7 @@ void test("a fifth start is queued while four holders run, so no two starts take
 		for (let slot = 0; slot < 4; slot++) {
 			const started = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
 			assert.equal(started.status, 0, "a start under the cap returns at once, well");
-			assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1, holding a Run slot/, "each start under the cap says it started");
+			assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111, holding a Run slot/, "each start under the cap says it started, naming its Run");
 		}
 
 		await untilStarted(mac, "args=workflow run factory-build");
@@ -759,7 +793,7 @@ void test("a resume beyond the cap is queued and starts by itself when a slot fr
 		assert.match(queued.stderr, /held by factory-build Run for Bead fac-epic\.1/, "the returned line names the Run holding the slot");
 		assert.equal(resumedRuns(mac), 0, "Archon was not asked to resume a Run yet");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		await untilStarted(mac, "args=workflow resume 77777777-9999");
 		assert.equal(resumedRuns(mac), 1, "the resumed Run reached Archon once the slot freed");
@@ -894,11 +928,12 @@ void test("the glossary defines a building slot by the Profile's MAX_RUNS", () =
 	assert.match(glossary, /^- \*\*Run slot\*\*:.*MAX_RUNS/m, "a run slot is one of the MAX_RUNS building Runs a Mac allows at once");
 });
 
-void test("a holder killed mid-Run frees its slot, and a killed waiter does not block those behind it", async () => {
-	// MAX_RUNS=1 with one holder running and two starts queued: killing the running
-	// holder frees the slot at once, so the queue head starts. Killing that new holder
-	// frees its slot too, so the adopting start behind it starts in its turn: a dead
-	// holder blocks nobody (fac-as77.105.1).
+void test("a SIGKILLed holder frees its slot, leaving its Run building uncounted, and a killed waiter does not block those behind it", async () => {
+	// MAX_RUNS=1 with one holder running and two starts queued: SIGKILL cannot be
+	// caught, so the operating system frees the slot at once while the Run keeps
+	// building uncounted (`archon workflow cancel` is the way to stop a Run), and the
+	// queue head starts. Killing that new holder frees its slot too, so the adopting
+	// start behind it starts in its turn: a dead holder blocks nobody (fac-as77.105.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -946,7 +981,7 @@ void test("a queued start Archon refuses leaves a Notice naming the error and th
 		assert.equal(queued.status, 0, "the queued call returns at once, well");
 		assert.match(queued.stderr, /queued for a free Run slot/, "the start waited for the slot");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
 		const refusal = /Archon never started factory-build Run for Bead fac-epic\.1 after it was queued/;
@@ -1013,7 +1048,7 @@ void test("a refused gate answer exits nonzero with Archon's refusal, so factory
 		assert.match(refused.stderr, /stub Archon refuses this call/, "Archon's refusal reaches the caller");
 		assert.doesNotMatch(refused.stdout, /Approved workflow/, "nothing says the gate was answered");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
@@ -1031,17 +1066,17 @@ void test("a start whose Archon call ends before the first poll says started, no
 		});
 
 		assert.equal(started.status, 0, "the start returns well");
-		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1, holding a Run slot/, "the starter says started");
+		assert.match(started.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111, holding a Run slot/, "the starter says started, naming its Run");
 		assert.doesNotMatch(started.stderr, /queued/, "a call that ended is never reported as queued");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		removeMac(mac);
 	}
 });
 
 void test("a start that lands leaves no log behind in the queue folder", async () => {
-	// A start under the cap goes to its holder, whose log is removed when the start's
-	// Archon call ends well, so the queue folder holds no growing pile of one log per
-	// start (fac-as77.105.1).
+	// A start under the cap goes to its holder, whose log is removed once Archon
+	// accepted the call, while the Run still waits, so the queue folder holds no
+	// growing pile of one log per start (fac-as77.105.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1049,19 +1084,19 @@ void test("a start that lands leaves no log behind in the queue folder", async (
 			PATH: bdOnPath(mac),
 			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
 			FACTORY_RUN_POLL_SECONDS: "0.05",
-			ARCHON_STUB_SLOW_SECONDS: "1",
+			ARCHON_STUB_SLOW_SECONDS: "8",
 		});
 
 		assert.equal(started.status, 0, "the starting call returns at once, well");
-		assert.match(started.stderr, /its log is at /, "the returned line names the holder's log");
+		assert.doesNotMatch(started.stderr, /its log is at /, "the started line names no log, which the holder removes once Archon accepted the call");
 
 		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1");
 		assert.equal(startedRuns(mac), 1, "the start reached Archon");
-		assert.ok(queueLogs(mac).length > 0, "the holder's log stands while its call runs");
+		assert.ok(queuePids(mac).some(alive), "the holder still waits on the Run");
 
-		await waitFor(() => queueLogs(mac).length === 0, "removed the holder's log once the start's call ended well");
+		await waitFor(() => queueLogs(mac).length === 0, "removed the holder's log once Archon accepted the start");
 
-		assert.deepEqual(queueLogs(mac), [], "no holder log is left behind once the start's call ends well");
+		assert.deepEqual(queueLogs(mac), [], "no holder log is left behind once the start is accepted");
 	} finally {
 		await clearMac(mac);
 	}
@@ -1091,7 +1126,7 @@ void test("a holder's mark does not reach the Run it starts", async () => {
 		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
 		assert.equal(queued.status, 0, "the start beyond the cap returns queued");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		await waitFor(() => startedRuns(mac) >= 2, "started the queued Run");
 
@@ -1104,9 +1139,8 @@ void test("a holder's mark does not reach the Run it starts", async () => {
 });
 
 void test("a Run paused at a Human gate holds no slot, and its resume takes a slot like any start", async () => {
-	// MAX_RUNS=1: a start's holder takes the slot and its Archon call pauses at once,
-	// as a foreground call does at a Human gate, so no holder is left holding the
-	// slot. The next start therefore takes the free slot at once rather than queueing,
+	// MAX_RUNS=1: a start's holder takes the slot and the Run pauses at once at a Human
+	// gate, which the holder's wait reports, so no holder is left holding the slot. The next start therefore takes the free slot at once rather than queueing,
 	// and resuming the paused Run queues behind it like any start (fac-as77.105.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
@@ -1132,7 +1166,7 @@ void test("a Run paused at a Human gate holds no slot, and its resume takes a sl
 			ARCHON_STUB_SLOW_SECONDS: "8",
 		});
 
-		assert.match(next.stderr, /started factory-build Run for Bead fac-epic\.1, holding a Run slot/, "the next start takes the freed slot at once");
+		assert.match(next.stderr, /started factory-build Run for Bead fac-epic\.1 as Run 11111111-1111-1111-1111-111111111111, holding a Run slot/, "the next start takes the freed slot at once");
 
 		const resume = runWrapper(mac, ["workflow", "resume", "77777777-9999"], {
 			...env,
@@ -1180,9 +1214,10 @@ void test("approving a Human gate at the cap goes straight to Archon and takes n
 });
 
 void test("a Run Archon accepted and then failed sends no refusal Notice and keeps no log", async () => {
-	// The holder runs the Archon call in the foreground for the Run's whole life, so a
-	// call that fails after Archon accepted it is that Run failing, which bin/finish
-	// already reports: the holder sends nothing and drops its log (fac-as77.105.1).
+	// The holder starts the Run under Archon's detached owner and waits on it for the
+	// Run's whole life, so a call that fails after Archon accepted it is that Run
+	// failing, which bin/finish already reports: the holder sends nothing and drops its
+	// log (fac-as77.105.1).
 	const mac = installedMac("MAX_RUNS=1\n");
 
 	try {
@@ -1246,7 +1281,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 		assert.equal(next.status, 0, "the next start returns at once, not jammed behind the killed starter");
 		assert.match(next.stderr, /queued for a free Run slot/, "the next start queues behind the standing holders");
 
-		try { process.kill(queuePids(mac)[0], "SIGTERM"); } catch { /* already gone */ }
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
 
 		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1.1");
 
@@ -1256,9 +1291,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 			const standing = queuePids(mac).filter(alive);
 
 			if (standing.length === 2) {
-				try { execFileSync("/usr/bin/pkill", ["-KILL", "-P", String(standing[0])], { stdio: "ignore" }); } catch { /* no children */ }
-
-				try { process.kill(standing[0], "SIGKILL"); } catch { /* already gone */ }
+				killHolders([standing[0]]);
 			}
 
 			await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
@@ -1266,6 +1299,173 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 
 		await untilStarted(mac, "args=workflow run factory-build --adopt withheld-1");
 		assert.ok(startedRuns(mac) >= 3, "the start behind the killed starter's started in its turn");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a Run started through the wrapper is cancellable: its detached owner takes the cancel, and its holder lets the slot go", async () => {
+	// The holder starts the Run under Archon's detached owner, never as a foreground
+	// call `archon workflow cancel` refuses, and waits on it: the cancel reaches Archon
+	// itself, and the holder frees the slot when the Run is gone (fac-as77.105.1).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const cancelFile = join(dirname(mac.home), "cancelled");
+		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", ARCHON_STUB_CANCEL_FILE: cancelFile });
+
+		const started = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		assert.equal(started.status, 0, "the start returns at once, well");
+		await untilStarted(mac, "args=workflow run factory-build");
+		assert.match(callsTo(mac, "workflow run")[0] ?? "", /--detach$/, "the holder hands Archon a detached start, whose owner cancel can stop");
+
+		const cancel = runWrapper(mac, ["workflow", "cancel", "11111111-1111-1111-1111-111111111111"], env);
+		assert.equal(cancel.status, 0, "the cancel returns well");
+		assert.match(logOf(mac.logs.archon), /args=workflow cancel 11111111-1111-1111-1111-111111111111/, "Archon took the cancel itself, not a queue");
+
+		await waitFor(() => !queuePids(mac).some(alive), "let go of the slot once the Run was cancelled");
+
+		const next = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		assert.match(next.stderr, /holding a Run slot/, "the next start takes the freed slot at once");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a holder told to stop after acceptance ignores the signal, keeping its Run building and its slot", async () => {
+	// A logout or restart sends SIGTERM, and sometimes SIGINT or SIGHUP, to every
+	// process. The Run belongs to Archon's detached owner, and a cancelled Run cannot
+	// be resumed while one whose process died with the Mac can, so the holder ignores
+	// those signals once Archon accepted the Run: it cancels nothing and keeps its slot
+	// until the Run itself ends. `archon workflow cancel` is the way to stop a Run
+	// (fac-as77.105.1).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const statusFile = join(dirname(mac.home), "running");
+		writeFileSync(statusFile, "");
+		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", ARCHON_STUB_STATUS_FILE: statusFile });
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], env);
+		assert.match(queued.stderr, /queued for a free Run slot/, "the second start waits for the slot");
+
+		const holderPid = queuePids(mac)[0] ?? 0;
+		assert.ok(holderPid > 0 && alive(holderPid), "the Run's holder stands in the queue");
+
+		for (const signalName of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+			try { process.kill(holderPid, signalName); } catch { /* already gone */ }
+		}
+
+		// The Run is still listed running, so the holder must still hold its slot: give
+		// the signals time to land, then check it is still standing.
+		await new Promise<void>((resolve) => { setTimeout(resolve, 500); });
+		assert.ok(alive(holderPid), "the holder ignored the stop signals");
+		assert.equal(callsTo(mac, "workflow cancel").length, 0, "the holder cancelled nothing");
+		assert.equal(startedRuns(mac), 1, "the queued start stays queued while the Run is still listed running");
+
+		rmSync(statusFile, { force: true });
+
+		await untilStarted(mac, "args=workflow run factory-build pm-repo · fac-epic.1.1");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a queued start tells the pane its Run id once its holder starts it", async () => {
+	// The call that queued a start returns with no Run id; when its holder finally
+	// starts it, it leaves the pane a line naming the Run, so the Manager can record
+	// the Run without re-issuing the start (fac-as77.105.1).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", ARCHON_STUB_SLOW_SECONDS: "8", FACTORY_PM_AGENT: "pm-repo" });
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+
+		const queued = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		assert.match(queued.stderr, /queued for a free Run slot/, "the second start is queued");
+		assert.doesNotMatch(queued.stderr, /as Run /, "a queued call knows no Run id yet");
+
+		try { process.kill(queuePids(mac)[0], "SIGKILL"); } catch { /* already gone */ }
+
+		const notices = join(mac.home, ".local", "share", "factory", "notices", "pm-repo.md");
+		const line = /now Run 11111111-1111-1111-1111-111111111111, holding a Run slot/;
+		let notice = "";
+
+		for (let tries = 0; tries < 1000 && !line.test(notice); tries++) {
+			notice = existsSync(notices) ? readFileSync(notices, "utf8") : "";
+			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
+		}
+
+		assert.match(notice, line, "the pane was told which Run its queued start became");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a newcomer with unread priorities does not sort ahead of a known waiter", async () => {
+	// A P3 start waits behind a running holder. A newcomer whose bd lookup is slow would
+	// sort ahead of it on its placeholder P2/P2 and start first; until its priorities are
+	// read it waits behind the known waiter, so the P3 start keeps place 1 while the
+	// lookup runs and is pushed to place 2 only after it (fac-as77.105.1).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const env = queueEnv(mac, { FACTORY_RUN_POLL_SECONDS: "0.05", ARCHON_STUB_SLOW_SECONDS: "8" });
+
+		runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1"], env);
+		await untilStarted(mac, "args=workflow run factory-build");
+
+		const known = runWrapper(mac, ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-other"], env);
+		assert.match(known.stderr, /place 1 of 1 in the queue/, "the P3 start waits alone");
+		const knownLog = queueLogs(mac).at(-1) ?? "";
+		const knownText = (): string => readFileSync(join(queueDirOf(mac), knownLog), "utf8");
+
+		const newcomerEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "2" };
+		delete newcomerEnv.WORKSPACE;
+		delete newcomerEnv.FACTORY_PM_BRANCH;
+		delete newcomerEnv.FACTORY_EM_EPIC;
+		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: newcomerEnv });
+
+		const entryCount = (): number => readdirSync(queueDirOf(mac)).filter((name) => /^\d{8}-\d+$/.test(name)).length;
+
+		for (let tries = 0; tries < 1000 && entryCount() < 3; tries++) {
+			await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
+		}
+
+		assert.equal(entryCount(), 3, "the newcomer's holder stands in the queue");
+		assert.doesNotMatch(knownText(), /place 2 of 2/, "the known waiter is not pushed behind the newcomer before its priorities are read");
+
+		await waitFor(() => /place 2 of 2/.test(knownText()), "the P0 newcomer sorted ahead once its priority was read");
+	} finally {
+		await clearMac(mac);
+	}
+});
+
+void test("a resume asked with --json is accepted from Archon's own line, never read as refused", async () => {
+	// Archon's --json resume prints no "Resuming workflow:" line, so a holder judging it
+	// by that line would call it refused and leave a false Notice. The holder asks for
+	// Archon's acceptance in the form it can read whatever the caller passed, so a
+	// --json resume starts and says started (fac-as77.105.1).
+	const mac = installedMac("MAX_RUNS=1\n");
+
+	try {
+		const started = runWrapper(mac, ["workflow", "resume", "77777777-9999", "--json"], {
+			PATH: bdOnPath(mac),
+			FACTORY_RUN_QUEUE_DIR: queueDirOf(mac),
+			FACTORY_RUN_POLL_SECONDS: "0.05",
+			FACTORY_PM_AGENT: "pm-repo",
+			ARCHON_STUB_GET_JSON: JSON.stringify({ id: "77777777-9999", user_message: "pm-repo · fac-epic.1" }),
+		});
+
+		assert.equal(started.status, 0, "the --json resume returns well");
+		assert.match(started.stderr, /started resume of Run 77777777 as Run 77777777-9999, holding a Run slot/, "the resume is reported started, naming its Run");
+		assert.doesNotMatch(started.stderr, /never started|refused/, "nothing calls the --json resume refused");
+		assert.match(logOf(mac.logs.archon), /args=workflow resume 77777777-9999 --detach/, "the holder asked Archon in the form it can read, without the caller's --json");
 	} finally {
 		await clearMac(mac);
 	}

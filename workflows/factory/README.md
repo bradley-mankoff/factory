@@ -54,9 +54,9 @@ archon workflow run factory-build --adopt <withheld run id> --detach "$FACTORY_P
 
 At the Mac's building cap (the Profile's `MAX_RUNS`, four when it names none) that call,
 like every start and resume, instead returns after its holder reports its place, saying the start is queued, its
-place and which starts hold the slots, and its detached holder, running the Archon call
-in the foreground under a slot lock, starts it by itself when a slot frees — a queued
-line is the second pass started-and-waiting, not one to re-issue. The line names the
+place and which starts hold the slots, and its detached holder starts it by itself
+when a slot frees, leaving a Notice in the starting pane naming the Run id once it does
+— a queued line is the second pass started-and-waiting, not one to re-issue. The line names the
 holder's log, which the holder removes once Archon accepted the call, even when the Run
 later fails, and keeps only when Archon refused it, a later refusal leaving a Notice in
 the starting pane that names it and that log (fac-as77.105.1).
