@@ -52,6 +52,8 @@ type RunningFullCheck = {
 	done: Promise<Outcome>;
 	/** Everything the helper has printed to its stderr so far, so a test can release a holder once a waiter has said it is waiting. */
 	stderrSoFar: () => string;
+	/** Stop the helper with SIGTERM, the way a Run being ended stops its check. */
+	stop: () => void;
 };
 
 /** Run bin/full-check with a label and a stub check command, the way a shell node runs it. */
@@ -69,24 +71,25 @@ const runFullCheck = (mac: Mac, label: string, command: string, env: Record<stri
 	// its node empty, as a caller env layered over this one still may (fac-as77.73.2).
 	delete childEnv.FULL_CHECK_NODE;
 
-	const done = new Promise<Outcome>((resolve, reject) => {
-		const child = spawn(helper, [label, command], {
-			cwd,
-			env: { ...childEnv, ...env },
-		});
+	const child = spawn(helper, [label, command], {
+		cwd,
+		env: { ...childEnv, ...env },
+	});
 
-		let stdout = "";
-		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString();
-		});
-		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString();
-		});
+	let stdout = "";
+	child.stdout.on("data", (chunk: Buffer) => {
+		stdout += chunk.toString();
+	});
+	child.stderr.on("data", (chunk: Buffer) => {
+		stderr += chunk.toString();
+	});
+
+	const done = new Promise<Outcome>((resolve, reject) => {
 		child.on("error", reject);
 		child.on("close", (status) => resolve({ status, stdout, stderr }));
 	});
 
-	return { done, stderrSoFar: () => stderr };
+	return { done, stderrSoFar: () => stderr, stop: () => { child.kill("SIGTERM"); } };
 };
 
 /** The starts and ends a stub check wrote to its log, one per line. */
@@ -586,6 +589,118 @@ void test("a full check outside any Run writes no events file, even while it wai
 		assert.equal(existsSync(join(mac.artifacts, "full-check-events")), false, "outside a Run no waiting or ended line is written anywhere");
 	} finally {
 		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a full check stopped with SIGTERM while it waits for a held slot writes an ended line marked stopped, saves its output, and its last line says it was stopped, not that it failed", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const log = join(mac.dir, "events.log");
+	const releaseHolder = join(mac.dir, "release-holder");
+	const holderArtifacts = join(mac.dir, "holder-artifacts");
+	mkdirSync(holderArtifacts, { recursive: true });
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const holder = runFullCheck(mac, "holder check", blockedCheck("holder", log, releaseHolder), { WORKFLOW_ID: "run-holder", ARTIFACTS_DIR: holderArtifacts });
+		running.push(holder);
+		await until(() => events(log).includes("start holder"), "the holder to take the slot");
+
+		const waiter = runFullCheck(mac, "checks", String.raw`printf 'the waiting check ran\n'`, { WORKFLOW_ID: "run-waiter", FULL_CHECK_NODE: "checks" });
+		running.push(waiter);
+		await until(() => fullCheckEvents(mac.artifacts).some((event) => event.event === "waiting"), "the waiting check to write its waiting line");
+
+		waiter.stop();
+		const stopped = await waiter.done;
+
+		assert.notEqual(stopped.status, 0, "a stopped check does not pass");
+		const lines = fullCheckEvents(mac.artifacts);
+		assert.equal(lines.length, 2, "the waiting line and the ended line stand together");
+		const [waiting, ended] = lines;
+		assert.equal(ended.event, "ended");
+		assert.equal(ended.node, "checks", "the ended line names the node");
+		assert.equal(ended.label, "checks", "the ended line names the label");
+		assert.equal(ended.run, "run-waiter", "the ended line names the Run");
+		assert.equal(ended.wait_began, waiting.wait_began, "the ended line carries the time the wait began from the waiting line");
+		assert.match(String(ended.wait_ended), isoUtc, "the ended line names the time the wait ended");
+		assert.match(String(ended.check_ended), isoUtc, "the ended line names the time the check ended");
+		assert.equal(ended.result, "stopped", "the ended line says the check was stopped, not that it failed");
+
+		assert.equal(existsSync(join(mac.artifacts, "checks-output")), true, "the step's output file exists");
+		const shown = (stopped.stdout + stopped.stderr).split("\n").filter(Boolean);
+		assert.match(shown.at(-1) ?? "", /stopped/, "the last output line says the check was stopped");
+		assert.doesNotMatch(shown.at(-1) ?? "", /failed/, "the last output line does not say the check failed");
+	} finally {
+		writeFileSync(releaseHolder, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a full check stopped with SIGTERM while the check command runs writes an ended line marked stopped, saves the output it has, and its last line says it was stopped, not that it failed", async () => {
+	const mac = makeMac(null);
+	const log = join(mac.dir, "events.log");
+	const release = join(mac.dir, "release-stopped");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		const stoppedCheck = `printf 'partial output before the stop\\n'; printf '%s\\n' 'start stopped' >> '${log}'; while [ ! -f '${release}' ]; do sleep 0.05; done`;
+		const runningCheck = runFullCheck(mac, "checks", stoppedCheck, { WORKFLOW_ID: "run-stopped", FULL_CHECK_NODE: "checks" });
+		running.push(runningCheck);
+		await until(() => events(log).includes("start stopped"), "the check to start running");
+
+		runningCheck.stop();
+		const stopped = await runningCheck.done;
+
+		assert.notEqual(stopped.status, 0, "a stopped check does not pass");
+		const lines = fullCheckEvents(mac.artifacts);
+		assert.equal(lines.length, 1, "only the ended line stands");
+		const [ended] = lines;
+		assert.equal(ended.event, "ended");
+		assert.equal(ended.node, "checks", "the ended line names the node");
+		assert.equal(ended.label, "checks", "the ended line names the label");
+		assert.equal(ended.run, "run-stopped", "the ended line names the Run");
+		assert.equal(ended.wait_began, null, "the ended line records no wait began");
+		assert.match(String(ended.check_ended), isoUtc, "the ended line names the time the check ended");
+		assert.equal(ended.result, "stopped", "the ended line says the check was stopped, not that it failed");
+
+		const saved = readFileSync(join(mac.artifacts, "checks-output"), "utf8");
+		assert.match(saved, /partial output before the stop/, "the saved file holds what the check printed before it was stopped");
+		const shown = (stopped.stdout + stopped.stderr).split("\n").filter(Boolean);
+		assert.match(shown.at(-1) ?? "", /stopped/, "the last output line says the check was stopped");
+		assert.doesNotMatch(shown.at(-1) ?? "", /failed/, "the last output line does not say the check failed");
+	} finally {
+		writeFileSync(release, "");
+		await Promise.allSettled(running.map((check) => check.done));
+		mac.remove();
+	}
+});
+
+void test("a full check stopped while the check runs exits 128 plus the signal, even when the check traps the signal and exits 1", async () => {
+	const mac = makeMac(null);
+	const started = join(mac.dir, "started");
+	const running: Array<RunningFullCheck> = [];
+
+	try {
+		// A check that traps the signal and decides to exit 1 on its own: the helper was still
+		// stopped, so its status must not be the check's 1, which a caller reads as a failed check.
+		// Its loop is bounded so a helper that never gets the signal ends the test instead of hanging it.
+		const trappingCheck = `trap 'exit 1' TERM; touch '${started}'; i=0; while [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done`;
+		const runningCheck = runFullCheck(mac, "checks", trappingCheck, { WORKFLOW_ID: "run-trapped", FULL_CHECK_NODE: "checks" });
+		running.push(runningCheck);
+		await until(() => existsSync(started), "the check to start running");
+
+		runningCheck.stop();
+		const stopped = await runningCheck.done;
+
+		assert.equal(stopped.status, 143, "a stopped helper exits 128 plus SIGTERM, whatever its check exited with");
+		const [ended] = fullCheckEvents(mac.artifacts);
+		assert.equal(ended.result, "stopped", "the ended line says the check was stopped");
+		const shown = (stopped.stdout + stopped.stderr).split("\n").filter(Boolean);
+		assert.match(shown.at(-1) ?? "", /stopped/, "the last output line says the check was stopped");
+		assert.doesNotMatch(shown.at(-1) ?? "", /failed/, "the last output line does not say the check failed");
+	} finally {
 		await Promise.allSettled(running.map((check) => check.done));
 		mac.remove();
 	}

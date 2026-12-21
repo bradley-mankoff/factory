@@ -239,7 +239,9 @@ for bead in beads:
 # fail <output> <reason>: show the end of what the command printed, where the reason is,
 # then refuse, so a failure reads as one message instead of a bare exit. For the check
 # below the output already ends with bin/full-check's line naming the file holding the
-# check's whole output, so the refusal names that file too (fac-as77.67.1).
+# check's whole output, so the refusal names that file too (fac-as77.67.1). A squash
+# check stopped by a signal (128 plus the signal) refuses in those words below, so the
+# refusal says the check was stopped rather than that it failed (fac-9d33).
 fail() {
 	printf '%s\n' "$1" | tail -40 >&2
 	refuse "$2"
@@ -602,7 +604,22 @@ squash)
 		# The caller names the node this landing runs in through FULL_CHECK_NODE (`land`,
 		# `land-hold` or, through `factory land`, `land-epic`), which this call inherits, so
 		# the squash check's full-check-events lines record that node (fac-as77.73.1).
+		# The squash check runs through bin/full-check in a command substitution of this
+		# shell: a signal that ends the Run reaches this shell and the helper together, so
+		# around this call only, this shell ignores the termination signals and only the
+		# helper, which forwards the signal to the check, ends the check. The landing then
+		# refuses in stopped words rather than dying with no refusal at all (fac-9d33). A
+		# trap in the substitution itself would not survive into the helper, so it stands
+		# here, where bin/land's own shell receives the signal, and is reset right after,
+		# so the steps before and after this call keep the signals a person's Ctrl-C gives
+		# them. A stopped helper is read from its own last line, not a range of exit codes,
+		# which a check killed by a signal would also fall in.
+		trap '' TERM INT HUP
 		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+		trap - TERM INT HUP
+		if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then
+			fail "$out" "the check was stopped before it finished on the squashed tree, so $base is not pushed"
+		fi
 		if [ "$check_status" -ne 0 ]; then
 			if [ "$check_status" -eq 127 ]; then
 				# The shell's prefix is whatever it likes before the command's name: `sh: npm:` for a
