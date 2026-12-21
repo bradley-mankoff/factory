@@ -86,10 +86,13 @@ PROJECTS_DIR=$HOME/Projects
 # start the herdr server and the Beads board at login, refresh both Factory pi
 # folders' model catalogs hourly, so the Runs' catalog stays as fresh as the
 # Managers' (fac-as77.52), and run the watchdog every 2 minutes, which restarts a
-# Manager whose pi has exited (fac-as77.104.1), `archon-web` writes the launchd
-# job factory.archon-web that runs Archon's web server through the Factory's archon
-# wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16), and `hub` writes the launchd job factory.hub that runs the hub page's
+# Manager whose pi has exited with work open, or whose turns all failed with work
+# open or a Notice that has waited, and nudges one idle with a Notice that has
+# waited longer than one pass (fac-as77.104.1, fac-as77.104.2), `archon-web` writes
+# the launchd job factory.archon-web that runs Archon's web server through the
+# Factory's archon wrapper at login, on the port install.sh pins, so a Run's page
+# opens from its Bead (fac-mre8.16), and `hub` writes the launchd job factory.hub
+# that runs the hub page's
 # server (bin/hub-serve) at login on the loopback address at the port install.sh pins
 # and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
 # path of this Mac's Tailscale address to it, so the phone reaches the page from

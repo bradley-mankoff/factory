@@ -21,8 +21,10 @@
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
 # that start the herdr server and the board at login, refresh both pi folders' model
 # catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which restarts a
-# Manager whose pi has exited (fac-as77.104.1), and `archon-web` writes the launchd
-# job that starts Archon's web page at login, and `hub` writes the launchd job that starts
+# Manager whose pi has exited with work open, or whose turns all failed with
+# work open or a Notice that has waited (fac-as77.104.1, fac-as77.104.2), and
+# `archon-web` writes the launchd job that starts Archon's web page at login, and
+# `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
 # writes nothing outside the Factory's folders but two jobs and a file: factory.gm
@@ -1920,10 +1922,13 @@ PLIST
 }
 
 # The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's panes,
-# Archon's Runs and each Manager's Beads, and restarts a Manager whose pi has exited on
-# its own conversation, with no model call. It starts at load and then every
-# watchdog_interval seconds; loading the job runs a pass at once, so an exited Manager
-# is set going at login too. login_job writes the file again and reloads the job only
+# Archon's Runs and each Manager's Beads, and restarts a Manager whose pi has exited
+# with work open, or whose last turns all failed with work open or a Notice that has
+# waited, on its own conversation, nudging a Manager idle with a Notice that has
+# waited longer than one pass, all with no model call (fac-as77.104.2). It starts at
+# load and then every watchdog_interval seconds; loading the job runs a pass at
+# once, so an exited Manager is set going at login too. login_job writes the file
+# again and reloads the job only
 # when its text changes, so a second install leaves the schedule standing. The job's
 # PATH carries the Factory's commands folder first, ahead of Homebrew's and the person's
 # own bin folder, the way the hub job's does: bin/watchdog asks a bare `archon` about

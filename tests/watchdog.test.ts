@@ -5,7 +5,12 @@
  * its last instructions. Focused panes, panes with typed text, panes restarted within
  * ten minutes, panes whose foreground process is not a shell at its prompt (or cannot be
  * read), and panes whose label a running Manager already carries in another pane are left
- * alone, each restartable in every other respect so only its own rule stops it. The seam
+ * alone, each restartable in every other respect so only its own rule stops it. Later slices
+ * (fac-as77.104.2) add the notice-age rule (a Notice younger than two minutes, delivered or
+ * pending, gets no nudge), the nudge's own rules (no focused pane, and a second status read
+ * that finds the Manager working leaves it alone, each logged), and the failing-turns restart's
+ * open-work condition (neither open work nor a Notice that has waited: left alone,
+ * logged; a failing Manager is never nudged). The seam
  * is the command, run with stand-ins for herdr, bd,
  * Archon and pi on PATH, a scratch HOME holding the projects list, Notice files, restart
  * stamps and watchdog log, and scratch session files: the tests read the herdr calls, the
@@ -13,6 +18,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -96,6 +102,16 @@ const git = (repo: string, ...args: Array<string>): void => {
 	execFileSync("git", ["-C", repo, ...args]);
 };
 
+/** A two-digit field of a Notice line's date, zero-padded as bin/tell-pm writes it. */
+const padTwo = (value: number): string => String(value).padStart(2, "0");
+
+/** A Notice line as bin/tell-pm dates it, ageSeconds before now in local time, so its age is the test's choice and not the day's. */
+const noticeLine = (ageSeconds: number, text: string): string => {
+	const when = new Date(Date.now() - ageSeconds * 1000);
+
+	return `${when.getFullYear()}-${padTwo(when.getMonth() + 1)}-${padTwo(when.getDate())} ${padTwo(when.getHours())}:${padTwo(when.getMinutes())} ${text}`;
+};
+
 /** Stand-ins for the system's edges: herdr answers its pane list and reads from fixture files
  * and, for `pane run`, takes the pane's Notices as a starting session does; bd answers show,
  * list and comments add from a scratch Beads state; archon answers its Runs read; pi only logs,
@@ -124,16 +140,48 @@ elif args[:2] == ["pane", "process-info"]:
     if isinstance(entry, str):
         entry = {"argv0": entry, "pid": 4242}
     print(json.dumps({"result": {"process_info": {"foreground_processes": [entry]}}}))
+elif args[:2] == ["pane", "get"]:
+    panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
+    pane = next((dict(p) for p in panes if p["pane_id"] == args[2]), None)
+    if pane is None:
+        print("herdr: no such pane", file=sys.stderr)
+        sys.exit(1)
+    overrides = {}
+    override_path = os.environ.get("HERDR_PANE_GET_FILE", "")
+    if override_path and os.path.exists(override_path):
+        overrides = json.load(open(override_path))
+    override = overrides.get(args[2])
+    if override == "unreadable":
+        print("herdr: pane get could not be read", file=sys.stderr)
+        sys.exit(1)
+    if isinstance(override, dict):
+        pane.update(override)
+    elif isinstance(override, str):
+        pane["agent_status"] = override
+    print(json.dumps({"result": {"pane": pane}}))
 elif args[:2] == ["pane", "run"]:
+    command = args[3] if len(args) > 3 else ""
     panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
     label = next((p["label"] for p in panes if p["pane_id"] == args[2]), "")
-    if label:
-        folder = os.path.join(os.environ["HOME"], ".local", "share", "factory", "notices")
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, label + ".status"), "a"):
-            pass
-        now = time.time()
-        os.utime(os.path.join(folder, label + ".status"), (now, now))
+    foreground = {}
+    path = os.environ.get("HERDR_FOREGROUND_FILE", "")
+    if path and os.path.exists(path):
+        foreground = json.load(open(path))
+    if command == "/quit":
+        foreground[args[2]] = "zsh"
+        if path:
+            json.dump(foreground, open(path, "w"))
+    elif "--session" in command:
+        if label:
+            folder = os.path.join(os.environ["HOME"], ".local", "share", "factory", "notices")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, label + ".status"), "a"):
+                pass
+            now = time.time()
+            os.utime(os.path.join(folder, label + ".status"), (now, now))
+        foreground[args[2]] = "pi"
+        if path:
+            json.dump(foreground, open(path, "w"))
     print('{"result":{}}')
 else:
     print('{"result":{}}')
@@ -205,6 +253,7 @@ function makeMachine() {
 	const panesFile = join(root, "panes.json");
 	const readsDir = join(root, "reads");
 	const beadsFile = join(root, "beads.json");
+	const paneGetFile = join(root, "pane-get.json");
 	const herdrLog = join(root, "herdr.log");
 	const bdLog = join(root, "bd.log");
 	const commentsFile = join(root, "bd-comments.jsonl");
@@ -243,21 +292,20 @@ function makeMachine() {
 
 	writeFileSync(beadsFile, JSON.stringify(defaultBeads()));
 
-	/** Adds one session file under the folder pi writes for cwd, with the session's first message. */
-	const addSession = (cwd: string, name: string, message: string, mtime: number): string => {
-		const dir = sessionDirFor(pmAgentDir, cwd);
-		mkdirSync(dir, { recursive: true });
-		const file = join(dir, name);
-		const header = JSON.stringify({ type: "session", version: 3, id: name.replace(".jsonl", ""), timestamp: "2026-12-20T00:00:00.000Z", cwd });
-		const user = JSON.stringify({ type: "message", timestamp: "2026-12-20T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: message }] } });
-		writeFileSync(file, `${header}\n${user}\n`);
-		utimesSync(file, mtime, mtime);
-
-		return file;
-	};
-
 	const setPanes = (panes: Array<Pane>): void => {
 		writeFileSync(panesFile, JSON.stringify(panes));
+	};
+
+	const setBeads = (beads: Array<Bead>): void => {
+		writeFileSync(beadsFile, JSON.stringify(beads));
+	};
+
+	const paneGetOverrides: Record<string, string | { agent_status?: string; focused?: boolean }> = {};
+
+	/** What a second read of one pane (herdr pane get) answers, though the pane list the pass opened with may have said otherwise. */
+	const setPaneGet = (paneId: string, override: string | { agent_status?: string; focused?: boolean }): void => {
+		paneGetOverrides[paneId] = override;
+		writeFileSync(paneGetFile, JSON.stringify(paneGetOverrides));
 	};
 
 	const setRead = (paneId: string, text: string): void => {
@@ -278,8 +326,47 @@ function makeMachine() {
 		writeFileSync(foregroundFile, JSON.stringify(foreground));
 	};
 
+	/** A session file whose assistant turns ended as the given stop reasons, the last ones naming the failure. */
+	const addSessionWithTurns = (cwd: string, name: string, message: string, mtime: number, stops: Array<string>): string => {
+		const dir = sessionDirFor(pmAgentDir, cwd);
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, name);
+		const header = JSON.stringify({ type: "session", version: 3, id: name.replace(".jsonl", ""), timestamp: "2026-12-20T00:00:00.000Z", cwd });
+		const user = JSON.stringify({ type: "message", timestamp: "2026-12-20T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: message }] } });
+
+		const turns = stops.map((stop, index) => {
+			const base = { role: "assistant", content: [{ type: "text", text: stop === "error" ? "API Error: Can't reach the API server" : "done" }], stopReason: stop, provider: "chain", model: "em", timestamp: 1_797_200_000_000 + index * 1000 };
+
+			return JSON.stringify({ type: "message", timestamp: "2026-12-20T00:00:02.000Z", message: stop === "error" ? { ...base, errorMessage: "API Error: Can't reach the API server" } : base });
+		});
+
+		writeFileSync(file, `${header}\n${user}\n${turns.join("\n")}\n`);
+		utimesSync(file, mtime, mtime);
+
+		return file;
+	};
+
+	/** Adds one session file under the folder pi writes for cwd, with the session's first message and no assistant turns. */
+	const addSession = (cwd: string, name: string, message: string, mtime: number): string =>
+		addSessionWithTurns(cwd, name, message, mtime, []);
+
+	/** The Notice file and its status file as notices.ts keeps them: each line's id is the first sixteen hex of its sha256, no record is pending. */
+	const setNotices = (pane: string, entries: Array<{ line: string; status?: "delivered" | "acted on"; ageSeconds?: number }>): void => {
+		writeFileSync(join(noticesDir, `${pane}.md`), `${entries.map((entry) => entry.line).join("\n")}\n`);
+
+		const records = entries.flatMap((entry) => entry.status ? [JSON.stringify({ id: createHash("sha256").update(entry.line).digest("hex").slice(0, 16), status: entry.status, at: Date.now() - (entry.ageSeconds ?? 3600) * 1000 })] : []);
+
+		writeFileSync(join(noticesDir, `${pane}.status`), records.length ? `${records.join("\n")}\n` : "");
+	};
+
 	/** A Notice file herdr cannot write: a folder stands where tell-pm appends its line, so leaving the Notice fails. */
 	const blockNotice = (pane: string): void => {
+		mkdirSync(join(noticesDir, `${pane}.md`), { recursive: true });
+	};
+
+	/** The waiting Notice stands written, then a folder replaces its file, so tell-pm cannot append the next line. */
+	const blockNoticeFile = (pane: string): void => {
+		rmSync(join(noticesDir, `${pane}.md`), { force: true });
 		mkdirSync(join(noticesDir, `${pane}.md`), { recursive: true });
 	};
 
@@ -356,6 +443,7 @@ function makeMachine() {
 				PATH: `${stubBin}:${base.PATH ?? ""}`,
 				HERDR_LOG: herdrLog,
 				HERDR_PANES_FILE: panesFile,
+				HERDR_PANE_GET_FILE: paneGetFile,
 				HERDR_READS_DIR: readsDir,
 				HERDR_FOREGROUND_FILE: foregroundFile,
 				BD_LOG: bdLog,
@@ -382,8 +470,8 @@ function makeMachine() {
 
 	return {
 		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
-		targetPane, setPanes, setRead, setForeground, setForegroundUnreadable, blockNotice, addSession, seedNoticeStatus, stampRestarted, run,
-		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir,
+		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run,
+		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices,
 	};
 }
 
@@ -657,4 +745,308 @@ void test("install writes no watchdog login job where the Profile names no login
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
+});
+
+void test("one pass nudges an idle Epic Manager whose Notice stands delivered but not acted on, telling it to take that Notice up", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a nudge types nothing into the pane and restarts nothing");
+	assert.equal(m.notices("em-repo-fac-99").length, 2, "the waiting Notice gains one watchdog nudge beside it");
+	assert.match(m.notices("em-repo-fac-99")[1], /Watchdog nudge:/);
+	assert.match(m.notices("em-repo-fac-99")[1], /take .* up|waiting Notice/i);
+	assert.equal(m.comments().length, 1, "the nudge is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /watchdog/i);
+	assert.match(m.comments()[0].text, /Notice.*waiting|waiting.*Notice/i);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nudged em-repo-fac-99/);
+	assert.match(m.log()[0], /fac-99/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass nudges an idle Project Manager whose Notice is pending, commenting on the project's root Bead", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.project, "2026-12-20T06-00-00-000Z_pm-idle.jsonl", "work on the project", Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("pm-repo", [{ line: noticeLine(3600, "a report arrived") }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("pm-repo").length, 2, "the pending Notice gains one watchdog nudge beside it");
+	assert.match(m.notices("pm-repo")[1], /Watchdog nudge:/);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-1", "the nudge is commented on the project's root Bead");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nudged pm-repo/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts an idle Manager whose last turns all ended in a provider error, on its own conversation, and tells it to carry on", () => {
+	const m = makeMachine();
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop", "error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, "the live pi is quit first, then the Manager started again in its pane");
+	assert.match(runs[0], /^pane run w1:p1 \/quit$/);
+	assert.match(runs[1], /^pane run w1:p1 /);
+	assert.match(runs[1], /FACTORY_EM_EPIC=fac-99/);
+	assert.ok(runs[1].includes(`--session ${session}`), `the restart resumes the failing Manager's own conversation by its full session path: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "no idle nudge is left beside the carry-on Notice: the restart itself redelivers waiting Notices");
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /watchdog/i);
+	assert.match(m.comments()[0].text, /last turns|provider error/i);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.match(m.log()[0], /fac-99/);
+	assert.ok(existsSync(join(m.stampDir, "em-repo-fac-99.restarted")), "the restart is stamped, so a second restart waits ten minutes");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a Manager whose turns all failed and whose Epic has open work and a Notice that has waited, leaving no nudge beside the carry-on Notice", () => {
+	const m = makeMachine();
+	const session = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop", "error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, "the restart comes first: the live pi is quit, then the Manager started again in its pane");
+	assert.match(runs[0], /^pane run w1:p1 \/quit$/);
+	assert.match(runs[1], /^pane run w1:p1 /);
+	assert.ok(runs[1].includes(`--session ${session}`), `the restart resumes the failing Manager's own conversation by its full session path: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 2, "the waited Notice gains only the carry-on Notice");
+	assert.match(m.notices("em-repo-fac-99")[1], /carry on from your last instructions/);
+	assert.doesNotMatch(m.notices("em-repo-fac-99").join("\n"), /Watchdog nudge:/, "no nudge is left beside the carry-on Notice: a restarted session redelivers its waiting Notices");
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /last turns|provider error/i);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.doesNotMatch(m.log()[0], /nudged/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a working Manager with a long command open, even with failed turns and a waiting Notice, and an idle Manager with nothing waiting", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T05-40-00-000Z_em-working.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1200, ["error", "error", "error"]);
+	m.addSessionWithTurns(m.project, "2026-12-20T06-00-00-000Z_pm-quiet.jsonl", "work on the project", Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "working", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p2", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setForeground("w1:p1", "pi");
+	m.setNotices("em-repo-fac-99", [{ line: "2026-12-20 05:00 a Run landed", status: "delivered" }]);
+	m.setNotices("pm-repo", [{ line: "2026-12-20 05:00 an old report", status: "acted on" }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "neither Manager is restarted");
+	assert.deepEqual(m.notices("em-repo-fac-99"), ["2026-12-20 05:00 a Run landed"], "the working Manager gets no nudge");
+	assert.deepEqual(m.notices("pm-repo"), ["2026-12-20 05:00 an old report"], "the idle Manager whose Notice was acted on gets no nudge");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a pass that leaves both alone writes its one nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone an idle Manager whose last two turns failed but not three", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-two-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "two failed turns alone do not restart a Manager");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves a focused failing Manager alone under the restart rules", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: true, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit or start command reaches the focused pane");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99 is focused/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass sends no second nudge while a watchdog nudge itself still waits", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [
+		{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 },
+		{ line: noticeLine(1800, "Watchdog nudge: a Notice waits for you; take it up."), status: "delivered", ageSeconds: 1800 },
+	]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("em-repo-fac-99").length, 2, "the waiting nudge is not repeated");
+	assert.deepEqual(m.comments(), [], "no second Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a nudge whose Notice cannot be left is recorded as a nudge not left", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+	m.blockNoticeFile("em-repo-fac-99");
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a nudge restarts nothing");
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /Notice.*could not be left/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /nudged em-repo-fac-99/);
+	assert.match(m.log()[0], /could not be left/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a Manager whose Notice has just arrived, delivered a moment ago or pending a moment ago", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.addSessionWithTurns(m.project, "2026-12-20T06-00-00-000Z_pm-idle.jsonl", "work on the project", Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p2", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(10, "a Run landed"), status: "delivered", ageSeconds: 10 }]);
+	m.setNotices("pm-repo", [{ line: noticeLine(10, "a report arrived") }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "a Notice delivered a moment ago gets no nudge: its turn may just be starting");
+	assert.equal(m.notices("pm-repo").length, 1, "a Notice pending a moment ago gets no nudge: its reader picks it up within the second");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "a just-arrived Notice is no fault yet, so the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a Manager a second status read finds working, though the pane list it opened with named it idle", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+	m.setPaneGet("w1:p1", "working");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.ok(m.herdrCalls().includes("pane get w1:p1"), "the pane's status is read again right before any nudge");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "a Manager now working gets no nudge");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /no longer idle/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a focused idle Manager with a Notice waiting, logging why", () => {
+	const m = makeMachine();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: true, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the focused pane gets no nudge: the person there may have stopped its turn on purpose");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99 is focused/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a Manager whose turns all failed but whose Epic has no open work and whose Notice has waited, and does not nudge it", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, "a waited Notice is something to carry on, so the failing Manager is restarted even with no open work");
+	assert.match(runs[0], /^pane run w1:p1 \/quit$/);
+	assert.match(runs[1], /^pane run w1:p1 /);
+	assert.match(runs[1], /FACTORY_EM_EPIC=fac-99/);
+	assert.equal(m.notices("em-repo-fac-99").length, 2, "the waited Notice gains only the carry-on Notice beside it, never a nudge");
+	assert.match(m.notices("em-repo-fac-99")[1], /carry on from your last instructions/);
+	assert.doesNotMatch(m.notices("em-repo-fac-99")[1], /Watchdog nudge:/);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.doesNotMatch(m.log()[0], /nudged/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves alone a Manager whose turns all failed but whose Epic has no open work and no Notice has waited for it, logging why", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a failing Manager with neither open work nor a Notice that has waited is not restarted: it has nothing to carry on");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /last turns all ended in a provider error/);
+	assert.match(m.log()[0], /no open work/);
+	assert.match(m.log()[0], /no Notice has waited/, "the log line names the real reason: neither open work nor a waited Notice gives it anything to carry on");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
