@@ -104,6 +104,15 @@ void test("questions reach the Human directly from the Owner, EM and PM that ask
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");
 });
 
+void test("the README counts eleven pi extensions and names the triage agent's, and the Run folder's README lists its files", () => {
+	assert.match(readme, /eleven pi extensions of its own/, "the README counts the eleventh extension, pi-agent/triage-tools.ts");
+	assert.match(readme, /pi-agent\/triage-tools\.ts/, "the README names pi-agent/triage-tools.ts among the Factory's extensions");
+	assert.doesNotMatch(readme, /\bten pi extensions\b/, "the README no longer leaves the triage extension uncounted");
+	const piAgentReadme = readFileSync(join(root, "pi-agent", "README.md"), "utf8");
+	assert.match(piAgentReadme, /`triage-tools\.ts`/, "pi-agent/README.md lists triage-tools.ts in its file list");
+	assert.match(piAgentReadme, /`agents\/triage\.md`/, "pi-agent/README.md lists agents/triage.md in its file list");
+});
+
 void test("the moved run-folder list keeps its original wording", () => {
 	assert.match(readme, /pi-chains, pi-flows and pi-bash-timeout in the Factory's Run pi folder/, "the moved paragraph keeps 'and' before pi-bash-timeout");
 });

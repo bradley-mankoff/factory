@@ -19,9 +19,24 @@
 # Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
-# that start the herdr server and the board at login and refresh both pi folders' model
-# catalogs hourly (fac-as77.52), and `archon-web` writes the launchd
-# job that starts Archon's web page at login, and `hub` writes the launchd job that starts
+# that start the herdr server and the board at login, refresh both pi folders' model
+# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which
+# restarts a Manager whose pi has exited with work it can act on, nudges an
+# idle Manager with a Notice that has waited, restarts a Manager whose turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person, restarts a Manager marked working whose
+# session stood still 35 minutes, hands a fault no rule names — a Manager
+# pane in a state no rule names or a Run in a state no rule names — to one
+# short-lived triage agent on the em Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind it has fixed three times in 24 hours — or one needing a Factory
+# machinery change at its first instance — once to the Factory's Project
+# Manager until the Bead filed for it closes (fac-as77.104.1, fac-as77.104.2,
+# fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7,
+# fac-as77.104.8), and
+# `archon-web` writes the launchd job that starts Archon's web page at login, and
+# `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
 # writes nothing outside the Factory's folders but two jobs and a file: factory.gm
@@ -151,6 +166,14 @@ hub_port=8794
 # session, so an hour costs nothing and a provider's rename reaches the Runs within
 # the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
 models_refresh_interval=3600
+
+# How often the launchd job factory.watchdog runs bin/watchdog after it runs at load, in
+# seconds (fac-as77.104.1): every 2 minutes, the Human's choice for the watchdog in Epic
+# fac-as77.104, so a Manager whose pi has exited is set going again within minutes while
+# each pass stays a short script, with no model call except when it hands a fault no
+# rule names to the triage agent. Loading the job runs it at once as
+# well (RunAtLoad).
+watchdog_interval=120
 
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
 # seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
@@ -1305,9 +1328,14 @@ WRAPPER
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing
-	# to the Factory's size; the agents folder is the one that extension reads.
+	# to the Factory's size; the agents folder is the one that extension reads. The watchdog
+	# triage definition is not copied here: install puts it in the Run folder's agents/
+	# alone, the one folder at the Factory root bin/watchdog reads it from, so no Manager's
+	# subagent tool offers a triage agent whose tell_pm, report_pm and look tools do not
+	# exist in a Manager's session; an earlier install's copy here is removed.
 	ln -sfn "$pi_root/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
-	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rsync -a --delete --exclude triage.md "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rm -f "$pm_dir/agents/triage.md"
 	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
 	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
 	# PI_CODING_AGENT_DIR names, so it lands here rather than in the person's pi. A Mac
@@ -1468,6 +1496,12 @@ WRAPPER
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
+	# The watchdog triage agent's one extension (fac-as77.104.5): bin/watchdog loads it
+	# with -e from this folder, beside the agents folder holding its definition in the Run
+	# folder alone, when it starts that agent detached with the Managers' pi folder as it
+	# is, plus -e its own extension and the --tools allowlist naming its seven tools; it is
+	# a real file, not a link into extensions/, so no Run or Manager session loads it.
+	cp "$src/pi-agent/triage-tools.ts" "$pi_dir/triage-tools.ts"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.
@@ -1477,15 +1511,21 @@ WRAPPER
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
-	# The login jobs that start the herdr server and the board and refresh both pi
-	# folders' model catalogs, only where the Profile names the login-jobs add-on, so a
-	# neutral install writes no LaunchAgent (fac-amz.5).
+	# The login jobs that start the herdr server and the board, refresh both pi
+	# folders' model catalogs and run the watchdog every 2 minutes (with no model call
+	# except its triage handoff), only where the
+	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
+	# (fac-amz.5, fac-as77.104.1).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
 	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
 	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
 	# model breaks every Run while Managers keep working.
 	if addon_on login-jobs; then models_job; fi
+	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
+	# Manager whose pi has exited sits stopped until the person looks, which is the
+	# clog the watchdog Epic exists to end.
+	if addon_on login-jobs; then watchdog_job; fi
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the work Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
@@ -1904,6 +1944,52 @@ models_job() {
 PLIST
 )
 	login_job factory.models "$new"
+}
+
+# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's
+# panes, Archon's Runs and each Manager's Beads, and restarts a Manager whose
+# pi has exited with work it can act on, nudges a Manager idle with a Notice
+# that has waited longer than one pass, restarts a Manager whose last turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person with Escape, restarts a Manager marked
+# working whose session stood still 35 minutes — each restart on its own
+# conversation — hands a fault no rule names, a Manager pane in a state no
+# rule names or a Run in a state no rule names (a transcript unstirred 60
+# minutes, a gate no Ask names, an ended Run named in no Notice file), to one
+# short-lived triage agent on the em Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind three times in 24 hours, or one needing a Factory machinery
+# change at its first instance, once to the Factory's Project Manager until
+# the Bead filed for it closes (fac-as77.104.2, fac-as77.104.4,
+# fac-as77.104.3, fac-as77.104.5, fac-as77.104.7, fac-as77.104.8). It starts
+# at load and then every
+# watchdog_interval seconds; loading the job runs a pass at
+# once, so an exited Manager is set going at login too. login_job writes the file
+# again and reloads the job only
+# when its text changes, so a second install leaves the schedule standing. The job's
+# PATH carries the Factory's commands folder first, ahead of Homebrew's and the person's
+# own bin folder, the way the hub job's does: bin/watchdog asks a bare `archon` about
+# Runs through bin/factory, which finds the wrapper install keeps in that folder with
+# no commands add-on needed, and herdr and bd by name in the folders after it.
+watchdog_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.watchdog</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/watchdog</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>$factory/commands:/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$watchdog_interval</integer>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.watchdog "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon
