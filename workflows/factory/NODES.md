@@ -16,7 +16,12 @@ the work Chain (`bin/archon-roles`), so `@work`'s `medium` and the reviews' `lar
 that Chain. Write no `effort:` and no seat. Its prompt starts with `$prompts.output.<prompt>` for
 its kind; a checked
 node's also starts with `$prompts.output.marker_<node>`, which finds its file in the Workflow's
-`flows/`, while a review node has none, since Archon holds it to its `output_format`.
+`flows/`, while a review node has none, since Archon holds it to its `output_format`. A checked
+node also carries `pi: {interactive: true}`: its Flow checks run after its agent's last message,
+outside any tool call, so the Factory's flow-check-heartbeat extension reports them as activity
+while they run, and Archon's pi provider turns that report into a watchdog reset only on an
+interactive node -- without it, a check longer than the node's idle timeout times the node out
+and Archon retries finished work (fac-as77.95). Every other node keeps Archon's default.
 
 ## The AI nodes
 
@@ -27,13 +32,17 @@ built around. Prompt `work` (`prompts/work.md`); role `@work`; tools: all of pi'
 `flows/work`: `changed-files`, `check-passes`, `closing-account`. On a Run started with `--adopt`
 on a withheld Run, `bin/node-prompts` adds `prompts/second-pass.md` to that prompt, so the agent
 reads the withholding review in the Bead's comments first and does not redo work that stands (see
-"Continuing a withheld Run" in the router).
+"Continuing a withheld Run" in the router). Its `idle_timeout` is 20 minutes, not the five the
+other checked nodes keep, because its check runs silently after the agent's last message and a
+loaded full check has taken longer than five (fac-ppq).
 
 ```yaml
   - id: work
     depends_on: [bead, prompts]
     model: ["@work", medium]
-    idle_timeout: 300000
+    pi:
+      interactive: true
+    idle_timeout: 1200000
     prompt: |
       $prompts.output.marker_work
       $prompts.output.work
@@ -52,6 +61,8 @@ pi's; Flows `flows/task`: `closing-account`.
   - id: task
     depends_on: [bead, prompts]
     model: ["@work", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_task
@@ -146,6 +157,8 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
   - id: look-a
     depends_on: [prompts]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -166,6 +179,8 @@ findings-a.md` and `file-exists findings-b.md`, each with `no-changes`.
   - id: look-b
     depends_on: [prompts]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -194,6 +209,8 @@ prompt: written into the node; Flows `flows/combine`: `file-exists findings.md`,
   - id: combine
     depends_on: [look-a, look-b]
     model: ["@scout", medium]
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
@@ -251,7 +268,7 @@ Bead and `bin/finish` names them in the Notice — the only place a task Run, wh
 
 ### The checks (`checks`)
 
-Runs the Run's check and prints its last forty lines under `CHECKS PASSED` or `CHECKS FAILED`. In
+Runs the Run's check and prints its last forty lines under `CHECKS PASSED`, `CHECKS FAILED` or, when a signal stops the full check while it waits or runs, `CHECKS STOPPED` (fac-9d33). In
 the builds it is the Bead's scoped check: the Run's `check_command` input when one is given, and
 the project's full `FACTORY_CHECK` from the project's `.archon/.env` when not — the same command
 the work agent was held to by its Flows file's `check-passes` while it worked, which this node
@@ -277,7 +294,7 @@ Every run of the full check in a Run also records its wait for a slot as it happ
 watching Runs — the archon-bar Runs menu and the status page — to read while the wait
 lasts (fac-as77.73.1). `bin/full-check` writes a `waiting` line the moment it finds no
 free slot and an `ended` line when the check ends, and the human-readable
-`full-check-timings` line stays as it is. The two lines a waited check leaves are:
+`full-check-timings` line stays as it is. A check stopped by a signal while it waited or ran still writes its `ended` line, marked `result: "stopped"`, saves what output it has in its step's output file, and says in its last line that it was stopped rather than that it failed, so a review can tell a stopped check from a failing one (fac-9d33). A stopped helper exits 128 plus the signal it received, whatever its check exited with (a check that traps the signal and exits 0 or 1 was still stopped), and its last line always begins `full-check: stopped`. The checks nodes above report that ending as `CHECKS STOPPED` and save `STOPPED` where they save a result, and a recheck node's own output begins with that line before its exit status, so neither wait leaves a review with the waiting line alone. They read the stop from that last line, never from a range of exit codes: a check killed by a signal of its own also exits 128 plus that signal (137 for SIGKILL, say), so a status range would call a crashed check stopped. The two lines a waited check leaves are:
 
 ```json
 {"event": "waiting", "node": "recheck", "label": "recheck", "run": "<run id>", "project": "<project>", "wait_began": "2026-12-18T01:23:45.123Z"}
@@ -290,7 +307,7 @@ and a landing node names itself (`land`, `land-hold` or `land-epic`) so its squa
 records that node with the label `squash check`; a check whose caller names no node
 records `node` empty rather than guessing. `run` is the Run's `WORKFLOW_ID` and
 `project` the folder of the repository's main checkout, each empty when the helper can
-name none. A `land-epic` squash check's lines always carry `run` empty, because
+name none. A landing whose squash check was stopped refuses in stopped words — the check was stopped before it finished on the squashed tree, so the base is not pushed — rather than saying the check failed (fac-9d33). A `land-epic` squash check's lines always carry `run` empty, because
 `factory land` removes `WORKFLOW_ID` before it calls `bin/land`; the file still stands
 in that Run's artifacts folder, which names the Run. Every time is ISO 8601 in UTC. A
 check that found a slot at once writes only its `ended` line, with `wait_began` and
@@ -312,9 +329,20 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
         printf '%s\n' "$out" >"$ARTIFACTS_DIR/checks-output"
         out=$(printf '%s\n%s\n' "$(printf '%s\n' "$out" | tail -40)" "The whole output is saved at $ARTIFACTS_DIR/checks-output")
-      elif out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      else
+        trap '' TERM INT HUP
+        out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        trap - TERM INT HUP
+        if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
+      fi
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 ```
+
+The node ignores the termination signals around its full-check call only: a signal that
+ends the Run then reaches `bin/full-check`, which records the check stopped and exits 128
+plus the signal, while the node shell lives to report it; and the trap is reset after the
+call, so the scoped check, a plain command, keeps the signals a Run's shell gives it
+(fac-9d33).
 
 A Workflow whose node may answer instead of commit has no check to run: it marks the Run so the
 landing skips, and the answer is the node's last message. This is how `factory-task` tells a
@@ -329,7 +357,10 @@ research answer from a change.
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+        trap '' TERM INT HUP
         out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        trap - TERM INT HUP
+        if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
         printf '%s\n' "$out"
         exit $status
       fi
@@ -339,7 +370,14 @@ research answer from a change.
 
 `work-finished` reads the Flows failures the work agent finished with, and when there are any it
 comments them on the Bead and fails, so neither review runs and no usage is spent reviewing
-unfinished work. `recheck` runs the full check (`FACTORY_CHECK`, never the Run's scoped
+unfinished work. One failure it spends instead (fac-as77.103): when this Run adopts an earlier
+one, the branch already differs from its base, and the work standing on that branch was
+never reviewed — no Run in the chain ever ran a review, or HEAD differs from the commit
+the latest review in the chain started on (`execution.invocation.checkoutStart.commit`) —
+a `changed-files` failure alone passes, because that check compares the tree with where
+this pass's work node started, not with the Run's base, and the reviews run on the work
+as committed. A withheld Run's adopting pass whose findings all prove wrong, whose HEAD
+still equals the commit the latest review started on, still ends here, as it always has. `recheck` runs the full check (`FACTORY_CHECK`, never the Run's scoped
 check_command) again after the standards review, which may have changed files, and fails the
 node, and so stops the landing, when it fails. It is the one full run of a build given a scoped
 check, and a Run given no scoped check behaves exactly as today: the full check everywhere.
@@ -356,7 +394,10 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
+      trap - TERM INT HUP
+      if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
       printf '%s\n' "$out"
       exit $status
 ```
@@ -422,7 +463,12 @@ scoped for the work and reviews. That squash check runs through `bin/full-check`
 (fac-as77.44.2), and saves its whole output as `squash-check-output`, named in the
 refusal when it fails (fac-as77.67.1); the landing node also names itself through
 `FULL_CHECK_NODE`, so that squash check's lines in `full-check-events` record the
-`land`, `land-hold` or `land-epic` node it ran in (fac-as77.73.1). A passed full check records the tree it passed and the command it ran in
+`land`, `land-hold` or `land-epic` node it ran in (fac-as77.73.1). Around that call only,
+`bin/land` ignores the termination signals, so a signal that ends the Run reaches the
+helper, which records the check stopped, while `bin/land` lives to refuse in stopped words
+(the check was stopped before it finished on the squashed tree, so the base is not
+pushed) rather than saying it failed (fac-9d33); the trap is reset right after, so its
+steps before and after keep the signals a person's Ctrl-C gives them. A passed full check records the tree it passed and the command it ran in
 the Run's artifacts through `bin/full-check-record`, the one holder of that record's format
 and match, so when the squash tree and the check command are
 exactly the tree and command this Run's recheck already passed — the base has not moved

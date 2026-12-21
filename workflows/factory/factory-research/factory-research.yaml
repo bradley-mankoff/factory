@@ -15,6 +15,9 @@ nodes:
   - id: look-a
     depends_on: [prompts]
     model: ["@scout", medium]
+    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95).
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -35,6 +38,9 @@ nodes:
   - id: look-b
     depends_on: [prompts]
     model: ["@scout", medium]
+    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95).
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, bash]
     prompt: |
@@ -55,6 +61,9 @@ nodes:
   - id: combine
     depends_on: [look-a, look-b]
     model: ["@scout", medium]
+    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95).
+    pi:
+      interactive: true
     idle_timeout: 300000
     allowed_tools: [read, write]
     prompt: |
