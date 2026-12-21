@@ -399,7 +399,7 @@ if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" 
 	fi
 fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
-waitee_args="$1 $2"
+archon_call="$1 $2"
 printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
 detached= json=
 for arg in "$@"; do
@@ -412,12 +412,12 @@ done
 # tell a refusal from a Run that started and later failed. Under --json the real
 # Archon prints JSON alone, so the stand-in does too: the holder must ask in the form
 # it can read, never pass the caller's --json through.
-case "$waitee_args" in
+case "$archon_call" in
 "workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
 	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
 		case "$*" in *"$ARCHON_STUB_REFUSES"*) printf 'Error: stub Archon refuses this call\\n' >&2; exit 1 ;; esac
 	fi
-	case "$waitee_args" in
+	case "$archon_call" in
 	"workflow run") printf '[workflow] Transcript: %s/11111111-1111-1111-1111-111111111111.jsonl\\n' "$ARCHON_LOG" ;;
 	"workflow resume")
 		if [ "\${json-}" = 1 ]; then
@@ -434,7 +434,7 @@ case "$waitee_args" in
 	# its life in this process.
 	if [ -z "$detached" ]; then
 		[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
-		[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$waitee_args" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
+		[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$archon_call" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
 		[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
 	fi
 	;;
