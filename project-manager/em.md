@@ -22,6 +22,25 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
 4. **Commit the Workflow where it belongs.** Changing a core Workflow is the maintainer's work in the Factory's repo: it changes there, with its line in that group's router and the Bead id in the message, and is then installed, which replaces the whole core group; never edit `$LIBRARY/factory/`, which the next install overwrites. A Mac that installed a tagged release of the core cannot change it: fork the Workflow into a group of the person's own instead. A Workflow of your own goes in the person's own group beside `factory/` in the library, a folder of the person's choosing, committed and pushed there: `git -C $LIBRARY add <that group>/` (never `-A`, which would commit the core group install wrote), `git -C $LIBRARY commit -m "..."`, `git -C $LIBRARY pull --rebase`, `git -C $LIBRARY push`. Runs read the library directly, so the project's repo holds no copy.
 5. **Start the Run**, naming yourself first and the Bead last, so the Archon web UI's input
    line says which Project Manager started it: `archon workflow run <name> --detach "$FACTORY_PM_AGENT · <bead id>"`.
+   The Mac builds at most the Profile's `MAX_RUNS` Runs at once (four when it names none),
+   a resume counting the same way: every start and resume returns after its holder
+   reports that Archon accepted it, refused it, or its place in the queue — saying it
+   started as Run <run id> under a holder holding a slot lock only when Archon accepted
+   it, at the cap that it is queued with its place and which starts hold the slots, and
+   refusing with Archon's error and a nonzero exit when Archon refused it. Its detached
+   holder starts the Run by itself when a slot frees and waits on it in the foreground
+   for the Run's whole life, under Archon's own detached owner, and leaves a Notice
+   here naming the Run id once a queued start begins. `archon workflow cancel <run id>`
+   is the way to stop it. Treat a queued line as started-and-waiting, never as a Run to
+   re-issue, and do not wait on the call; write step 5's comment when that Notice
+   names the Run id.
+   The line names the holder's log, which the holder removes
+   once Archon accepted the call, even when the Run later fails, and keeps only when
+   Archon refused it, a later refusal leaving a Notice in this pane that names it and
+   that log; an accepted call sends nothing else from the holder. A Run paused at a Human
+   gate holds no slot, and its resume takes one like any start; a gate answer
+   (`approve`/`reject`, with which `factory answer` resumes it) goes straight to Archon
+   and takes no slot, so an answer is never queued (fac-as77.105.1).
    `start` names this pane `pm-<folder>` for the checkout `start` was run in (an EM's pane is
    `em-<project>-<epic id>`), and exports that name as `FACTORY_PM_AGENT`. The Workflows read the Bead from the end of
    that message, so the last field must be its id. A Run's last node reads your pane from the
@@ -50,7 +69,7 @@ Take ready Beads with `bd ready --exclude-type=spike,epic`. Map Beads from `wayf
    leans on, rather than by excluding the failing tests, and keep the full
    check as the judge wherever it can: a full check that passes is the better gate, and in a
    build it runs once at recheck and the landing even when the Run was given a scoped check. The
-   Factory's Workflows read the Bead with `bd show "$ARGUMENTS"`. Comment on the Bead with the Workflow and the commit it runs from, so a re-run with a change is possible, carrying the Run's address in Archon's web UI right after the Run id — `~/.local/share/factory/bin/run-link <run id>` prints it — so one click from the Bead opens the Run's page: `git -C $LIBRARY rev-parse --short HEAD` for a Workflow in the library, the Factory core's commit or the release tag a Mac installed for a core Workflow. `bd comments add <id> "Run <run id> <address> started with <name> at commit <commit>."` A Run given a scoped check records the exact command in that comment too: `bd comments add <id> "Run <run id> <address> started with <name> at commit <commit>, with check_command '<command>'."`
+   Factory's Workflows read the Bead with `bd show "$ARGUMENTS"`. Comment on the Bead with the Workflow and the commit it runs from, so a re-run with a change is possible, carrying the Run's address in Archon's web UI right after the Run id — `~/.local/share/factory/bin/run-link <run id>` prints it — so one click from the Bead opens the Run's page: `git -C $LIBRARY rev-parse --short HEAD` for a Workflow in the library, the Factory core's commit or the release tag a Mac installed for a core Workflow. `bd comments add <id> "Run <run id> <address> started with <name> at commit <commit>."` Write that comment as soon as you know the Run id: at once from a started line, or for a queued start when its holder's Notice names it. A Run given a scoped check records the exact command in that comment too: `bd comments add <id> "Run <run id> <address> started with <name> at commit <commit>, with check_command '<command>'."`
 6. **Do not poll.** The Run's ending arrives here as a Notice when it ends: one dated line naming the Run, its Workflow, the Bead and how it ended. The rules for it are under **Notices** below. Meanwhile you may start Runs for other ready Beads of your Epic that touch different parts of the code. To look at a Run before it ends, use `archon workflow get <run id>` or `archon workflow logs <run id>`. Do not use `archon workflow wait`, which blocks the pane.
 7. **Read the result.** You decide how closely. The Workflow's own checks and review are enough when the Run landed, the Bead was routine and nothing surprises you. Read the change yourself (`gh pr diff` where the landing opened a pull request, otherwise the commits on the base branch) and the Run's logs when the Bead was risky, when the review loop used all its passes, when the Run ended without landing, or when the result surprises you. A Run that ended at its `work-finished` node has its work node's failed checks on the Bead as a comment: the agent finished with checks still failing, and the reviews did not run.
 8. **Record it.** A build Run that landed wrote its own record on the Bead as one comment — `Run <run id> <address>, Workflow <name>: <the landing as bin/land wrote it>`, where `<address>` is what `~/.local/share/factory/bin/run-link <run id>` prints, right after the Run id so one click from the Bead opens the Run's page — and closed the Bead, unless the Bead carries the `after-landing` label. Record the Run yourself, with one comment in this form, when it ended without a landing or landed on a Bead that carries `after-landing`:
