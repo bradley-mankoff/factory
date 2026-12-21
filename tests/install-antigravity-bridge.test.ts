@@ -25,7 +25,7 @@ import type { JsonRecord } from "./fixtures/antigravity-mac.ts";
 import { logOf, makeMac, piCalls, pinnedValue } from "./fixtures/install-mac.ts";
 
 /** The bridge source install pins for the Managers' pi folder. */
-const bridgeSource = "npm:@estebanforge/pi-antigravity-bridge@1.23.8";
+const bridgeSource = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
 
 /** A guard that checks a number before the test compares it. */
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -117,7 +117,7 @@ const removeMac = (mac: ReturnType<typeof makeMac>): void => {
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 };
 
-void test("install pins the Gemini bridge at exactly 1.23.8", () => {
+void test("install pins the Gemini bridge at exactly 1.23.12", () => {
 	assert.equal(pinnedValue("antigravity_bridge"), bridgeSource);
 });
 
