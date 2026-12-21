@@ -42,6 +42,10 @@ file as a module and calls them.
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose
 sessions/ and pids/ the restart reads, and exists only for tests; the
 installed default is pm-agent/ beside this command's folder.
+FACTORY_WATCHDOG_PI_LAUNCHER names the Factory's pi launcher script
+whose last change is the watchdog backstop's cutoff, and exists only for
+tests; the installed default is commands/pi at the Factory root beside
+this command's folder, the script install rewrites on every install.
 """
 import hashlib
 import importlib.machinery
@@ -445,6 +449,27 @@ def process_started_at(pid):
     try:
         return datetime.strptime(done.stdout.strip(), "%a %b %d %H:%M:%S %Y").timestamp()
     except ValueError:
+        return None
+
+
+def pi_launcher():
+    """The Factory's pi launcher script: the script install writes at commands/pi
+    at the Factory root beside this command's folder and rewrites on every
+    install, the one every Manager's pi is started through. It stands nowhere
+    in a checkout with no install behind it, where a caller falls back to
+    naming no cutoff rather than guessing one. FACTORY_WATCHDOG_PI_LAUNCHER
+    names it for tests alone."""
+    return os.environ.get("FACTORY_WATCHDOG_PI_LAUNCHER") or os.path.join(FACTORY_ROOT, "commands", "pi")
+
+
+def launcher_changed_at():
+    """When the Factory's pi launcher script was last written, in epoch seconds
+    from its modification time, or None when it cannot be read: the watchdog
+    backstop's cutoff, because a Manager whose pi started before it runs the
+    launcher form that stood then."""
+    try:
+        return os.path.getmtime(pi_launcher())
+    except OSError:
         return None
 
 
