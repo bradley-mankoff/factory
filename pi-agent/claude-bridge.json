@@ -1,6 +1,7 @@
 {
   "provider": {
     "plan": "pro",
-    "longContextExtraUsage": false
+    "longContextExtraUsage": false,
+    "systemPromptPreset": false
   }
 }
