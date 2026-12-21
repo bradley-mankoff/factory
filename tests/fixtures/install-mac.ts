@@ -125,6 +125,7 @@ const profileKeys = [
 	"FACTORYCLAW_THINKING",
 	"LANDING",
 	"FULL_CHECKS",
+	"MAX_RUNS",
 	"PROTECTED_TARGETS",
 	"OUTER_LAYER",
 	"CONNECTORS",
@@ -398,6 +399,67 @@ if [ -n "\${ARCHON_SETTINGS_SNAPSHOT-}" ] && [ ! -e "$ARCHON_SETTINGS_SNAPSHOT" 
 	fi
 fi
 printf 'ARCHON_HOME=%s LIBRARY=%s args=%s\\n' "\${ARCHON_HOME-}" "\${LIBRARY-}" "$*" >> "$ARCHON_LOG"
+archon_call="$1 $2"
+printf 'HOLDER=%s\\n' "\${FACTORY_RUN_HOLDER-<absent>}" >> "$ARCHON_LOG"
+detached= json=
+for arg in "$@"; do
+	[ "$arg" = --detach ] && detached=1
+	[ "$arg" = --json ] && json=1
+done
+# What the pinned Archon prints when it accepts a call: a start's transcript path
+# names its new Run id, and a resume or gate answer prints its own acceptance line. A
+# refused call prints an error and no acceptance, so bin/run-slots (and a test) can
+# tell a refusal from a Run that started and later failed. Under --json the real
+# Archon prints JSON alone, so the stand-in does too: the holder must ask in the form
+# it can read, never pass the caller's --json through.
+case "$archon_call" in
+"workflow run"|"workflow resume"|"workflow approve"|"workflow reject")
+	if [ -n "\${ARCHON_STUB_REFUSES-}" ]; then
+		case "$*" in *"$ARCHON_STUB_REFUSES"*) printf 'Error: stub Archon refuses this call\\n' >&2; exit 1 ;; esac
+	fi
+	case "$archon_call" in
+	"workflow run") printf '[workflow] Transcript: %s/11111111-1111-1111-1111-111111111111.jsonl\\n' "$ARCHON_LOG" ;;
+	"workflow resume")
+		if [ "\${json-}" = 1 ]; then
+			printf '{"id":"%s","status":"resumed"}\\n' "$3"
+		else
+			printf "Started 'resume' for run %s in the background.\\n" "$3"
+		fi
+	;;
+	"workflow approve") printf 'Approved workflow: stub\\n' ;;
+	"workflow reject") printf 'Rejected workflow: stub\\n' ;;
+	esac
+	# A detached call is Archon's launcher: it returns at once, and the Run's life is
+	# the holder's 'workflow wait' below. A foreground call, as an answer makes, keeps
+	# its life in this process.
+	if [ -z "$detached" ]; then
+		[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
+		[ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ] && case "$archon_call" in "workflow run") printf 'Workflow paused — waiting for approval\\n'; exit 0 ;; esac
+		[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	fi
+	;;
+"workflow wait")
+	# The holder waits on the Run it started until it ends or pauses. A test keeps the
+	# holder (and its slot) alive with ARCHON_STUB_SLOW_SECONDS, ends the wait when a
+	# cancel touches ARCHON_STUB_CANCEL_FILE, shows a Human gate with
+	# ARCHON_STUB_GATE_PAUSES, or fails the Run with ARCHON_STUB_FAIL_AFTER_SECONDS.
+	if [ "\${ARCHON_STUB_GATE_PAUSES-}" = 1 ]; then printf 'Workflow paused — waiting for approval\\n'; exit 0; fi
+	# A test listing the Run as running in ARCHON_STUB_STATUS_FILE keeps the wait
+	# running too, so a holder never sees the Run end before Archon stops listing it.
+	if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then
+		while [ -e "$ARCHON_STUB_STATUS_FILE" ]; do sleep 0.05; done
+	fi
+	if [ -n "\${ARCHON_STUB_CANCEL_FILE-}" ]; then
+		while [ ! -e "$ARCHON_STUB_CANCEL_FILE" ]; do sleep 0.05; done
+	fi
+	[ -n "\${ARCHON_STUB_SLOW_SECONDS-}" ] && exec sleep "$ARCHON_STUB_SLOW_SECONDS"
+	[ -n "\${ARCHON_STUB_FAIL_AFTER_SECONDS-}" ] && { sleep "$ARCHON_STUB_FAIL_AFTER_SECONDS"; printf 'Error: stub Archon fails this call\\n' >&2; exit 1; }
+	;;
+"workflow cancel")
+	[ -n "\${ARCHON_STUB_CANCEL_FILE-}" ] && : > "$ARCHON_STUB_CANCEL_FILE"
+	printf 'Cancelled workflow: stub\\n'
+	;;
+esac
 case "$1" in --version) printf 'archon ${version}\\n' ;; esac
 case "$1 $2" in
 	"provider add")
@@ -453,6 +515,18 @@ SKILL
 		# JSON the stand-in answers, and an unset one answers no runs, as a Mac with
 		# none in flight does.
 		if [ -n "\${ARCHON_STUB_RUNS_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_RUNS_JSON"; else printf '{"runs": []}\n'; fi
+		;;
+	"workflow get")
+		# One Run's record, answering with the Run ARCHON_STUB_GET_JSON names and the id
+		# it was asked for, so a waiting resume reads the Bead from the message the Run
+		# was started with (fac-as77.105.1); unset, the stand-in knows no Run. A test
+		# setting ARCHON_STUB_STATUS_FILE makes the record say running while that file
+		# exists and completed once it is gone, for a holder retrying its wait.
+		if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then
+			if [ -e "$ARCHON_STUB_STATUS_FILE" ]; then status=running; else status=completed; fi
+			printf '{"id":"%s","status":"%s","user_message":""}\n' "$3" "$status"
+		elif [ -n "\${ARCHON_STUB_GET_JSON-}" ]; then printf '%s\n' "$ARCHON_STUB_GET_JSON";
+		else printf '{"id":"%s","user_message":""}\n' "$3"; fi
 		;;
 	esac
 # bin/archon-roles lists the aliases to unset the install-scope ones it does not set;
