@@ -9,7 +9,7 @@
  * Nothing here looks inside bin/land.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,6 +29,8 @@ type Mac = {
 	// The file the stand-in gh reads a stale pull request head from, when a test writes one
 	// there: the head GitHub serves for the first few reads after a push (fac-mre8.21).
 	ghStaleHead: string;
+	// The environment bin/land runs with, for a test that starts it itself to signal it mid-run.
+	env: NodeJS.ProcessEnv;
 	land: (args?: Array<string>, envOverrides?: Record<string, string | null>) => { status: number | null; stdout: string; stderr: string };
 };
 
@@ -333,7 +335,7 @@ exit 0
 		return spawnSync(join(root, "bin", "land"), args, { cwd: run, encoding: "utf8", env: childEnv });
 	};
 
-	return { dir, home, main, run, remote, artifacts, ghLog, ghStaleHead, land };
+	return { dir, home, main, run, remote, artifacts, ghLog, ghStaleHead, env, land };
 };
 
 /**
@@ -746,6 +748,110 @@ void test("under the squash landing a failing check is reported and the base bra
 
 /** A stand-in check that fails early, on both streams, and then prints fifty more lines: the failing line stands long before the last forty. */
 const failingCheck = `printf 'FAILURE the early failing test\\n'; printf 'FAILURE a stderr line\\n' >&2; i=1; while [ $i -le 50 ]; do printf 'output line %s\\n' "$i"; i=$((i+1)); done; exit 1`;
+
+void test("under the squash landing a squash check stopped with SIGTERM refuses in stopped words, and the base branch is not pushed", async () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+	const started = join(mac.dir, "squash-check-started");
+	const release = join(mac.dir, "release-squash-check");
+	const before = ref(mac, "pm/branch");
+
+	try {
+		const check = `printf 'partial output before the stop\\n'; touch '${started}'; while [ ! -f '${release}' ]; do sleep 0.05; done`;
+
+		const child = spawn(join(root, "bin", "land"), [], {
+			cwd: mac.run,
+			detached: true,
+			env: { ...mac.env, FACTORY_CHECK: check },
+		});
+
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+		child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+
+		const done = new Promise<number | null>((resolve, reject) => {
+			child.on("error", reject);
+			child.on("close", (status) => resolve(status));
+		});
+
+		for (let waited = 0; waited < 10_000 && !existsSync(started); waited += 25) {
+			await new Promise((resolve) => { setTimeout(resolve, 25); });
+		}
+
+		assert.equal(existsSync(started), true, "the squash check started");
+
+		process.kill(-child.pid!, "SIGTERM");
+		const settled = await Promise.race([done.then(() => true), new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 10_000); })]);
+		assert.equal(settled, true, "the landing ends once its squash check is stopped");
+		const status = await done;
+
+		assert.notEqual(status, 0, "a stopped squash check stops the landing");
+		assert.match(stderr, /the check was stopped before it finished/, "the refusal says the check was stopped");
+		assert.doesNotMatch(stderr, /the check failed on the squashed tree/, "the refusal does not say the check failed");
+		assert.equal(ref(mac, "pm/branch"), before, "the base branch does not move");
+	} finally {
+		writeFileSync(release, "");
+		macRemoveTmpWorktree(mac);
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** Remove one temporary Mac's Run worktree before its folder goes, as the other landing tests' cleanup does by the worktree's own removal. */
+const macRemoveTmpWorktree = (mac: Mac): void => {
+	execFileSync("git", ["-C", mac.main, "worktree", "remove", "--force", mac.run], { stdio: "ignore" });
+};
+
+void test("a landing keeps the signals a person's Ctrl-C gives it outside the squash check: a SIGTERM during its pull-request head poll ends it", async () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", staleHeadReads: 1000 });
+	const before = ref(mac, "main");
+	let child: ReturnType<typeof spawn> | undefined;
+
+	try {
+		// A stale head keeps the poll looping, a second per read, so a signal has seconds to land in.
+		writeFileSync(mac.ghStaleHead, `${"0".repeat(40)}\n`);
+
+		child = spawn(join(root, "bin", "land"), [], { cwd: mac.run, detached: true, env: { ...mac.env, FACTORY_LAND_HEAD_DELAY: "1" } });
+
+		const done = new Promise<number | null>((resolve, reject) => {
+			child?.on("error", reject);
+			child?.on("close", (status) => resolve(status));
+		});
+
+		let polling = false;
+
+		for (let waited = 0; waited < 10_000 && !polling; waited += 25) {
+			polling = ghCalls(mac).includes("pr view");
+			await new Promise((resolve) => { setTimeout(resolve, 25); });
+		}
+
+		assert.equal(polling, true, "the landing polls the pull request's head");
+
+		process.kill(-child.pid!, "SIGTERM");
+		let settled = false;
+
+		void done.then(() => { settled = true; });
+
+		for (let waited = 0; waited < 8000 && !settled; waited += 25) {
+			await new Promise((resolve) => { setTimeout(resolve, 25); });
+		}
+
+		assert.equal(settled, true, "a SIGTERM a person sends ends the landing, rather than being ignored until the poll runs out");
+		assert.doesNotMatch(ghCalls(mac), /^pr merge/m, "the landing does not go on to merge");
+		assert.equal(ref(mac, "main"), before, "main has not moved");
+	} finally {
+		if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {
+				// The landing ended between the check above and the kill: nothing is left to kill.
+			}
+
+			await new Promise((resolve) => { child?.once("close", resolve); });
+		}
+
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
 
 void test("under the squash landing a failing check saves its whole output in the Run's artifacts, and the refusal names the saved file", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch", check: failingCheck });

@@ -16,11 +16,96 @@
 # node names those keys on the Bead too, so the Project Manager hears of the leak; on
 # its own it does not fail the node, because the recorded values already stand again
 # and the reviews can run on the work as committed.
+#
+# One failure is excused, and only in the shape fac-as77.103 names: when this Run adopts
+# an earlier one, its branch already differs from its base, and the work standing on that
+# branch was never reviewed. The changed-files check compares the tree with where this pass's
+# work node started, not with the Run's base, so a pass that finds committed work and changes
+# nothing fails it however finished that work is; when an earlier Run timed out in its work
+# node's own check with the work committed, ending here would lose the finished work
+# (fac-as77.24.7). So a changed-files failure alone, with work already on the branch, passes
+# and the reviews run on that work — when it was never reviewed. Whether it was is read from
+# the chain's records (`archon workflow get --verbose`): the latest review in the chain — a
+# spec or standards node that ran, any state but pending or skipped — records the commit it
+# started on in its invocation's checkoutStart, and the work was reviewed only when HEAD
+# still is that commit. A later Run that committed past a withheld review leaves a HEAD the
+# review never judged, so the adopting pass goes on to its reviews; a withheld Run's adopting
+# pass whose HEAD equals that commit still ends here, as it always has, because the reviews
+# judged this work already. When no Run in the chain ever ran a review, the work was never
+# reviewed either. Anything that cannot be read excuses nothing: a Run chain this node cannot
+# walk, a review whose starting commit cannot be read, or a base bin/base cannot name, keeps
+# the failure, and the Manager judges it from the comment.
 set -eu
 bead=${1:?work-finished: give the Bead id}
 run=${WORKFLOW_ID:-an unnamed run}
 failures="${ARTIFACTS_DIR:-}/flows-failed.txt"
 config_change="${ARTIFACTS_DIR:-}/git-config-changed.txt"
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+# excuses_changed_files: holds when the fac-as77.103 shape above stands. It walks the
+# chain of adopted Runs from the adopted one to the first, because a chain of second passes
+# continues the branch that Run started from, and takes the latest review the chain ran: the
+# first spec or standards node that ran, walking back. HEAD against that review's starting
+# commit says whether the work standing on the branch was ever reviewed.
+# A shell function shares the caller's variables, so every name here is its own:
+# clobbering the Run id the comment names would have it name the adopted Run instead.
+excuses_changed_files() {
+	adopted_dir=${ADOPTED_RUN_DIR:-}
+	[ -n "$adopted_dir" ] || return 1
+	excuse_base=$("$here/base" 2>/dev/null) || return 1
+	[ -n "$excuse_base" ] || return 1
+	git rev-parse --verify -q "$excuse_base" >/dev/null 2>&1 || return 1
+	[ -n "$(git log --oneline "$excuse_base..HEAD" 2>/dev/null)" ] || return 1
+	excuse_head=$(git rev-parse HEAD 2>/dev/null) || return 1
+	[ -n "$excuse_head" ] || return 1
+	excuse_run=$(basename "$adopted_dir")
+	[ -n "$excuse_run" ] || return 1
+	excuse_reviewed_commit=
+	while [ -n "$excuse_run" ]; do
+		excuse_record=$(archon workflow get "$excuse_run" --json --verbose 2>/dev/null) || return 1
+		[ -n "$excuse_record" ] || return 1
+		# The latest review of this Run, until one is found walking back: among its spec and
+		# standards nodes, the last one the record lists that ran — any state but pending or
+		# skipped; the record lists every node, so the id alone says nothing, the state is
+		# the fact. Its starting commit rides on its invocation, printed beside a marker
+		# saying whether this Run ran a review: no review prints the marker alone and the
+		# walk continues to the Run before it; a review that ran but records no starting
+		# commit exits nonzero, so it excuses nothing.
+		if [ -z "$excuse_reviewed_commit" ]; then
+			excuse_found=$(printf '%s' "$excuse_record" | python3 -c '
+import json, sys
+try:
+    nodes = json.load(sys.stdin).get("nodes") or []
+except Exception:
+    sys.exit(1)
+reviews = [n for n in nodes if isinstance(n, dict) and n.get("nodeId") in ("spec", "standards") and n.get("state") not in ("pending", "skipped")]
+if not reviews:
+    print("none")
+    sys.exit(0)
+invocation = (reviews[-1].get("execution") or {}).get("invocation") or {}
+commit = ((invocation.get("checkoutStart") or {}).get("commit") or "").strip()
+if not commit:
+    sys.exit(1)
+print(commit)
+' 2>/dev/null) || return 1
+			[ "$excuse_found" = none ] || excuse_reviewed_commit=$excuse_found
+		fi
+		excuse_run=$(printf '%s' "$excuse_record" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("adopted_from_run_id") or "").strip())' 2>/dev/null) || return 1
+	done
+	# No review in the chain ever ran, or HEAD has moved past the latest review's starting
+	# commit: the work standing on the branch was never reviewed. HEAD equal to it was.
+	[ -z "$excuse_reviewed_commit" ] || [ "$excuse_head" != "$excuse_reviewed_commit" ]
+}
+
+# excused: holds when flows-failed.txt names the changed-files check and nothing else,
+# the node of a build's work node being the one the Workflow names its failures after.
+excused() {
+	[ -s "$failures" ] || return 1
+	[ "$(grep -c '' "$failures")" = 1 ] || return 1
+	grep -Eq '^[^:]*: changed-files: ' "$failures" || return 1
+	excuses_changed_files
+}
 
 config_section=
 if [ -s "$config_change" ]; then
@@ -29,6 +114,22 @@ fi
 
 if [ ! -s "$failures" ] && [ -z "$config_section" ]; then
 	printf 'work-finished: the work node left no failed checks.\n'
+	exit 0
+fi
+
+if excused; then
+	# The second pass changed nothing because the earlier Run's work already stands
+	# unreviewed: the failure is spent, so it is not left for bin/finish to read as
+	# this Run's failed checks, and the reviews run on the work as committed.
+	excused_line=$(cat "$failures")
+	: >"$failures"
+	printf 'work-finished: %s; this pass adopted a Run whose work stands on its branch and was never reviewed, so the reviews run on it.\n' "$excused_line"
+	[ -z "$config_section" ] || printf '%s\n' "$config_section"
+	if [ -n "$config_section" ]; then
+		if ! bd comments add "$bead" "$config_section"; then
+			printf 'work-finished: could not comment the shared git config change on %s.\n' "$bead" >&2
+		fi
+	fi
 	exit 0
 fi
 

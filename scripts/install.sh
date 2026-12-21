@@ -1392,6 +1392,12 @@ WRAPPER
 	# remove it.
 	mkdir -p "$pi_dir/extensions"
 	cp "$src/project-manager/activity.ts" "$pi_dir/extensions/activity.ts"
+	# The Flow-check heartbeat (fac-as77.95): while a checked node's checks run at settle,
+	# it reports them as activity, which Archon counts only on a node that opted into
+	# interactive per node. A real file like the recorder above, so install replaces it on
+	# every run; it lives beside activity.ts in this repo because install's Run folder is
+	# the only place it loads -- a Manager's session never runs Flow checks.
+	cp "$src/project-manager/flow-check-heartbeat.ts" "$pi_dir/extensions/flow-check-heartbeat.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any

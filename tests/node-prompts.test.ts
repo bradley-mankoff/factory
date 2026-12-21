@@ -267,7 +267,17 @@ void test("an adopting build Run's work prompt says a pass whose findings are al
 	for (const name of builds) {
 		const work = adoptedWork(name);
 		assert.match(work, /When every finding is wrong, change no files and say so/, `${name}'s work prompt lets an all-wrong pass change nothing`);
-		assert.match(work, /the Run at work-finished, and that ending goes to its Epic Owner to judge/, `${name}'s work prompt says where that pass ends and who judges it (fac-as77.81.7)`);
+		assert.match(work, /the changed-files check then fails,\s*the Run ends at work-finished/, `${name}'s work prompt says where an all-wrong pass ends`);
+		assert.match(work, /that ending goes to its Epic Owner to judge/, `${name}'s work prompt says who judges that ending (fac-as77.81.7)`);
+	}
+});
+
+void test("an adopting build Run's work prompt says a pass whose work on the branch was never reviewed changes nothing and its reviews run on the work that stands (fac-as77.103)", () => {
+	for (const name of builds) {
+		const work = adoptedWork(name);
+		assert.match(work, /When the work standing on the branch was never reviewed/, `${name}'s work prompt names work no review judged`);
+		assert.match(work, /there is no review of that work to read: change no files, say the work stands\s*as committed/, `${name}'s work prompt lets that pass change nothing`);
+		assert.match(work, /the changed-files failure is spent at work-finished because the branch\s*already differs from its base, so the reviews run on that work/, `${name}'s work prompt says the reviews run on the work that stands (fac-as77.103)`);
 	}
 });
 
