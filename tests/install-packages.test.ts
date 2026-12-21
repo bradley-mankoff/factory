@@ -70,7 +70,7 @@ const settings = (folder: string): { packages: Array<string>; cacheWarming?: str
 
 /** The Gemini bridge a Manager Chain's antigravity entry reaches the Google plan through,
  * which install adds only on a Mac where agy is installed (fac-as77.98). */
-const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.8";
+const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
 
 /** The Needed group a Manager loads, in the order pi records it (fac-qpv.8.1), on a Mac
  * without agy: the bridge a Chain's claude-bridge entries reach Claude through, then the

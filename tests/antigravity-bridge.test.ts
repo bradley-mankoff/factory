@@ -1,7 +1,7 @@
 /**
  * The Gemini bridge behaves as the Factory's pinned settings intend in a Manager
  * pane (fac-as77.98). These tests run the real @estebanforge/pi-antigravity-bridge
- * 1.23.8 under the Factory's Manager pi, installed in a scratch Managers' folder
+ * 1.23.12 under the Factory's Manager pi, installed in a scratch Managers' folder
  * exactly where install puts it, with a stub agy, so each one fails when the
  * bridge misbehaves rather than when a string in a config file changes: agy's
  * native calls reach pi exactly once as shadow bash, write and edit calls, a
