@@ -6,11 +6,14 @@
  * A path line carries an optional tag, in brackets, and the tag sits wherever it reads
  * best: after the note, or between the path and the note. The tag is not part of the
  * path, so render must test the path alone either way.
+ *
+ * This file also holds the pi-image-paste shipped-source check (fac-as77.128.1): its seam
+ * is the shipped files themselves, read as text, as in tests/no-claws.test.ts.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -163,6 +166,19 @@ const counted = (): Array<string> => {
 	return lines;
 };
 
+/** Every shipped file: what scripts/size counts, which is what install copies or links
+ * into place, beside the documents a stranger reads that the count leaves out: the root
+ * documents, pi-agent/README.md's package paragraph, and map/paths.txt, which names the
+ * packages a pi folder loads. Tests, the spec, `docs/` and `reference/` are not shipped. */
+const shippedFiles = (): Array<string> => {
+	const countedFiles = counted().map((line) => line.slice(line.indexOf("\t") + 1));
+	const extras = ["README.md", "SETUP.md", "AGENTS.md", "pi-agent/README.md", "map/paths.txt"];
+
+	return [...countedFiles, ...extras.filter((extra) => !countedFiles.includes(extra))].map((file) =>
+		join(root, file),
+	);
+};
+
 void test("map/render's core view lists exactly the files scripts/size counts, with their lines", () => {
 	const listed = coreView().areas.flatMap((area) =>
 		area.files.map((file) => `${file.lines}\t${file.path}`),
@@ -181,4 +197,45 @@ void test("map/render's core view area totals sum to the total scripts/size prin
 	const areaTotal = core.areas.reduce((sum, area) => sum + area.lines, 0);
 	assert.equal(core.total, total);
 	assert.equal(areaTotal, total);
+});
+
+void test("the map names the pi-image-paste fork checkout among the projects (fac-as77.128.1)", () => {
+	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
+	const projectsAt = lines.indexOf("## Projects");
+	const relatedAt = lines.indexOf("## Related");
+
+	assert.ok(projectsAt >= 0 && relatedAt > projectsAt, "paths.txt carries a Projects section before Related");
+
+	const at = lines.findIndex((line) => line.startsWith("~/Developer/projects/pi-image-paste  — "));
+
+	assert.ok(at > projectsAt && at < relatedAt, "paths.txt names ~/Developer/projects/pi-image-paste among the projects");
+	assert.match(
+		lines[at],
+		/^~\/Developer\/projects\/pi-image-paste {2}— pi-image-paste; see its ownership statement on its root Bead; pane pm-pi-image-paste; check npm test; the fork of pi-image-paste 1\.0\.0, released as v1\.0\.1 \(fac-as77\.128\.1\)$/,
+		"the fork line takes the neighbouring project form",
+	);
+	assert.equal(lines[at + 1], "  .beads/  [runtime]", "the fork line lists its Beads folder");
+	assert.equal(lines[at + 2], "  .archon/.env  [secret]", "the fork line lists its .archon/.env");
+});
+
+void test("no shipped file presents npm:pi-image-paste as the source to install (fac-as77.128.1)", () => {
+	// The fork keeps the package name pi-image-paste, so a shipped file may name the
+	// package; what none may do is present the npm source as the one to install. The
+	// fork source is named by the Profile and the person's own pi settings after
+	// landing, outside this repo, and the pi-agent README paragraph that lists the
+	// package among the example Profile's packages belongs to fac-as77.91.1.
+	const source = "npm:pi-image-paste";
+	const offenders: Array<string> = [];
+
+	for (const file of shippedFiles()) {
+		const lines = readFileSync(file, "utf8").split("\n");
+
+		for (const [index, line] of lines.entries()) {
+			if (line.includes(source)) {
+				offenders.push(`${relative(root, file)}:${index + 1}: ${line.trim()}`);
+			}
+		}
+	}
+
+	assert.deepEqual(offenders, [], "no shipped file presents npm:pi-image-paste as the source to install");
 });
