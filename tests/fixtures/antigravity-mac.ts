@@ -1,7 +1,7 @@
 /**
  * One stand-in Mac with the Gemini bridge on it, for the behavioural tests of
  * what the Factory's pinned bridge settings do: the real
- * @estebanforge/pi-antigravity-bridge 1.23.8 from the tarball this folder keeps,
+ * @estebanforge/pi-antigravity-bridge 1.23.12 from the tarball this folder keeps,
  * a stub `agy` that plays scripted ACP turns, and a scratch HOME and pi agent
  * folder so nothing touches the person's own pi or plan.
  *
@@ -34,7 +34,7 @@ import { scratchDir } from "./scratch.ts";
 const repoRoot = join(import.meta.dirname, "..", "..");
 
 /** The bridge version install pins, and the tarball this folder keeps of it. */
-const bridgeVersion = "1.23.8";
+const bridgeVersion = "1.23.12";
 const bridgeTarball = join(import.meta.dirname, "antigravity", `pi-antigravity-bridge-${bridgeVersion}.tgz`);
 
 /** The bridge's pi package source at the pin, as the Managers' folder names it. */

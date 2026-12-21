@@ -127,9 +127,12 @@ bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
 # every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
 # the web search, so pi update --extensions cannot move it, and it sits outside
 # both version sets because its release moves on its own. Its peer range is
-# pi ^1.9.0, which fits the Managers' 1.10.0. 1.23.8 is the release pi-chains
-# supports (its quota wording is checked against that release).
-antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.8
+# pi ^1.9.0, which fits the Managers' 1.10.0. 1.23.12 is the release pi-chains
+# supports (its quota wording is checked against that release), and the first
+# carrying both start-up warning fixes: 1.23.9 silences the duplicate
+# auth-metadata warning, and 1.23.12 checks for the sign-in marker a keychain
+# login leaves on disk, so it no longer reports a missing login.
+antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.12
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
