@@ -23,9 +23,11 @@
 # catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which restarts a
 # Manager whose pi has exited with work open, nudges an idle Manager with a Notice that
 # has waited, restarts a Manager whose turns all failed with work open or a Notice that
-# has waited, cancels a dialog no Ask shows the person, and restarts a Manager marked
-# working whose session stood still 35 minutes (fac-as77.104.1, fac-as77.104.2,
-# fac-as77.104.4), and
+# has waited, cancels a dialog no Ask shows the person, restarts a Manager marked
+# working whose session stood still 35 minutes, and reports a fault kind it has fixed
+# three times in 24 hours — or one needing a Factory machinery change at its first
+# instance — once to the Factory's Project Manager until the Bead filed for it closes
+# (fac-as77.104.1, fac-as77.104.2, fac-as77.104.4, fac-as77.104.3), and
 # `archon-web` writes the launchd job that starts Archon's web page at login, and
 # `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
@@ -1928,10 +1930,13 @@ PLIST
 # Archon's Runs and each Manager's Beads, and restarts a Manager whose pi has exited
 # with work open, nudges a Manager idle with a Notice that has waited longer than one
 # pass, restarts a Manager whose last turns all failed with work open or a Notice that
-# has waited, cancels a dialog no Ask shows the person with Escape, and restarts a
+# has waited, cancels a dialog no Ask shows the person with Escape, restarts a
 # Manager marked working whose session stood still 35 minutes — each restart on its
-# own conversation, all with no model call (fac-as77.104.2, fac-as77.104.4). It starts at
-# load and then every watchdog_interval seconds; loading the job runs a pass at
+# own conversation, all with no model call — and reports a fault kind three times in
+# 24 hours, or one needing a Factory machinery change at its first instance, once to
+# the Factory's Project Manager until the Bead filed for it closes
+# (fac-as77.104.2, fac-as77.104.4, fac-as77.104.3). It starts at load and then every
+# watchdog_interval seconds; loading the job runs a pass at
 # once, so an exited Manager is set going at login too. login_job writes the file
 # again and reloads the job only
 # when its text changes, so a second install leaves the schedule standing. The job's

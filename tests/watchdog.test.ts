@@ -76,6 +76,21 @@ function isComment(value: unknown): value is { bead: string; text: string } {
 	);
 }
 
+/** A guard that checks one fault log entry the watchdog recorded before the test shifts its moment back in time: its type is one bin/watchdog's fault log holds, its kind a string and its moment a number. */
+function isFaultEntry(value: unknown): value is { at: number } {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"type" in value &&
+		"kind" in value &&
+		"at" in value &&
+		(value.type === "instance" || value.type === "reported" || value.type === "bead" || value.type === "reset") &&
+		typeof value.kind === "string" &&
+		typeof value.at === "number"
+	);
+}
+
 /** One recorded bd comment, read through its guard. */
 const readComment = (line: string): { bead: string; text: string } => {
 	const parsed: unknown = JSON.parse(line);
@@ -293,6 +308,7 @@ function makeMachine() {
 	const home = join(root, "home");
 	const stubBin = join(root, "stub-bin");
 	const project = join(root, "Projects", "repo");
+	const factoryProjectFolder = join(root, "Projects", "factory");
 	const epicsRoot = join(home, ".local", "share", "factory", "epics", "repo");
 	const epicWorktree = join(epicsRoot, "fac-99");
 	const epic98Worktree = join(epicsRoot, "fac-98");
@@ -318,6 +334,7 @@ function makeMachine() {
 	mkdirSync(readsDir, { recursive: true });
 	mkdirSync(noticesDir, { recursive: true });
 	mkdirSync(project, { recursive: true });
+	mkdirSync(factoryProjectFolder, { recursive: true });
 	mkdirSync(join(project, ".beads"), { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", project]);
 	git(project, "config", "user.name", "Test");
@@ -327,8 +344,11 @@ function makeMachine() {
 	git(project, "commit", "-q", "-m", "first");
 	execFileSync("git", ["-C", project, "worktree", "add", "-q", "-b", "fac-99-build", epicWorktree]);
 	execFileSync("git", ["-C", project, "worktree", "add", "-q", "-b", "fac-98-build", epic98Worktree]);
+	// The Factory's own project folder, which a chronic report is sent to: a git repo named factory, as on a real Mac.
+	execFileSync("git", ["init", "-q", "-b", "main", factoryProjectFolder]);
 
 	const realProject = realpathSync(project);
+	const realFactoryProject = realpathSync(factoryProjectFolder);
 	const realEpicWorktree = realpathSync(epicWorktree);
 	const realEpic98Worktree = realpathSync(epic98Worktree);
 
@@ -401,6 +421,7 @@ function makeMachine() {
 	/** Clears one pass's recorded calls and log so the next pass in a test reads back its own alone. */
 	const clearPassFiles = (): void => {
 		for (const file of [herdrLog, bdLog, commentsFile, archonLog, piLog, watchdogLog]) {
+			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, "");
 		}
 	};
@@ -571,6 +592,16 @@ function makeMachine() {
 		return run();
 	};
 
+	/** One more pass finding a pane's pi exited again and restarting it, as a pass ten minutes on would: its recorded calls cleared, its restart stamp aged past the cooldown and its foreground a shell, with the routine restart itself checked, so a test goes on to what that pass reported. */
+	const exitedRestartPass = (label: string, paneId: string): void => {
+		clearPassFiles();
+		stampRestarted(label, 3600);
+		setForeground(paneId, "zsh");
+		const result = run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(herdrCalls().filter((call) => call.startsWith("pane run ")).length, 1, "the routine fix still happens on this pass");
+	};
+
 	const herdrCalls = (): Array<string> => linesOf(herdrLog);
 	const piCalls = (): Array<string> => linesOf(piLog);
 	const archonCalls = (): Array<string> => linesOf(archonLog);
@@ -581,11 +612,44 @@ function makeMachine() {
 	const notices = (pane: string): Array<string> => linesOf(join(noticesDir, `${pane}.md`));
 	const log = (): Array<string> => linesOf(watchdogLog);
 
+	/** The copies report-pm saves for the GM beside its Notice file, which only a report sent through report-pm leaves. */
+	const accumulated = (): Array<string> => linesOf(join(noticesDir, "gm.accumulated"));
+
+	/** Adds the Factory's own project folder to the Mac's project list, so a chronic report has a Factory Project Manager to go to. */
+	const listFactoryProject = (): void => {
+		writeFileSync(join(configDir, "projects"), `${realProject}\n${realFactoryProject}\n`);
+	};
+
+	/** The Factory Project Manager's running pane, named pm-factory as on a real Mac, marked working so a pass itself leaves it alone. */
+	const factoryPmPane: Pane = { pane_id: "w9:p9", label: "pm-factory", cwd: realFactoryProject, focused: false, agent: "pi", agent_status: "working", workspace_id: "w9", tab_id: "w9:t1" };
+
+	/** Moves every moment recorded in the scratch fault log back by the seconds given, as time passing between passes would. */
+	const shiftFaultLogBack = (seconds: number): void => {
+		const file = join(stampDir, "faults.jsonl");
+
+		if (!existsSync(file)) {
+			return;
+		}
+
+		const shifted = linesOf(file).map((line) => {
+			const entry: unknown = JSON.parse(line);
+
+			if (isFaultEntry(entry)) {
+				entry.at -= seconds;
+			}
+
+			return JSON.stringify(entry);
+		});
+
+		writeFileSync(file, `${shifted.join("\n")}\n`);
+	};
+
 	return {
 		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
 		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
-		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun,
+		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
+		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack,
 	};
 }
 
@@ -1260,9 +1324,10 @@ void test("one pass leaves alone and logs a dialog still showing after Escape, r
 	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into the pane");
 	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the Manager is not told to carry on from a prompt that still stands");
 	assert.deepEqual(m.comments(), [], "no cancellation is commented on for a dialog still showing");
-	assert.equal(m.log().length, 1);
+	assert.equal(m.log().length, 2, "the pane left alone and the chronic report that could not be sent are each one log line");
 	assert.match(m.log()[0], /left alone em-repo-fac-99/);
 	assert.match(m.log()[0], /still showing/);
+	assert.match(m.log()[1], /chronic fault.*could not be reported to the Factory's Project Manager/, "a prompt still showing after Escape is chronic from its first instance, and with no Factory project listed the report cannot be sent");
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
@@ -1347,10 +1412,11 @@ void test("one pass leaves alone a stale working Manager whose dialog still show
 	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no /quit or start command reaches a pane whose dialog still shows: the text would go into the dialog");
 	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
 	assert.deepEqual(m.comments(), [], "no Bead comment is written");
-	assert.equal(m.log().length, 1);
+	assert.equal(m.log().length, 2, "the pane left alone and the chronic report that could not be sent are each one log line");
 	assert.match(m.log()[0], /left alone em-repo-fac-99/);
 	assert.match(m.log()[0], /dialog/);
 	assert.match(m.log()[0], /still showing/);
+	assert.match(m.log()[1], /chronic fault.*could not be reported to the Factory's Project Manager/);
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
@@ -1539,5 +1605,201 @@ void test("one pass leaves alone a stale working Manager whose dialog cancellati
 	assert.match(m.log()[0], /cancellation was skipped/);
 	assert.match(m.log()[0], /within 10 minutes/);
 	assert.doesNotMatch(m.log()[0], /after Escape/, "no Escape was sent, so the log line never says the dialog still shows after Escape");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a third instance of one fault kind within 24 hours sends exactly one report-pm to the Factory Project Manager naming the kind, each instance and what fixed it", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.deepEqual(m.notices("pm-factory"), [], "one instance reports nothing");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.deepEqual(m.notices("pm-factory"), [], "two instances in 24 hours report nothing");
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the third instance sends exactly one report to the Factory Project Manager");
+	assert.equal(m.accumulated().length, 1, "the one report went through report-pm, which saves its copy for the GM");
+	const report = m.notices("pm-factory")[0];
+	assert.match(report, /chronic fault/i);
+	assert.match(report, /Manager pi exited with open work/, "the report names the fault kind");
+	assert.match(report, /manager-pi-exited/, "the report names the kind's label slug, so the Project Manager can label the Bead it files");
+	assert.equal(report.match(/em-repo-fac-99/g)?.length ?? 0, 3, "the report names each instance's pane");
+	assert.equal(report.match(/restarted it in its pane on its own conversation/g)?.length ?? 0, 3, "the report names what fixed each instance");
+	assert.match(report, /watchdog-chronic:manager-pi-exited/, "the report says which label the Bead filed for it carries");
+	assert.match(m.log().join("\n"), /reported chronic fault/, "the watchdog log says the chronic fault was reported");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("repeats of a chronic kind while the Bead filed for it stays open send nothing and do not count toward a new report once that Bead closes", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the third instance reported the chronic kind once");
+
+	// The Factory Project Manager files one Bead for the kind, labelled as the report names and created after that report, as a filed Bead is, and it stays open.
+	const filedAt = new Date().toISOString();
+	const filedBead = (status: string): Bead => ({ id: "fac-77", title: "Manager pi exited with open work, three times in 24 hours", status, issue_type: "task", parent: "fac-1", labels: ["watchdog-chronic:manager-pi-exited"], created_at: filedAt });
+	m.setBeads([...defaultBeads(), filedBead("open")]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "a fourth instance sends nothing while the filed Bead stays open");
+	assert.equal(m.accumulated().length, 1, "no second report goes through report-pm either");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "a fifth instance sends nothing while the filed Bead stays open");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "a sixth instance sends nothing while the filed Bead stays open");
+
+	// That Bead closes. The repeats recorded while it stood open do not count toward a new report: a new run of three must gather from this instance on.
+	m.setBeads([...defaultBeads(), filedBead("closed")]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the first instance after the filed Bead closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the second instance after it closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the third instance after it closes reports the kind again, once");
+	assert.equal(m.accumulated().length, 2);
+	const second = m.notices("pm-factory")[1];
+	assert.equal(second.match(/em-repo-fac-99/g)?.length ?? 0, 3, "the second report names the three new instances and none from the old run");
+	assert.match(m.log().join("\n"), /reported chronic fault/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a chronic kind whose filed Bead has closed reports again, then sends no third report while only that closed Bead stands, and reports once more after a newer labelled Bead closes", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the third instance reported the chronic kind once");
+
+	// The Factory Project Manager files a Bead for that report, created after it, and then closes it; three new instances report the kind again.
+	const firstFiledAt = new Date().toISOString();
+	const firstBead = (status: string): Bead => ({ id: "fac-77", title: "Manager pi exited with open work, three times in 24 hours", status, issue_type: "task", parent: "fac-1", labels: ["watchdog-chronic:manager-pi-exited"], created_at: firstFiledAt });
+	m.setBeads([...defaultBeads(), firstBead("open")]);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "an instance while the filed Bead stays open sends nothing");
+	m.setBeads([...defaultBeads(), firstBead("closed")]);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the first instance after the filed Bead closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 1, "the second instance after it closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the third instance after it closes reports the kind again, once");
+	assert.equal(m.accumulated().length, 2);
+
+	// Only that first, already closed Bead carries the label now, and it was created before this second report, so it cannot end it: later instances send no third report, however often the fault recurs.
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the first instance after the second report sends nothing while no Bead filed for it stands");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the second instance after the second report sends nothing either");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the third instance after the second report still sends no third report");
+	assert.equal(m.accumulated().length, 2, "no third report goes through report-pm either");
+
+	// The Factory Project Manager files a newer Bead for the second report, created after it, and closes it; three new instances then report once more.
+	const secondFiledAt = new Date().toISOString();
+	const secondBead = (status: string): Bead => ({ id: "fac-78", title: "Manager pi exited with open work, three times in 24 hours again", status, issue_type: "task", parent: "fac-1", labels: ["watchdog-chronic:manager-pi-exited"], created_at: secondFiledAt });
+	m.setBeads([...defaultBeads(), firstBead("closed"), secondBead("open")]);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "an instance while the newer filed Bead stays open sends nothing");
+	m.setBeads([...defaultBeads(), firstBead("closed"), secondBead("closed")]);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the first instance after the newer Bead closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 2, "the second instance after the newer Bead closes reports nothing yet");
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.equal(m.notices("pm-factory").length, 3, "the third instance after the newer Bead closes reports the kind once more");
+	assert.equal(m.accumulated().length, 3);
+	const third = m.notices("pm-factory")[2];
+	assert.equal(third.match(/em-repo-fac-99/g)?.length ?? 0, 3, "the third report names the three new instances and none from the old runs");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a fault kind needing a change to the Factory machinery is reported at its first instance", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setForeground("w1:p1", "pi");
+	m.setRead("w1:p1", editorDialog);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.notices("pm-factory"), [], "a dialog first seen on this pass is no instance yet");
+
+	const result = m.agedSecondRun("em-repo-fac-99");
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call === "pane send-keys w1:p1 esc"), ["pane send-keys w1:p1 esc"], "Escape is sent once at the aged dialog and the prompt still shows");
+	assert.equal(m.notices("pm-factory").length, 1, "the first instance of this kind is reported at once, with no waiting for a pattern");
+	assert.equal(m.accumulated().length, 1, "the report went through report-pm");
+	const report = m.notices("pm-factory")[0];
+	assert.match(report, /Manager waiting on an input prompt that still showed after Escape/, "the report names the fault kind");
+	assert.match(report, /needs a change to the Factory's machinery/, "the report says the kind needs a machinery change");
+	assert.match(report, /em-repo-fac-99/, "the report names the instance's pane");
+	assert.match(report, /Escape was sent but the prompt still showed/, "the report names what was tried for the instance");
+	assert.match(m.log().join("\n"), /reported chronic fault/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("three instances of one fault kind spread over more than 24 hours send nothing", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.setPanes([m.targetPane, m.factoryPmPane]);
+
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.deepEqual(m.notices("pm-factory"), [], "one instance reports nothing");
+
+	// The scratch fault log is aged as a day passing between passes would age it: the first instance stands 26 hours back, outside any 24-hour window the next creates.
+	m.shiftFaultLogBack(26 * 3600);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.deepEqual(m.notices("pm-factory"), [], "the second instance is alone in its 24 hours, the first having aged out");
+
+	m.shiftFaultLogBack(13 * 3600);
+	m.exitedRestartPass("em-repo-fac-99", "w1:p1");
+	assert.deepEqual(m.notices("pm-factory"), [], "three instances with no three inside one 24 hours report nothing");
+	assert.deepEqual(m.accumulated(), [], "no report went through report-pm");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a nudge whose Notice cannot be left counts as an instance of its kind, and the chronic report names that nothing fixed each such instance", () => {
+	const m = makeMachine();
+	m.listFactoryProject();
+	m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-idle.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["stop"]);
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setNotices("em-repo-fac-99", [{ line: noticeLine(3600, "a Run landed"), status: "delivered", ageSeconds: 3600 }]);
+	m.blockNoticeFile("em-repo-fac-99");
+
+	const pass = (): void => {
+		m.clearPassFiles();
+		const result = m.run();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(m.log().join("\n"), /nudged em-repo-fac-99/);
+		assert.match(m.log().join("\n"), /could not be left/, "each pass tried the nudge and its Notice could not be left");
+	};
+
+	pass();
+	assert.deepEqual(m.notices("pm-factory"), [], "one unfixed nudge instance reports nothing");
+	pass();
+	assert.deepEqual(m.notices("pm-factory"), [], "two unfixed nudge instances report nothing");
+	pass();
+	assert.equal(m.notices("pm-factory").length, 1, "the third unfixed nudge instance sends exactly one report");
+	assert.equal(m.accumulated().length, 1, "the report went through report-pm");
+	const report = m.notices("pm-factory")[0];
+	assert.match(report, /Manager idle while a Notice waited for it/, "the report names the fault kind");
+	assert.equal(report.match(/nothing fixed it/g)?.length ?? 0, 3, "the report names, for each instance, that nothing fixed it");
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });

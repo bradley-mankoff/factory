@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The watchdog: a short script, with no model call, that notices a stopped or failing
-Manager and sets it going again (fac-as77.104.1, fac-as77.104.2 and fac-as77.104.4,
-slices of Epic fac-as77.104).
+Manager and sets it going again (fac-as77.104.1, fac-as77.104.2, fac-as77.104.4 and
+fac-as77.104.3, slices of Epic fac-as77.104).
 
 A login job runs one pass every 2 minutes on every Factory Mac where the Profile names the
 login-jobs add-on (the launchd job factory.watchdog, StartInterval 120). Each pass reads
@@ -120,15 +120,41 @@ way bin/report-pm reads it, so the new session never records the Notice as alrea
 on. A read that cannot answer (herdr, bd or Archon) leaves the pane alone rather than
 guessing: the next pass tries again.
 
+Every fault it fixes — and a prompt still showing after Escape, whose fix failed, and a
+nudge whose Notice could not be left, which fixed nothing — is recorded as a kind and
+an instance (which pane, when, and what fixed it) in the Mac's
+fault log, faults.jsonl beside the restart stamps under
+~/.local/share/factory/watchdog/, and the watchdog still makes its routine fix each
+time and never tells the person about routine fixes. The same kind three times in
+24 hours on one Mac is a pattern: the fault becomes chronic, and the watchdog sends
+it once to the Factory's Project Manager with bin/report-pm — the Factory project
+being the listed project named factory — naming the kind, each instance in that
+window and what fixed it, and saying which label the Bead filed for it carries:
+watchdog-chronic:<kind>. A kind whose fix needs a change to the Factory's machinery
+is chronic from its first instance instead of its third; the one such kind today is
+a prompt still showing after Escape, where Escape, the watchdog's one routine fix,
+already failed. A chronic kind is reported once until the Factory's Project Manager
+closes a Bead labelled watchdog-chronic:<kind> that was created after that report:
+further instances are recorded and send nothing while no such Bead stands or while
+the Bead filed for that report stands open. The watchdog learns that Bead from its
+label among the Factory project's Beads, records its id in the fault log the first
+time a pass finds it and from then on watches only that id, so a labelled Bead created
+before the report — the closed Bead of an earlier report — never counts for a later
+one. The first instance after the watched Bead is closed starts a new run, the
+instances recorded while it stood open not counting toward it, three in 24 hours
+reporting again. A report that
+cannot be sent — no Factory project on the list, or report-pm refusing it — is said
+plainly in the watchdog log, the kind is not marked reported, and the next instance
+tries again.
+
 The watchdog never changes code, settings, Chains or models, never lands, never answers
 an Ask and never closes a pane. The live restart follows the hand restart of 2026-12-20
 (/tmp/gm-unclog/restart-one.py): the pane must sit idle with pi in its foreground and
 an empty editor, the watchdog types /quit, waits until pi leaves the foreground, then
 starts the Manager on the session herdr names for the pane (agent_session) or its own
 last session, and tells it to carry on once that session has taken its Notices, as an
-exited pi's restart does. Later slices of the Epic add the pattern rule that makes
-a repeating fault chronic (fac-as77.104.3) and the triage agent for a fault nobody
-can classify (fac-as77.104.5); the watchdog reads Archon's Runs each pass and names
+exited pi's restart does. A later slice of the Epic adds the triage agent for a fault
+nobody can classify (fac-as77.104.5); the watchdog reads Archon's Runs each pass and names
 their count in its log line, and acts on none of them yet.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose sessions/ the restart
@@ -165,6 +191,23 @@ DIALOG_CLOSE_DELAY_SECONDS = 0.5
 IDLE_STATUSES = {"idle", "done"}
 NUDGE_PREFIX = "Watchdog nudge:"
 NUDGE_MIN_WAIT_SECONDS = 120
+CHRONIC_WINDOW_SECONDS = 24 * 60 * 60
+CHRONIC_INSTANCES = 3
+FAULT_LOG = os.path.join(STAMP_DIR, "faults.jsonl")
+# Every fault kind the watchdog records, as (its sentence, whether it needs a change to
+# the Factory's machinery). A kind whose fix needs a machinery change is chronic from
+# its first instance: the only kind of that sort today is a prompt still showing after
+# Escape, where the watchdog's one routine fix already failed and no other routine fix
+# stands, so only a Factory change can fix it. Every other kind is acute: its routine
+# fix stands, and it becomes chronic only as a pattern, three instances in 24 hours.
+FAULT_KINDS = {
+    "manager-pi-exited": ("Manager pi exited with open work", False),
+    "manager-idle-notice-waited": ("Manager idle while a Notice waited for it", False),
+    "manager-turns-failed": ("Manager whose last three turns ended in a provider error", False),
+    "unseen-input-prompt": ("Manager waiting on an input prompt no Ask shows the person", False),
+    "manager-session-stood-still": ("Manager marked working whose session stood still for 35 minutes", False),
+    "input-prompt-still-showing": ("Manager waiting on an input prompt that still showed after Escape", True),
+}
 
 
 def iso_now(moment=None):
@@ -817,6 +860,16 @@ def live_session(pane, cwd, kind, target):
     return find_session(str(cwd), kind, target if kind in ("em", "eo") else None)
 
 
+def beads_for_project(factory, beads_by_project, project):
+    """A project's Beads as bd lists them, read once a pass and kept in beads_by_project for the pass's other reads, or None when bd cannot answer: a failed read is cached too, so a pass does not ask bd again for every pane."""
+    if project not in beads_by_project:
+        try:
+            beads_by_project[project] = factory.bd_json("-C", project, "list", "--all", "--json", "--limit", "0")
+        except Exception:
+            beads_by_project[project] = None
+    return beads_by_project[project]
+
+
 def resolve_target(factory, beads_by_project, pane, kind, label):
     """(project, target, epic_bead, open_work) for a Manager pane, or
     (None, None, None, False) with the reason as a fifth value: the project and Bead
@@ -832,12 +885,7 @@ def resolve_target(factory, beads_by_project, pane, kind, label):
         project = None
     if not project:
         return None, None, None, False, f"{label}'s project could not be read"
-    if project not in beads_by_project:
-        try:
-            beads_by_project[project] = factory.bd_json("-C", project, "list", "--all", "--json", "--limit", "0")
-        except Exception:
-            beads_by_project[project] = None
-    beads = beads_by_project[project]
+    beads = beads_for_project(factory, beads_by_project, project)
     if not isinstance(beads, list):
         return None, None, None, False, f"{label}'s Beads could not be read"
     if kind == "pm":
@@ -921,10 +969,241 @@ def start_command(kind, target, epic_bead, cwd, session):
     )
 
 
+def load_fault_entries():
+    """Every entry in the Mac's fault log, or none when it cannot be read: one JSON line an instance, a report, the Bead found for a report, or a reset, in the order the watchdog wrote them. A line that is not JSON, or not an entry, is skipped, so a torn last line never stops a pass."""
+    entries = []
+    try:
+        with open(FAULT_LOG, encoding="utf8", errors="ignore") as faults:
+            for raw in faults:
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") in ("instance", "reported", "bead", "reset") and isinstance(entry.get("kind"), str):
+                    entries.append(entry)
+    except OSError:
+        pass
+    return entries
+
+
+def append_fault_entry(entry):
+    """Appends one entry to the Mac's fault log, making its folder when needed."""
+    os.makedirs(STAMP_DIR, exist_ok=True)
+    with open(FAULT_LOG, "a", encoding="utf8") as faults:
+        faults.write(json.dumps(entry) + "\n")
+
+
+def factory_project(factory):
+    """The Factory's own project folder among the Mac's listed projects, or None.
+
+    The Factory project is the listed project named factory, its pane pm-factory,
+    the way project-manager/shared.md names it. bin/factory's own project_name
+    reads the name, so the two cannot disagree about which folder that is.
+    """
+    if factory is None:
+        return None
+    try:
+        repos = factory.listed_repos()
+    except Exception:
+        return None
+    for repo in repos or []:
+        try:
+            if factory.project_name(repo) == "factory":
+                return repo
+        except Exception:
+            continue
+    return None
+
+
+def bead_created_at(value):
+    """When a Bead was created, in epoch seconds from its created_at, or None when that moment cannot be read. bd dates it "2026-12-20T07:04:29Z"; a fractional second reads the same way, and a moment with no zone reads as UTC, the way bd writes it."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
+def chronic_bead_for_report(factory, beads_by_project, kind, reported_at, recorded_bead):
+    """The Bead filed for a kind's latest report, as (its id, "open" or "closed"), or (recorded_bead, None) when none can be watched yet.
+
+    The Factory Project Manager files one Bead for a reported kind and labels it
+    watchdog-chronic:<kind>, the label the report itself names, so the watchdog
+    learns which Bead was filed by reading the Factory project's Beads for that
+    label, through bin/factory the one way every caller reads them. Only a
+    labelled Bead created after that report's time counts for it: a Bead created
+    before it is an earlier report's Bead, closed or not, and never ends this
+    report. The first such Bead (earliest created, its id breaking a tie) is the
+    one filed for the report. Once a pass has recorded that Bead's id in the
+    fault log, only that id is watched, whatever other labelled Beads stand.
+    (recorded_bead, None) — no such Bead stands yet (the report is still awaiting
+    its Bead), the watched Bead is not among the Factory project's Beads, the
+    Factory project or its Beads cannot be read, or bin/factory could not be
+    loaded: in every such case a reported kind stays reported, so repeats never
+    pile up as separate reports on a guess.
+    """
+    project = factory_project(factory)
+    if project is None:
+        return recorded_bead, None
+    beads = beads_for_project(factory, beads_by_project, project)
+    if not isinstance(beads, list):
+        return recorded_bead, None
+    if recorded_bead:
+        for bead in beads:
+            if isinstance(bead, dict) and bead.get("id") == recorded_bead:
+                return recorded_bead, "closed" if bead.get("status") == "closed" else "open"
+        return recorded_bead, None
+    if not isinstance(reported_at, (int, float)) or isinstance(reported_at, bool):
+        return None, None
+    label = f"watchdog-chronic:{kind}"
+    candidates = []
+    for bead in beads:
+        if not isinstance(bead, dict) or label not in (bead.get("labels") or []):
+            continue
+        bead_id = bead.get("id")
+        if not isinstance(bead_id, str) or not bead_id:
+            continue
+        created = bead_created_at(bead.get("created_at"))
+        if created is not None and created > float(reported_at):
+            candidates.append((created, bead_id, bead))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda candidate: (candidate[0], candidate[1]))
+    bead = candidates[0][2]
+    return bead["id"], "closed" if bead.get("status") == "closed" else "open"
+
+
+def send_chronic_report(factory, kind, sentence, needs_machinery_change, instances):
+    """Sends one chronic report to the Factory Project Manager through bin/report-pm.
+
+    Returns (True, "") when report-pm left or kept the report, or (False, reason)
+    when it could not be sent, so the kind is not marked reported on a report
+    nobody received and the next instance tries again. The one line names the
+    kind, each instance (its pane, when, and what fixed it) and the label the
+    Bead filed for it carries, so that Manager files one Bead and the watchdog
+    can learn that Bead from its label.
+    """
+    if factory is None:
+        return False, "bin/factory could not be loaded"
+    project = factory_project(factory)
+    if project is None:
+        return False, "the Factory project is not on this Mac's project list"
+    named = "; ".join(
+        f"{instance.get('pane')} at {iso_now(datetime.fromtimestamp(float(instance.get('at', 0) or 0), timezone.utc))}: {instance.get('fix')}"
+        for instance in instances
+    )
+    if needs_machinery_change:
+        pattern = "this kind needs a change to the Factory's machinery, so it is chronic from its first instance"
+    else:
+        pattern = f"{len(instances)} instances in 24 hours on this Mac"
+    line = (
+        f"Watchdog chronic fault: {sentence} ({kind}), {pattern}: {named}. "
+        f"File one Bead for this kind labelled watchdog-chronic:{kind} with these instances as evidence; "
+        "the watchdog reports this kind once until that Bead is closed."
+    )
+    try:
+        done = subprocess.run(
+            [os.path.join(BIN, "report-pm"), project, line], capture_output=True, text=True
+        )
+    except OSError as failure:
+        return False, str(failure)
+    if done.returncode != 0:
+        detail = ((done.stderr or done.stdout).strip().splitlines() or ["report-pm refused the report"])[0]
+        return False, detail
+    return True, ""
+
+
+def record_fault(kind, pane_label, fix, factory, beads_by_project):
+    """Records one fault instance and reports it if it has become chronic.
+
+    The instance — which pane, when, and what fixed it — goes in the Mac's fault
+    log under its kind. The same kind three times in 24 hours on this Mac is a
+    pattern: it is chronic, and goes once to the Factory Project Manager through
+    bin/report-pm naming the kind and each instance in that window; a kind marked
+    in FAULT_KINDS as needing a change to the Factory machinery is chronic from
+    its first instance instead. A kind once reported stays reported — further
+    instances are recorded but send nothing — until a Bead labelled
+    watchdog-chronic:<kind> that was created after that report stands closed: the
+    first pass that finds such a Bead records its id in the fault log and from
+    then on watches only that id, and a labelled Bead created before the report
+    never counts for it. Writing the reset clears the run, so the instances
+    recorded while that Bead stood open do not count toward the next report; the
+    instance that ends the report then starts a new run, and three in 24 hours
+    report again. Returns the log line for a report sent or a report that could
+    not be sent, or None when this instance reports nothing, so a caller logs it
+    after its own action line.
+    """
+    if kind not in FAULT_KINDS:
+        return None
+    sentence, needs_machinery_change = FAULT_KINDS[kind]
+    reported = False
+    reported_at = None
+    recorded_bead = None
+    run = []
+    for entry in load_fault_entries():
+        if entry.get("kind") != kind:
+            continue
+        if entry.get("type") == "instance":
+            at = entry.get("at")
+            if isinstance(entry.get("pane"), str) and isinstance(entry.get("fix"), str) and isinstance(at, (int, float)) and not isinstance(at, bool):
+                run.append(entry)
+        elif entry.get("type") == "reported":
+            reported = True
+            at = entry.get("at")
+            reported_at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+            recorded_bead = None
+            run = []
+        elif entry.get("type") == "bead":
+            bead_id = entry.get("bead")
+            if reported and recorded_bead is None and isinstance(bead_id, str) and bead_id:
+                recorded_bead = bead_id
+        elif entry.get("type") == "reset":
+            reported = False
+            reported_at = None
+            recorded_bead = None
+            run = []
+    now = time.time()
+    instance = {"type": "instance", "kind": kind, "pane": pane_label, "at": now, "fix": fix}
+    if reported:
+        watched_bead, bead_state = chronic_bead_for_report(factory, beads_by_project, kind, reported_at, recorded_bead)
+        if watched_bead and watched_bead != recorded_bead:
+            append_fault_entry({"type": "bead", "kind": kind, "at": now, "bead": watched_bead})
+            recorded_bead = watched_bead
+        if bead_state == "closed":
+            append_fault_entry({"type": "reset", "kind": kind, "at": now})
+            reported = False
+            reported_at = None
+            recorded_bead = None
+            run = []
+        else:
+            append_fault_entry(instance)
+            return None
+    append_fault_entry(instance)
+    run.append(instance)
+    window = [entry for entry in run if now - float(entry["at"]) <= CHRONIC_WINDOW_SECONDS]
+    if not needs_machinery_change and len(window) < CHRONIC_INSTANCES:
+        return None
+    sent, reason = send_chronic_report(factory, kind, sentence, needs_machinery_change, window)
+    if not sent:
+        return f"chronic fault {sentence} ({kind}) could not be reported to the Factory's Project Manager: {reason}"
+    append_fault_entry({"type": "reported", "kind": kind, "at": time.time()})
+    return (
+        f"reported chronic fault {sentence} ({kind}) to the Factory's Project Manager "
+        f"({len(window)} instance(s) named; the Bead filed for it is labelled watchdog-chronic:{kind})"
+    )
+
+
 def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, session=None, reason_you=None, reason_it=None):
     """Restarts one Manager in its pane on its own conversation, tells it to carry
-    on, and comments the restart. Returns the log line for the restart, or None when
-    the restart itself was refused. A failing Manager whose pi still runs
+    on, and comments the restart. Returns (log line, what fixed it) for the restart,
+    or (None, None) when the restart itself was refused, so the caller can record
+    the fault instance with what fixed it. A failing Manager whose pi still runs
     (quit_first) is first told to quit and waited on until its pi leaves the
     foreground, the hand restart's sequence; an exited pi's pane already stands at
     a shell prompt."""
@@ -933,18 +1212,18 @@ def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, 
     if session is None:
         session = find_session(cwd, kind, target if kind in ("em", "eo") else None)
     if not session:
-        return None
+        return None, None
     command = start_command(kind, target, epic_bead, cwd, session)
     if not command:
-        return None
+        return None, None
     if quit_first:
         if herdr("pane", "run", pane_id, "/quit") is None:
-            return None
+            return None, None
         if not wait_for_pi_exit(pane_id):
-            return None
+            return None, None
     opened_at = time.time()
     if herdr("pane", "run", pane_id, command) is None:
-        return None
+        return None, None
     stamp_now(stamp_path(label))
     waited = wait_for_session(label, opened_at)
     if reason_you is None:
@@ -980,7 +1259,7 @@ def restart_pane(pane, kind, project, target, epic_bead, cwd, quit_first=False, 
         f"Watchdog restarted {label} ({iso_now()[:10]}): {fault}{ending}.",
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
-    return f"restarted {label} ({kind}) for {target} on its own conversation{suffix}{comment_suffix}"
+    return f"restarted {label} ({kind}) for {target} on its own conversation{suffix}{comment_suffix}", f"{fault}{ending}"
 
 
 def escape_dialog(pane_id, label):
@@ -998,8 +1277,8 @@ def cancel_unseen_prompt(pane, kind, project, target):
     """Cancels the dialog a Manager waits on with Escape and, once a re-read
     after a brief wait for pi to redraw (retried a few times) confirms it
     closed, tells it by Notice to carry on and comments the
-    cancellation. Returns (outcome, log line): outcome is "cancelled" with the
-    line, "still-showing" when the dialog stands after Escape (or cannot be
+    cancellation. Returns (outcome, log line, what fixed it): outcome is
+    "cancelled" with the line and what fixed it, "still-showing" when the dialog stands after Escape (or cannot be
     read again), and "refused" when herdr refused the Escape itself. Escape
     cancels pi's dialogs (a selector, a confirm, an input, an editor), the
     Prompt Shaper's editor round among them, and the turn carries on as if the
@@ -1008,7 +1287,7 @@ def cancel_unseen_prompt(pane, kind, project, target):
     pane_id = str(pane.get("pane_id") or "")
     outcome = escape_dialog(pane_id, label)
     if outcome != "closed":
-        return outcome, None
+        return outcome, None, None
     notice = (
         "Watchdog: you were waiting on an input prompt that no Ask shows the person, "
         f"so the watchdog cancelled it; carry on from your last instructions: read "
@@ -1029,13 +1308,16 @@ def cancel_unseen_prompt(pane, kind, project, target):
         f"an input prompt no Ask shows the person, so the watchdog cancelled it{ending}.",
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
-    return "cancelled", f"cancelled {label}'s unseen input prompt ({kind}) for {target}{suffix}{comment_suffix}"
+    return "cancelled", f"cancelled {label}'s unseen input prompt ({kind}) for {target}{suffix}{comment_suffix}", (
+        "it was waiting on an input prompt no Ask shows the person, so the watchdog cancelled it" + ending
+    )
 
 
 def nudge_pane(pane, kind, project, target):
     """Leaves one watchdog nudge Notice for an idle Manager whose waiting Notice has
     not been acted on, telling it to take that Notice up, and comments the nudge.
-    Returns the log line for the nudge. The nudge travels as a Notice, never through
+    Returns (log line, what fixed it) for the nudge, so the caller can record the
+    fault instance with what fixed it. The nudge travels as a Notice, never through
     the text box, so the pane's typed text is never touched."""
     label = str(pane.get("label") or "")
     notice = (
@@ -1046,9 +1328,11 @@ def nudge_pane(pane, kind, project, target):
     if told:
         ending = " and told it by a watchdog nudge Notice to take that Notice up"
         suffix = ""
+        fix = "a Notice waits for it and has not been acted on, so the watchdog left a watchdog nudge Notice telling it to take that Notice up"
     else:
         ending = ", but the nudge Notice telling it to take the waiting Notice up could not be left"
         suffix = "; the nudge Notice telling it to take the waiting Notice up could not be left"
+        fix = "a Notice waits for it and has not been acted on, so nothing fixed it: the watchdog tried to leave a watchdog nudge Notice telling it to take that Notice up, but the nudge Notice could not be left"
     commented = comment_target(
         factory_command(),
         project,
@@ -1058,7 +1342,7 @@ def nudge_pane(pane, kind, project, target):
         f"waiting Notice up{ending}.",
     )
     comment_suffix = "" if commented else f"; its comment on {target} could not be left"
-    return f"nudged {label} ({kind}) for {target} to take up its waiting Notice{suffix}{comment_suffix}"
+    return f"nudged {label} ({kind}) for {target} to take up its waiting Notice{suffix}{comment_suffix}", fix
 
 
 def main():
@@ -1076,7 +1360,14 @@ def main():
 
     skipped = []
     restarted = []
+    chronic_lines = []
     beads_by_project = {}
+
+    def note_fault(fault_kind, pane_label, fix):
+        """Records one fault instance, keeping any chronic line it earns for the log lines at the pass's end."""
+        line = record_fault(fault_kind, pane_label, fix, factory, beads_by_project)
+        if line:
+            chronic_lines.append(line)
 
     for pane in panes:
         if not isinstance(pane, dict):
@@ -1179,12 +1470,13 @@ def main():
                             continue
                         if outcome == "still-showing":
                             skipped.append(f"{label}'s session stood still for 35 minutes while it was marked working but a dialog is still showing in its pane after Escape, so /quit was not typed into the dialog")
+                            note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone and /quit was not typed into the dialog")
                             continue
                         dialog_closed = True
                     if dialog_closed and (not pane_id or typed_text_or_unreadable(pane_id)):
                         skipped.append(f"{label} has typed text in its editor or its pane could not be read")
                         continue
-                    line = restart_pane(
+                    line, fix = restart_pane(
                         pane,
                         kind,
                         project,
@@ -1201,6 +1493,7 @@ def main():
                         continue
                     restarted.append(line)
                     log_line(line)
+                    note_fault("manager-session-stood-still", label, fix)
                     continue
             # The unseen-dialog check, for every live Manager pane this pass has
             # not already handled as standing still: what the pane shows, never
@@ -1249,12 +1542,14 @@ def main():
                             if blocker is not None:
                                 skipped.append(blocker)
                             else:
-                                outcome, line = cancel_unseen_prompt(pane, kind, project, target)
+                                outcome, line, fix = cancel_unseen_prompt(pane, kind, project, target)
                                 if outcome == "cancelled":
                                     restarted.append(line)
                                     log_line(line)
+                                    note_fault("unseen-input-prompt", label, fix)
                                 elif outcome == "still-showing":
                                     skipped.append(f"{label}'s input dialog is still showing after Escape, so no cancellation was recorded")
+                                    note_fault("input-prompt-still-showing", label, "Escape was sent but the prompt still showed, so it was left alone")
                                 else:
                                     skipped.append(f"{label}'s unseen input prompt could not be cancelled")
                 continue
@@ -1293,7 +1588,7 @@ def main():
                 if blocker is not None:
                     skipped.append(blocker)
                     continue
-                line = restart_pane(
+                line, fix = restart_pane(
                     pane, kind, project, target, epic_bead, str(cwd), quit_first=True, session=session
                 )
                 if line is None:
@@ -1301,6 +1596,7 @@ def main():
                     continue
                 restarted.append(line)
                 log_line(line)
+                note_fault("manager-turns-failed", label, fix)
                 continue
             if failed:
                 # Neither open work nor a Notice that has waited: a restart would
@@ -1330,9 +1626,10 @@ def main():
                 if fresh.get("focused") is not False:
                     skipped.append(f"{label} is focused or its focus could not be read")
                     continue
-                line = nudge_pane(pane, kind, project, target)
+                line, fix = nudge_pane(pane, kind, project, target)
                 restarted.append(line)
                 log_line(line)
+                note_fault("manager-idle-notice-waited", label, fix)
             continue
         blocker = restart_rule_blocker(pane, label, pane_id)
         if blocker is not None:
@@ -1364,15 +1661,18 @@ def main():
         if foreground != "shell":
             skipped.append(f"{label}'s foreground process is not a shell at its prompt")
             continue
-        line = restart_pane(pane, kind, project, target, epic_bead, str(cwd))
+        line, fix = restart_pane(pane, kind, project, target, epic_bead, str(cwd))
         if line is None:
             skipped.append(f"{label} could not be restarted (no session file or its restart command was refused)")
             continue
         restarted.append(line)
         log_line(line)
+        note_fault("manager-pi-exited", label, fix)
     for reason in skipped:
         log_line(f"watchdog pass: left alone {reason}")
-    if not restarted and not skipped:
+    for chronic in chronic_lines:
+        log_line(chronic)
+    if not restarted and not skipped and not chronic_lines:
         log_line(f"watchdog pass: nothing restarted (no Manager pane needing a restart, a nudge or a cancellation; {run_note})")
     return 0
 
