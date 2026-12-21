@@ -197,9 +197,13 @@ and the source install left, fetches the newest release from that source and ins
 place of the current one, replacing the Factory's own release folder whole. It refuses
 while any Run is running, paused or pending, naming the Run it waits for, because an install under
 a live Run breaks it. It never touches what is the person's own: the Profile, the Chains
-file, the person's Workflow groups in the library or their projects. When it is done it
-says that running Project Managers pick the change up at their next start. On a Mac
-installed from a clone it says so and changes nothing.
+file, the person's Workflow groups in the library or their projects. When an update
+lands it then restarts every stale Manager on this Mac — one whose pi started before
+the update began, read from its launcher pid record or its pi process start time —
+on its own conversation under the watchdog's restart rules, through
+bin/restart-stale-managers, and says which Managers it restarted and which it left
+alone and why; the person's own pi panes never restart. On a Mac installed from a
+clone it says so and changes nothing.
 
 `factory update --extensions` owns the extensions refresh and refreshes the Managers'
 extensions instead of bringing the Mac to a new release (fac-as77.1.8, fac-as77.66.1):
@@ -210,8 +214,10 @@ It refreshes the one folder every Manager starts
 from, then the Runs' folder when no Run is in flight anywhere, saying plainly that it
 left the Runs' extensions alone because one is, while both folders' model catalogs
 refresh either way because that rewrite interrupts no session. Pinned versions move only through a Factory change.
-With no arguments `factory update` still brings the Mac to the newest release and
-nothing else.
+Then it restarts stale Managers the same way a release update does, and says which
+it restarted and which it left alone and why, instead of telling the person to
+restart each pane by hand. With no arguments `factory update` still brings the Mac
+to the newest release and nothing else.
 
 `factory roadmap` reads every project on the Mac's project list from its root Bead: the
 active ones in priority order and then by due date, with overdue ones marked OVERDUE,
@@ -3793,7 +3799,44 @@ def refresh_extensions_folder(pi, folder):
     note_local_checkouts(folder)
 
 
-def update_extensions():
+def restart_stale_managers(cutoff):
+    """Restarts the Managers stale at cutoff through bin/restart-stale-managers, naming each outcome.
+
+    The helper is the one implementation of the watchdog's restart rules, called
+    here after a release update installs and after an extensions refresh, with the
+    moment this update began as its cutoff: a Manager whose pi started before it
+    restarts on its own conversation so no Manager keeps running code from before
+    the update (fac-as77.127.1). Its outcome lines become plain sentences here —
+    which Managers restarted, which were left alone and why, and which could not
+    restart — and none of them fails the update: with herdr unreadable it prints
+    one line saying no Manager was restarted because herdr could not be read,
+    whatever the helper could not run at all.
+    """
+    helper = os.path.join(BIN, "restart-stale-managers")
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        print("factory: no Manager was restarted because herdr could not be read.", flush=True)
+        return
+    try:
+        done = subprocess.run([helper, "--cutoff", str(int(cutoff))], capture_output=True, text=True)
+    except OSError:
+        print("factory: no Manager was restarted because herdr could not be read.", flush=True)
+        return
+    if done.returncode != 0:
+        print("factory: stale Managers could not be restarted, so none was restarted by this update.", flush=True)
+        return
+    for line in done.stdout.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "restarted" and len(parts) >= 3:
+            print(f"factory: restarted {parts[1]} ({parts[2]}) on its own conversation.", flush=True)
+        elif parts[0] == "left-alone" and len(parts) >= 3:
+            print(f"factory: left alone {parts[1]}: {parts[2]}.", flush=True)
+        elif parts[0] == "failed" and len(parts) >= 3:
+            print(f"factory: could not restart {parts[1]}: {parts[2]}.", flush=True)
+        elif parts[0] == "herdr-unreadable":
+            print("factory: no Manager was restarted because herdr could not be read.", flush=True)
+
+
+def update_extensions(started_at=None):
     """Refreshes the extensions every Manager and every Run uses, once, from here.
 
     The refresh lives in the factory family and nowhere else, beside the release
@@ -3805,9 +3848,11 @@ def update_extensions():
     in flight could be ruled out, since a helper changing under a live Run breaks it.
     Both folders' model catalogs then refresh through bin/refresh-models either way,
     even while a Run is in flight, because that rewrite only rewrites each folder's
-    models-store.json and interrupts no running session (fac-as77.52). Running
-    Managers loaded their extensions at start, so each pane needs a restart to pick
-    up the new code. The alternative, keeping the refresh in the Project Manager's
+    models-store.json and interrupts no running session (fac-as77.52). Then it
+    restarts the Managers stale at the moment the update began, through
+    bin/restart-stale-managers, naming each restart and each pane left alone, so
+    no Manager keeps running the extensions it loaded at its start and nobody
+    restarts panes by hand (fac-as77.127.1). The alternative, keeping the refresh in the Project Manager's
     launcher ahead of its repo check, named a shared refresh after one kind of
     Manager; the person typed the factory spelling about as often as the old one, so
     the factory command owns it outright now (fac-as77.1.8, fac-as77.66.1).
@@ -3848,10 +3893,7 @@ def update_extensions():
     done = subprocess.run([refresh_models])
     if done.returncode != 0:
         sys.exit(done.returncode if done.returncode > 0 else 1)
-    print(
-        "Running Project Managers loaded their extensions at start, so restart each Manager pane with pm to pick up the new code.",
-        flush=True,
-    )
+    restart_stale_managers(started_at if started_at is not None else time.time())
 
 
 def update(argv):
@@ -3864,10 +3906,16 @@ def update(argv):
     it. It never touches what is the person's own: the Profile, the Chains file, the
     person's Workflow groups in the library or their projects. On a Mac installed
     from a clone it says so and changes nothing. With `--extensions` it refreshes the
-    extensions instead and installs no release (fac-as77.1.8).
+    extensions instead and installs no release (fac-as77.1.8). Either way, once the
+    update itself has succeeded it restarts the Managers stale at the moment the
+    update began through bin/restart-stale-managers and names each outcome; a
+    Manager restart problem never fails the update (fac-as77.127.1).
     """
+    # The stale cutoff is the moment this update began, before any check or
+    # refresh: a Manager starting after it already runs the new code.
+    started_at = time.time()
     if argv == ["--extensions"]:
-        update_extensions()
+        update_extensions(started_at)
         return
     if argv:
         sys.exit(f"factory: update takes no arguments, or --extensions alone\n{UPDATE_USAGE}")
@@ -3923,10 +3971,8 @@ def update(argv):
         # source's own tree (never unpacked here) is the person's and stays.
         if unpacked_folder:
             shutil.rmtree(unpacked_folder, ignore_errors=True)
-    print(
-        f"factory: updated from {current} to {newest} from {new_source}. "
-        "Running Project Managers pick the change up at their next start."
-    )
+    print(f"factory: updated from {current} to {newest} from {new_source}.", flush=True)
+    restart_stale_managers(started_at)
 
 
 def landing_answer_truthiness(answer):

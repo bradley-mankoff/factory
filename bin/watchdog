@@ -121,7 +121,13 @@ shell at its prompt for an exited pi, or pi itself for a live one being quit fir
 other program in the foreground, or an answer that cannot be read, leaves the pane
 alone. These restart rules bind the three restarts only; the nudge and the prompt
 cancellation carry their own rules above. The restart rules weigh only once a fault stands, so a healthy idle pane is
-left alone silently rather than logged on every pass.
+left alone silently rather than logged on every pass. The pane readings and
+restart primitives those rules rest on — herdr calls, dialog and typed-text
+readings, foreground processes, session picking and start commands — live in
+bin/restart-stale-managers, which this command loads as a module (fac-as77.127.1):
+that command is the one implementation `factory update` calls to restart stale
+Managers after an update, and the one this watchdog's stale-launcher backstop
+will call, so the two paths cannot disagree about which panes are safe.
 
 Every restart, nudge and cancellation is recorded as a comment on the Epic concerned — on the
 project's root Bead for a Project Manager — and as one line in the Mac's watchdog log
@@ -367,29 +373,44 @@ def factory_command():
     return _factory_command
 
 
+_restart_helper = None
+
+
+def restart_helper():
+    """bin/restart-stale-managers loaded as a module, or None when it cannot be loaded.
+
+    That command holds the one implementation of the pane readings and restart
+    primitives below (pane lists and texts, dialog and typed-text readings,
+    foreground processes, session picking, start commands), so the watchdog and
+    the stale-Manager restart it backs cannot drift apart; the watchdog loads
+    the sibling the way it loads bin/factory, writing no bytecode beside it.
+    None when the sibling cannot be loaded, so the wrappers below fall back to
+    leaving a pane alone rather than guessing.
+    """
+    global _restart_helper
+    if _restart_helper is None:
+        try:
+            sys.dont_write_bytecode = True
+            loader = importlib.machinery.SourceFileLoader("restart-stale-managers", os.path.join(BIN, "restart-stale-managers"))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            loaded = importlib.util.module_from_spec(spec)
+            loader.exec_module(loaded)
+        except Exception:
+            return None
+        _restart_helper = loaded
+    return _restart_helper
+
+
 def herdr(*args):
-    """Runs one herdr command and returns its output, or None when it did not answer."""
-    try:
-        done = subprocess.run(["herdr", *args], capture_output=True, text=True)
-    except OSError:
-        return None
-    if done.returncode != 0:
-        return None
-    return done.stdout
+    """Runs one herdr command through bin/restart-stale-managers, or None when it did not answer or cannot be loaded."""
+    helper = restart_helper()
+    return helper.herdr(*args) if helper is not None else None
 
 
 def pane_list():
-    """Every pane herdr lists, or None when herdr did not answer with a pane list."""
-    out = herdr("pane", "list")
-    if out is None:
-        return None
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    panes = result.get("panes") if isinstance(result, dict) else None
-    return panes if isinstance(panes, list) else None
+    """Every pane herdr lists, through bin/restart-stale-managers, or None when herdr did not answer with a pane list."""
+    helper = restart_helper()
+    return helper.pane_list() if helper is not None else None
 
 
 def pane_get(pane_id):
@@ -412,18 +433,10 @@ def pane_get(pane_id):
 
 
 def manager_kind(label, factory):
-    """The Manager kind a pane label names, through bin/pm-pane's one label grammar.
-
-    bin/factory's own reading is the one reader, its None included: asking bin/pm-pane
-    again for every ordinary pane would only repeat that reading, returncode unchecked.
-    The direct bin/pm-pane call stands only where bin/factory could not be loaded or
-    its reading failed, so a pass with no factory command still names no Manager wrongly.
-    """
-    if factory is not None:
-        try:
-            return factory.manager_kind(label)
-        except Exception:
-            pass
+    """The Manager kind a pane label names, through bin/restart-stale-managers (bin/pm-pane's one label grammar, bin/factory's reading where it stands). Without the helper, bin/pm-pane is asked directly, so no Manager is named wrongly."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.manager_kind(label, factory)
     try:
         done = subprocess.run([os.path.join(BIN, "pm-pane"), "--kind", label], capture_output=True, text=True)
     except OSError:
@@ -432,49 +445,15 @@ def manager_kind(label, factory):
 
 
 def pane_text(pane_id):
-    """What a pane shows, read with herdr pane read, or None when herdr did not answer."""
-    return herdr("pane", "read", pane_id, "--source", "visible")
+    """What a pane shows, read with herdr pane read through bin/restart-stale-managers, or None when herdr did not answer."""
+    helper = restart_helper()
+    return helper.pane_text(pane_id) if helper is not None else None
 
 
 def dialog_signature(text):
-    """A signature for the pi dialog a pane shows, or None when it shows none.
-
-    A dialog is recognised only by a hint line pi's own TUI draws inside the
-    last bordered block at the bottom of the screen, between the last two
-    rules (\u2500 lines) pi draws around that block: a selector (a confirm is one
-    showing Yes and No) ends in its navigate/select/cancel hints beside a
-    \u2192 row inside that block, an editor overlay in its
-    submit/newline/cancel hints naming the external editor, and a text input
-    whose block's last non-blank line is pi's exact hint from its
-    extension-input component — enter submit, two spaces,
-    escape/ctrl+c cancel, and nothing else on the line. Any other line
-    holding submit and cancel never counts, so a person's draft in the main
-    editor — whose own block is the editor when no dialog is open — is typed
-    text, not a dialog. Text anywhere above that block never counts,
-    so a transcript line holding submit and cancel above the empty editor is
-    conversation, not a dialog. Herdr's agent status never names a dialog: in
-    a pi pane blocked means an open Ask is showing, the case to leave alone.
-    The signature hashes the kind and its hint line, so the same dialog read
-    on the next pass matches.
-    """
-    if text is None:
-        return None
-    lines = text.splitlines()
-    rules = [i for i, line in enumerate(lines) if line.strip() and set(line.strip()) <= set("\u2500")]
-    if len(rules) < 2:
-        return None
-    block = lines[rules[-2] + 1 : rules[-1]]
-    for line in block:
-        if "newline" in line and "external editor" in line:
-            return hashlib.sha256(f"editor\n{line.strip()}".encode("utf8")).hexdigest()[:16]
-    if any(line.lstrip().startswith("\u2192") for line in block):
-        for line in block:
-            if "navigate" in line and "select" in line and "cancel" in line:
-                return hashlib.sha256(f"selector\n{line.strip()}".encode("utf8")).hexdigest()[:16]
-    nonblank = [line.strip() for line in block if line.strip()]
-    if nonblank and nonblank[-1] == "enter submit  escape/ctrl+c cancel":
-        return hashlib.sha256(f"input\n{nonblank[-1]}".encode("utf8")).hexdigest()[:16]
-    return None
+    """A signature for the pi dialog a pane shows, through bin/restart-stale-managers, or None when it shows none."""
+    helper = restart_helper()
+    return helper.dialog_signature(text) if helper is not None else None
 
 
 def wait_for_dialog_close(pane_id):
@@ -491,104 +470,48 @@ def wait_for_dialog_close(pane_id):
 
 
 def typed_text_or_unreadable(pane_id):
-    """Whether a pane holds typed text, or could not be read at all.
-
-    Typed text stands in the editor between the pane's last two rules — the check the hand
-    restart of 2026-12-20 proved — or stands typed at the shell prompt on its last line.
-    A pane that cannot be read counts the same way, so a restart never types into a pane
-    nobody looked at.
-    """
-    out = pane_text(pane_id)
-    if out is None:
-        return True
-    lines = out.splitlines()
-    separators = [i for i, line in enumerate(lines) if line.strip() and set(line.strip()) <= set("─")]
-    if len(separators) >= 2 and any(line.strip() for line in lines[separators[-2] + 1 : separators[-1]]):
-        return True
-    nonempty = [line for line in lines if line.strip()]
-    if nonempty and re.search(r"[%$#❯➜]\s{1,3}\S", nonempty[-1]):
-        return True
-    return False
+    """Whether a pane holds typed text, or could not be read at all, through bin/restart-stale-managers. Without the helper the pane counts as holding text, so a restart never types into a pane nobody looked at."""
+    helper = restart_helper()
+    return helper.typed_text_or_unreadable(pane_id) if helper is not None else True
 
 
 def foreground_names(pane_id):
-    """The basenames of a pane's foreground processes, or None when herdr's process-info
-    cannot be read.
-
-    The shape is the one the hand restart of 2026-12-20 read: result.process_info.
-    foreground_processes, each entry naming its argv0.
-    """
-    out = herdr("pane", "process-info", "--pane", pane_id)
-    if out is None:
-        return None
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None
-    result = data.get("result", {}) if isinstance(data, dict) else {}
-    info = result.get("process_info") if isinstance(result, dict) else None
-    procs = info.get("foreground_processes") if isinstance(info, dict) else None
-    if not isinstance(procs, list) or not procs:
-        return None
-    names = []
-    for proc in procs:
-        if not isinstance(proc, dict):
-            return None
-        argv0 = proc.get("argv0")
-        if not isinstance(argv0, str) or not argv0:
-            return None
-        names.append(os.path.basename(argv0).lstrip("-"))
-    return names
+    """The basenames of a pane's foreground processes, through bin/restart-stale-managers, or None when herdr's process-info cannot be read."""
+    helper = restart_helper()
+    return helper.foreground_names(pane_id) if helper is not None else None
 
 
 def foreground_state(pane_id):
-    """Whether a pane's foreground process is a shell at its prompt: "shell", "other" for
-    any other program, or None when herdr's process-info cannot be read. A shell at its
-    prompt stands alone in the foreground, so every named process must be a shell; a
-    pane running some other program gets no start command typed into it.
-    """
-    names = foreground_names(pane_id)
-    if names is None:
-        return None
-    return "shell" if all(name in SHELLS for name in names) else "other"
+    """Whether a pane's foreground process is a shell at its prompt ("shell"), any other program ("other"), or None when unreadable, through bin/restart-stale-managers."""
+    helper = restart_helper()
+    return helper.foreground_state(pane_id) if helper is not None else None
 
 
 def wait_for_pi_exit(pane_id):
-    """Whether pi leaves a live pane's foreground within about twenty seconds of /quit,
-    the wait the hand restart of 2026-12-20 made. A start command is never typed into a
-    pane whose pi is still there, so a timeout leaves the pane alone."""
-    for _ in range(40):
-        names = foreground_names(pane_id)
-        if names is not None and "pi" not in names:
-            return True
-        time.sleep(0.5)
-    return False
+    """Whether pi leaves a live pane's foreground within about twenty seconds of /quit, through bin/restart-stale-managers. Without the helper it never counts as gone, so no start is typed into a pane whose pi may still stand there."""
+    helper = restart_helper()
+    return helper.wait_for_pi_exit(pane_id) if helper is not None else False
 
 
 def running_elsewhere(label, pane_id):
-    """Whether a Manager with this label runs in another pane, through bin/pm-find-manager:
-    True when one runs elsewhere, False when none does, or None when that command cannot
-    answer (herdr missing or unusable), so a pane is left alone rather than guessed at."""
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "pm-find-manager"), label, pane_id], capture_output=True, text=True
-        )
-    except OSError:
-        return None
-    if done.returncode == 0:
-        return True
-    if done.returncode == 1:
-        return False
-    return None
+    """Whether a Manager with this label runs in another pane, through bin/restart-stale-managers (bin/pm-find-manager): True, False, or None when that command cannot answer, so a pane is left alone rather than guessed at."""
+    helper = restart_helper()
+    return helper.running_elsewhere(label, pane_id) if helper is not None else None
 
 
 def stamp_path(label):
-    """The file naming when the watchdog last restarted the pane carrying this label."""
+    """The file naming when the watchdog last restarted the pane carrying this label, through bin/restart-stale-managers."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.stamp_path(label)
     return os.path.join(STAMP_DIR, f"{label}.restarted")
 
 
 def recently_stamped(path, cooldown):
-    """Whether the stamp file at path names a moment within cooldown seconds of now. A stamp file that cannot be read names no recent moment."""
+    """Whether the stamp file at path names a moment within cooldown seconds of now, through bin/restart-stale-managers. A stamp file that cannot be read names no recent moment."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.recently_stamped(path, cooldown)
     try:
         return time.time() - os.path.getmtime(path) < cooldown
     except OSError:
@@ -596,7 +519,11 @@ def recently_stamped(path, cooldown):
 
 
 def stamp_now(path):
-    """Stamps path now, so the moment it names starts a fresh cooldown."""
+    """Stamps path now through bin/restart-stale-managers, so the moment it names starts a fresh cooldown."""
+    helper = restart_helper()
+    if helper is not None:
+        helper.stamp_now(path)
+        return
     os.makedirs(STAMP_DIR, exist_ok=True)
     with open(path, "w", encoding="utf8") as stamp:
         stamp.write(iso_now() + "\n")
@@ -880,80 +807,38 @@ def live_restart_blocker(label, pane_id):
 
 
 def pm_agent_dir():
-    """The Managers' pi folder whose sessions the restart resumes from."""
+    """The Managers' pi folder whose sessions the restart resumes from, through bin/restart-stale-managers."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.pm_agent_dir()
     return os.environ.get("FACTORY_WATCHDOG_PM_AGENT_DIR") or os.path.join(FACTORY_ROOT, "pm-agent")
 
 
 def session_dir(cwd):
-    """The folder pi writes sessions for a working folder under: sessions/--<cwd>--."""
+    """The folder pi writes sessions for a working folder under, through bin/restart-stale-managers."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.session_dir(cwd)
     encoded = re.sub(r"[/\\:]", "-", cwd[1:] if cwd.startswith("/") else cwd)
     return os.path.join(pm_agent_dir(), "sessions", f"--{encoded}--")
 
 
 def session_contains(path, needles):
-    """Whether a session file holds every needle, or False when it cannot be read."""
-    try:
-        with open(path, encoding="utf8", errors="ignore") as session:
-            text = session.read()
-    except OSError:
-        return False
-    return all(needle in text for needle in needles)
+    """Whether a session file holds every needle through bin/restart-stale-managers, or False when it cannot be read."""
+    helper = restart_helper()
+    return helper.session_contains(path, needles) if helper is not None else False
 
 
 def find_session(cwd, kind, epic):
-    """The pane's own last session file for its working folder, or None when none stands.
-
-    An Epic's Owner and Epic Manager share the worktree's session folder, so for their
-    roles the newest file whose first message is that role's exact get-to-work message,
-    as project-manager/em writes it, wins; where no file carries that message the pane
-    is left alone rather than resumed on the other role's newer conversation, which a
-    shared "Epic <id>: get to work" prefix alone cannot tell apart. A Project Manager's
-    folder holds its own sessions alone, so its newest file is its own.
-    """
-    folder = session_dir(cwd)
-    try:
-        names = [name for name in os.listdir(folder) if name.endswith(".jsonl")]
-    except OSError:
-        return None
-    paths = []
-    for name in names:
-        path = os.path.join(folder, name)
-        try:
-            paths.append((os.path.getmtime(path), path))
-        except OSError:
-            continue
-    if not paths:
-        return None
-    paths.sort(reverse=True)
-    if kind in ("em", "eo") and epic:
-        first_message = (
-            f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then build its Beads in this worktree."
-            if kind == "em"
-            else f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then plan it in this worktree: grill, write the Spec and Beads, and start the Epic Manager when they are ready."
-        )
-        for _, path in paths:
-            if session_contains(path, [first_message]):
-                return path
-        return None
-    return paths[0][1]
+    """The pane's own last session file for its working folder through bin/restart-stale-managers, or None when none stands."""
+    helper = restart_helper()
+    return helper.find_session(cwd, kind, epic) if helper is not None else None
 
 
 def branch_for(cwd, epic_bead):
-    """The Epic branch a restarted Epic Manager or Owner leads: its worktree's branch,
-    else the branch the Epic's epic-branch label names, else None."""
-    try:
-        done = subprocess.run(
-            ["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True
-        )
-        branch = done.stdout.strip() if done.returncode == 0 else ""
-    except OSError:
-        branch = ""
-    if branch:
-        return branch
-    for label in (epic_bead or {}).get("labels") or []:
-        if isinstance(label, str) and label.startswith("epic-branch:"):
-            return label[len("epic-branch:") :]
-    return None
+    """The Epic branch a restarted Epic Manager or Owner leads, through bin/restart-stale-managers."""
+    helper = restart_helper()
+    return helper.branch_for(cwd, epic_bead) if helper is not None else None
 
 
 def has_open_work_under(beads, ancestor, after_landing_label):
@@ -1124,18 +1009,16 @@ def last_turns_failed(session):
 
 
 def live_session(pane, cwd, kind, target):
-    """The live conversation a failing Manager restarts on: the session herdr names
-    for its pane (agent_session, the file the hand restart read) when that file
-    stands, else its own last session from its folder, picked as an exited pi's
-    restart picks it."""
+    """The live conversation a failing Manager restarts on, through bin/restart-stale-managers: the session herdr names when that file stands, else its own last session."""
+    helper = restart_helper()
+    if helper is not None:
+        return helper.live_session(pane, cwd, kind, target)
     named = pane.get("agent_session") if isinstance(pane, dict) else None
     if isinstance(named, dict):
         value = named.get("value")
         if isinstance(value, str) and value and os.path.exists(value):
             return value
-    if not cwd:
-        return None
-    return find_session(str(cwd), kind, target if kind in ("em", "eo") else None)
+    return None
 
 
 def beads_for_project(factory, beads_by_project, project):
@@ -1305,21 +1188,9 @@ def leave_notice(label, notice):
 
 
 def start_command(kind, target, epic_bead, cwd, session):
-    """The command that starts a Manager again in its pane on its own conversation:
-    project-manager/pm --session for a Project Manager, project-manager/start under
-    its Epic's variables for an Epic's Managers. None when an Epic Manager's branch
-    cannot be named, so no start is typed without it."""
-    if kind == "pm":
-        return f"{os.path.join(FACTORY_ROOT, 'project-manager', 'pm')} --session {shlex.quote(session)}"
-    branch = branch_for(cwd, epic_bead)
-    if not branch:
-        return None
-    variable = "FACTORY_EM_EPIC" if kind == "em" else "FACTORY_EO_EPIC"
-    start = os.path.join(FACTORY_ROOT, "project-manager", "start")
-    return (
-        f"{variable}={shlex.quote(target)} FACTORY_PM_BRANCH={shlex.quote(branch)} "
-        f"{start} --session {shlex.quote(session)}"
-    )
+    """The command that starts a Manager again in its pane on its own conversation, through bin/restart-stale-managers. None when the helper cannot be loaded or an Epic Manager's branch cannot be named, so no start is typed without it."""
+    helper = restart_helper()
+    return helper.start_command(kind, target, epic_bead, cwd, session) if helper is not None else None
 
 
 def load_fault_entries():
