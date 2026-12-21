@@ -36,6 +36,9 @@ nodes:
   - id: task
     depends_on: [bead, prompts]
     model: ["@work", medium]
+    # The Flow checks run silently after this agent's last message, outside any tool call, so the flow-check-heartbeat extension reports them as activity while they run; interactive is what lets that report reach Archon's watchdog, so a check longer than the idle timeout below completes the node instead of timing it out and retrying finished work (fac-as77.95).
+    pi:
+      interactive: true
     idle_timeout: 300000
     prompt: |
       $prompts.output.marker_task
@@ -62,7 +65,10 @@ nodes:
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
+        trap '' TERM INT HUP
         out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+        trap - TERM INT HUP
+        if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then printf 'CHECKS STOPPED\n'; fi
         printf '%s\n' "$out"
         exit $status
       fi

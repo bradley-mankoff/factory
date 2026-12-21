@@ -143,12 +143,22 @@ nodes:
 
   # The project's check on the joined tree this Run stands detached on, printed for the
   # spec review as a build's checks are and saved as check-result for the verdict comment.
+  # This node shell (and the recheck shell below) ignores the termination signals around
+  # its full-check call only, so a signal that ends the Run reaches bin/full-check,
+  # which records the check stopped and exits 128 plus the signal; the node then saves
+  # STOPPED as its result and prints CHECKS STOPPED rather than CHECKS FAILED, so the
+  # verdict comment can tell a stopped check from a failing one (fac-9d33). It reads the
+  # stop from the helper's own last line, not a range of exit codes, which a check
+  # killed by a signal would also fall in, and resets the trap after the call.
   - id: checks
     depends_on: [epic-target]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
-      if out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
+      trap '' TERM INT HUP
+      out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
+      trap - TERM INT HUP
+      if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf 'CHECKS %s\n%s\n' "$r" "$out"
 
@@ -272,8 +282,10 @@ nodes:
   # the joined tree gets one full check and not two; otherwise it runs it as before,
   # failing the node, and so stopping the landing, when the check fails (fac-as77.44.3).
   # Either way it saves the result as recheck-result, where the initial checks node saved
-  # check-result, so record-verdict can tell a failed recheck (Check: FAILED) from a
-  # recheck that never ran because the git-config node failed (no recheck-result at all).
+  # check-result, so record-verdict can tell a failed recheck (Check: FAILED) and a
+  # stopped one (Check: STOPPED, the check stopped by a signal before it finished —
+  # fac-9d33) from a recheck that never ran because the git-config node failed (no
+  # recheck-result at all).
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -287,8 +299,10 @@ nodes:
         printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
         exit 0
       fi
+      trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
-      if [ $status -eq 0 ]; then r=PASSED; else r=FAILED; fi
+      trap - TERM INT HUP
+      if [ $status -eq 0 ]; then r=PASSED; elif printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then r=STOPPED; else r=FAILED; fi
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/check-result"
       printf '%s\n' "$r" >"$ARTIFACTS_DIR/recheck-result"
       printf '%s\n' "$out"
@@ -376,7 +390,8 @@ nodes:
   # any local commits beyond the saved head for a move (a local branch only behind
   # the saved head has not moved, as approve-epic reckons it through the same
   # helper), recheck-result for the check after the reviews, and no recheck-result
-  # at all for a git-config failure before it.
+  # at all for a git-config failure before it; a STOPPED recheck-result records a
+  # check stopped by a signal before it finished (fac-9d33), told apart below.
   - id: record-verdict
     depends_on: [restore-worktree, approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
@@ -395,6 +410,8 @@ nodes:
         conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
       elif [ "$moved" = moved ]; then
         conclusion="Both reviews approved the joined tree, but the Epic branch moved since the reviews approved head $reviewed_head (it now stands at ${current_head:-no commit git can name}), so that approval labels nothing; a fresh epic review must approve the new head."
+      elif [ "$recheck_result" = "STOPPED" ]; then
+        conclusion="Both reviews approved the joined tree, but the check after the reviews was stopped before it finished, so the check never ran to a result and the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "FAILED" ]; then
         conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "PASSED" ]; then

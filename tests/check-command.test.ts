@@ -150,7 +150,7 @@ type Run = {
 	/** Run one shell node of a core Workflow the way Archon does: its own bash, in the Run's repo. */
 	node: (workflow: string, id: string, env: Record<string, string>) => NodeOutcome;
 	/** Run one shell node without waiting for it, so a test can hold a slot beside it and release the holder only once the node is waiting on it. */
-	nodeAsync: (workflow: string, id: string, env: Record<string, string>) => { done: Promise<NodeOutcome> };
+	nodeAsync: (workflow: string, id: string, env: Record<string, string>) => { done: Promise<NodeOutcome>; /** Stop the node with SIGTERM, the way a Run being ended stops its check. */ stop: () => void };
 	/** Which check command ran, one word per run. */
 	ran: () => string;
 	remove: () => void;
@@ -227,16 +227,16 @@ const makeRun = (): Run => {
 		nodeAsync: (workflow, id, given) => {
 			let stdout = "";
 			let stderr = "";
+			const child = spawn("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, env: envFor(given), detached: true });
+			child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+			child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
 
 			const done = new Promise<NodeOutcome>((resolve, reject) => {
-				const child = spawn("bash", ["-c", nodeBash(workflow, id)], { cwd: repo, env: envFor(given) });
-				child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
-				child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
 				child.on("error", reject);
 				child.on("close", (status) => resolve({ status, stdout, stderr }));
 			});
 
-			return { done };
+			return { done, stop: () => { process.kill(-child.pid!, "SIGTERM"); } };
 		},
 		ran: () => (existsSync(checkLog) ? readFileSync(checkLog, "utf8") : ""),
 		remove: () => rmSync(dir, { recursive: true, force: true }),
@@ -780,6 +780,72 @@ void test("the review prompts and the withheld-review comments point to the file
 		for (const node of ["spec-withheld", "standards-withheld"]) {
 			assert.match(nodeBash(workflow, node), /checks-output/, `${workflow}'s ${node} comment points to the saved whole output`);
 		}
+	}
+});
+
+void test("factory-epic-review's checks step stopped with SIGTERM while its full check waits for a held slot says the check was stopped, saves its stopped result, and names the saved output", async () => {
+	const run = makeRun();
+	let holder: SlotHolder | undefined;
+
+	try {
+		holder = await holdTheSlot(run);
+		const running = run.nodeAsync("factory-epic-review", "checks", { FACTORY_CHECK: "printf ran", INPUTS_CHECK_COMMAND: "" });
+		await untilCheckWaitsAtSlot(run);
+		const record = readFileSync(join(run.artifacts, "full-check-events"), "utf8");
+		assert.match(record, /"event": "waiting"/, "the checks step's full check wrote its waiting line while it waited");
+
+		running.stop();
+		const settled = await settledWithin(running.done, 10_000);
+		assert.equal(settled, true, "the checks step ends once its full check is stopped");
+		const result = await running.done;
+
+		assert.equal(result.status, 0, `the checks step reports a stopped check and still succeeds, as it reports a failed one: ${result.stderr}`);
+		assert.match(result.stdout, /CHECKS STOPPED/, "the checks step says the check was stopped, not that it failed");
+		assert.doesNotMatch(result.stdout, /CHECKS FAILED/, "the checks step does not say the check failed");
+		assert.equal(readFileSync(join(run.artifacts, "check-result"), "utf8"), "STOPPED\n", "the saved check result says the check was stopped, not that it failed");
+		assert.equal(existsSync(join(run.artifacts, "checks-output")), true, "the step's output file exists");
+		assert.ok(result.stdout.includes(`whole output is saved at ${join(run.artifacts, "checks-output")}`), "the last line names the saved output file");
+		const [ended] = fullCheckEvents(run.artifacts).filter((event) => event.event === "ended");
+		assert.equal(ended.result, "stopped", "the full-check ended line says the check was stopped");
+	} finally {
+		holder?.release();
+		await holder?.done;
+		run.remove();
+	}
+});
+
+void test("a full check a signal killed of its own reads as failed, not stopped: a check's 128-plus status is no sign of a stop", () => {
+	const run = makeRun();
+
+	try {
+		// A check can exit with the same numbers a stopped helper does (128 plus a signal, or any
+		// other nonzero status): only the helper's own stopped line says a stop, never the status.
+		for (const [check, ended] of [["kill -9 $$", "SIGKILL"], ["exit 255", "255"]] as const) {
+			const result = run.node("factory-build", "checks", { FACTORY_CHECK: check, INPUTS_CHECK_COMMAND: "" });
+
+			assert.match(result.stdout, /CHECKS FAILED/, `a check ended by ${ended} reads as failed: ${result.stdout}`);
+			assert.doesNotMatch(result.stdout, /CHECKS STOPPED/, `a check ended by ${ended} does not read as stopped`);
+		}
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a scoped check can trap SIGTERM: the checks node ignores the termination signals only around its full-check call", () => {
+	const run = makeRun();
+	const ending = join(dirname(run.checkLog), "scoped-ending");
+
+	try {
+		// A shell that inherits an ignored signal cannot trap it, so a check that traps its own
+		// SIGTERM and records which path it took reads the node shell's disposition exactly:
+		// `term` when the signal is the shell's own to handle, `loop` when it was ignored on entry.
+		const scoped = `trap 'printf term > "${ending}"; exit 7' TERM; kill -TERM $$; printf loop > "${ending}"`;
+		const result = run.node("factory-build", "checks", { INPUTS_CHECK_COMMAND: scoped, FACTORY_CHECK: "" });
+
+		assert.equal(result.status, 0, `factory-build's checks: ${result.stderr}`);
+		assert.equal(readFileSync(ending, "utf8"), "term", "the scoped check traps SIGTERM, rather than inheriting an ignored one from the node shell");
+	} finally {
+		run.remove();
 	}
 });
 
