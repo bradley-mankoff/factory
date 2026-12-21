@@ -1294,6 +1294,39 @@ void test("the Spec checker decides nothing and writes nothing", () => {
 	assert.match(flat, /you decide nothing/i, "the checker decides nothing: the GM decides from its verdict");
 });
 
+void test("the triage agent has no bash, write, edit, land or answer tool: read access plus tell-pm and report-pm, through its own tell_pm, report_pm and look tools only", () => {
+	const triage = readFileSync(join(root, "pi-agent", "agents", "triage.md"), "utf8");
+	const flat = triage.replaceAll(/\s+/g, " ");
+	const tools = lineMatching(triage, /^tools: /).slice("tools: ".length).split(", ");
+
+	for (const name of ["read", "grep", "find", "ls", "tell_pm", "report_pm", "look"]) {
+		assert.ok(tools.includes(name), `the triage agent can use ${name}: ${tools.join(", ")}`);
+	}
+
+	for (const name of ["bash", "write", "edit", "web_search", "fetch_content"]) {
+		assert.ok(!tools.includes(name), `the triage agent has no ${name} tool: ${tools.join(", ")}`);
+	}
+
+	assert.equal(tools.join(","), "read,grep,find,ls,tell_pm,report_pm,look", "the triage agent's tools are the read tools plus tell_pm, report_pm and look and nothing else");
+	assert.match(flat, /you never fix, land or answer an Ask/i, "the triage agent never fixes, lands or answers an Ask");
+	assert.match(flat, /you have no bash, write or edit tool/i, "the triage agent is told it has no bash tool through which land or answer could be reached");
+	assert.match(flat, /`factory land`, `factory answer` and `git push` cannot be run here at all/, "land and answer are named as commands look refuses, so no tool here can run them");
+	assert.match(flat, /the one write you may make is the one Notice above, through tell_pm or report_pm/i, "the one write available to it is its one Notice through its own tools");
+});
+
+void test("the triage agent runs on the em Chain and sends exactly one Notice, to the Manager that owns the stuck work or to the Factory Project Manager when the machinery is at fault", () => {
+	const triage = readFileSync(join(root, "pi-agent", "agents", "triage.md"), "utf8");
+	const flat = triage.replaceAll(/\s+/g, " ");
+	const model = /^model:\s*(\S+)\s*$/m.exec(triage)?.[1];
+	assert.equal(model, "chain/em", "the triage agent definition names the em Chain, not a model");
+	assert.match(triage, /name: triage/, "the agent is named triage, as the watchdog starts it");
+	assert.match(flat, /Send exactly one Notice: one `tell_pm` or one `report_pm` call, never both and never a second one/, "the triage agent sends exactly one Notice");
+	assert.match(flat, /names the pane `blocked` and no dialog stands in it and no open Ask names it/, "a blocked pane with no dialog and no Ask is stuck work its Manager owns");
+	assert.match(flat, /names a status no watchdog rule names/, "an unnamed status is the machinery at fault");
+	assert.match(flat, /Send your Notice to that pane with `tell_pm`/, "work it owns goes to that Manager's pane through tell_pm");
+	assert.match(flat, /Send your Notice to the Factory's Project Manager with `report_pm`/, "a machinery fault goes to the Factory's Project Manager through report_pm");
+});
+
 /** Runs one command in a folder, failing the test with its output when the command fails. */
 const runIn = (cwd: string, command: string, args: Array<string>): string => {
 	const result = spawnSync(command, args, { cwd, encoding: "utf8" });

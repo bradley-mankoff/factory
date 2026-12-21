@@ -1320,9 +1320,14 @@ WRAPPER
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing
-	# to the Factory's size; the agents folder is the one that extension reads.
+	# to the Factory's size; the agents folder is the one that extension reads. The watchdog
+	# triage definition is not copied here: install puts it in the Run folder's agents/
+	# alone, the one folder at the Factory root bin/watchdog reads it from, so no Manager's
+	# subagent tool offers a triage agent whose tell_pm, report_pm and look tools do not
+	# exist in a Manager's session; an earlier install's copy here is removed.
 	ln -sfn "$pi_root/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
-	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rsync -a --delete --exclude triage.md "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rm -f "$pm_dir/agents/triage.md"
 	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
 	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
 	# PI_CODING_AGENT_DIR names, so it lands here rather than in the person's pi. A Mac
@@ -1483,6 +1488,12 @@ WRAPPER
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
+	# The watchdog triage agent's one extension (fac-as77.104.5): bin/watchdog loads it
+	# with -e from this folder, beside the agents folder holding its definition in the Run
+	# folder alone, when it starts that agent detached with the Managers' pi folder as it
+	# is, plus -e its own extension and the --tools allowlist naming its seven tools; it is
+	# a real file, not a link into extensions/, so no Run or Manager session loads it.
+	cp "$src/pi-agent/triage-tools.ts" "$pi_dir/triage-tools.ts"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.

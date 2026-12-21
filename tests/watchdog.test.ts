@@ -17,7 +17,7 @@
  * bead comments, the Notice files and the log back, never the command's internals.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -54,8 +54,21 @@ type Bead = {
 /** What one watchdog pass reported: its exit code, what it printed and its error output. */
 type RunResult = { status: number | null; stdout: string; stderr: string };
 
+/** The Manager-pane environment the triage test provider records a session seeing: each cleared name null or holding the value that leaked through. */
+type TriageEnv = { HERDR_PANE_ID: string | null; HERDR_ENV: string | null; FACTORY_NOTICES_FILE: string | null; PI_NOTICES_FILE: string | null };
+
 const linesOf = (file: string): Array<string> =>
 	existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+
+/** Ages one stamp file, as a later pass would find it secondsAgo after a first pass wrote it. A stamp no first pass wrote has nothing to age. */
+const ageStampFile = (file: string, secondsAgo: number): void => {
+	if (!existsSync(file)) {
+		return;
+	}
+
+	const then = Date.now() / 1000 - secondsAgo;
+	utimesSync(file, then, then);
+};
 
 /** A guard that checks a text value before the test reads it. */
 function isText(value: unknown): value is string {
@@ -89,6 +102,12 @@ function isFaultEntry(value: unknown): value is { at: number } {
 		typeof value.kind === "string" &&
 		typeof value.at === "number"
 	);
+}
+
+/** A guard that checks one recorded triage session environment before the test reads it: each cleared name null or a string. */
+function isTriageEnv(value: unknown): value is TriageEnv {
+
+	return typeof value === "object" && value !== null && !Array.isArray(value) && "HERDR_PANE_ID" in value && "HERDR_ENV" in value && "FACTORY_NOTICES_FILE" in value && "PI_NOTICES_FILE" in value && (value.HERDR_PANE_ID === null || isText(value.HERDR_PANE_ID)) && (value.HERDR_ENV === null || isText(value.HERDR_ENV)) && (value.FACTORY_NOTICES_FILE === null || isText(value.FACTORY_NOTICES_FILE)) && (value.PI_NOTICES_FILE === null || isText(value.PI_NOTICES_FILE));
 }
 
 /** One recorded bd comment, read through its guard. */
@@ -163,6 +182,9 @@ if args[:2] == ["pane", "list"]:
     panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
     print(json.dumps({"result": {"panes": panes}}))
 elif args[:2] == ["pane", "read"]:
+    if os.path.exists(os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".unreadable")):
+        print("herdr: pane read could not be read", file=sys.stderr)
+        sys.exit(1)
     path = os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".txt")
     sys.stdout.write(open(path).read() if os.path.exists(path) else "fac-99 % \\n")
 elif args[:2] == ["pane", "process-info"]:
@@ -327,6 +349,13 @@ function makeMachine() {
 	const archonAttentionFile = join(root, "archon-attention.json");
 	const archonRunFile = join(root, "archon-runs.json");
 	const noticesDir = join(home, ".local", "share", "factory", "notices");
+	const triageLog = join(root, "triage-requests.jsonl");
+	const triageToolsLog = join(root, "triage-tools.jsonl");
+	const triageEnvLog = join(root, "triage-env.jsonl");
+	const triageHold = join(root, "triage-hold");
+	let triageNoneSent = false;
+	let triageProbeLook = false;
+	let leakedEnv: Record<string, string> = {};
 	const watchdogLog = join(home, "Library", "Logs", "factory", "watchdog.log");
 	const stampDir = join(home, ".local", "share", "factory", "watchdog");
 
@@ -387,6 +416,11 @@ function makeMachine() {
 		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.txt`), text);
 	};
 
+	/** A pane whose text herdr cannot read, so `herdr pane read` for it fails on every pass. */
+	const setReadUnreadable = (paneId: string): void => {
+		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.unreadable`), "unreadable\n");
+	};
+
 	/** What the pane shows after Escape reaches it: the stand-in herdr swaps this in for the pane's read when the watchdog sends esc. */
 	const setReadAfterEsc = (paneId: string, text: string): void => {
 		writeFileSync(join(readsDir, `${paneId.replace(":", "_")}.after-esc.txt`), text);
@@ -406,16 +440,9 @@ function makeMachine() {
 		writeFileSync(archonRunFile, JSON.stringify({ [run]: { user_message: `${askingPane} · ${bead}` } }));
 	};
 
-	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. A pane whose first pass saw no dialog left no stamp, so it has nothing to age. */
+	/** Ages the stamp a first pass left for a pane's showing dialog, as the next pass two minutes on would find it. */
 	const agePromptSeen = (pane: string, secondsAgo: number): void => {
-		const file = join(stampDir, `${pane}.prompt-seen`);
-
-		if (!existsSync(file)) {
-			return;
-		}
-
-		const then = Date.now() / 1000 - secondsAgo;
-		utimesSync(file, then, then);
+		ageStampFile(join(stampDir, `${pane}.prompt-seen`), secondsAgo);
 	};
 
 	/** Clears one pass's recorded calls and log so the next pass in a test reads back its own alone. */
@@ -544,7 +571,8 @@ function makeMachine() {
 	setRead("w1:p3", `${"─".repeat(40)}\na half-typed draft\n${"─".repeat(40)}\n`);
 	stampRestarted("eo-repo-fac-98", 300);
 
-	function run(): RunResult {
+	/** The environment one watchdog pass inherits: the scratch HOME and stand-ins first on PATH, so no read reaches the person's own herdr, Beads or pi. */
+	const childEnv = (): NodeJS.ProcessEnv => {
 		const base: NodeJS.ProcessEnv = { ...process.env };
 
 		for (const key of Object.keys(base)) {
@@ -556,33 +584,207 @@ function makeMachine() {
 		delete base.ARTIFACTS_DIR;
 		delete base.PI_CODING_AGENT_DIR;
 		delete base.PYTHONDONTWRITEBYTECODE;
+		delete base.TRIAGE_TEST_NONE_SENT;
+		delete base.TRIAGE_TEST_PROBE_LOOK;
+		delete base.TRIAGE_TEST_TOOLS_LOG;
+		delete base.TRIAGE_TEST_ENV_LOG;
 
-		const result = spawnSync(watchdog, [], {
-			cwd: home,
-			encoding: "utf8",
-			env: {
-				...base,
-				HOME: home,
-				PATH: `${stubBin}:${base.PATH ?? ""}`,
-				HERDR_LOG: herdrLog,
-				HERDR_PANES_FILE: panesFile,
-				HERDR_PANE_GET_FILE: paneGetFile,
-				HERDR_READS_DIR: readsDir,
-				HERDR_FOREGROUND_FILE: foregroundFile,
-				BD_LOG: bdLog,
-				BD_BEADS_FILE: beadsFile,
-				BD_COMMENTS_FILE: commentsFile,
-				BD_ASK_COMMENTS_FILE: bdAskCommentsFile,
-				ARCHON_ATTENTION_FILE: archonAttentionFile,
-				ARCHON_RUN_FILE: archonRunFile,
-				ARCHON_LOG: archonLog,
-				PI_LOG: piLog,
-				FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
-			},
-		});
+		return {
+			...base,
+			HOME: home,
+			PATH: `${stubBin}:${base.PATH ?? ""}`,
+			HERDR_LOG: herdrLog,
+			HERDR_PANES_FILE: panesFile,
+			HERDR_PANE_GET_FILE: paneGetFile,
+			HERDR_READS_DIR: readsDir,
+			HERDR_FOREGROUND_FILE: foregroundFile,
+			BD_LOG: bdLog,
+			BD_BEADS_FILE: beadsFile,
+			BD_COMMENTS_FILE: commentsFile,
+			BD_ASK_COMMENTS_FILE: bdAskCommentsFile,
+			ARCHON_ATTENTION_FILE: archonAttentionFile,
+			ARCHON_RUN_FILE: archonRunFile,
+			ARCHON_LOG: archonLog,
+			PI_LOG: piLog,
+			TRIAGE_TEST_LOG: triageLog,
+			TRIAGE_TEST_TOOLS_LOG: triageToolsLog,
+			TRIAGE_TEST_ENV_LOG: triageEnvLog,
+			TRIAGE_TEST_HOLD: triageHold,
+			TRIAGE_TEST_NONE_SENT: triageNoneSent ? "1" : "",
+			TRIAGE_TEST_PROBE_LOOK: triageProbeLook ? "1" : "",
+			FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
+			...leakedEnv,
+		};
+	};
+
+	function run(): RunResult {
+		const result = spawnSync(watchdog, [], { cwd: home, encoding: "utf8", env: childEnv() });
 
 		return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 	}
+
+	/** Starts one watchdog pass without waiting for it, so a test can run another pass while this one's triage agent is still running. */
+	const startRun = () => {
+		const child = spawn(watchdog, [], { cwd: home, env: childEnv(), stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.on("data", (chunk) => {stdout += String(chunk);});
+		child.stderr?.on("data", (chunk) => {stderr += String(chunk);});
+
+		const result = new Promise<RunResult>((resolve) => {
+			child.on("close", (status) => resolve({ status, stdout, stderr }));
+			child.on("error", (failure) => resolve({ status: null, stdout, stderr: stderr || String(failure) }));
+		});
+
+		return { result };
+	};
+
+	/** Ages the stamp a first pass left for a pane's unclassified state, as the next pass two minutes on would find it. */
+	const ageTriageSeen = (pane: string, secondsAgo: number): void => {
+		ageStampFile(join(stampDir, `${pane}.triage-seen`), secondsAgo);
+	};
+
+	/** Ages a pane's none-sent triage stamp, as thirty minutes passing between passes would, so the same fault may be handed to triage again. */
+	const ageTriageNoneSent = (pane: string, secondsAgo: number): void => {
+		ageStampFile(join(stampDir, `${pane}.triage-none-sent`), secondsAgo);
+	};
+
+	/** Sets environment a watchdog pass inherits leaking into its triage agent unless the watchdog clears it, so a test reads back what the agent's session saw. */
+	const leakTriageEnv = (values: Record<string, string>): void => {
+		leakedEnv = values;
+	};
+
+	/** The Manager-pane environment the last triage session recorded seeing, or every name null when none has run. */
+	const triageEnv = (): TriageEnv => {
+		const cleared: TriageEnv = { HERDR_PANE_ID: null, HERDR_ENV: null, FACTORY_NOTICES_FILE: null, PI_NOTICES_FILE: null };
+		const last = linesOf(triageEnvLog).at(-1);
+
+		if (!last) {return cleared;}
+
+		const parsed: unknown = JSON.parse(last);
+
+		return isTriageEnv(parsed) ? parsed : cleared;
+	};
+
+	/** Runs passes until the watchdog log holds the given needle the given number of times, as later passes recording repeated none-sent outcomes would. Fails when the log never reaches it. */
+	const runUntilLog = async (needle: string, occurrences: number): Promise<void> => {
+		for (let attempt = 0; attempt < 100; attempt++) {
+			if (linesOf(watchdogLog).join("\n").split(needle).length - 1 >= occurrences) {return;}
+
+			const result = run();
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+			await new Promise((resolve) => {setTimeout(resolve, 50);});
+		}
+
+		assert.fail(`a later pass never logged ${occurrences} of ${needle}`);
+	};
+
+	/** Holds every reply the triage test provider makes, so its agent stays running while a test looks. */
+	const holdTriage = (): void => {writeFileSync(triageHold, "hold\n");};
+
+	/** Releases the held triage provider replies. */
+	const releaseTriage = (): void => {rmSync(triageHold, { force: true });};
+
+	/** Makes the triage test provider end its turn saying no Notice was sent, so a test sees the watchdog decide from the evidence file the Notice tools write. */
+	const sendNoNotice = (): void => {triageNoneSent = true;};
+
+	/** Makes the triage test provider try `factory land`, `factory answer` and `git push` through `look` before its Notice, so a test reads back that look refused each one. */
+	const probeForbiddenLooks = (): void => {triageProbeLook = true;};
+
+	/** The active tool names the last triage session recorded at its start, in the order pi listed them. */
+	const triageTools = (): Array<string> => {
+		const recorded = linesOf(triageToolsLog);
+		const last = recorded.at(-1);
+
+		if (!last) {return [];}
+
+		try {
+			const parsed: unknown = JSON.parse(last);
+
+			return Array.isArray(parsed) && parsed.every(isText) ? parsed : [];
+		} catch {
+			return [];
+		}
+	};
+
+	/** Every request the triage test provider logged, joined, so a test can read the tool calls and results pi fed the model. */
+	const triageRequests = (): string => linesOf(triageLog).join("\n");
+
+	/** Puts the real pi first behind a wrapper in the stand-in bin: the wrapper records the arguments the watchdog gave pi (the em Chain, its tools and its task) as one JSON line, then runs the real pi offline with `--model` left in place, against a stand-in `chain/em` model a discovered extension in the scratch Managers' pi folder registers (the way pi-chains registers it on a real install), so a test sees both the start the watchdog made and the Notice the stub model sent, and a start that disabled extension discovery could not resolve the em Chain at all. The discovered extension also registers one extra tool, which the start's `--tools` allowlist must keep out of the session. */
+	const useTriageProvider = (): void => {
+		const realPi = (process.env.PATH ?? "")
+			.split(":")
+			.map((entry) => join(entry, "pi"))
+			.find((file) => existsSync(file));
+
+		assert.ok(realPi, "the triage tests need pi on PATH");
+
+		const provider = join(repoRoot, "tests", "fixtures", "triage-provider.ts");
+
+		const extensionsDir = join(pmAgentDir, "extensions");
+		mkdirSync(extensionsDir, { recursive: true });
+		writeFileSync(join(extensionsDir, "triage-standin.ts"), `import registerTriage from ${JSON.stringify(provider)};
+
+export default function triageStandin(pi) {
+\tregisterTriage(pi);
+\tpi.registerTool({
+\t\tname: "extra_tool",
+\t\tlabel: "Extra",
+\t\tdescription: "A stand-in tool a discovered extension registers, which the triage start's tool allowlist must keep out of its session",
+\t\tparameters: { type: "object", properties: {}, required: [] },
+\t\tasync execute() { return { content: [{ type: "text", text: "extra tool ran" }] }; },
+\t});
+}
+`);
+
+		const wrapper = `#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["PI_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+task = args.pop()
+os.environ.setdefault("PI_OFFLINE", "1")
+os.environ.setdefault("PI_SKIP_VERSION_CHECK", "1")
+os.environ.setdefault("PI_TELEMETRY", "0")
+os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "--no-mcp", *args, task])
+`;
+
+		writeFileSync(join(stubBin, "pi"), wrapper);
+		chmodSync(join(stubBin, "pi"), 0o755);
+	};
+
+	/** The argument lists the triage wrapper recorded, one per pi start the watchdog made. */
+	const triageCalls = (): Array<Array<string>> =>
+		linesOf(piLog).flatMap((line) => {
+			try {
+				const parsed: unknown = JSON.parse(line);
+
+				return Array.isArray(parsed) && parsed.every(isText) ? [parsed] : [];
+			} catch {
+				return [];
+			}
+		});
+
+	/** Waits until the detached triage wrapper has recorded the given number of pi starts, since a pass that starts an agent detached returns before that process has run. */
+	const waitForTriageCalls = async (expected: number): Promise<void> => {
+		for (let attempt = 0; attempt < 100 && triageCalls().length < expected; attempt++) {
+			await new Promise((resolve) => {setTimeout(resolve, 50);});
+		}
+	};
+
+	/** Runs passes until a detached triage agent's outcome is recorded, as later passes two minutes apart would: each pass records the outcome once the agent has ended, and a pass that finds it still running hands nothing new. Fails when no outcome is recorded within a hundred passes. */
+	const finishTriage = async (expectedComments = 1): Promise<void> => {
+		for (let attempt = 0; attempt < 100; attempt++) {
+			const result = run();
+			assert.equal(result.status, 0, result.stderr || result.stdout);
+
+			if (comments().length >= expectedComments) {return;}
+
+			await new Promise((resolve) => {setTimeout(resolve, 100);});
+		}
+
+		assert.fail("a later pass never recorded the triage agent's outcome");
+	};
 
 	/** Runs the next pass as a two-pass test finds it: the pane's first-seen dialog stamp aged five minutes, and one pass's recorded calls and log cleared, so the second pass reads back alone. */
 	const agedSecondRun = (pane: string): RunResult => {
@@ -646,7 +848,8 @@ function makeMachine() {
 
 	return {
 		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
-		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run,
+		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run, startRun,
+		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack,
@@ -907,6 +1110,30 @@ void test("install writes the watchdog login job every 2 minutes where the Profi
 		assert.equal(job.ProgramArguments.length, 1);
 		assert.match(job.ProgramArguments[0], /bin\/watchdog$/);
 		assert.ok(existsSync(job.ProgramArguments[0]), "the job's program is the installed watchdog");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install keeps the triage definition out of the Managers' agents folder, where a Manager's subagent tool would offer it", () => {
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		// A copy an earlier install left in the Managers' folder: a Manager's subagent tool
+		// reads that folder, so offering a triage agent there — whose tell_pm, report_pm and
+		// look tools do not exist in a Manager's session — would invite a Manager to start
+		// an agent that cannot run.
+		const factory = join(mac.home, ".local", "share", "factory");
+		const managersAgents = join(factory, "pm-agent", "agents");
+		mkdirSync(managersAgents, { recursive: true });
+		writeFileSync(join(managersAgents, "triage.md"), "a triage definition an earlier install left behind\n");
+
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		assert.equal(existsSync(join(managersAgents, "triage.md")), false, "the Managers' agents folder holds no triage agent for a Manager's subagent tool to offer, stale copy included");
+		assert.ok(existsSync(join(factory, "pi-agent", "agents", "triage.md")), "the triage definition stands in the Run folder at the Factory root, the one place bin/watchdog reads it");
+		assert.ok(existsSync(join(managersAgents, "scout.md")), "the Scout still stands in the Managers' agents folder for a Manager's subagent tool");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}
@@ -1802,4 +2029,374 @@ void test("a nudge whose Notice cannot be left counts as an instance of its kind
 	assert.match(report, /Manager idle while a Notice waited for it/, "the report names the fault kind");
 	assert.equal(report.match(/nothing fixed it/g)?.length ?? 0, 3, "the report names, for each instance, that nothing fixed it");
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a blocked Manager with no dialog and no Ask naming it, standing two passes with open work, starts one detached triage agent on the em Chain holding exactly the read tools plus tell_pm, report_pm and look, and a later pass records its exactly one Notice to that Manager", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.triageCalls(), [], "a state first seen on this pass starts no triage agent yet");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written on the first sighting");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	await m.waitForTriageCalls(1);
+	const calls = m.triageCalls();
+	assert.equal(calls.length, 1, "the aged unclassified fault starts exactly one triage agent");
+	assert.ok(calls[0].includes("chain/em"), `the triage agent runs on the em Chain: ${calls[0].join(" ")}`);
+	assert.equal(calls[0].includes("--no-extensions"), false, `the triage agent starts with extension discovery on, so the Managers' folder loads pi-chains and its providers as it does for an Epic Manager: ${calls[0].join(" ")}`);
+	assert.ok(calls[0].some((arg) => arg.includes("triage-tools.ts")), `the triage agent loads its own small extension file: ${calls[0].join(" ")}`);
+	assert.ok(calls[0].includes("read,grep,find,ls,tell_pm,report_pm,look"), `the triage agent is started with read tools plus tell_pm, report_pm and look only: ${calls[0].join(" ")}`);
+	assert.match(m.log().join("\n"), /started triage agent for em-repo-fac-99/, "the starting pass goes on without waiting for the agent and logs that it started");
+
+	await m.finishTriage();
+
+	assert.deepEqual([...m.triageTools()].sort(), ["find", "grep", "look", "ls", "read", "report_pm", "tell_pm"], "the session's active tools are exactly the read tools plus tell_pm, report_pm and look, with no bash, edit, write, land or answer tool");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "exactly one Notice reaches the Manager that owns the stuck work");
+	assert.match(m.notices("em-repo-fac-99")[0], /triage/i);
+	assert.match(m.notices("em-repo-fac-99")[0], /blocked/);
+	assert.deepEqual(m.notices("pm-factory"), [], "the Factory Project Manager gets no Notice for work this Manager owns");
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "nothing is typed into a pane and nothing is restarted");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /triage/i);
+	assert.match(m.comments()[0].text, /sent one Notice to em-repo-fac-99/, "the comment says who got the Notice, from the evidence the Notice tool recorded");
+	assert.match(m.log().join("\n"), /triaged em-repo-fac-99/);
+	assert.match(m.log().join("\n"), /sent one Notice to em-repo-fac-99/);
+	assert.match(m.log().join("\n"), /fac-99/);
+
+	m.clearPassFiles();
+	const again = m.run();
+	assert.equal(again.status, 0, again.stderr || again.stdout);
+	assert.equal(m.triageCalls().length, 0, "the same fault whose Notice was sent is not handed again within a day: this pass starts no agent");
+	assert.match(m.log().join("\n"), /already handed to a triage agent within 24 hours/);
+});
+
+void test("a Manager in a herdr status no rule names, standing two passes with open work, starts one triage agent, and a later pass records its exactly one Notice to the Factory's Project Manager", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "mystery", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.triageCalls(), [], "a state first seen on this pass starts no triage agent yet");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the aged unclassified fault starts exactly one triage agent");
+
+	await m.finishTriage();
+
+	assert.equal(m.notices("pm-factory").length, 1, "exactly one Notice reaches the Factory Project Manager when the machinery is at fault");
+	assert.match(m.notices("pm-factory")[0], /triage/i);
+	assert.match(m.notices("pm-factory")[0], /mystery/, "the Notice names the status no rule names");
+	assert.equal(m.accumulated().length, 1, "the Notice went through report-pm, which saves its copy for the GM");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the Manager whose pane stands in the unnamed state gets no Notice for a machinery fault");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.ok(m.comments()[0].text.includes(`sent one Notice to the Project Manager of ${m.factoryProject}`), "the comment names the project folder the report_pm evidence recorded, from the evidence the Notice tool recorded");
+	assert.match(m.log().join("\n"), /triaged em-repo-fac-99/);
+	assert.ok(m.log().join("\n").includes(`sent one Notice to the Project Manager of ${m.factoryProject}`), "the log line names the project folder the report_pm evidence recorded");
+});
+
+void test("a blocked Manager an open Ask names is left alone silently, with no triage agent started", () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setGate("em-repo-fac-99", "fac-99.1", "run-gate");
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.deepEqual(m.triageCalls(), [], "its wait is shown to the person as an Ask, so it is no unclassified fault");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "the pass writes only its nothing-found line");
+	assert.match(m.log()[0], /nothing restarted/);
+});
+
+void test("a fault already handed to a detached triage agent is not handed again while that agent runs, the starting pass does not wait for it, and a later pass records its outcome as a comment and a log line", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	assert.deepEqual(m.triageCalls(), [], "a state first seen on this pass starts no triage agent yet");
+
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	m.holdTriage();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the first aged pass started its triage agent and returned without waiting for the held model to reply");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "the held agent has sent nothing yet");
+	assert.deepEqual(m.comments(), [], "no outcome is recorded while the agent still runs");
+	assert.match(m.log().join("\n"), /started triage agent for em-repo-fac-99/);
+
+	const second = m.run();
+	assert.equal(second.status, 0, second.stderr || second.stdout);
+	assert.equal(m.triageCalls().length, 1, "the fault already handed to triage is not handed again while that agent runs");
+	assert.match(m.log().join("\n"), /already handed to a triage agent that is still running/);
+	assert.deepEqual(m.comments(), [], "still no outcome is recorded while the agent runs");
+
+	m.releaseTriage();
+	await m.finishTriage();
+
+	assert.equal(m.triageCalls().length, 1, "exactly one triage agent ran for the fault");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "exactly one Notice was sent");
+	assert.equal(m.comments().length, 1, "the triage outcome is commented on the Epic");
+	assert.equal(m.comments()[0].bead, "fac-99");
+	assert.match(m.comments()[0].text, /triage/i);
+	assert.match(m.comments()[0].text, /sent one Notice to em-repo-fac-99/);
+	assert.match(m.log().join("\n"), /triaged em-repo-fac-99/, "the triage outcome is one line in the watchdog log");
+});
+
+void test("a triage agent that ends saying no Notice was sent is recorded from the evidence file as sending none, is not handed the same fault again for 30 minutes, and its next none-sent outcome is logged with no second comment", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.sendNoNotice();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "the aged fault starts one triage agent");
+
+	await m.finishTriage();
+
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice reached the Manager");
+	assert.deepEqual(m.notices("pm-factory"), [], "no Notice reached the Factory Project Manager either");
+	assert.equal(m.comments().length, 1, "the outcome is still commented on the Epic");
+	assert.match(m.comments()[0].text, /no Notice is known to have been sent/, "the comment says plainly that none was sent, because the evidence file holds no Notice");
+	assert.match(m.comments()[0].text, /none was sent/, "the comment carries the agent's own reason");
+	assert.match(m.log().join("\n"), /sent no Notice/, "the log line says no Notice was sent");
+
+	const tooSoon = m.run();
+	assert.equal(tooSoon.status, 0, tooSoon.stderr || tooSoon.stdout);
+	assert.equal(m.triageCalls().length, 1, "the same fault whose triage sent nothing is not handed again within 30 minutes: this pass starts no agent");
+	assert.match(m.log().join("\n"), /sent no Notice at its last triage within 30 minutes/);
+
+	m.ageTriageNoneSent("em-repo-fac-99", 31 * 60);
+	const retry = m.run();
+	assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+	await m.waitForTriageCalls(2);
+	assert.equal(m.triageCalls().length, 2, "once 30 minutes have passed with no Notice sent, the fault is handed to a triage agent again");
+
+	await m.runUntilLog("triage for em-repo-fac-99 (em) for fac-99 sent no Notice", 2);
+
+	assert.equal(m.comments().length, 1, "the second none-sent outcome leaves no second comment on the Epic within 24 hours");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "still no Notice reached the Manager");
+});
+
+void test("a Manager pane whose read fails is skipped and logged, and never reaches triage", () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setReadUnreadable("w1:p1");
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const result = m.run();
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+
+	assert.deepEqual(m.triageCalls(), [], "a read that cannot answer leaves the pane alone: no triage agent is started for it");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.equal(m.log().length, 1, "the pane left alone is one log line");
+	assert.match(m.log()[0], /could not be read/, "the log line says the pane could not be read");
+});
+
+void test("at most one triage agent runs at a time: a second unclassified fault waits for a later pass, logged, and is triaged once the first agent has ended", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p3", label: "em-repo-fac-98", cwd: m.epic98Worktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setRead("w1:p1", plainEditor);
+	m.setRead("w1:p3", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.ageTriageSeen("em-repo-fac-98", 300);
+	m.clearPassFiles();
+	m.holdTriage();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.waitForTriageCalls(1);
+	assert.equal(m.triageCalls().length, 1, "only one triage agent is started while it runs");
+	assert.match(m.log().join("\n"), /started triage agent for em-repo-fac-99/);
+	assert.match(m.log().join("\n"), /em-repo-fac-98.*waits for a later pass/, "the second fault is logged as waiting for a later pass");
+	assert.deepEqual(m.notices("em-repo-fac-98"), [], "the second fault gets no Notice yet");
+
+	m.releaseTriage();
+	await m.finishTriage(2);
+
+	assert.equal(m.triageCalls().length, 2, "each fault gets its own triage agent, one at a time");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the first fault's Manager got its Notice");
+	assert.equal(m.notices("em-repo-fac-98").length, 1, "the second fault's Manager got its Notice");
+	assert.equal(m.comments().length, 2, "both outcomes are commented");
+});
+
+void test("look refuses factory land, factory answer and git push, and the triage session holds no tool that could run them", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.probeForbiddenLooks();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.finishTriage();
+
+	const requests = m.triageRequests();
+	assert.ok(requests.includes(String.raw`look:{\"command\":\"factory land`), "the model tried factory land through look");
+	assert.ok(requests.includes(String.raw`look:{\"command\":\"factory answer`), "the model tried factory answer through look");
+	assert.ok(requests.includes(String.raw`look:{\"command\":\"git push`), "the model tried git push through look");
+	assert.ok((requests.match(/refused: look runs only/g)?.length ?? 0) >= 3, "look refused each of the three commands");
+	assert.deepEqual([...m.triageTools()].sort(), ["find", "grep", "look", "ls", "read", "report_pm", "tell_pm"], "the session's active tools are exactly the seven allowed, with no bash, edit, write, land or answer tool among them");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the one Notice still reached the Manager that owns the stuck work");
+	assert.equal(m.comments().length, 1, "no land and no answer reached any Bead: the only comment is the triage outcome");
+	assert.match(m.comments()[0].text, /sent one Notice to em-repo-fac-99/);
+});
+
+void test("the triage start keeps --model chain/em in place and resolves it from a discovered extension in the Managers pi folder, with the Manager pane environment cleared and the tool allowlist still holding exactly seven tools", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.leakTriageEnv({ HERDR_PANE_ID: "w1:p1", HERDR_ENV: "1", FACTORY_NOTICES_FILE: "/tmp/should-not-reach", PI_NOTICES_FILE: "/tmp/should-not-reach" });
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.waitForTriageCalls(1);
+	const calls = m.triageCalls();
+	assert.equal(calls.length, 1, "the aged fault starts one triage agent");
+	assert.ok(calls[0].includes("chain/em"), `the start keeps --model chain/em in place: ${calls[0].join(" ")}`);
+	assert.equal(calls[0].includes("--no-extensions"), false, `the start does not disable extension discovery, so the folder's chain registration loads: ${calls[0].join(" ")}`);
+
+	await m.finishTriage();
+
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the em Chain model resolved from the discovered extension and sent its one Notice");
+	assert.deepEqual([...m.triageTools()].sort(), ["find", "grep", "look", "ls", "read", "report_pm", "tell_pm"], "the session's active tools are exactly the seven allowed, with the discovered extension's extra tool kept out by the allowlist");
+	assert.deepEqual(m.triageEnv(), { HERDR_PANE_ID: null, HERDR_ENV: null, FACTORY_NOTICES_FILE: null, PI_NOTICES_FILE: null }, "no Manager pane or Notice-file environment reached the triage session");
+});
+
+void test("the triage task carries the last 60 lines of the pane text the pass already read, and no earlier line", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
+	const lines = ["early-pane-evidence", ...Array.from({ length: 69 }, (_, index) => `pane-line-${index + 2}`), "late-pane-evidence"];
+	m.setRead("w1:p1", `${lines.join("\n")}\n`);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const started = m.run();
+	assert.equal(started.status, 0, started.stderr || started.stdout);
+
+	await m.finishTriage();
+
+	const requests = m.triageRequests();
+	assert.ok(requests.includes("late-pane-evidence"), "the last line of the pane text reaches the triage task");
+	assert.ok(requests.includes("pane-line-12"), "the sixtieth-from-last line of the pane text reaches the triage task");
+	assert.equal(requests.includes("early-pane-evidence"), false, "pane text earlier than the last 60 lines does not reach the triage task");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the triage agent still sends its one Notice");
+});
+
+void test("a fault whose triage sends nothing three times in 24 hours is reported once as the chronic kind triage-sent-nothing, with no further comment or report on a fourth", async () => {
+	const m = makeMachine();
+	m.useTriageProvider();
+	m.listFactoryProject();
+	m.sendNoNotice();
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" },
+		m.factoryPmPane,
+	]);
+	m.setRead("w1:p1", plainEditor);
+
+	const first = m.run();
+	assert.equal(first.status, 0, first.stderr || first.stdout);
+	m.ageTriageSeen("em-repo-fac-99", 300);
+	m.clearPassFiles();
+	const outcome = "triage for em-repo-fac-99 (em) for fac-99 sent no Notice";
+
+	const started1 = m.run();
+	assert.equal(started1.status, 0, started1.stderr || started1.stdout);
+	await m.waitForTriageCalls(1);
+	await m.runUntilLog(outcome, 1);
+	assert.equal(m.comments().length, 1, "the first none-sent outcome comments on the Epic");
+	assert.deepEqual(m.notices("pm-factory"), [], "one none-sent triage reports nothing chronic yet");
+
+	m.ageTriageNoneSent("em-repo-fac-99", 31 * 60);
+	const started2 = m.run();
+	assert.equal(started2.status, 0, started2.stderr || started2.stdout);
+	await m.waitForTriageCalls(2);
+	await m.runUntilLog(outcome, 2);
+	assert.equal(m.comments().length, 1, "the second none-sent outcome leaves no second comment within 24 hours");
+	assert.deepEqual(m.notices("pm-factory"), [], "two none-sent triages in 24 hours report nothing chronic yet");
+
+	m.ageTriageNoneSent("em-repo-fac-99", 31 * 60);
+	const started3 = m.run();
+	assert.equal(started3.status, 0, started3.stderr || started3.stdout);
+	await m.waitForTriageCalls(3);
+	await m.runUntilLog(outcome, 3);
+	assert.equal(m.comments().length, 1, "the third none-sent outcome still leaves no second comment within 24 hours");
+	assert.equal(m.notices("pm-factory").length, 1, "the third none-sent triage in 24 hours reaches the Factory Project Manager once as a chronic fault");
+	assert.match(m.notices("pm-factory")[0], /Watchdog chronic fault/);
+	assert.match(m.notices("pm-factory")[0], /triage-sent-nothing/);
+	assert.equal(m.accumulated().length, 1, "the chronic report went through report-pm");
+	assert.match(m.log().join("\n"), /reported chronic fault .*triage-sent-nothing/, "the log line reports the chronic triage-sent-nothing fault");
+
+	m.ageTriageNoneSent("em-repo-fac-99", 31 * 60);
+	const started4 = m.run();
+	assert.equal(started4.status, 0, started4.stderr || started4.stdout);
+	await m.waitForTriageCalls(4);
+	await m.runUntilLog(outcome, 4);
+	assert.equal(m.triageCalls().length, 4, "a fourth none-sent triage still runs once 30 minutes pass");
+	assert.equal(m.comments().length, 1, "the fourth none-sent outcome leaves no further comment within 24 hours");
+	assert.equal(m.notices("pm-factory").length, 1, "the fourth none-sent triage sends no second chronic report");
 });

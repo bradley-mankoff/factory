@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""The watchdog: a short script, with no model call, that notices a stopped or failing
-Manager and sets it going again (fac-as77.104.1, fac-as77.104.2, fac-as77.104.4 and
-fac-as77.104.3, slices of Epic fac-as77.104).
+"""The watchdog: a short script that notices a stopped or failing
+Manager and sets it going again, and, for a fault no rule below names, starts one
+short-lived triage agent that sends one Notice to whoever owns it (fac-as77.104.1,
+fac-as77.104.2, fac-as77.104.4, fac-as77.104.3 and fac-as77.104.5, slices of Epic
+fac-as77.104). A pass makes no model call except that triage handoff.
 
 A login job runs one pass every 2 minutes on every Factory Mac where the Profile names the
 login-jobs add-on (the launchd job factory.watchdog, StartInterval 120). Each pass reads
@@ -153,13 +155,67 @@ an Ask and never closes a pane. The live restart follows the hand restart of 202
 an empty editor, the watchdog types /quit, waits until pi leaves the foreground, then
 starts the Manager on the session herdr names for the pane (agent_session) or its own
 last session, and tells it to carry on once that session has taken its Notices, as an
-exited pi's restart does. A later slice of the Epic adds the triage agent for a fault
-nobody can classify (fac-as77.104.5); the watchdog reads Archon's Runs each pass and names
-their count in its log line, and acts on none of them yet.
+exited pi's restart does.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose sessions/ the restart
 resumes from, and exists only for tests; the installed default is the folder beside this
 command's folder, pm-agent/.
+
+One fault the script cannot classify goes to a triage agent (fac-as77.104.5). A live
+Manager pane herdr names in a state no rule above names — `blocked`, where no
+recognised dialog stands in its pane and no open Ask in `factory asks --open` names
+the pane, so the reading every other rule rests on does not hold; or any other agent
+status, or none at all — while its Epic or project still has open work, is that
+fault: the signals do not name the Manager, so the watchdog cannot tell whether it
+is stuck, working or waiting on the person. The same state must stand on the previous
+pass too, as for an unseen dialog, so a transient status starts nothing; a pane
+whose read cannot answer is skipped and logged, never sent to triage, because the
+evidence it would carry cannot be trusted; a blocked pane an open Ask names is no
+fault and is left alone silently, and one whose Epic or project has no open work
+has nothing stuck and is left alone silently too. The watchdog then starts one
+short-lived triage agent detached on the em Chain (`chain/em`, the model, tools and
+prompt its definition in `pi-agent/agents/triage.md` names: read access plus
+tell-pm and report-pm), in the fault's project folder, with the pane, the status
+evidence, the target and the Factory project folder as its task and the evidence it
+already gathered in it, the pane text it read included as its last 60 lines.
+Detached means the pass goes on to every other pane at once: the agent is pi
+started with the Managers' pi folder as it is — no `--no-extensions`, so pi-chains
+and the providers the em Chain names load as they do for an Epic Manager — its one
+small extension file (`pi-agent/triage-tools.ts`) loaded with `-e`, and `--tools`
+naming only read, grep, find, ls and that extension's three tools — `tell_pm`
+(bin/tell-pm with a pane or Epic id and one line), `report_pm` (bin/report-pm with
+a project folder and one line) and `look` (one read-only command from a fixed
+list: bd show, bd comments, bd list, archon workflow get, archon workflow runs,
+herdr pane list, herdr pane read; anything else refused) — so it has no bash,
+write, edit, land or answer tool, and with HERDR_PANE_ID, HERDR_ENV,
+FACTORY_NOTICES_FILE and PI_NOTICES_FILE cleared from its environment, so no
+Manager extension acts on a pane or a Notice file for it. It
+decides whose the fault is and sends exactly one Notice — to the Manager that owns
+the stuck work, or, where the signals themselves cannot name the state so the
+Factory's machinery is at fault, to the Factory's Project Manager — and ends. It
+never fixes, lands, restarts a Manager or answers an Ask. A stamp file per pane
+beside the restart stamps (`<pane>.triage-running`, made before the agent starts,
+holding its process id and the outcome's record, and removed once the outcome is
+recorded) keeps another pass from handing the same fault again while it runs, and
+at most one triage agent runs at a time on a Mac: a second unclassified fault waits
+for a later pass, logged. When the agent ends, a later pass finds the stamp, sees
+the process is gone and records the outcome once — one comment on the Epic concerned
+(the project's root Bead for a Project Manager) and one log line — decided from the
+evidence file the watchdog names for that agent, in which `tell_pm` and `report_pm`
+record each Notice they left: sent to whom — the pane or Epic id for `tell_pm`,
+the project folder for `report_pm`, named in both the comment and the log line —
+or that none was sent and why. An agent
+still running after ten minutes is stopped and recorded as stopped. A
+`<pane>.triaged` stamp holding the fault's signature is written only when a Notice
+was sent, keeping the same fault from being handed again for 24 hours; with none
+sent, the same fault (pane plus signature) is not handed again for 30 minutes, the
+Epic or root Bead gets at most one none-sent comment per fault in 24 hours while
+every outcome still gets its log line, and a fault whose triage sent nothing
+three times in 24 hours is recorded as the chronic kind `triage-sent-nothing`
+through the fault log above, so it reaches the Factory's Project Manager once.
+The watchdog reads
+Archon's Runs each pass and names their count in its log line, and acts on none of
+them yet.
 """
 import hashlib
 import importlib.machinery
@@ -168,8 +224,10 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -193,6 +251,11 @@ NUDGE_PREFIX = "Watchdog nudge:"
 NUDGE_MIN_WAIT_SECONDS = 120
 CHRONIC_WINDOW_SECONDS = 24 * 60 * 60
 CHRONIC_INSTANCES = 3
+TRIAGE_MIN_WAIT_SECONDS = 120
+TRIAGE_TIMEOUT_SECONDS = 600
+TRIAGE_RESEND_SECONDS = 24 * 60 * 60
+TRIAGE_NONE_SENT_RETRY_SECONDS = 30 * 60
+TRIAGE_NONE_SENT_COMMENT_SECONDS = 24 * 60 * 60
 FAULT_LOG = os.path.join(STAMP_DIR, "faults.jsonl")
 # Every fault kind the watchdog records, as (its sentence, whether it needs a change to
 # the Factory's machinery). A kind whose fix needs a machinery change is chronic from
@@ -207,6 +270,7 @@ FAULT_KINDS = {
     "unseen-input-prompt": ("Manager waiting on an input prompt no Ask shows the person", False),
     "manager-session-stood-still": ("Manager marked working whose session stood still for 35 minutes", False),
     "input-prompt-still-showing": ("Manager waiting on an input prompt that still showed after Escape", True),
+    "triage-sent-nothing": ("Triage agent sent no Notice for a fault no rule names", False),
 }
 
 
@@ -536,6 +600,154 @@ def clear_prompt_seen(label):
         os.remove(prompt_seen_path(label))
     except OSError:
         pass
+
+
+def triage_seen_path(label):
+    """The file naming the unclassified state a pane last showed and since when."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-seen")
+
+
+def triage_running_path(label):
+    """The file standing while a triage agent for this pane runs, so no second pass hands the same fault again."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-running")
+
+
+def triaged_path(label):
+    """The file naming the unclassified fault signature this pane was last handed to triage for, and when."""
+    return os.path.join(STAMP_DIR, f"{label}.triaged")
+
+
+def triage_none_sent_path(label):
+    """The file naming the unclassified fault signature this pane's last triage sent no Notice for, and when its outcome was recorded."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-none-sent")
+
+
+def triage_none_commented_path(label):
+    """The file naming the unclassified fault signature this pane last got a none-sent triage comment for, and when."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-none-commented")
+
+
+def signature_stamp_is_recent(path, signature, window_seconds):
+    """Whether the stamp at path holds this fault's signature and stands within window_seconds of now, its write time naming when."""
+    try:
+        with open(path, encoding="utf8") as stamped:
+            stored = stamped.read().splitlines()
+        return bool(stored and stored[0].strip() == signature and time.time() - os.path.getmtime(path) < window_seconds)
+    except OSError:
+        return False
+
+
+def write_signature_stamp(path, signature):
+    """Stamps path now holding the fault's signature, so its write time names when that outcome stood."""
+    os.makedirs(STAMP_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf8") as stamped:
+        stamped.write(f"{signature}\n")
+
+
+def record_triage_seen(label, signature):
+    """When this same unclassified state was first seen in the pane, the stamp file's write time, writing this pass as its first sighting when the state standing there has changed. The stamp holds the signature on its first line, as a seen dialog's does, so a state counts as waited on only when the same state stood there across both passes."""
+    path = triage_seen_path(label)
+    try:
+        with open(path, encoding="utf8") as seen:
+            stored = seen.read().splitlines()
+        if stored and stored[0].strip() == signature:
+            return os.path.getmtime(path)
+    except OSError:
+        pass
+    now = time.time()
+    try:
+        os.makedirs(STAMP_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf8") as seen:
+            seen.write(f"{signature}\n")
+        os.utime(path, (now, now))
+    except OSError:
+        pass
+    return now
+
+
+def clear_triage_seen(label):
+    """Forgets a pane's seen unclassified state, so the same state showing again later waits two passes anew."""
+    try:
+        os.remove(triage_seen_path(label))
+    except OSError:
+        pass
+
+
+def triage_notices_path(label):
+    """The evidence file the watchdog names for one pane's triage agent, in which its tell_pm and report_pm tools record each Notice they left."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-notices")
+
+
+def triage_output_path(label):
+    """The file a detached triage agent's own output goes to, so a later pass can read its final line when it records the outcome."""
+    return os.path.join(STAMP_DIR, f"{label}.triage-output")
+
+
+def write_triage_running(label, info):
+    """Writes one pane's triage-running stamp: the agent's process id once it starts, and the record a later pass needs to write its outcome — its pane, kind, signature, evidence, project and target, and the files it owns."""
+    os.makedirs(STAMP_DIR, exist_ok=True)
+    with open(triage_running_path(label), "w", encoding="utf8") as stamp:
+        stamp.write(json.dumps(info) + "\n")
+
+
+def read_triage_running(label):
+    """One pane's triage-running record as the pass that started its agent wrote it, or None when no stamp stands or it cannot be read as one."""
+    try:
+        with open(triage_running_path(label), encoding="utf8") as stamp:
+            info = json.loads(stamp.readline())
+    except (OSError, ValueError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def pid_is_running(pid):
+    """Whether a process id still names a running process. Only a definite no-such-process counts as gone; a process this Mac's owner cannot signal still stands."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def triage_agents_running():
+    """The triage agents still running, as {pane label: its running record}: every running stamp naming a process that still runs. At most one stands at a time on a Mac, because a pass starts none while one runs."""
+    running = {}
+    try:
+        names = os.listdir(STAMP_DIR)
+    except OSError:
+        return running
+    suffix = ".triage-running"
+    for name in names:
+        if not name.endswith(suffix):
+            continue
+        label = name[: -len(suffix)]
+        info = read_triage_running(label)
+        if info is None:
+            continue
+        if pid_is_running(info.get("pid")):
+            running[label] = info
+        elif info.get("pid") is None:
+            # A pass that claimed this fault is still starting its agent and has not
+            # written the process id yet: the stamp's first minute is that start in
+            # flight, so the agent counts as running until its id stands or the
+            # minute passes and a later pass records the start's failure.
+            try:
+                if time.time() - os.path.getmtime(triage_running_path(label)) <= 60:
+                    running[label] = info
+            except OSError:
+                pass
+    return running
+
+
+def triage_already_handed(label, signature):
+    """Whether this same unclassified fault was handed to a triage agent within the last day: the triaged stamp holds its signature, so a fault whose state has changed since is handed again at once, and the same fault is not handed again while its outcome still stands."""
+    return signature_stamp_is_recent(triaged_path(label), signature, TRIAGE_RESEND_SECONDS)
 
 
 _OPEN_ASKS_UNREAD = object()
@@ -1345,6 +1557,420 @@ def nudge_pane(pane, kind, project, target):
     return f"nudged {label} ({kind}) for {target} to take up its waiting Notice{suffix}{comment_suffix}", fix
 
 
+def triage_agent_definition():
+    """The triage agent's (model, tools, prompt body) from its definition file, or None when that file cannot be read or names none of them.
+
+    The definition is `pi-agent/agents/triage.md` at the Factory root this command
+    was installed from — the file install copies into the Run folder's `agents/`
+    folder alone, the Managers' folder holding no copy so no Manager's subagent
+    tool offers it — read the way
+    that extension reads one: the `model:` and `tools:` lines of its frontmatter
+    and the body after it, which the watchdog hands pi as the system prompt through
+    a temporary file, as the subagent extension does. Reading it here, rather than
+    restating its model and tools, keeps the one definition the one place either
+    changes.
+    """
+    path = os.path.join(FACTORY_ROOT, "pi-agent", "agents", "triage.md")
+    try:
+        with open(path, encoding="utf8") as definition_file:
+            text = definition_file.read()
+    except OSError:
+        return None
+    fence = text.find("\n---\n")
+    if fence < 0:
+        return None
+    frontmatter = text[:fence]
+    body = text[fence + len("\n---\n") :]
+    model = None
+    tools = None
+    for line in frontmatter.splitlines():
+        if line.startswith("model:"):
+            model = line[len("model:") :].strip() or None
+        elif line.startswith("tools:"):
+            tools = line[len("tools:") :].strip() or None
+    if not model or not tools or not body.strip():
+        return None
+    return model, tools, body
+
+
+def triage_pi():
+    """The Factory's own pi, the `commands/pi` install writes at the Factory root, falling back to the pi on PATH where no install stands — the resolution project-manager/start makes, so the triage agent runs the Managers' pi, whose folders hold its Chain."""
+    bundled = os.path.join(FACTORY_ROOT, "commands", "pi")
+    return bundled if os.path.isfile(bundled) and os.access(bundled, os.X_OK) else "pi"
+
+
+def triage_tools_path():
+    """The one small extension file the triage agent loads with -e: pi-agent/triage-tools.ts at the Factory root this command was installed from, beside the folder holding its agent definition."""
+    return os.path.join(FACTORY_ROOT, "pi-agent", "triage-tools.ts")
+
+
+def triage_sent_entries(info):
+    """The Notices a triage agent's tools recorded leaving, as the entries its evidence file holds, or none when that file cannot be read. A line that is no JSON object naming a Notice tool is no Notice."""
+    entries = []
+    notices_file = info.get("notices_file")
+    if isinstance(notices_file, str) and notices_file:
+        try:
+            with open(notices_file, encoding="utf8", errors="ignore") as evidence_file:
+                for raw in evidence_file:
+                    try:
+                        entry = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(entry, dict) and entry.get("tool") in ("tell_pm", "report_pm"):
+                        entries.append(entry)
+        except OSError:
+            pass
+    return entries
+
+
+def triage_final_line(info):
+    """The last non-blank line of a triage agent's own output, or '' when that file cannot be read or holds none. It says why a none-sent agent ended; whether a Notice was sent is decided from its evidence file, never from this line."""
+    output_file = info.get("output_file")
+    if isinstance(output_file, str) and output_file:
+        try:
+            with open(output_file, encoding="utf8", errors="ignore") as output:
+                lines = [line.strip() for line in output if line.strip()]
+            return lines[-1] if lines else ""
+        except OSError:
+            pass
+    return ""
+
+
+def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads_by_project=None):
+    """Records one ended triage agent's outcome and returns its log line.
+
+    Whether a Notice was sent is decided from the evidence file the agent's
+    tell_pm and report_pm tools wrote — each Notice they left is recorded there with
+    where it went — never from what the agent said in its final line, which a
+    none-sent ending would otherwise read as a sending. The outcome is one comment
+    on the target and the returned line, saying sent to whom — the pane or Epic id
+    a tell_pm recorded, the project folder a report_pm recorded — or that none was
+    sent and why: the reason the agent itself ended with, a failed start, or that it
+    was stopped still running after ten minutes. A sent outcome alone writes the
+    triaged stamp, so the same fault is not handed again for a day. With none sent,
+    a none-sent stamp holds the fault off for 30 minutes, the target gets at most
+    one none-sent comment per fault in 24 hours while this log line still stands
+    for every outcome, and the outcome is recorded as an instance of the chronic
+    kind triage-sent-nothing through the fault log, so three in 24 hours reach the
+    Factory's Project Manager once. The running stamp and the files the agent
+    owned — its evidence file, its output and its prompt — are removed, so the
+    record of the start does not outlive its outcome.
+    """
+    kind = str(info.get("kind") or "")
+    target = str(info.get("target") or "")
+    evidence = str(info.get("evidence") or info.get("signature") or "unnamed")
+    signature = str(info.get("signature") or "unnamed")
+    sent_entries = triage_sent_entries(info)
+    final_line = triage_final_line(info)
+    notices_file = info.get("notices_file")
+    output_file = info.get("output_file")
+    fault = f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
+    agent_phrase = "one short-lived triage agent on the em Chain"
+    if sent_entries:
+        first = sent_entries[0]
+        first_target = str(first.get("target") or "")
+        if first.get("tool") == "tell_pm":
+            to_whom = first_target
+        elif first.get("tool") == "report_pm":
+            to_whom = f"the Project Manager of {first_target}" if first_target else "that project's Project Manager"
+        else:
+            to_whom = first_target
+        stopped_note = " It was still running after ten minutes, so the watchdog stopped it." if stopped else ""
+        comment = (
+            f"Watchdog triage ({iso_now()[:10]}): {fault}, so the watchdog started {agent_phrase}, "
+            f"which sent one Notice to {to_whom}.{stopped_note}"
+        )
+        line = f"triaged {label} ({kind}) for {target}: sent one Notice to {to_whom}"
+        if stopped:
+            line += " (stopped after ten minutes still running)"
+        try:
+            write_signature_stamp(triaged_path(label), signature)
+        except OSError:
+            pass
+        commented = comment_target(factory, str(info.get("project") or ""), target, comment)
+        comment_suffix = "" if commented else f"; its comment on {target} could not be left"
+    else:
+        if failure:
+            why = failure
+        elif stopped:
+            why = f"it was still running after {TRIAGE_TIMEOUT_SECONDS // 60} minutes, so the watchdog stopped it, and no Notice is recorded as sent"
+            if final_line:
+                why += f"; its last line was: {final_line}"
+        elif final_line and "none was sent" in final_line.lower():
+            why = final_line
+        elif final_line:
+            why = f"no Notice is recorded as sent; its last line was: {final_line}"
+        else:
+            why = "no Notice is recorded as sent and it left no final line"
+        comment = (
+            f"Watchdog triage ({iso_now()[:10]}): {fault}, so the watchdog started {agent_phrase}, "
+            f"but no Notice is known to have been sent: {why}."
+        )
+        line = f"triage for {label} ({kind}) for {target} sent no Notice: {why}"
+        try:
+            write_signature_stamp(triage_none_sent_path(label), signature)
+        except OSError:
+            pass
+        if signature_stamp_is_recent(triage_none_commented_path(label), signature, TRIAGE_NONE_SENT_COMMENT_SECONDS):
+            comment_suffix = f"; no second none-sent comment was left on {target} within 24 hours"
+        else:
+            commented = comment_target(factory, str(info.get("project") or ""), target, comment)
+            comment_suffix = "" if commented else f"; its comment on {target} could not be left"
+            if commented:
+                try:
+                    write_signature_stamp(triage_none_commented_path(label), signature)
+                except OSError:
+                    pass
+        chronic_line = record_fault(
+            "triage-sent-nothing",
+            label,
+            f"the triage agent sent no Notice: {why}",
+            factory,
+            beads_by_project if beads_by_project is not None else {},
+        )
+        if chronic_line:
+            line += f"; {chronic_line}"
+    for path in (triage_running_path(label), notices_file, output_file, info.get("prompt_file")):
+        if isinstance(path, str) and path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    return f"{line}{comment_suffix}"
+
+
+def stop_triage_process(pid):
+    """Stops a triage agent still running past its ten minutes: its process group first, then the process itself if the group answer leaves it standing. The agent was started in its own session, so its group is its own."""
+    for operation, sig in ((os.killpg, signal.SIGTERM), (os.killpg, signal.SIGKILL)):
+        try:
+            operation(pid, sig)
+        except OSError:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        for _ in range(20):
+            if not pid_is_running(pid):
+                return
+            time.sleep(0.1)
+
+
+def finalize_triage_agents(factory, beads_by_project=None):
+    """Records the outcome of every triage agent that has ended, as one log line each.
+
+    A later pass finds each running stamp, sees whether its process still runs and
+    hands nothing new for that fault while it does — the pane loop reads the same
+    stamps, so a running fault is left to its agent — and once the process is gone
+    records its outcome from its evidence file. An agent still running after ten
+    minutes is stopped here and recorded as stopped. A stamp whose record cannot be
+    read is judged by its age, as a watchdog killed mid-start would leave it: young
+    stamps are a concurrent pass still starting its agent and are left alone, old
+    ones are forgotten with a line saying no outcome could be recorded.
+    """
+    lines = []
+    try:
+        names = sorted(os.listdir(STAMP_DIR))
+    except OSError:
+        return lines
+    suffix = ".triage-running"
+    for name in names:
+        if not name.endswith(suffix):
+            continue
+        label = name[: -len(suffix)]
+        path = triage_running_path(label)
+        info = read_triage_running(label)
+        if info is None:
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                continue
+            if age <= 60:
+                continue
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            lines.append(f"triage for {label} sent no Notice: its running record could not be read, so its outcome could not be recorded")
+            continue
+        pid = info.get("pid")
+        if pid_is_running(pid):
+            started_at = info.get("started_at")
+            try:
+                started = float(started_at)
+            except (TypeError, ValueError):
+                try:
+                    started = os.path.getmtime(path)
+                except OSError:
+                    continue
+            if time.time() - started > TRIAGE_TIMEOUT_SECONDS:
+                stop_triage_process(pid)
+                lines.append(finish_triage_agent(label, info, factory, stopped=True, beads_by_project=beads_by_project))
+            continue
+        if pid is None:
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                continue
+            if age <= 60:
+                continue
+            lines.append(
+                finish_triage_agent(
+                    label,
+                    info,
+                    factory,
+                    failure="its start never finished naming a running process, so no Notice is recorded as sent",
+                    beads_by_project=beads_by_project,
+                )
+            )
+            continue
+        lines.append(finish_triage_agent(label, info, factory, beads_by_project=beads_by_project))
+    return lines
+
+
+def triage_fault(pane, kind, project, target, status, evidence, factory, shown_text=None, beads_by_project=None):
+    """Hands one unclassified fault to a detached triage agent, or waits, and returns (outcome, log line).
+
+    Outcomes: "started" once pi is running detached and the pass goes on to every
+    other pane, its outcome to be recorded by a later pass once it ends; "failed"
+    when no agent could start, its outcome recorded at once; "running" while this
+    pane's agent still runs; "waiting" while another pane's agent runs, because at
+    most one runs at a time on a Mac; and "already" while this same fault's sent
+    outcome still stands within a day, or its last triage sent nothing within
+    30 minutes. The running stamp is claimed before pi starts and names its
+    process once it does, so a concurrent pass hands nothing for this fault, and
+    the pass that started it never waits on the model.
+
+    The agent is pi started the way only it is started: print mode, no session,
+    with the Managers' pi folder as it is — extension discovery on, so pi-chains
+    and the providers the em Chain names load as they do for an Epic Manager —
+    its one extension file loaded with -e and its three tools named in --tools
+    beside the read tools, the allowlist holding it to those seven tools whatever
+    else its folder's extensions register. Its definition's model (the em Chain)
+    and prompt body are handed pi as the model and the appended system prompt,
+    and the task as its one message, in the fault's project folder so its
+    read-only commands read that project's Beads, carrying the pane text the pass
+    read as its last 60 lines so `look` is for more detail only. It carries no
+    Manager pane of its own: HERDR_PANE_ID, HERDR_ENV, FACTORY_NOTICES_FILE and
+    PI_NOTICES_FILE are cleared from its environment, so no Manager extension
+    acts on a pane or a Notice file for it. The watchdog names its evidence file
+    and its bin folder through the environment, so the Notice tools record into
+    the file this pass will later read.
+    """
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+    signature = status or "unnamed"
+    running_now = triage_agents_running()
+    if label in running_now:
+        return "running", None
+    if triage_already_handed(label, signature):
+        return "already", None
+    if signature_stamp_is_recent(triage_none_sent_path(label), signature, TRIAGE_NONE_SENT_RETRY_SECONDS):
+        return "already", f"{label}'s unclassified fault sent no Notice at its last triage within 30 minutes, so it was not handed again yet"
+    if running_now:
+        other = sorted(running_now)[0]
+        return "waiting", f"{label}'s unclassified fault waits for a later pass: a triage agent is already running for {other}, and at most one runs at a time"
+    info = {
+        "label": label,
+        "kind": kind,
+        "signature": signature,
+        "status": signature,
+        "evidence": evidence,
+        "project": project,
+        "target": target,
+        "pid": None,
+        "started_at": time.time(),
+        "notices_file": triage_notices_path(label),
+        "output_file": triage_output_path(label),
+        "prompt_file": None,
+    }
+    try:
+        os.makedirs(STAMP_DIR, exist_ok=True)
+        with open(triage_running_path(label), "x", encoding="utf8") as stamp:
+            stamp.write(json.dumps(info) + "\n")
+    except FileExistsError:
+        return "running", None
+    except OSError:
+        return "running", None
+
+    def fail(detail):
+        return "failed", finish_triage_agent(label, info, factory, failure=detail, beads_by_project=beads_by_project)
+
+    definition = triage_agent_definition()
+    if definition is None:
+        return fail("its triage agent definition could not be read, so no agent was started")
+    model, tools, body = definition
+    tools = ",".join(part.strip() for part in tools.split(",") if part.strip())
+    if not os.path.isfile(triage_tools_path()):
+        return fail("its triage extension file could not be found, so no agent was started")
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf8", suffix=".md", prefix="watchdog-triage-", delete=False) as prompt:
+            prompt.write(body)
+            info["prompt_file"] = prompt.name
+    except OSError as failure:
+        return fail(f"the triage agent's prompt file could not be written ({failure}), so no agent was started")
+    try:
+        os.makedirs(STAMP_DIR, exist_ok=True)
+        with open(info["notices_file"], "w", encoding="utf8"):
+            pass
+        output_handle = open(info["output_file"], "wb")
+    except OSError as failure:
+        return fail(f"the triage agent's evidence or output file could not be written ({failure}), so no agent was started")
+    env = dict(os.environ)
+    env["PI_CODING_AGENT_DIR"] = pm_agent_dir()
+    env["PI_SKIP_VERSION_CHECK"] = "1"
+    env["FACTORY_TRIAGE_BIN"] = BIN
+    env["FACTORY_TRIAGE_NOTICES_FILE"] = info["notices_file"]
+    for name in ("FACTORY_PM_AGENT", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "HERDR_PANE_ID", "HERDR_ENV", "FACTORY_NOTICES_FILE", "PI_NOTICES_FILE"):
+        env.pop(name, None)
+    factory_folder = factory_project(factory) or "none"
+    task_text = (
+        "Task: Watchdog triage for one fault it cannot classify. Decide whose it is and send exactly one Notice, as your instructions say.\n"
+        f"Pane: {label}\n"
+        f"Pane id: {pane_id}\n"
+        f"Manager kind: {kind}\n"
+        f"Herdr status: {status or 'unnamed'} ({evidence})\n"
+        f"Project folder: {project}\n"
+        f"Target Bead or Epic: {target}\n"
+        f"Factory project folder: {factory_folder}"
+    )
+    if shown_text:
+        task_text += "\nPane text the watchdog read (its last 60 lines):\n" + "\n".join(shown_text.splitlines()[-60:])
+    args = [
+        triage_pi(),
+        "-p",
+        "--no-session",
+        "-e",
+        triage_tools_path(),
+        "--model",
+        model,
+        "--tools",
+        tools,
+        "--append-system-prompt",
+        info["prompt_file"],
+        task_text,
+    ]
+    try:
+        process = subprocess.Popen(
+            args,
+            cwd=project,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=output_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except OSError as failure:
+        output_handle.close()
+        return fail(f"the triage agent could not be started ({failure}), so no Notice was sent")
+    output_handle.close()
+    info["pid"] = process.pid
+    try:
+        write_triage_running(label, info)
+    except OSError:
+        pass
+    return "started", f"started triage agent for {label} ({kind}) for {target}: it runs detached (process {process.pid}) and a later pass will record its outcome"
+
+
 def main():
     factory = factory_command()
     try:
@@ -1358,10 +1984,19 @@ def main():
         log_line(f"watchdog pass: nothing restarted (herdr's pane list could not be read; {run_note})")
         return 0
 
+    # A triage agent an earlier pass started detached ends on its own time, so
+    # this pass first records the outcome of each that has ended — from the evidence
+    # file its Notice tools wrote — before it looks at any pane. An agent still
+    # running keeps its stamp, and the pane loop below hands its fault nothing new.
+    beads_by_project = {}
+    finalized_triage = finalize_triage_agents(factory, beads_by_project)
+
     skipped = []
     restarted = []
+    for line in finalized_triage:
+        restarted.append(line)
+        log_line(line)
     chronic_lines = []
-    beads_by_project = {}
 
     def note_fault(fault_kind, pane_label, fix):
         """Records one fault instance, keeping any chronic line it earns for the log lines at the pass's end."""
@@ -1555,13 +2190,69 @@ def main():
                 continue
             if shown_text is not None:
                 clear_prompt_seen(label)
-            # A live Manager: only idle or done can be a fault here. A status
-            # herdr does not name above is left alone silently. A fault (failed
-            # turns, or a Notice waiting) is found before any restart rule is
-            # weighed, so a healthy idle pane logs nothing; the rules are then
-            # applied and logged as an exited pi's are.
-            if pane.get("agent_status") not in IDLE_STATUSES:
+            # A live Manager: only idle or done can be a fault here, apart from
+            # the unclassified state below. A fault (failed turns, or a Notice
+            # waiting) is found before any restart rule is weighed, so a healthy
+            # idle pane logs nothing; the rules are then applied and logged as an
+            # exited pi's are.
+            if pane.get("agent_status") == "working":
+                clear_triage_seen(label)
                 continue
+            if pane.get("agent_status") not in IDLE_STATUSES:
+                # The unclassified fault (fac-as77.104.5): herdr names this living
+                # Manager blocked with no recognised dialog standing and no open
+                # Ask naming it, or in a status no rule names, or in none. It must
+                # stand two passes, as an unseen dialog must, before anything is
+                # handed to triage, and it counts only while its Epic or project
+                # has open work for it to be stuck on. A blocked pane an open Ask
+                # names waits on the person visibly and is no fault; both leave
+                # the seen stamp behind them, so the state waits two passes anew
+                # if it ever stands unexplained again.
+                status_value = pane.get("agent_status")
+                status = status_value if isinstance(status_value, str) and status_value else None
+                signature = status or "unnamed"
+                project, target, epic_bead, open_work, reason = resolve_target(
+                    factory, beads_by_project, pane, kind, label
+                )
+                first_seen = record_triage_seen(label, signature)
+                if time.time() - first_seen < TRIAGE_MIN_WAIT_SECONDS:
+                    continue
+                if reason is not None:
+                    skipped.append(reason)
+                    continue
+                evidence = (
+                    f"herdr names its agent status '{status}', which no watchdog rule names"
+                    if status and status != "blocked"
+                    else "herdr names no agent status for it"
+                    if status is None
+                    else "herdr names it blocked, no pi dialog stands in its pane and no open Ask names it"
+                )
+                if shown_text is None:
+                    skipped.append(f"{label} could not be read, so its unclassified state ({evidence}) was left alone and not sent to triage")
+                    continue
+                if status == "blocked":
+                    asks = open_asks()
+                    if asks is None:
+                        skipped.append(f"{label}'s open Asks could not be read, so its blocked state was left alone")
+                        continue
+                    if pane_has_open_ask(label, asks):
+                        clear_triage_seen(label)
+                        continue
+                if not open_work:
+                    clear_triage_seen(label)
+                    continue
+                outcome, line = triage_fault(pane, kind, project, target, status, evidence, factory, shown_text, beads_by_project)
+                if outcome in ("started", "failed"):
+                    restarted.append(line)
+                    log_line(line)
+                elif outcome == "running":
+                    skipped.append(f"{label}'s unclassified fault was already handed to a triage agent that is still running, so it was not handed again")
+                elif outcome == "waiting":
+                    skipped.append(line)
+                else:
+                    skipped.append(line if line else f"{label}'s unclassified fault was already handed to a triage agent within 24 hours, so it was not handed again")
+                continue
+            clear_triage_seen(label)
             project, target, epic_bead, open_work, reason = resolve_target(
                 factory, beads_by_project, pane, kind, label
             )
