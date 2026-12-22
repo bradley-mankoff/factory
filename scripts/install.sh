@@ -1304,17 +1304,19 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The nine extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The ten extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
 	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
 	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
 	# by telling the GM when its project runs out of work (fac-as77.31.6), the
 	# model-roles block that warns at a Manager's start and refuses its prompts while
-	# a Factory role has no model (fac-as77.29.3), and the Ask reminder that sends a
-	# Manager back to put a question-only ending in as an Ask (fac-mre8.36),
+	# a Factory role has no model (fac-as77.29.3), the Ask reminder that sends a
+	# Manager back to put a question-only ending in as an Ask (fac-mre8.36), and the
+	# generic tool-result cap that stores a text tool result over 4KB whole and shows
+	# a preview inside 4KB (fac-as77.130.1, fac-as77.130.2),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder tool-result-cap; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -1471,6 +1473,12 @@ WRAPPER
 	# every run; it lives beside activity.ts in this repo because install's Run folder is
 	# the only place it loads -- a Manager's session never runs Flow checks.
 	cp "$src/project-manager/flow-check-heartbeat.ts" "$pi_dir/extensions/flow-check-heartbeat.ts"
+	# The generic tool-result cap (fac-as77.130.1, fac-as77.130.2): a text tool result
+	# over 4KB is stored whole in scratch space and shown as a preview inside 4KB, in
+	# every Run node as in a Manager's session. A real file like the recorder above,
+	# linked into the Managers' folder and copied here, so install replaces it on
+	# every run and no Profile key names it.
+	cp "$src/project-manager/tool-result-cap.ts" "$pi_dir/extensions/tool-result-cap.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
