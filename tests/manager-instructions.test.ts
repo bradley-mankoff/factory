@@ -643,3 +643,25 @@ void test("every Manager file that starts or resumes a Run says what a queued st
 		assert.match(flatText, /Notice .* names/, `${name} says a Notice names the refusal and the log`);
 	}
 });
+
+void test("the shared file teaches a Manager to size a call before absorbing it, query a stored result by matched lines, and send judgement over a whole oversized result to a Scout (fac-as77.130.3)", () => {
+	const text = flat(shared());
+	assert.match(text, /Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first/, "a Manager sizes a call cheaply before running it when its output may exceed 4KB");
+	assert.match(text, /a byte count, a line count, or a diff summary/, "sizing cheaply means a byte count, a line count, or a diff summary");
+	assert.match(text, /query the stored file by matched lines, counts, and first or last lines/, "specific lines are queried from the stored file by matched lines, counts, and first or last lines");
+	assert.match(text, /When judgement over a whole oversized result is needed/, "judgement over a whole oversized result is named as its own case");
+	assert.match(text, /delegate that reading to a Scout with a stated question and the report shape you need/, "that reading is delegated to a Scout given a stated question and report shape");
+	assert.match(text, /a synthesis over the whole result belongs to a Scout/, "a synthesis over the whole result belongs to a Scout, not to reading the whole result in the Manager's own context");
+});
+
+void test("the shared file states the bd prime memory shape, its stopgap cap, and consolidation upkeep (fac-as77.130.3)", () => {
+	const text = flat(shared());
+	assert.match(text, /at session start.*capped always-on core of standing rules in full plus the keys of every other memory as an index/s, "at session start bd prime injects a capped always-on core of standing rules in full plus the keys of every other memory as an index");
+	assert.match(text, /after a compaction.*workflow text only.*no memories/s, "after a compaction bd prime injects the workflow text only and no memories");
+	assert.match(text, /recall.*in full.*`bd memories <keyword>`/, "full memory text is recalled with bd memories <keyword>");
+	assert.match(text, /20,000 memory characters/, "the stopgap cap is stated as 20,000 memory characters");
+	assert.match(text, /until the tiered selection lands upstream/, "the stopgap cap holds until the tiered selection lands upstream");
+	assert.match(text, /merge duplicates/, "consolidation upkeep merges duplicates");
+	assert.match(text, /supersede replaced lessons in place under their existing key/, "consolidation supersedes replaced lessons in place under their existing key");
+	assert.match(text, /forget spent dated one-off notes/, "consolidation forgets spent dated one-off notes");
+});

@@ -53,6 +53,28 @@ const assertExtensionsAsTheyWere = (before: ExtensionsBefore): void => {
 	assert.equal(readlinkSync(before.link), before.target, "the folder's link still points where it did");
 };
 
+void test("install loads the tool-result cap in the Runs' pi folder", () => {
+	// The cap is generic and loads in every Run node like the activity recorder
+	// (fac-as77.130.2): a real file install copies into the Runs' folder's
+	// extensions/, which pi discovers at start, replaced on every install and
+	// needing no Profile key.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const installed = join(extensionsFolder(mac), "tool-result-cap.ts");
+		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the cap is install's own file, not a Profile's link");
+		assert.equal(
+			readFileSync(installed, "utf8"),
+			readFileSync(join(import.meta.dirname, "..", "project-manager", "tool-result-cap.ts"), "utf8"),
+			"the Runs' pi folder holds the tool-result cap this repo ships",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("a Profile that names an extra pi extension links it into the Factory's pi folder", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=$HOME/work/extensions/chatgpt-seats.ts\n" });
 
