@@ -102,6 +102,24 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
+/** A work or task prompt's shared-install rule (fac-as77.129.3): prepare a Node project's dependencies through bin/shared-deps, never install over its link, rekey for new pins, and install privately only where the helper does not fit. */
+const assertSharedDepsGuidance = (prompt: string, name: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /prepare dependencies through `~\/\.local\/share\/factory\/bin\/shared-deps`/, `${name} prepares dependencies through the shared-install helper`);
+	assert.match(flat, /never run `npm ci` or another installer over a linked `node_modules`/, `${name} never runs an installer over the helper's link`);
+	assert.match(flat, /empties the shared install/, `${name} says why: an installer over the link empties the shared install`);
+	assert.match(flat, /lockfile was edited[^.]*rekeys the worktree/, `${name} rekeys through the helper when the lockfile's pins change`);
+	assert.match(flat, /Where the helper does not fit[^.]*install privately exactly as before/, `${name} keeps the private install where the helper does not fit`);
+};
+
+void test("the work prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(buildPrompts.work, "the work prompt");
+});
+
+void test("the task prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(taskPrompts.task, "the task prompt");
+});
+
 void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
 	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
 	assert.match(flat, /run only that one and leave the project's whole check to recheck/);
@@ -958,6 +976,15 @@ void test("the Epic Manager's instructions give every build Run on a project wit
 	assert.match(flat, /Scope the command by the paths the Bead's change can reach, including the shared code it leans on/);
 	assert.match(flat, /recheck and the landing still run the full FACTORY_CHECK/);
 	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
+});
+
+void test("the Epic Manager's instructions tell it to prepare a Node project's dependencies through the shared-install helper in a scoped check instead of an install-if-missing prefix, never install over the link, and keep today's install where the helper does not fit (fac-as77.129.3)", () => {
+	const flat = part("## Building the Beads", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(flat, /root `package-lock\.json` beside (a|its) root `package\.json`/);
+	assert.match(flat, /prepare them through the shared-install helper — `~\/\.local\/share\/factory\/bin\/shared-deps` — as the command's first step, instead of an install-if-missing prefix/);
+	assert.match(flat, /rekeys to a new shared install when the lockfile changes/);
+	assert.match(flat, /Never write a scoped check that runs an installer such as `npm ci` over a `node_modules` link the helper made/);
+	assert.match(flat, /Where the helper does not fit[^.]*keep the command's own install step exactly as today/);
 });
 
 void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing apart from a first known machine failure, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
