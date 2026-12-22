@@ -129,6 +129,23 @@ function isFaultEntry(value: unknown): value is { at: number } {
 	);
 }
 
+/** A guard that checks one fault log instance before the test reads it back: an instance entry naming its kind, its pane and what fixed it. */
+function isFaultInstance(value: unknown): value is { kind: string; pane: string; fix: string } {
+
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"type" in value &&
+		"kind" in value &&
+		"pane" in value &&
+		"fix" in value &&
+		value.type === "instance" &&
+		typeof value.kind === "string" &&
+		typeof value.pane === "string" &&
+		typeof value.fix === "string"
+	);
+}
+
 /** A guard that checks one recorded triage session environment before the test reads it: each cleared name null or a string. */
 function isTriageEnv(value: unknown): value is TriageEnv {
 
@@ -369,6 +386,7 @@ function makeMachine() {
 	const epicWorktree = join(epicsRoot, "fac-99");
 	const epic98Worktree = join(epicsRoot, "fac-98");
 	const foregroundFile = join(root, "foreground.json");
+	const piLauncherFile = join(root, "pi-launcher");
 	const pmAgentDir = join(root, "pm-agent");
 	const panesFile = join(root, "panes.json");
 	const readsDir = join(root, "reads");
@@ -413,6 +431,7 @@ function makeMachine() {
 	// The Factory's own project folder, which a chronic report is sent to: a git repo named factory, as on a real Mac.
 	execFileSync("git", ["init", "-q", "-b", "main", factoryProjectFolder]);
 
+	const realProjectsDir = realpathSync(join(root, "Projects"));
 	const realProject = realpathSync(project);
 	const realFactoryProject = realpathSync(factoryProjectFolder);
 	const realEpicWorktree = realpathSync(epicWorktree);
@@ -527,12 +546,29 @@ function makeMachine() {
 		}
 	};
 
-	const foreground: Record<string, string> = {};
+	const foreground: Record<string, string | { argv0: string; pid: number }> = {};
 
-	/** The foreground process herdr names for a pane, as process-info reads it: a shell at its prompt unless a test names another program. */
-	const setForeground = (paneId: string, argv0: string): void => {
-		foreground[paneId] = argv0;
+	/** The foreground process herdr names for a pane, as process-info reads it, with the pid its launcher record is filed under: a shell at its prompt unless a test names another program. */
+	const setForeground = (paneId: string, argv0: string, pid = 4242): void => {
+		foreground[paneId] = { argv0, pid };
 		writeFileSync(foregroundFile, JSON.stringify(foreground));
+	};
+
+	/** The Factory's pi launcher script as install writes it at commands/pi, last written secondsAgo ago: the cutoff a Manager's pi start is stale against. */
+	const setPiLauncher = (secondsAgo: number): void => {
+		writeFileSync(piLauncherFile, "#!/bin/sh\nexec /test/node /test/pi \"$@\"\n");
+		const then = Date.now() / 1000 - secondsAgo;
+		utimesSync(piLauncherFile, then, then);
+	};
+
+	/** The launcher pid record a Manager's pi wrote at its start, secondsAgo ago, in the Managers' folder's pids/: the start time the stale-launcher rule dates that pi by. */
+	const addPidRecord = (pid: number, secondsAgo: number): void => {
+		const dir = join(pmAgentDir, "pids");
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, String(pid));
+		writeFileSync(file, `${pid}\n`);
+		const then = Date.now() / 1000 - secondsAgo;
+		utimesSync(file, then, then);
 	};
 
 	/** A pane whose foreground process herdr cannot answer for. */
@@ -693,6 +729,7 @@ function makeMachine() {
 			TRIAGE_TEST_NONE_SENT: triageNoneSent ? "1" : "",
 			TRIAGE_TEST_PROBE_LOOK: triageProbeLook ? "1" : "",
 			FACTORY_WATCHDOG_PM_AGENT_DIR: pmAgentDir,
+			FACTORY_WATCHDOG_PI_LAUNCHER: piLauncherFile,
 			...leakedEnv,
 		};
 	};
@@ -893,6 +930,19 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 		linesOf(commentsFile).map((line) => readComment(line));
 
 	const notices = (pane: string): Array<string> => linesOf(join(noticesDir, `${pane}.md`));
+
+	/** Every fault instance the watchdog recorded in the Mac's fault log, as the passes wrote them. */
+	const faultInstances = (): Array<{ kind: string; pane: string; fix: string }> =>
+		linesOf(join(stampDir, "faults.jsonl")).flatMap((line) => {
+			try {
+				const parsed: unknown = JSON.parse(line);
+
+				return isFaultInstance(parsed) ? [parsed] : [];
+			} catch {
+				return [];
+			}
+		});
+
 	const log = (): Array<string> => linesOf(watchdogLog);
 
 	/** The copies report-pm saves for the GM beside its Notice file, which only a report sent through report-pm leaves. */
@@ -939,12 +989,12 @@ os.execv(${JSON.stringify(realPi)}, [${JSON.stringify(realPi)}, "-ns", "-np", "-
 	};
 
 	return {
-		root, home, project: realProject, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
+		root, home, project: realProject, projectsDir: realProjectsDir, epicWorktree: realEpicWorktree, epic98Worktree: realEpic98Worktree, emSession,
 		targetPane, setPanes, setBeads, setPaneGet, setRead, setForeground, setForegroundUnreadable, blockNotice, blockNoticeFile, addSession, seedNoticeStatus, stampRestarted, run, startRun,
 		ageTriageSeen, ageTriageNoneSent, leakTriageEnv, triageEnv, runUntilLog, holdTriage, releaseTriage, useTriageProvider, triageCalls, waitForTriageCalls, setReadUnreadable, sendNoNotice, probeForbiddenLooks, triageTools, triageRequests, finishTriage,
 		herdrCalls, piCalls, archonCalls, comments, notices, log, stampDir, addSessionWithTurns, setNotices, stampCancelled,
 		setReadAfterEsc, setAskComment, setGate, agePromptSeen, clearPassFiles, agedSecondRun, exitedRestartPass,
-		bdCalls, setHeldNotices, setPriorityFloor,
+		bdCalls, setHeldNotices, setPriorityFloor, setPiLauncher, addPidRecord, faultInstances,
 		setArchonRuns, runRow, addTranscript, setRunDetail,
 		factoryProject: realFactoryProject, factoryPmPane, listFactoryProject, accumulated, shiftFaultLogBack, noticesDir,
 	};
@@ -1125,6 +1175,260 @@ void test("one pass restarts a Project Manager whose pi exited, commenting on th
 	assert.match(m.notices("pm-repo")[0], /carry on from your last instructions/);
 	assert.equal(m.log().length, 1);
 	assert.match(m.log()[0], /restarted pm-repo/);
+});
+
+void test("one pass restarts a stale Project Manager and GM whose pid records predate the pi launcher, each quit and started on its own conversation, told why by Notice, commented on its root Bead and recorded as stale-launcher", () => {
+	const m = makeMachine();
+	// The launcher was last written an hour ago; each Manager's pid record stands two hours back, so each pi started before it.
+	m.setPiLauncher(3600);
+	m.listFactoryProject();
+	const gmSession = m.addSession(m.projectsDir, "2026-12-20T06-00-00-000Z_gm-stale.jsonl", "talk to the GM", Date.now() / 1000 - 1800);
+	const pmSession = m.addSession(m.project, "2026-12-20T06-00-00-000Z_pm-stale.jsonl", "work on the project", Date.now() / 1000 - 1800);
+
+	for (const pid of [7101, 7102]) {
+		m.addPidRecord(pid, 7200);
+	}
+
+	m.setPanes([
+		{ pane_id: "w1:p1", label: "gm", cwd: m.projectsDir, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+		{ pane_id: "w1:p2", label: "pm-repo", cwd: m.project, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" },
+	]);
+	m.setForeground("w1:p1", "pi", 7101);
+	m.setForeground("w1:p2", "pi", 7102);
+	m.seedNoticeStatus("gm");
+	m.seedNoticeStatus("pm-repo");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 4, `each stale pane is quit and then started: ${runs.join("; ")}`);
+
+	for (const [paneId, session, launcher] of [
+		["w1:p1", gmSession, "project-manager/gm"],
+		["w1:p2", pmSession, "project-manager/pm"],
+	] as const) {
+		const mine = runs.filter((call) => call.includes(`pane run ${paneId} `));
+		assert.equal(mine.length, 2, `${paneId} is quit and started`);
+		assert.match(mine[0], /\/quit$/, "the quit is typed first");
+		assert.ok(mine[1].includes(launcher), `the start runs through ${launcher}: ${mine[1]}`);
+		assert.ok(mine[1].includes(`--session ${session}`), `the start resumes its own conversation by the full session path: ${mine[1]}`);
+	}
+
+	for (const label of ["gm", "pm-repo"]) {
+		assert.equal(m.notices(label).length, 1, `${label} gets the stale launcher Notice`);
+		assert.match(m.notices(label)[0], /your pi started before the Factory's pi launcher last changed/, "the Notice names why it restarted");
+		assert.match(m.notices(label)[0], /restarted you in this pane on your own conversation/, "the Notice says it restarted in its pane on its own conversation");
+		assert.match(m.notices(label)[0], /carry on from your last instructions/, "the Notice tells it to carry on");
+	}
+
+	assert.equal(m.comments().length, 2, "each restart is commented once");
+
+	for (const [label, bead] of [["gm", "fac-1"], ["pm-repo", "fac-1"]] as const) {
+		const comment = m.comments().find((each) => each.text.includes(label));
+		assert.ok(comment, `a comment names ${label}: ${JSON.stringify(m.comments())}`);
+		assert.equal(comment.bead, bead, `${label}'s restart is commented on ${bead}`);
+		assert.match(comment.text, /Watchdog restarted/);
+		assert.match(comment.text, /its pi started before the Factory's pi launcher last changed/, "the comment names the stale launcher reason");
+	}
+
+	assert.equal(m.log().length, 2, `one watchdog log line per restart and nothing else: ${m.log().join("; ")}`);
+
+	for (const label of ["gm", "pm-repo"]) {
+		assert.ok(m.log().some((line) => line.includes(`restarted ${label}`)), `the log carries ${label}'s restart line: ${m.log().join("; ")}`);
+	}
+
+	const faults = m.faultInstances();
+	assert.equal(faults.length, 2, "each restart records one fault instance");
+	assert.deepEqual(faults.map((fault) => fault.pane).sort(), ["gm", "pm-repo"]);
+
+	for (const fault of faults) {
+		assert.equal(fault.kind, "stale-launcher", "the fault kind is stale-launcher");
+		assert.match(fault.fix, /its pi started before the Factory's pi launcher last changed, so the watchdog restarted it in its pane on its own conversation/, "each instance names what fixed it");
+	}
+
+	assert.ok(existsSync(join(m.stampDir, "pm-repo.restarted")), "the restart is stamped as a watchdog restart");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a stale Epic Manager under its epic and branch on its own conversation, commented on its Epic", () => {
+	const m = makeMachine();
+	m.setPiLauncher(3600);
+	m.addPidRecord(7103, 7200);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7103);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, `the stale Epic Manager is quit and then started: ${runs.join("; ")}`);
+	assert.match(runs[0], /\/quit$/, "the quit is typed first");
+	assert.ok(runs[1].includes("FACTORY_EM_EPIC=fac-99"), `the Epic Manager relaunches under its epic: ${runs[1]}`);
+	assert.ok(runs[1].includes("FACTORY_PM_BRANCH=fac-99-build"), `the Epic Manager relaunches under its branch: ${runs[1]}`);
+	assert.ok(runs[1].includes(`--session ${m.emSession}`), `the start resumes its own conversation by the full session path: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 1);
+	assert.match(m.notices("em-repo-fac-99")[0], /your pi started before the Factory's pi launcher last changed/);
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/);
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99", "the restart is commented on the Epic");
+	assert.match(m.comments()[0].text, /its pi started before the Factory's pi launcher last changed/);
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.equal(m.faultInstances().length, 1);
+	assert.equal(m.faultInstances()[0].kind, "stale-launcher");
+	assert.equal(m.faultInstances()[0].pane, "em-repo-fac-99");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves a focused stale Manager alone, logging why", () => {
+	const m = makeMachine();
+	m.setPiLauncher(3600);
+	m.addPidRecord(7201, 7200);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: true, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7201);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no quit and no start reaches a focused pane");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.faultInstances(), [], "no fault instance is recorded for a pane left alone");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99 is focused/, "the one log line names why the stale pane was left alone");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass leaves a stale Manager in a project below the priority floor alone, logging why", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.setPiLauncher(3600);
+	m.addPidRecord(7301, 7200);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7301);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "a stale Manager below the floor is not restarted");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.faultInstances(), [], "no fault instance is recorded for a pane left alone");
+	assert.equal(m.log().length, 1);
+	assert.match(m.log()[0], /left alone em-repo-fac-99/);
+	assert.match(m.log()[0], /below the priority floor P2/, "the one log line names the floor as the reason");
+	assert.match(m.log()[0], /stale/, "the log line names the stale restart it held back");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("a Manager started after the pi launcher was written is left alone silently, with only the nothing-restarted line", () => {
+	const m = makeMachine();
+	m.setPiLauncher(3600);
+	// Its pid record stands half an hour back, after the launcher was written an hour ago: it already runs the new code, as a pane the update restarted does.
+	m.addPidRecord(7401, 1800);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7401);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.herdrCalls().filter((call) => call.startsWith("pane run ")), [], "no quit and no start reaches a fresh Manager");
+	assert.deepEqual(m.comments(), [], "no Bead comment is written");
+	assert.deepEqual(m.notices("em-repo-fac-99"), [], "no Notice is written");
+	assert.deepEqual(m.faultInstances(), [], "no fault instance is recorded");
+	assert.equal(m.log().length, 1, "a fresh Manager draws no line at all, as on a pass that finds nothing");
+	assert.match(m.log()[0], /nothing restarted/);
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a stale Manager whose last turns all failed though its Epic has no open work and no Notice has waited, on its own conversation as stale-launcher", () => {
+	const m = makeMachine();
+	m.setBeads([
+		{ id: "fac-1", title: "repo", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z" },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "finished work", status: "closed", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	const failedSession = m.addSessionWithTurns(m.epicWorktree, "2026-12-20T06-00-00-000Z_em-failed-stale.jsonl", firstMessage("em", "fac-99"), Date.now() / 1000 - 1800, ["error", "error", "error"]);
+	// The launcher was last written an hour ago; this pi's pid record stands two hours back, so it started before it though its turns failed and nothing waits for it.
+	m.setPiLauncher(3600);
+	m.addPidRecord(7501, 7200);
+	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7501);
+	m.seedNoticeStatus("em-repo-fac-99");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, `the stale failing Manager is quit and then started though neither open work nor a waited Notice stands: ${runs.join("; ")}`);
+	assert.match(runs[0], /\/quit$/, "the quit is typed first");
+	assert.ok(runs[1].includes("FACTORY_EM_EPIC=fac-99"), `the Epic Manager relaunches under its epic: ${runs[1]}`);
+	assert.ok(runs[1].includes(`--session ${failedSession}`), `the start resumes its own failed conversation by the full session path: ${runs[1]}`);
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the restarted Manager gets only the stale launcher Notice");
+	assert.match(m.notices("em-repo-fac-99")[0], /your pi started before the Factory's pi launcher last changed/, "the Notice names the stale launcher why");
+	assert.match(m.notices("em-repo-fac-99")[0], /carry on from your last instructions/, "the Notice tells it to carry on");
+	assert.equal(m.comments().length, 1);
+	assert.equal(m.comments()[0].bead, "fac-99", "the restart is commented on the Epic");
+	assert.match(m.comments()[0].text, /its pi started before the Factory's pi launcher last changed/, "the comment names the stale launcher reason");
+	assert.equal(m.log().length, 1, `one watchdog log line for the restart and no left-alone line beside it: ${m.log().join("; ")}`);
+	assert.match(m.log()[0], /restarted em-repo-fac-99/);
+	assert.equal(m.faultInstances().length, 1);
+	assert.equal(m.faultInstances()[0].kind, "stale-launcher", "the fault kind is stale-launcher, not the failing turns");
+	assert.equal(m.faultInstances()[0].pane, "em-repo-fac-99");
+	assert.match(m.faultInstances()[0].fix, /its pi started before the Factory's pi launcher last changed, so the watchdog restarted it in its pane on its own conversation/, "the instance names what fixed it");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
+});
+
+void test("one pass restarts a stale GM while the Factory project stands below the priority floor, commented on the Factory project's root Bead", () => {
+	const m = makeMachine();
+	m.setPriorityFloor("P2");
+	m.setBeads([
+		{ id: "fac-1", title: "factory", status: "open", issue_type: "epic", parent: null, labels: ["project-root"], created_at: "2026-12-01T00:00:00Z", priority: 3 },
+		{ id: "fac-99", title: "the epic", status: "open", issue_type: "epic", parent: "fac-1", labels: [], created_at: "2026-12-02T00:00:00Z" },
+		{ id: "fac-99.1", title: "open work", status: "in_progress", issue_type: "task", parent: "fac-99", labels: [], created_at: "2026-12-03T00:00:00Z" },
+	]);
+	m.listFactoryProject();
+	// The scratch Factory folder holds a Beads folder, as the real Factory project does, so the floor reading can place its root Bead below the floor.
+	mkdirSync(join(m.factoryProject, ".beads"), { recursive: true });
+	// The launcher was last written an hour ago; the GM's pid record stands two hours back, so its pi started before it.
+	m.setPiLauncher(3600);
+	m.addPidRecord(7601, 7200);
+	const gmSession = m.addSession(m.projectsDir, "2026-12-20T06-00-00-000Z_gm-stale-below-floor.jsonl", "talk to the GM", Date.now() / 1000 - 1800);
+	m.setPanes([{ pane_id: "w1:p1", label: "gm", cwd: m.projectsDir, focused: false, agent: "pi", agent_status: "idle", workspace_id: "w1", tab_id: "w1:t1" }]);
+	m.setForeground("w1:p1", "pi", 7601);
+	m.seedNoticeStatus("gm");
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.herdrCalls().filter((call) => call.startsWith("pane run "));
+	assert.equal(runs.length, 2, `the stale GM is quit and then started though the Factory project stands below the floor: ${runs.join("; ")}`);
+	assert.match(runs[0], /pane run w1:p1 \/quit$/, "the quit is typed first");
+	assert.ok(runs[1].includes("project-manager/gm"), `the start runs through the GM launcher: ${runs[1]}`);
+	assert.ok(runs[1].includes(`--session ${gmSession}`), `the start resumes the GM's own conversation by the full session path: ${runs[1]}`);
+	assert.equal(m.notices("gm").length, 1, "the GM gets the stale launcher Notice");
+	assert.match(m.notices("gm")[0], /your pi started before the Factory's pi launcher last changed/, "the Notice names why it restarted");
+	assert.match(m.notices("gm")[0], /carry on from your last instructions/, "the Notice tells it to carry on");
+	assert.equal(m.comments().length, 1, "the GM restart is commented once");
+	assert.equal(m.comments()[0].bead, "fac-1", "the GM restart is commented on the Factory project's root Bead");
+	assert.match(m.comments()[0].text, /Watchdog restarted gm/);
+	assert.match(m.comments()[0].text, /its pi started before the Factory's pi launcher last changed/, "the comment names the stale launcher reason");
+	assert.equal(m.log().length, 1, `one watchdog log line for the restart and no held line beside it: ${m.log().join("; ")}`);
+	assert.match(m.log()[0], /restarted gm \(gm\)/);
+	assert.equal(m.faultInstances().length, 1);
+	assert.equal(m.faultInstances()[0].kind, "stale-launcher");
+	assert.equal(m.faultInstances()[0].pane, "gm");
+	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
 void test("one pass leaves alone an exited Manager in a project below the priority floor, logging why", () => {
