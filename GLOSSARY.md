@@ -49,7 +49,7 @@ The one glossary of the Factory. Other files in this repo use these words as def
 - **Worktree verdict**: what the read-only worktree report, `bin/worktrees`, says a Run's worktree has become: `KEEP` when a running, paused or pending Run is using it, `REVIEW` when its content is in no destination or it has uncommitted work, `LANE` when it is a place Runs land and is never offered for removal, and `DEAD` when it is clean and its content is in the base its Run recorded, with the exact command that removes it (`archon complete --force`, or for a worktree an adopting Run inherited `git worktree remove --force` on its path before `archon complete --force`, because the inherited environment may carry no creation proof (fac-cnb.4)), or for a worktree no Archon Run made — no Run recorded for its path and its branch not opening with `archon/`, such as an Epic Manager's under `~/.local/share/factory/epics/` — `git worktree remove --force` on its path alone, because Archon holds no environment for it and `archon complete` would refuse it (fac-as77.77)) (fac-2jm).
 
 - **Build set**: the pinned Archon and the pi it bundles, 1.9.0 under Archon 0.19.0, which Run nodes use; it moves only when Archon does (fac-zz7.2).
-- **Manager set**: the pinned version of the Factory's own pi, which Project Managers run, now 1.10.0; it moves ahead of the build set (fac-zz7.2).
+- **Manager set**: the pinned version of the Factory's own pi, which Project Managers run, now 1.11.0; it moves ahead of the build set (fac-zz7.2).
 
 ## Words this Factory does not use
 
