@@ -28,11 +28,11 @@ const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
-/** Every role the Factory uses, from the Epic fac-as77.29's Spec, in its order. */
-const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with watchdog ninth (fac-as77.131.2). */
+const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, em, gm, work, spec-review, standards-review, demo, scout";
+const missingEveryRole = "Missing: pm, em, gm, work, spec-review, standards-review, demo, scout, watchdog";
 
 /** Every place an installed pi-chains extension file is looked for on this Mac, wherever
  * install or the person's own pi put the package: the tests that start a Manager on its

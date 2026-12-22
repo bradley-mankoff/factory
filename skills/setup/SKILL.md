@@ -16,10 +16,10 @@ touches only the key the person asked about.
 
 Models live in the Chains file, `~/.config/factory/chains.json`: each role's ordered models
 and thinking levels, the one place a model is changed. Install ships no models, so a fresh
-Mac's Chains file is blank. The eight roles are the Project Manager (`pm`, which routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too), the Epic Manager (`em`, which builds one Epic, starting its
+Mac's Chains file is blank. The nine roles are the Project Manager (`pm`, which routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too), the Epic Manager (`em`, which builds one Epic, starting its
 Runs), the GM (`gm`, which looks after the whole Mac: admin, the roadmap and questions
-about the Factory), the work agent, the spec review, the standards review, the demo and
-the Scout.
+about the Factory), the work agent, the spec review, the standards review, the demo, the Scout and
+the watchdog triage agent (`watchdog`, which reads a fault no rule names and decides whose it is).
 
 Setup asks for each role's models, offering only the models the Mac is signed in to, and
 writes each answer through pi-chains-config: ask the person here which models, in order,
