@@ -135,9 +135,9 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	}
 });
 
-const factoryRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const factoryRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
 
-void test("--list prints the Factory's eight roles, one per line", () => {
+void test("--list prints the Factory's nine roles, one per line", () => {
 	const env = { ...process.env };
 	delete env.ARCHON_HOME;
 

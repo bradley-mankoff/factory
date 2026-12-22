@@ -255,6 +255,7 @@ const completeChains = {
 	"standards-review": [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	demo: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	scout: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	watchdog: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 };
 
 const profileLines = (...extra: Array<string>): Array<string> => [
