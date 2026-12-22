@@ -574,6 +574,27 @@ void test("install removes an earlier install's retired skill links and leaves a
 	}
 });
 
+void test("install loads the tool-result cap in the Managers' pi folder", () => {
+	// The cap is generic and loads in a Manager's session like the activity recorder
+	// (fac-as77.130.2): a link into the Managers' folder's extensions/, which pi
+	// discovers at start, pointing at the installed copy this repo ships.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const link = join(managerPiFolder(mac.home), "extensions", "tool-result-cap.ts");
+		assert.ok(lstatSync(link).isSymbolicLink(), "the cap is linked into the Managers' pi folder");
+		assert.equal(
+			readlinkSync(link),
+			join(mac.home, ".local", "share", "factory", "project-manager", "tool-result-cap.ts"),
+			"the link points at the installed tool-result cap",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("install takes archon-cli from the pinned Archon into the Managers' pi folder", () => {
 	const mac = makeMac({ profile: squashProfile });
 
