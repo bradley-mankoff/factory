@@ -288,6 +288,7 @@ role_purpose() {
 	standards-review) echo "checks a Run against the coding standards, and fixes what it finds" ;;
 	demo) echo "records a demo of the change working" ;;
 	scout) echo "looks up one question and hands back a short answer" ;;
+	watchdog) echo "reads a fault the watchdog cannot classify and decides whose it is" ;;
 	esac
 }
 
