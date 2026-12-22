@@ -179,7 +179,8 @@ type Mac = {
 	/** Every call the stand-in herdr answered, one line each. */
 	herdrCalls: () => Array<string>;
 	notice: (pane: string) => string;
-	/** The Notice files the Mac holds, by Project Manager. */
+	/** The GM's kept-for-catch-up store (gm.kept, beside its Notice file), or "" while nothing is kept there. */
+	kept: () => string;
 	notices: () => Array<string>;
 	/** Writes the GM's grants list in its state folder, one kind of decision per line; a missing file is a Mac with no grants. */
 	gmGrants: (lines: Array<string>) => void;
@@ -523,6 +524,12 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		return existsSync(file) ? readFileSync(file, "utf8") : "";
 	};
 
+	const kept = () => {
+		const file = join(noticesDir, "gm.kept");
+
+		return existsSync(file) ? readFileSync(file, "utf8") : "";
+	};
+
 	const notices = () => (existsSync(noticesDir) ? readdirSync(noticesDir) : []);
 
 	const gmStateDir = join(home, ".local", "state", "factory", "gm");
@@ -553,6 +560,7 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		archonCalls,
 		herdrCalls,
 		notice,
+		kept,
 		notices,
 		gmGrants,
 		gmDecided,
@@ -581,18 +589,21 @@ void test("factory ask puts a dated Ask on the Bead and labels it waiting on the
 	}
 });
 
-void test("factory ask writes one line to the GM's Notice file naming the project and the new question", () => {
-	// A new Ask is a real-time project event: factory ask leaves one dated line in the
-	// GM's Notice file, through the real bin/tell-pm, naming its project and question,
-	// so the GM's Notice reader delivers it between the person's messages to the GM
-	// (fac-as77.31.4). The Ask itself is still the pane's to show in full.
+void test("factory ask writes one line to the GM's Notice file naming the project and the new question when the new-question setting is on", () => {
+	// A new Ask is a real-time project event while its setting is on (GM_NEW_QUESTION=yes):
+	// factory ask leaves one dated line in the GM's Notice file, through the real
+	// bin/tell-pm, naming its project and question, so the GM's Notice reader delivers it
+	// between the person's messages to the GM (fac-as77.31.4), and keeps nothing aside.
+	// The Ask itself is still the pane's to show in full.
 	const mac = makeMac();
 
 	try {
 		const repo = mac.project("calc");
+		mac.profile(["GM_NEW_QUESTION=yes"]);
 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
+		assert.equal(mac.kept(), "", "nothing is kept for the catch-up while the setting is on");
 
 		const lines = mac.notice("gm").split("\n").filter(Boolean);
 		assert.equal(lines.length, 1, "the GM event is one line");
@@ -605,16 +616,18 @@ void test("factory ask writes one line to the GM's Notice file naming the projec
 });
 
 void test("factory ask warns and ends well when the GM's Notice cannot be left, the Ask being recorded already", () => {
-	// The Ask is already on the Bead when the GM event is attempted, so a failure to
-	// leave that one line must not end the command in failure: a Manager seeing a
-	// failure may retry factory ask and record a duplicate Ask, or may skip showing
-	// the question. The command warns, still prints that the question must be shown
-	// in full in the pane, and ends well (fac-as77.31.4, third pass). The GM's Notice
-	// file standing as a folder is where the real bin/tell-pm cannot write its line.
+	// With the new-question setting on, the Ask is already on the Bead when the GM event
+	// is attempted, so a failure to leave that one line must not end the command in
+	// failure: a Manager seeing a failure may retry factory ask and record a duplicate
+	// Ask, or may skip showing the question. The command warns, still prints that the
+	// question must be shown in full in the pane, and ends well (fac-as77.31.4, third
+	// pass). The GM's Notice file standing as a folder is where the real bin/tell-pm
+	// cannot write its line.
 	const mac = makeMac();
 
 	try {
 		const repo = mac.project("calc");
+		mac.profile(["GM_NEW_QUESTION=yes"]);
 		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.md"), { recursive: true });
 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
@@ -623,6 +636,77 @@ void test("factory ask warns and ends well when the GM's Notice cannot be left, 
 		assert.match(result.stderr, /could not tell gm/, "the command warns that the GM was not told");
 		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the GM event is attempted");
 		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask keeps the new question for the catch-up and leaves no GM Notice while the new-question setting is absent", () => {
+	// The setting ships off: a Profile naming no GM_NEW_QUESTION keeps the one dated
+	// line in the kept-for-catch-up store (gm.kept, beside the GM's Notice file) and
+	// leaves nothing in the Notice file, so no GM turn is woken (fac-as77.125.1). The
+	// Ask itself, its label and the pane words behave as they always have.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
+		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
+
+		const lines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the kept event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the kept line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the kept line names the project: ${lines[0]}`);
+		assert.ok(lines[0].includes("Should the total round up?"), `the kept line names the new question: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask keeps the new question for the catch-up when the new-question setting names no", () => {
+	// The shipped off value keeps the same way the absent key does: one dated line in
+	// the kept store, nothing in the GM's Notice file, and the Ask recorded as always
+	// (fac-as77.125.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.profile(["GM_NEW_QUESTION=no"]);
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
+		const lines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the kept event is one line");
+		assert.ok(lines[0].includes("Should the total round up?"), `the kept line names the new question: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask warns and ends well when the line cannot be kept for the catch-up, the Ask being recorded already", () => {
+	// While the setting is off, a failure to keep the one line warns and never fails
+	// the recorded Ask, the way telling the GM warns today: the command still prints
+	// that the question must be shown in full in the pane and ends well, so a Manager
+	// never retries into a duplicate Ask (fac-as77.125.1). The kept store standing as
+	// a folder is where the real bin/tell-pm cannot write its line.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.kept"), { recursive: true });
+
+		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.match(result.stderr, /could not keep the line for the catch-up/, "the command warns that the line was not kept");
+		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the line is kept");
+		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
+		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -782,18 +866,21 @@ void test("factory out-of-work ends nonzero and sends again next turn when the G
 	}
 });
 
-void test("factory stuck writes one line to the GM's Notice file naming the project and what it waits on", () => {
+void test("factory stuck writes one line to the GM's Notice file naming the project and what it waits on when the stuck setting is on", () => {
 	// The Project Manager sends this one, since it takes judgment: the project
-	// waits on something outside itself, and the GM hears of the block at once
-	// (fac-as77.31.6).
+	// waits on something outside itself, and while the stuck setting is on
+	// (GM_STUCK=yes) the GM hears of the block at once (fac-as77.31.6), and
+	// nothing is kept aside for the catch-up.
 	const mac = makeMac();
 
 	try {
 		const repo = mac.project("calc");
+		mac.profile(["GM_STUCK=yes"]);
 
 		const result = mac.run(["stuck", "a sign-in on the other Mac"], repo);
 		assert.equal(result.status, 0, result.stderr);
 		assert.match(result.stdout, /GM has been told/, "the command says the GM was told");
+		assert.equal(mac.kept(), "", "nothing is kept for the catch-up while the setting is on");
 
 		const lines = mac.notice("gm").split("\n").filter(Boolean);
 		assert.equal(lines.length, 1, "the GM event is one line");
@@ -801,6 +888,53 @@ void test("factory stuck writes one line to the GM's Notice file naming the proj
 		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
 		assert.match(lines[0], /stuck/, "the GM line says the project is stuck");
 		assert.ok(lines[0].includes("a sign-in on the other Mac"), `the GM line names what the project waits on: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory stuck keeps its line for the catch-up and leaves no GM Notice while the stuck setting is absent", () => {
+	// The setting ships off: a Profile naming no GM_STUCK keeps the one dated line
+	// in the kept-for-catch-up store and leaves nothing in the GM's Notice file, so
+	// no GM turn is woken, and the success words say the line was kept instead of
+	// saying the GM was told (fac-as77.125.1).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["stuck", "a sign-in on the other Mac"], repo);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /kept for the catch-up/, "the command says the line was kept for the catch-up");
+		assert.doesNotMatch(result.stdout, /GM has been told/, "the command does not say the GM was told");
+		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
+
+		const lines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(lines.length, 1, "the kept event is one line");
+		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the kept line is dated the way tell-pm dates a Notice");
+		assert.ok(lines[0].includes("calc"), `the kept line names the project: ${lines[0]}`);
+		assert.match(lines[0], /stuck/, "the kept line says the project is stuck");
+		assert.ok(lines[0].includes("a sign-in on the other Mac"), `the kept line names what the project waits on: ${lines[0]}`);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory stuck ends nonzero and keeps no line when the kept store cannot be written", () => {
+	// While the setting is off, a line that cannot be kept ends nonzero and claims
+	// nothing was kept, the way a line tell-pm cannot leave ends nonzero today, so
+	// the Project Manager can send it again (fac-as77.125.1). The kept store
+	// standing as a folder is where the real bin/tell-pm cannot write its line.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.kept"), { recursive: true });
+
+		const result = mac.run(["stuck", "a sign-in on the other Mac"], repo);
+		assert.notEqual(result.status, 0, "a stuck line that was not kept ends nonzero");
+		assert.doesNotMatch(result.stdout, /kept for the catch-up/, "nothing claims the line was kept");
+		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

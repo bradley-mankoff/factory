@@ -16,6 +16,9 @@
 #                                   work that waits for the person's next message;
 #                                   the line goes to <pane>.accumulated, not the
 #                                   Notice file, so no Notice reader delivers it)
+#   tell-pm --known --kept "<pane>" "<line>"  (Factory helpers keeping GM news for
+#                                   the catch-up; the line goes to <pane>.kept, not
+#                                   the Notice file, so nothing wakes or hands it over)
 #
 # A Manager sending a Notice names an Epic Manager by its Epic id, never by a
 # pane name typed by hand: tell-pm works out the pane name through bin/pm-pane's
@@ -80,6 +83,15 @@
 # and never with --held, so one line is kept one way only and a hand-typed
 # --accumulated keeps nothing.
 #
+# --kept is the same kind of helper flag, for the GM's kept-for-catch-up store
+# (fac-as77.125.1): bin/factory passes it with --known while a governed kind's
+# setting is off, so the dated line goes to gm.kept beside the GM's Notice file
+# instead of into it or into gm.accumulated. No Notice reader reads that store
+# and no ordinary message hands it over: the GM takes it only when the person
+# asks to be caught up. --kept goes with --known alone and never with --held
+# or --accumulated, so one line is kept one way only and a hand-typed --kept
+# keeps nothing.
+#
 # The line is dated so a Notice says when it was sent, and it stays one line because
 # the package delivers one line as one Notice: a line break in the message becomes a
 # space.
@@ -89,16 +101,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 known=
 held=
 accumulated=
-while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ] || [ "${1:-}" = "--accumulated" ]; do
+kept=
+while [ "${1:-}" = "--known" ] || [ "${1:-}" = "--held" ] || [ "${1:-}" = "--accumulated" ] || [ "${1:-}" = "--kept" ]; do
 	case $1 in
 	--known) known=1 ;;
 	--held) held=1 ;;
 	--accumulated) accumulated=1 ;;
+	--kept) kept=1 ;;
 	esac
 	shift
 done
 [ "$#" -eq 2 ] || {
-	echo "usage: tell-pm [--known] [--held] [--accumulated] \"<pane or epic id>\" \"<line>\"" >&2
+	echo "usage: tell-pm [--known] [--held] [--accumulated] [--kept] \"<pane or epic id>\" \"<line>\"" >&2
 	exit 2
 }
 [ -z "$held" ] || [ -n "$known" ] || {
@@ -109,8 +123,20 @@ done
 	echo "tell-pm: --accumulated goes with --known (only bin/factory and bin/report-pm pass --accumulated, and they pass --known too), so no event was kept." >&2
 	exit 2
 }
+[ -z "$kept" ] || [ -n "$known" ] || {
+	echo "tell-pm: --kept goes with --known (only bin/factory passes --kept, and it passes --known too), so no line was kept." >&2
+	exit 2
+}
 { [ -z "$held" ] || [ -z "$accumulated" ]; } || {
 	echo "tell-pm: --held and --accumulated cannot both keep one line (a held report waits for its Manager's next session, an accumulated event waits for the person's next message to the GM), so nothing was kept." >&2
+	exit 2
+}
+[ -z "$kept" ] || [ -z "$held" ] || {
+	echo "tell-pm: --kept and --held cannot both keep one line (a kept line waits only for the person's catch-up ask, a held report waits for its Manager's next session), so nothing was kept." >&2
+	exit 2
+}
+[ -z "$kept" ] || [ -z "$accumulated" ] || {
+	echo "tell-pm: --kept and --accumulated cannot both keep one line (a kept line waits only for the person's catch-up ask, an accumulated event waits for the person's next message to the GM), so nothing was kept." >&2
 	exit 2
 }
 address=$1
@@ -296,4 +322,5 @@ line=$(printf '%s' "$msg" | tr '\n' ' ' | sed 's/ *$//')
 target=$notices/$pane.md
 [ -z "$held" ] || target=$notices/$pane.held
 [ -z "$accumulated" ] || target=$notices/$pane.accumulated
+[ -z "$kept" ] || target=$notices/$pane.kept
 printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" >>"$target"

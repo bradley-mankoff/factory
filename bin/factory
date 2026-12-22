@@ -15,7 +15,7 @@ reads it from there instead of from a label.
     factory asks [--json] [--open] [--project <repo>]  list the Mac's Asks
     factory quiet --project <repo>                                 does this pane have a new Ask at the computer?
     factory out-of-work --project <repo>                           has this project run out of work?
-    factory stuck "<what the project waits on>"                    tell the GM this project is stuck outside itself
+    factory stuck "<what the project waits on>"                    record that this project is stuck outside itself
     factory land <epic id>                                         land an approved Epic
     factory land <epic id> --onto <branch>                         land an approved Epic on a named branch
     factory land --promote                                         move develop onto main
@@ -62,12 +62,15 @@ id, and a label would make `factory asks` read a second, stale copy of it.
 
 Once the Ask is written, `factory ask` prints one line saying the question must be shown
 in full in the pane: the pane is the only way the Human sees it in full. It also leaves a
-one-line real-time event in the GM's Notice file through bin/tell-pm, naming the project
-and the new question, so the GM hears of it between the person's messages to it rather
-than only when the person next asks (fac-as77.31.4). That event is attempted only after
-the Ask is recorded, so its failure is a warning, not the command's failure: the command
-still prints that the question must be shown in full in the pane and ends well, so a
-Manager seeing it never retries into a duplicate Ask. A Profile that still names retired
+one-line event naming the project and the new question through bin/tell-pm, where the
+new-question setting (GM_NEW_QUESTION in the Profile, off when the key is absent) sends
+it: on, the GM's Notice file, so the GM hears of it between the person's messages to it
+rather than only when the person next asks (fac-as77.31.4); off, the kept-for-catch-up
+store beside that file (gm.kept), waking nothing until the person asks to be caught up
+(fac-as77.125.1). That event is attempted only after the Ask is recorded, so its failure
+is a warning, not the command's failure: the command still prints that the question must
+be shown in full in the pane and ends well, so a Manager seeing it never retries into a
+duplicate Ask. A Profile that still names retired
 keys changes nothing there either. The Ask's comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
@@ -313,11 +316,14 @@ well, making no bd call: a folder outside any project has no ready or building w
 so the per-turn check stays silent there (fac-as77.78).
 
 `factory stuck "<what the project waits on>"` runs in the project's folder and leaves one
-real-time line in the GM's Notice file naming the project and what it waits on. Sending
-it is the Project Manager's judgment — a sign-in only the person can do, the other Mac,
-another project's release — so no script decides it and the command only carries the
-line: it ends nonzero and tells the GM nothing when tell-pm cannot leave the line, so
-the Project Manager sees the block still waits to be sent (fac-as77.31.6).
+line naming the project and what it waits on where the stuck setting (GM_STUCK in the
+Profile, off when the key is absent) sends it: on, a real-time line in the GM's Notice
+file, as today; off, the kept-for-catch-up store beside that file, waking nothing until
+the person asks to be caught up (fac-as77.125.1). Sending it is the Project Manager's
+judgment — a sign-in only the person can do, the other Mac, another project's release —
+so no script decides it and the command only carries the line: it ends nonzero and
+claims neither telling nor keeping when tell-pm cannot leave or keep the line, so the
+Project Manager sees the block still waits to be sent (fac-as77.31.6).
 `factory gm-send "<line>" [files or folders...]` sends one line, and any files or folders
 named after it, to the other Mac's GM (fac-as77.48.1; files in fac-as77.48.2): the two-
 computer link of fac-as77.48, beside the single-Mac Factory above, which needs no peer and
@@ -883,19 +889,43 @@ def ask_comment(record):
     return "\n".join(lines)
 
 
-def tell_gm(line, accumulated=False):
+def gm_kind_on(key, missing_on=False):
+    """Whether one governed kind of GM news takes today's live route while it is on.
+
+    Each kind has its own Profile key holding yes while the kind is on: GM_NEW_QUESTION,
+    GM_STUCK, GM_REACHING_MAIN and GM_PM_REQUEST (fac-as77.125.1). A key present with any
+    other value is off. A key absent or empty takes the kind's shipped default -- off for
+    the first three, on for requests between Project Managers -- so a Profile predating
+    these keys behaves as shipped with no edit. The one reader every governed kind reads
+    through, so the kinds cannot drift apart on what the line says.
+    """
+    value = file_value(PROFILE, key)
+    if value is None or value.strip() == "":
+        return missing_on
+    return value.strip() == "yes"
+
+
+def tell_gm(line, where="notice"):
     """Leaves one dated line for the GM through bin/tell-pm, or says why not.
 
     The line goes with --known, the pane name its caller derived rather than typed by
     hand, like every other Notice this command leaves: tell-pm dates it and flattens
-    it to the one line the Notice reader delivers. With accumulated, the line goes to
-    the GM's second file instead (gm.accumulated, fac-as77.31.5), never to its Notice
-    file, so no Notice reader delivers it and the GM is handed it when the person next
-    sends it a message. True when the line is left; on failure tell-pm's own words are
-    passed on and False comes back, so each caller decides what the failure means for
-    the work it already did (fac-as77.31.6).
+    it to the one line the Notice reader delivers. Where the line goes is the one
+    choice a caller makes: "notice" leaves it in the GM's Notice file; "accumulated"
+    leaves it in the GM's second file instead (gm.accumulated, fac-as77.31.5), never
+    in its Notice file, so no Notice reader delivers it and the GM is handed it when
+    the person next sends it a message; "kept" leaves it in the kept-for-catch-up
+    store instead (gm.kept, beside both files, fac-as77.125.1), where no Notice
+    reader delivers it and no ordinary message hands it over, so it wakes nothing
+    and waits only for the person's catch-up ask. True when the line is left; on
+    failure tell-pm's own words are passed on and False comes back, so each caller
+    decides what the failure means for the work it already did (fac-as77.31.6).
     """
-    flags = ["--known", "--accumulated"] if accumulated else ["--known"]
+    flags = {
+        "notice": ["--known"],
+        "accumulated": ["--known", "--accumulated"],
+        "kept": ["--known", "--kept"],
+    }[where]
     told = subprocess.run(
         [os.path.join(BIN, "tell-pm"), *flags, "gm", line], capture_output=True, text=True
     )
@@ -905,26 +935,48 @@ def tell_gm(line, accumulated=False):
     return True
 
 
-def tell_gm_of_new_ask(record):
-    """Leaves the one-line real-time event for a new Ask in the GM's Notice file.
+def keep_gm_line_for_catchup(line):
+    """Keeps one dated line for the GM in the kept-for-catch-up store (gm.kept).
 
-    The line goes through bin/tell-pm with --known, the pane name its caller derived
-    rather than typed by hand, like every other Notice this command leaves: tell-pm dates
+    The writer every governed kind shares while its setting is off (fac-as77.125.1): the
+    line goes through bin/tell-pm with --known and --kept, so tell-pm dates it and
+    flattens it to one line beside the GM's Notice file, where no Notice reader delivers
+    it and no ordinary message hands it over. True when the line is kept; on failure
+    tell-pm's own words are passed on and False comes back, so each caller decides what
+    the failure means for the work it already did.
+    """
+    return tell_gm(line, where="kept")
+
+
+def tell_gm_of_new_ask(record):
+    """Leaves the one-line new-question event where its setting sends it.
+
+    While GM_NEW_QUESTION is on, the line goes through bin/tell-pm with --known into the
+    GM's Notice file, the way every other Notice this command leaves does: tell-pm dates
     it and flattens a question over several lines to the one line the Notice reader
-    delivers. It runs only after the Ask is recorded, so a failure here is a warning,
-    never the command's failure: `factory ask` ends well and still prints that the
-    question must be shown in full in the pane, so a Manager seeing the warning never
-    retries into a duplicate Ask. The GM still meets the question on a fresh read of
-    the board when the person next talks to it.
+    delivers between the person's messages to the GM. While it is off -- its shipped
+    default, key absent included -- the same line is kept for the catch-up instead and
+    wakes nothing (fac-as77.125.1). Either way it runs only after the Ask is recorded,
+    so a failure here is a warning, never the command's failure: `factory ask` ends well
+    and still prints that the question must be shown in full in the pane, so a Manager
+    seeing the warning never retries into a duplicate Ask. The GM still meets the
+    question on a fresh read of the board when the person next talks to it.
     """
     notice = (
         f"New question waiting on the person in {record['project']} "
         f"({record['bead']}, {record['kind']}): {record['question']}"
     )
-    if not tell_gm(notice):
+    if gm_kind_on("GM_NEW_QUESTION"):
+        left = tell_gm(notice)
+        failure = "bin/tell-pm could not tell gm, so the GM has not heard of it yet"
+    else:
+        left = keep_gm_line_for_catchup(notice)
+        failure = (
+            "bin/tell-pm could not keep the line for the catch-up, so the line has not been kept yet"
+        )
+    if not left:
         sys.stderr.write(
-            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but "
-            "bin/tell-pm could not tell gm, so the GM has not heard of it yet\n"
+            f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but {failure}\n"
         )
 
 
@@ -940,7 +992,7 @@ def tell_gm_of_work_reaching_main(line):
     True when the line was left, False when it was not, so a caller in `factory land` can
     name telling the GM among the steps it left for the Manager that started the review (fac-as77.77).
     """
-    if not tell_gm(line, accumulated=True):
+    if not tell_gm(line, where="accumulated"):
         sys.stderr.write(
             f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
             "so the GM has not heard of it yet\n"
@@ -2071,23 +2123,31 @@ def out_of_work(argv):
 
 
 def stuck(argv):
-    """Sends the GM one stuck line for the project this command runs in.
+    """Sends one stuck line for the project this command runs in where its setting sends it.
 
     The words are what the project waits on outside itself, in the Project
     Manager's judgment, given as one quoted line the way `factory ask` takes its
     question; the rest of the words still make the one block named. The project is
-    the folder the command runs in, named the way its Asks name it. A line
-    tell-pm cannot leave ends nonzero with tell-pm's words passed on, and nothing
-    claims the GM was told, so the Project Manager can send it again
-    (fac-as77.31.6)."""
+    the folder the command runs in, named the way its Asks name it. While GM_STUCK
+    is on, the line goes to the GM's Notice file as today and the words say the GM
+    has been told; while it is off -- its shipped default, key absent included --
+    the line is kept for the catch-up instead, wakes nothing, and the words say it
+    was kept (fac-as77.125.1). A line tell-pm cannot leave or keep ends nonzero
+    with tell-pm's words passed on, and nothing claims the GM was told or the line
+    kept, so the Project Manager can send it again (fac-as77.31.6)."""
     if not argv:
         sys.exit(f"factory: stuck needs what the project waits on\n{USAGE}")
     words = " ".join(argv)
     name = project_name(os.getcwd())
     line = f"{name} is stuck: {words}"
-    if not tell_gm(line):
-        sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
-    print(f"factory: {line}; the GM has been told.")
+    if gm_kind_on("GM_STUCK"):
+        if not tell_gm(line):
+            sys.exit(f"factory: stuck could not tell gm that {name} is stuck")
+        print(f"factory: {line}; the GM has been told.")
+    else:
+        if not keep_gm_line_for_catchup(line):
+            sys.exit(f"factory: stuck could not keep the line for the catch-up that {name} is stuck")
+        print(f"factory: {line}; the line was kept for the catch-up.")
 
 
 def due_moment(stamp):
