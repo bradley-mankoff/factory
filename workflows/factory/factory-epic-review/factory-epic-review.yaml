@@ -34,7 +34,15 @@ provider: pi
 # `factory land` saves in this Run's artifacts too by giving its bin/land call this
 # Run's folder), and the step shows only its last forty lines with a line naming
 # that file, so a failing test printed early is still on record for the reviews and
-# the Managers (fac-as77.67.1, fac-as77.67.2).
+# the Managers (fac-as77.67.1, fac-as77.67.2). A scoped check on a Node project with a root
+# `package-lock.json` beside its root `package.json` prepares its dependencies through the
+# shared-install helper (`~/.local/share/factory/bin/shared-deps`) instead of an
+# install-if-missing prefix: the helper links the worktree's `node_modules` to the one
+# shared install built for that lockfile, builds it once, and rekeys it when the lockfile
+# changes, so every check and the landing reuse the link. Never run an installer over that
+# link — an installer over the link empties the shared install out from under every worktree
+# reading it. Where the helper does not fit, the check keeps its own install step as today
+# (fac-as77.129.3).
 inputs:
   check_command:
     default: ""

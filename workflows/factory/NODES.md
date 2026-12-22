@@ -276,7 +276,18 @@ runs again in a shell node after the agent has finished and the shared git confi
 restored (`git-config` above), for the spec review to read. Recheck after the standards review
 and the landing through `bin/land` are different: they always run the full `FACTORY_CHECK`,
 never a scoped check, so a build Run given a scoped check still lands only on the full check
-(fac-as77.44.1). Every run of the full check goes through `bin/full-check`, which holds one
+(fac-as77.44.1). A Node project's dependencies are prepared through the shared-install
+helper (`~/.local/share/factory/bin/shared-deps`) when the project has a root
+`package-lock.json` beside its root `package.json`, in a scoped check as in the full check:
+the helper links the worktree's `node_modules` to the one shared install built for those
+pins, builds it once, and rekeys to a new shared install when the lockfile changes, so the
+checks node, recheck and the landing reuse the link instead of installing privately in every
+worktree. No check runs `npm ci` or another installer over a `node_modules` link the helper
+made: an installer over the link empties the shared install every worktree reads. Where the
+helper does not fit (no root lockfile, or it steps aside with no link), the check keeps its
+own install step as today.
+
+Every run of the full check goes through `bin/full-check`, which holds one
 of the Mac's full-check slots while the check runs — two at once unless the Profile's
 `FULL_CHECKS` names another number, across every project on the Mac (fac-as77.44.2): in the
 builds that is this node when no scoped check is given, recheck, and `bin/land`'s squash

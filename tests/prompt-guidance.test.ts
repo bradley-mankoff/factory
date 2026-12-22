@@ -102,6 +102,24 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
+/** A work or task prompt's shared-install rule (fac-as77.129.3): prepare a Node project's dependencies through bin/shared-deps, never install over its link, rekey for new pins, and install privately only where the helper does not fit. */
+const assertSharedDepsGuidance = (prompt: string, name: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /prepare dependencies through `~\/\.local\/share\/factory\/bin\/shared-deps`/, `${name} prepares dependencies through the shared-install helper`);
+	assert.match(flat, /never run `npm ci` or another installer over a linked `node_modules`/, `${name} never runs an installer over the helper's link`);
+	assert.match(flat, /empties the shared install/, `${name} says why: an installer over the link empties the shared install`);
+	assert.match(flat, /lockfile was edited[^.]*rekeys the worktree/, `${name} rekeys through the helper when the lockfile's pins change`);
+	assert.match(flat, /Where the helper does not fit[^.]*install privately exactly as before/, `${name} keeps the private install where the helper does not fit`);
+};
+
+void test("the work prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(buildPrompts.work, "the work prompt");
+});
+
+void test("the task prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(taskPrompts.task, "the task prompt");
+});
+
 void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
 	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
 	assert.match(flat, /run only that one and leave the project's whole check to recheck/);
@@ -960,6 +978,15 @@ void test("the Epic Manager's instructions give every build Run on a project wit
 	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
 });
 
+void test("the Epic Manager's instructions tell it to prepare a Node project's dependencies through the shared-install helper in a scoped check instead of an install-if-missing prefix, never install over the link, and keep today's install where the helper does not fit (fac-as77.129.3)", () => {
+	const flat = part("## Building the Beads", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(flat, /root `package-lock\.json` beside (a|its) root `package\.json`/);
+	assert.match(flat, /prepare them through the shared-install helper — `~\/\.local\/share\/factory\/bin\/shared-deps` — as the command's first step, instead of an install-if-missing prefix/);
+	assert.match(flat, /rekeys to a new shared install when the lockfile changes/);
+	assert.match(flat, /Never write a scoped check that runs an installer such as `npm ci` over a `node_modules` link the helper made/);
+	assert.match(flat, /Where the helper does not fit[^.]*keep the command's own install step exactly as today/);
+});
+
 void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing apart from a first known machine failure, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
 	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /you record the Run on its Bead first, send your Epic Owner one Notice with the Run id/);
@@ -1038,9 +1065,26 @@ void test("the instructions record an answer typed into the pane with factory an
 	assert.match(line, /before you act/);
 });
 
-void test("the instructions remove the answered label once the Project Manager has acted", () => {
-	const line = lineMatching(sharedInstructions, "bd label remove <bead id> answered");
-	assert.match(line, /acted/i);
+void test("the instructions mark an answer acted on with factory acted once the Manager has acted on it, with --close and --all", () => {
+	const line = lineMatching(sharedInstructions, "factory acted <bead id>");
+	assert.match(line, /acted on an answer/, "once the Manager has acted on the answer, the step is factory acted");
+	assert.match(line, /Acted on/, "the step writes the dated acted-on comment naming the answer");
+	assert.match(line, /--close/, "the step can close the Bead in the same step with --close");
+	assert.match(line, /--all/, "the step can mark every waiting answer with --all");
+	assert.match(line, /open while its Bead carries `waiting-on-human`/, "an Ask is open while its Bead carries waiting-on-human");
+	assert.match(line, /answered once `factory answer` swaps that label for `answered`/, "an Ask is answered once factory answer swaps the label");
+	assert.match(line, /done once its Manager runs `factory acted`/, "an Ask is done once its Manager runs factory acted");
+	assert.match(line, /bd close/, "a Manager that closes with bd close instead is told in its own command's output");
+	assert.doesNotMatch(sharedInstructions, /bd label remove <bead id> answered/, "no instruction sends a Manager to remove the answered label by hand");
+});
+
+void test("the spec's Ask paragraph marks an answer acted on with factory acted, with its dated comment, --close and --all, and the close notice", () => {
+	assert.match(factorySpec, /An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once its Manager runs `factory acted`/, "the spec states the one lifecycle");
+	assert.match(factorySpec, /`factory acted <bead id>`[^.]*Acted on/, "the spec's factory acted step writes the acted-on comment");
+	assert.match(factorySpec, /--close/, "the spec names --close on the factory acted step");
+	assert.match(factorySpec, /--all/, "the spec names --all on the factory acted step");
+	assert.match(factorySpec, /while an answered Ask still stands gets one line in that command's output in its own conversation naming the Bead, the Ask's kind and `factory acted <bead id>`/, "the spec's Ask paragraph describes the close notice where a Manager meets it");
+	assert.doesNotMatch(factorySpec, /once it has acted it removes the `answered` label/, "the spec no longer sends a Manager to remove the answered label by hand");
 });
 
 void test("the Decisions section makes a Decision an Ask of kind decision on its Bead, which stays claimed", () => {

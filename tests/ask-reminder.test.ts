@@ -6,10 +6,16 @@
  * pi in RPC mode with the extension and the reply-test provider, which a test scripts to
  * answer with a question or run `factory ask` through the bash tool first (the stand-in
  * `factory` on PATH takes that call). The provider records the conversation each request
- * carried, so a test reads the reminder reaching the model. The module's two pure
- * decisions (whether a final message's last paragraph carries a question mark, and
- * whether a shell command runs `factory ask`) are tested through its own interface with
- * known-good literals.
+ * carried, so a test reads the reminder reaching the model. The module's pure
+ * decisions (whether a final message's last paragraph carries a question mark, whether
+ * a shell command runs `factory ask`, whether it closes a Bead, and which answered
+ * Asks it names as whole words) are tested through its own interface with known-good
+ * literals.
+ *
+ * The close notice is tested at the same seam (fac-as77.126.2): a test scripts a
+ * `bd close` through the bash tool, with a stand-in `bd` answering it and a stand-in
+ * `factory asks` listing the Asks the test names, and reads the line the extension
+ * added to the tool result the model sees next.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -18,7 +24,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
-import { lastParagraphHasQuestionMark, runsFactoryAsk } from "../project-manager/ask-reminder.ts";
+import {
+	answeredAsksNamed,
+	closesBead,
+	lastParagraphHasQuestionMark,
+	runsFactoryAsk,
+} from "../project-manager/ask-reminder.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const askReminder = path.join(repoRoot, "project-manager", "ask-reminder.ts");
@@ -66,6 +77,49 @@ void test("a shell command that only names factory ask is not recognised as putt
 	assert.equal(runsFactoryAsk("bd show fac-1"), false);
 });
 
+void test("a shell command that closes a Bead is recognised as closing one", () => {
+	assert.equal(closesBead("bd close fac-1"), true);
+	assert.equal(closesBead('bd close fac-1 fac-2 --reason "done"'), true);
+	assert.equal(closesBead("cd repo && bd close fac-1"), true);
+	assert.equal(closesBead("/home/me/.local/bin/bd close fac-1"), true);
+	assert.equal(closesBead("bd -C repo close fac-1"), true);
+	assert.equal(closesBead("bd --mem-profile profile.out close fac-1"), true);
+	assert.equal(closesBead("bd update fac-1 --status closed"), true);
+	assert.equal(closesBead("bd update fac-1 --status=closed"), true);
+});
+
+void test("a shell command that closes no Bead is not recognised as closing one", () => {
+	assert.equal(closesBead("bd show fac-1"), false);
+	assert.equal(closesBead("bd reopen fac-1"), false);
+	assert.equal(closesBead("bd --mem-profile close fac-1"), false, "a global flag's value naming close closes nothing");
+	assert.equal(closesBead("bd update fac-1 --status open"), false);
+	assert.equal(closesBead("bd update fac-1 --title closed"), false, "the word closed as another field's value closes nothing");
+	assert.equal(closesBead('echo "bd close fac-1"'), false, "naming bd close in prose closes nothing");
+	assert.equal(closesBead("factory asks --json"), false);
+});
+
+void test("the answered Asks a closing command names as whole words are the ones it names", () => {
+	const asks = [
+		{ bead: "fac-1", kind: "decision", status: "answered" },
+		{ bead: "fac-12", kind: "spec-review", status: "answered" },
+		{ bead: "fac-1.2", kind: "decision", status: "answered" },
+		{ bead: "fac-2", kind: "decision", status: "open" },
+	];
+
+	const named = (command: string): Array<string> => answeredAsksNamed(command, asks).map((ask) => ask.bead);
+
+	assert.deepEqual(named("bd close fac-1"), ["fac-1"]);
+	assert.deepEqual(named("bd close fac-12"), ["fac-12"], "fac-12 is not fac-1 named as a whole word");
+	assert.deepEqual(named("bd close fac-1.2"), ["fac-1.2"], "a child Bead's id is not its parent's named as a whole word");
+	assert.deepEqual(named("bd update fac-12 --status=closed"), ["fac-12"]);
+	assert.deepEqual(named("bd close fac-1 fac-12"), ["fac-1", "fac-12"], "one close naming two answered Beads names both");
+	assert.deepEqual(named('bd close "fac-1"'), ["fac-1"], "a quoted Bead id is still named as a whole word");
+	assert.deepEqual(named("bd close fac-2"), [], "an open Ask is not an answered one");
+	assert.deepEqual(named("bd close fac-9"), [], "a Bead the answered list does not name gets no notice");
+	assert.deepEqual(named("bd show fac-1"), [], "other commands get no notice");
+	assert.deepEqual(named('echo "bd close fac-1"'), [], "bd close mentioned in prose gets no notice");
+});
+
 type Step = { text: string } | { bash: string };
 
 type Machine = {
@@ -76,13 +130,26 @@ type Machine = {
 	log: string;
 	script: string;
 	factoryLog: string;
+	bdLog: string;
+	asksFile: string;
+	asksFails: boolean;
+	/** The WORKFLOW_ID exported for a Run node session, or null for a session with none. */
+	workflowId: string | null;
 	/** The pane name exported as FACTORY_PM_AGENT, or null for a session with none. */
 	agent: string | null;
 };
 
+/** What the stand-in `factory asks` answers, and whether it fails, for one test. */
+type MachineOptions = {
+	asks?: Array<{ bead: string; kind: string; status: string }>;
+	asksFails?: boolean;
+	workflowId?: string;
+};
+
 /** One temporary Mac for one test: a repo pi runs in, the stand-in factory, and the replies
- * the test provider is scripted to make. */
-function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc"): Machine {
+ * the test provider is scripted to make. The stand-in `bd` answers every command, and the
+ * stand-in `factory asks` prints the Asks this test names, or fails when it says so. */
+function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc", options: MachineOptions = {}): Machine {
 	const dir = scratchDir("factory-ask-reminder-");
 	const home = path.join(dir, "home");
 	const repo = path.join(dir, "repo");
@@ -92,11 +159,30 @@ function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc"): Mach
 	fs.mkdirSync(path.join(dir, "pi-agent"), { recursive: true });
 	fs.mkdirSync(bin, { recursive: true });
 	const factoryLog = path.join(dir, "factory.log");
+	const bdLog = path.join(dir, "bd.log");
+	const asksFile = path.join(dir, "asks.json");
+	fs.writeFileSync(asksFile, `${JSON.stringify(options.asks ?? [])}\n`);
 	fs.writeFileSync(
 		path.join(bin, "factory"),
-		`#!/bin/sh\nprintf '%s\\n' "$*" >> "$FACTORY_STUB_LOG"\nexit 0\n`,
+		[
+			"#!/bin/sh",
+			`printf '%s\\n' "$*" >> "$FACTORY_STUB_LOG"`,
+			`if [ "$1" = "asks" ]; then`,
+			`  if [ -n "$FACTORY_STUB_ASKS_FAIL" ]; then`,
+			`    printf '%s\\n' "factory asks cannot be read" >&2`,
+			"    exit 1",
+			"  fi",
+			`  cat "$FACTORY_STUB_ASKS"`,
+			"fi",
+			"exit 0",
+		].join("\n") + "\n",
 	);
 	fs.chmodSync(path.join(bin, "factory"), 0o755);
+	fs.writeFileSync(
+		path.join(bin, "bd"),
+		[`#!/bin/sh`, `printf '%s\\n' "$*" >> "$BD_STUB_LOG"`, `printf 'bd %s done\\n' "$*"`, "exit 0"].join("\n") + "\n",
+	);
+	fs.chmodSync(path.join(bin, "bd"), 0o755);
 	const script = path.join(dir, "script.json");
 	fs.writeFileSync(script, `${JSON.stringify(steps)}\n`);
 
@@ -108,6 +194,10 @@ function makeMachine(steps: Array<Step>, agent: string | null = "pm-calc"): Mach
 		log: path.join(dir, "requests.jsonl"),
 		script,
 		factoryLog,
+		bdLog,
+		asksFile,
+		asksFails: options.asksFails ?? false,
+		workflowId: options.workflowId ?? null,
 		agent,
 	};
 }
@@ -182,12 +272,17 @@ function startPi(machine: Machine) {
 		REPLY_TEST_LOG: machine.log,
 		REPLY_TEST_SCRIPT: machine.script,
 		FACTORY_STUB_LOG: machine.factoryLog,
+		FACTORY_STUB_ASKS: machine.asksFile,
+		FACTORY_STUB_ASKS_FAIL: machine.asksFails ? "1" : "",
+		BD_STUB_LOG: machine.bdLog,
 	};
 
 	if (machine.agent !== null) {env.FACTORY_PM_AGENT = machine.agent;}
 	else {delete env.FACTORY_PM_AGENT;}
 
-	delete env.WORKFLOW_ID;
+	if (machine.workflowId !== null) {env.WORKFLOW_ID = machine.workflowId;}
+	else {delete env.WORKFLOW_ID;}
+
 	delete env.NODE_OPTIONS;
 
 	const child: ChildProcess = spawn(
@@ -411,6 +506,211 @@ void test("the GM's session is sent no reminder, since the GM sits over the Mana
 		await pi.waitForSettled(1);
 		await sleep(QUIET_MS);
 		assert.equal(readRequests(machine.log).length, 1, "no follow-up starts for the GM");
+	} finally {
+		await pi.stop();
+	}
+});
+
+/** The answered Ask the close-notice tests' stand-in `factory asks` lists. */
+const ANSWERED_ASK = { bead: "fac-1", kind: "decision", status: "answered" };
+
+void test("a Manager closing a Bead that still carries an answered Ask sees one line naming factory acted in the command's output", async () => {
+	const machine = makeMachine(
+		[{ bash: 'bd close fac-1 --reason "done"' }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1 now that the work is done.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("bd close fac-1 --reason done done"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(seen.includes("fac-1"), "the line names the Bead");
+		assert.ok(seen.includes("decision"), "the line names the Ask's kind");
+		assert.ok(seen.includes("factory acted fac-1"), "the line names the command that marks the answer acted on");
+		assert.ok(seen.includes("factory asks keeps listing it"), "the line says factory asks keeps listing it until then");
+		assert.ok(seen.includes("until you act and run that command"), "the line says it is listed until the Manager acts and runs that command");
+		assert.equal(
+			fs.readFileSync(machine.factoryLog, "utf8").trim(),
+			`asks --project ${fs.realpathSync(machine.repo)} --json`,
+			"the answered list is read once, for the Manager's folder, and nothing else is run through factory",
+		);
+		assert.equal(fs.readFileSync(machine.bdLog, "utf8"), "close fac-1 --reason done\n", "only the Manager's own close ran through bd");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager closing a Bead with a --status closed update sees the same line", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd update fac-1 --status=closed" }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1 with an update.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("factory acted fac-1"), `the line names factory acted for fac-1: ${seen}`);
+		assert.ok(seen.includes("decision"), "the line names the Ask's kind");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager closing a Bead the answered list does not name as a whole word sees no added line", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd close fac-12" }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-12.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("bd close fac-12 done"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(!seen.includes("still carries an answered"), "no line is added for fac-12");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager running another command naming an answered Bead sees no added line", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd show fac-1" }, { text: "shown" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Show fac-1.");
+		const [, afterShow] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterShow);
+
+		assert.ok(seen.includes("bd show fac-1 done"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(!seen.includes("still carries an answered"), "no line is added for a command that closes nothing");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager whose command only mentions bd close in prose sees no added line", async () => {
+	const machine = makeMachine(
+		[{ bash: 'echo "bd close fac-1"' }, { text: "shown" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Print the words bd close fac-1.");
+		const [, afterEcho] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterEcho);
+
+		assert.ok(seen.includes("bd close fac-1"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(!seen.includes("still carries an answered"), "no line is added for bd close in prose");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager closing a Bead with no answered Ask sees no added line", async () => {
+	const machine = makeMachine([{ bash: "bd close fac-1" }, { text: "closed" }]);
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("bd close fac-1 done"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(!seen.includes("still carries an answered"), "an ordinary close stays quiet");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the GM closing a Bead that carries an answered Ask sees no added line", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd close fac-1" }, { text: "closed" }],
+		"gm",
+		{ asks: [ANSWERED_ASK] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(!seen.includes("still carries an answered"), "no line is added in the GM's session");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Run node closing a Bead that carries an answered Ask sees no added line", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd close fac-1" }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK], workflowId: "factory-build" },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(!seen.includes("still carries an answered"), "no line is added in a Run node");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a Manager closing a Bead while factory asks fails sees the command's output unchanged", async () => {
+	const machine = makeMachine(
+		[{ bash: "bd close fac-1" }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [ANSWERED_ASK], asksFails: true },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("bd close fac-1 done"), `the command's own output still reaches the model: ${seen}`);
+		assert.ok(!seen.includes("still carries an answered"), "no line is added when factory asks fails");
+		assert.ok(!seen.includes("factory asks cannot be read"), "the failure of factory asks does not leak into the output");
 	} finally {
 		await pi.stop();
 	}

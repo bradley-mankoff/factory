@@ -104,6 +104,14 @@ void test("questions reach the Human directly from the Owner, EM and PM that ask
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");
 });
 
+void test("the README says an answered Ask is done once its Manager runs factory acted, which writes the acted-on comment, with --close and --all, and names the close notice (fac-as77.126.3)", () => {
+	assert.match(readme, /marks it acted on with `factory acted <bead id>`/, "the README's questions prose names factory acted as the step that finishes an answered Ask");
+	assert.match(readme, /`Acted on/, "the README describes the acted-on comment");
+	assert.match(readme, /--close/, "the README names --close on factory acted");
+	assert.match(readme, /--all/, "the README names --all on factory acted");
+	assert.match(readme, /adds a line naming `factory acted <bead id>` to a Manager's own close of a Bead still carrying an answered Ask/, "the README describes the close notice where a Manager meets it");
+});
+
 void test("the README counts twelve pi extensions and names the triage agent's and the tool-result cap's, and the Run folder's README lists its files", () => {
 	assert.match(readme, /twelve pi extensions of its own/, "the README counts twelve extensions, including project-manager/tool-result-cap.ts");
 	assert.match(readme, /pi-agent\/triage-tools\.ts/, "the README names pi-agent/triage-tools.ts among the Factory's extensions");

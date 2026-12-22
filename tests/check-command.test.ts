@@ -387,6 +387,17 @@ void test("factory-task keeps its one check at the landing: it runs the scoped c
 	for (const [workflow, nodes] of Object.entries(taskLandingNodes)) {for (const node of nodes) {assertScopedCheckRuns(workflow, node);}}
 });
 
+void test("every Workflow that takes check_command says a scoped check prepares a Node project's dependencies through bin/shared-deps and never installs over its link (fac-as77.129.3)", () => {
+	for (const workflow of ["factory-build", "factory-build-gated", "factory-task", "factory-epic-review"]) {
+		const flat = readFileSync(yamlOf(workflow), "utf8").replaceAll(/^# /gm, "").replaceAll(/\s+/g, " ");
+		assert.match(flat, /shared-deps/, `${workflow} names the shared-install helper`);
+		assert.match(flat, /root `package-lock\.json`/, `${workflow} scopes the helper to a project with a root lockfile`);
+		assert.match(flat, /installer over the link empties the shared install/, `${workflow} says an installer over the link empties the shared install`);
+		assert.match(flat, /rekeys it when the lockfile changes/, `${workflow} rekeys through the helper when the lockfile changes`);
+		assert.match(flat, /does not fit[^.]*keeps its own install step/, `${workflow} keeps today's install where the helper does not fit`);
+	}
+});
+
 /** One check or landing site of one core Workflow, run with no scoped input: the ambient check must be the one that ran. */
 const assertAmbientCheckRunsWithNoInput = (workflow: string, node: string) => {
 	assert.equal(

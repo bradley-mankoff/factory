@@ -30,6 +30,14 @@ const gm = (): string => read("gm.md");
 const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
 
+/** One map/paths.txt entry line, flattened, named by the heading it carries. */
+const pathsEntryFor = (lines: Array<string>, heading: string): string => {
+	const entryLine = lines.find((candidate) => candidate.includes(heading));
+	assert.ok(entryLine, `paths.txt carries a line for ${heading}`);
+
+	return flat(entryLine);
+};
+
 /** One sentence as the file states it, whitespace collapsed, so a rule checked
  * here cannot pass on another sentence's words. */
 const sentences = (text: string): Array<string> =>
@@ -530,6 +538,34 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
 });
 
+void test("the glossary's Ask entry says an Ask is done once its Manager runs factory acted, with the acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
+	const text = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	const start = text.indexOf("- **Ask**");
+	assert.ok(start >= 0, "GLOSSARY.md has an Ask entry");
+
+	const next = text.indexOf("- **", start + 1);
+	assert.ok(next > start, "another glossary entry follows the Ask entry");
+	const entry = text.slice(start, next);
+
+	assert.match(entry, /open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once[^.]*runs `factory acted <bead id>`/, "the Ask entry states the one lifecycle, ending with factory acted");
+	assert.match(entry, /`factory acted`[^.]*`Acted on <the answer's date>'s answer, <now>` comment/, "the Ask entry describes the acted-on comment factory acted writes");
+	assert.match(entry, /--close/, "the Ask entry names --close on factory acted");
+	assert.match(entry, /--all/, "the Ask entry names --all on factory acted");
+	assert.match(entry, /closes the Bead with `bd close`[^.]*line naming `factory acted <bead id>`/, "the Ask entry describes the close notice a Manager meets in its own pane");
+});
+
+void test("map/paths.txt describes factory acted with its acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
+	const lines = readFileSync(join(root, "map/paths.txt"), "utf8").split("\n");
+
+	const factoryEntry = pathsEntryFor(lines, "factory  — Puts an Ask");
+	assert.match(factoryEntry, /factory acted \[--all\] <bead id>/, "the map's factory entry names factory acted with --all");
+	assert.match(factoryEntry, /Acted on/, "the map's factory entry describes the acted-on comment");
+	assert.match(factoryEntry, /--close/, "the map's factory entry names --close");
+	const reminderEntry = pathsEntryFor(lines, "ask-reminder.ts  —");
+	assert.match(reminderEntry, /factory acted <bead id>/, "the map's ask-reminder entry describes the close notice naming factory acted");
+	assert.doesNotMatch(factoryEntry, /bd label remove/, "the map's factory entry sends no Manager to remove the answered label by hand");
+});
+
 void test("the Epic Manager adopts or resumes a Run that failed for a known machine reason at once, once per Run, without asking its Epic Owner or its Project Manager, and sends a second failure and every other ending on as before (fac-as77.104.6)", () => {
 	const text = flat(em());
 	assert.match(text, /A first failure for a known machine reason is the exception, and yours to act on at once/, "a first known machine failure is the Epic Manager's to act on at once");
@@ -552,18 +588,11 @@ void test("the Epic Manager adopts or resumes a Run that failed for a known mach
 void test("map/paths.txt describes the Epic Manager file and this test with the known-machine-failure exception, not the unqualified rule (fac-as77.104.6)", () => {
 	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
 
-	const pathsEntryFor = (heading: string): string => {
-		const entryLine = lines.find((candidate) => candidate.includes(heading));
-		assert.ok(entryLine, `paths.txt carries a line for ${heading}`);
-
-		return flat(entryLine);
-	};
-
-	assert.match(pathsEntryFor("eo.md  —"), /deciding rework after a rejected demo or an ending without landing its Epic Manager sends it/, "the Epic Owner map entry decides rework only after an ending without landing its Epic Manager sends it");
+	assert.match(pathsEntryFor(lines, "eo.md  —"), /deciding rework after a rejected demo or an ending without landing its Epic Manager sends it/, "the Epic Owner map entry decides rework only after an ending without landing its Epic Manager sends it");
 
 	const entries: Array<[string, string]> = [
-		["manager-instructions.test.ts", pathsEntryFor("manager-instructions.test.ts  —")],
-		["em.md", pathsEntryFor("em.md  —")],
+		["manager-instructions.test.ts", pathsEntryFor(lines, "manager-instructions.test.ts  —")],
+		["em.md", pathsEntryFor(lines, "em.md  —")],
 	];
 
 	for (const [heading, entryText] of entries) {
