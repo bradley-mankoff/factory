@@ -58,7 +58,7 @@ A project is one folder, one git repo, one Beads database, one Project Manager, 
 
 What a Run is: one execution of a Workflow, the shared recipe that says how a piece of work gets done. A Run builds one Bead in its own worktree and leaves a Notice for its Manager when it ends.
 
-What an Ask is: one thing waiting on the person. A grilling round, a Spec to review, a Decision only the person can answer, or a Human gate paused for their taste. An Ask is open until the person answers and done once its Manager has acted on the answer. The live page shows every Ask where its project sits, word for word, and what is in motion beside it; the person answers on the page in place.
+What an Ask is: one thing waiting on the person. A grilling round, a Spec to review, a Decision only the person can answer, or a Human gate paused for their taste. An Ask stays open while its Bead carries `waiting-on-human`; `factory answer` marks it answered by swapping that label for `answered`; it is done when the Manager that owns the question runs `factory acted`. The live page shows every Ask where its project sits, word for word, and what is in motion beside it; the person answers on the page in place.
 
 What the roadmap is: the person's priorities across projects, kept as one root Bead per project. Each project's root Bead stands for the project itself and carries its priority, due date, tags and whether it is active, paused or retired, with every Epic of the project nested under it.
 
@@ -75,7 +75,7 @@ What each factory command does:
 - `factory update` brings this Mac to the newest release, refusing while any Run is running, paused or pending. It never touches what is the person's own: the Profile, the Chains file, their Workflow groups or their projects.
 - `factory update --extensions` refreshes the Managers' extensions, and the Runs' extensions when no Run is in flight, saying plainly that it left the Runs' extensions alone because one is, while both folders' model catalogs refresh either way because that rewrite interrupts no session.
 
-`factory ask`, `factory out-of-work`, `factory quiet` and `factory stuck` are machinery for Managers and screens, not commands a person runs, so they are left out here.
+`factory ask`, `factory acted`, `factory out-of-work`, `factory quiet` and `factory stuck` are machinery for Managers and screens, not commands a person runs, so they are left out here.
 
 When the person brings new work, you help them judge whether it deserves its own project, belongs in an existing project, or is a one-off that needs no Factory at all. A one-off is answered here and never becomes a project. An addition to an existing project is passed to that Manager with `report-pm`. A new project is talked through in broad strokes, with no grilling, and waits for the person's word: you say what `factory new` will make before you run it, and then hand the idea to the new Project Manager as its first Notice.
 
