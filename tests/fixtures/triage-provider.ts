@@ -42,9 +42,9 @@
  * HERDR_ENV, FACTORY_NOTICES_FILE and PI_NOTICES_FILE) as the session saw them,
  * so a test can read back that none reached it.
  *
- * The same provider is also registered as the `chain` provider's `em` model, so a
+ * The same provider is also registered as the `chain` provider's `watchdog` model, so a
  * scratch pi folder whose discovered extension loads this fixture resolves the
- * real start's `--model chain/em` with the model left in place, the way the
+ * real start's `--model chain/watchdog` with the model left in place, the way the
  * Managers' folder resolves it through pi-chains on a real install.
  */
 import { appendFileSync, existsSync } from "node:fs";
@@ -395,7 +395,7 @@ export default function triageProvider(pi: ExtensionAPI): void {
 		api,
 		apiKey: "test-key",
 		baseUrl: "http://localhost:0",
-		models: [{ ...triageModel, id: "em", name: "em" }],
+		models: [{ ...triageModel, id: "watchdog", name: "watchdog" }],
 		streamSimple,
 	});
 }

@@ -27,7 +27,7 @@
 # dialog no Ask shows the person, restarts a Manager marked working whose
 # session stood still 35 minutes, hands a fault no rule names — a Manager
 # pane in a state no rule names or a Run in a state no rule names — to one
-# short-lived triage agent on the em Chain, the pass's only model call, which
+# short-lived triage agent on the watchdog Chain, the pass's only model call, which
 # sends exactly one Notice to whoever owns it, leaves alone, logged, a
 # project below this Mac's priority floor or paused or retired, and reports a
 # fault kind it has fixed three times in 24 hours — or one needing a Factory
@@ -1967,7 +1967,7 @@ PLIST
 # conversation — hands a fault no rule names, a Manager pane in a state no
 # rule names or a Run in a state no rule names (a transcript unstirred 60
 # minutes, a gate no Ask names, an ended Run named in no Notice file), to one
-# short-lived triage agent on the em Chain, the pass's only model call, which
+# short-lived triage agent on the watchdog Chain, the pass's only model call, which
 # sends exactly one Notice to whoever owns it, leaves alone, logged, a
 # project below this Mac's priority floor or paused or retired, and reports a
 # fault kind three times in 24 hours, or one needing a Factory machinery

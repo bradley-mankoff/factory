@@ -827,7 +827,7 @@ function makeMachine() {
 	/** Every request the triage test provider logged, joined, so a test can read the tool calls and results pi fed the model. */
 	const triageRequests = (): string => linesOf(triageLog).join("\n");
 
-	/** Puts the real pi first behind a wrapper in the stand-in bin: the wrapper records the arguments the watchdog gave pi (the em Chain, its tools and its task) as one JSON line, then runs the real pi offline with `--model` left in place, against a stand-in `chain/em` model a discovered extension in the scratch Managers' pi folder registers (the way pi-chains registers it on a real install), so a test sees both the start the watchdog made and the Notice the stub model sent, and a start that disabled extension discovery could not resolve the em Chain at all. The discovered extension also registers one extra tool, which the start's `--tools` allowlist must keep out of the session. */
+	/** Puts the real pi first behind a wrapper in the stand-in bin: the wrapper records the arguments the watchdog gave pi (the watchdog Chain, its tools and its task) as one JSON line, then runs the real pi offline with `--model` left in place, against a stand-in `chain/watchdog` model a discovered extension in the scratch Managers' pi folder registers (the way pi-chains registers it on a real install), so a test sees both the start the watchdog made and the Notice the stub model sent, and a start that disabled extension discovery could not resolve the watchdog Chain at all. The discovered extension also registers one extra tool, which the start's `--tools` allowlist must keep out of the session. */
 	const useTriageProvider = (): void => {
 		const realPi = (process.env.PATH ?? "")
 			.split(":")
@@ -2819,7 +2819,7 @@ void test("a nudge whose Notice cannot be left counts as an instance of its kind
 	assert.deepEqual(m.piCalls(), [], "a pass makes no model call");
 });
 
-void test("a blocked Manager with no dialog and no Ask naming it, standing two passes with open work, starts one detached triage agent on the em Chain holding exactly the read tools plus tell_pm, report_pm and look, and a later pass records its exactly one Notice to that Manager", async () => {
+void test("a blocked Manager with no dialog and no Ask naming it, standing two passes with open work, starts one detached triage agent on the watchdog Chain holding exactly the read tools plus tell_pm, report_pm and look, and a later pass records its exactly one Notice to that Manager", async () => {
 	const m = makeMachine();
 	m.useTriageProvider();
 	m.setPanes([{ pane_id: "w1:p1", label: "em-repo-fac-99", cwd: m.epicWorktree, focused: false, agent: "pi", agent_status: "blocked", workspace_id: "w1", tab_id: "w1:t1" }]);
@@ -2838,7 +2838,7 @@ void test("a blocked Manager with no dialog and no Ask naming it, standing two p
 	await m.waitForTriageCalls(1);
 	const calls = m.triageCalls();
 	assert.equal(calls.length, 1, "the aged unclassified fault starts exactly one triage agent");
-	assert.ok(calls[0].includes("chain/em"), `the triage agent runs on the em Chain: ${calls[0].join(" ")}`);
+	assert.ok(calls[0].includes("chain/watchdog"), `the triage agent runs on the watchdog Chain: ${calls[0].join(" ")}`);
 	assert.equal(calls[0].includes("--no-extensions"), false, `the triage agent starts with extension discovery on, so the Managers' folder loads pi-chains and its providers as it does for an Epic Manager: ${calls[0].join(" ")}`);
 	assert.ok(calls[0].some((arg) => arg.includes("triage-tools.ts")), `the triage agent loads its own small extension file: ${calls[0].join(" ")}`);
 	assert.ok(calls[0].includes("read,grep,find,ls,tell_pm,report_pm,look"), `the triage agent is started with read tools plus tell_pm, report_pm and look only: ${calls[0].join(" ")}`);
@@ -3085,7 +3085,7 @@ void test("look refuses factory land, factory answer and git push, and the triag
 	assert.match(m.comments()[0].text, /sent one Notice to em-repo-fac-99/);
 });
 
-void test("the triage start keeps --model chain/em in place and resolves it from a discovered extension in the Managers pi folder, with the Manager pane environment cleared and the tool allowlist still holding exactly seven tools", async () => {
+void test("the triage start keeps --model chain/watchdog in place and resolves it from a discovered extension in the Managers pi folder, with the Manager pane environment cleared and the tool allowlist still holding exactly seven tools", async () => {
 	const m = makeMachine();
 	m.useTriageProvider();
 	m.leakTriageEnv({ HERDR_PANE_ID: "w1:p1", HERDR_ENV: "1", FACTORY_NOTICES_FILE: "/tmp/should-not-reach", PI_NOTICES_FILE: "/tmp/should-not-reach" });
@@ -3102,12 +3102,12 @@ void test("the triage start keeps --model chain/em in place and resolves it from
 	await m.waitForTriageCalls(1);
 	const calls = m.triageCalls();
 	assert.equal(calls.length, 1, "the aged fault starts one triage agent");
-	assert.ok(calls[0].includes("chain/em"), `the start keeps --model chain/em in place: ${calls[0].join(" ")}`);
+	assert.ok(calls[0].includes("chain/watchdog"), `the start keeps --model chain/watchdog in place: ${calls[0].join(" ")}`);
 	assert.equal(calls[0].includes("--no-extensions"), false, `the start does not disable extension discovery, so the folder's chain registration loads: ${calls[0].join(" ")}`);
 
 	await m.finishTriage();
 
-	assert.equal(m.notices("em-repo-fac-99").length, 1, "the em Chain model resolved from the discovered extension and sent its one Notice");
+	assert.equal(m.notices("em-repo-fac-99").length, 1, "the watchdog Chain model resolved from the discovered extension and sent its one Notice");
 	assert.deepEqual([...m.triageTools()].sort(), ["find", "grep", "look", "ls", "read", "report_pm", "tell_pm"], "the session's active tools are exactly the seven allowed, with the discovered extension's extra tool kept out by the allowlist");
 	assert.deepEqual(m.triageEnv(), { HERDR_PANE_ID: null, HERDR_ENV: null, FACTORY_NOTICES_FILE: null, PI_NOTICES_FILE: null }, "no Manager pane or Notice-file environment reached the triage session");
 });

@@ -1358,11 +1358,11 @@ void test("the triage agent has no bash, write, edit, land or answer tool: read 
 	assert.match(flat, /the one write you may make is the one Notice above, through tell_pm or report_pm/i, "the one write available to it is its one Notice through its own tools");
 });
 
-void test("the triage agent runs on the em Chain and sends exactly one Notice, to the Manager that owns the stuck work or to the Factory Project Manager when the machinery is at fault", () => {
+void test("the triage agent runs on the watchdog Chain and sends exactly one Notice, to the Manager that owns the stuck work or to the Factory Project Manager when the machinery is at fault", () => {
 	const triage = readFileSync(join(root, "pi-agent", "agents", "triage.md"), "utf8");
 	const flat = triage.replaceAll(/\s+/g, " ");
 	const model = /^model:\s*(\S+)\s*$/m.exec(triage)?.[1];
-	assert.equal(model, "chain/em", "the triage agent definition names the em Chain, not a model");
+	assert.equal(model, "chain/watchdog", "the triage agent definition names the watchdog Chain, not a model");
 	assert.match(triage, /name: triage/, "the agent is named triage, as the watchdog starts it");
 	assert.match(flat, /Send exactly one Notice: one `tell_pm` or one `report_pm` call, never both and never a second one/, "the triage agent sends exactly one Notice");
 	assert.match(flat, /names the pane `blocked` and no dialog stands in it and no open Ask names it/, "a blocked pane with no dialog and no Ask is stuck work its Manager owns");

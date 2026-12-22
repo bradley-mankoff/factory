@@ -222,14 +222,14 @@ whose read cannot answer is skipped and logged, never sent to triage, because th
 evidence it would carry cannot be trusted; a blocked pane an open Ask names is no
 fault and is left alone silently, and one whose Epic or project has no open work
 has nothing stuck and is left alone silently too. The watchdog then starts one
-short-lived triage agent detached on the em Chain (`chain/em`, the model, tools and
+short-lived triage agent detached on the watchdog Chain (`chain/watchdog`, the model, tools and
 prompt its definition in `pi-agent/agents/triage.md` names: read access plus
 tell-pm and report-pm), in the fault's project folder, with the pane, the status
 evidence, the target and the Factory project folder as its task and the evidence it
 already gathered in it, the pane text it read included as its last 60 lines.
 Detached means the pass goes on to every other pane at once: the agent is pi
 started with the Managers' pi folder as it is — no `--no-extensions`, so pi-chains
-and the providers the em Chain names load as they do for an Epic Manager — its one
+and the providers the watchdog Chain names load as they do for an Epic Manager — its one
 small extension file (`pi-agent/triage-tools.ts`) loaded with `-e`, and `--tools`
 naming only read, grep, find, ls and that extension's three tools — `tell_pm`
 (bin/tell-pm with a pane or Epic id and one line), `report_pm` (bin/report-pm with
@@ -1782,7 +1782,7 @@ def finish_triage_agent(label, info, factory, stopped=False, failure=None, beads
         info.get("fault")
         or f"{label} stood in a herdr state no watchdog rule names ({evidence}) while {target} still had open work"
     )
-    agent_phrase = "one short-lived triage agent on the em Chain"
+    agent_phrase = "one short-lived triage agent on the watchdog Chain"
     if sent_entries:
         first = sent_entries[0]
         first_target = str(first.get("target") or "")
@@ -1966,10 +1966,10 @@ def start_triage(record, task_text, factory, beads_by_project=None):
 
     The agent is pi started the way only it is started: print mode, no session,
     with the Managers' pi folder as it is — extension discovery on, so pi-chains
-    and the providers the em Chain names load as they do for an Epic Manager —
+    and the providers the watchdog Chain names load as they do for an Epic Manager —
     its one extension file loaded with -e and its three tools named in --tools
     beside the read tools, the allowlist holding it to those seven tools whatever
-    else its folder's extensions register. Its definition's model (the em Chain)
+    else its folder's extensions register. Its definition's model (the watchdog Chain)
     and prompt body are handed pi as the model and the appended system prompt,
     and the caller's task text as its one message, in the fault's project folder
     so its read-only commands read that project's Beads. It carries no Manager
