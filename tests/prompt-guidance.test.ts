@@ -1038,9 +1038,26 @@ void test("the instructions record an answer typed into the pane with factory an
 	assert.match(line, /before you act/);
 });
 
-void test("the instructions remove the answered label once the Project Manager has acted", () => {
-	const line = lineMatching(sharedInstructions, "bd label remove <bead id> answered");
-	assert.match(line, /acted/i);
+void test("the instructions mark an answer acted on with factory acted once the Manager has acted on it, with --close and --all", () => {
+	const line = lineMatching(sharedInstructions, "factory acted <bead id>");
+	assert.match(line, /acted on an answer/, "once the Manager has acted on the answer, the step is factory acted");
+	assert.match(line, /Acted on/, "the step writes the dated acted-on comment naming the answer");
+	assert.match(line, /--close/, "the step can close the Bead in the same step with --close");
+	assert.match(line, /--all/, "the step can mark every waiting answer with --all");
+	assert.match(line, /open while its Bead carries `waiting-on-human`/, "an Ask is open while its Bead carries waiting-on-human");
+	assert.match(line, /answered once `factory answer` swaps that label for `answered`/, "an Ask is answered once factory answer swaps the label");
+	assert.match(line, /done once its Manager runs `factory acted`/, "an Ask is done once its Manager runs factory acted");
+	assert.match(line, /bd close/, "a Manager that closes with bd close instead is told in its own command's output");
+	assert.doesNotMatch(sharedInstructions, /bd label remove <bead id> answered/, "no instruction sends a Manager to remove the answered label by hand");
+});
+
+void test("the spec's Ask paragraph marks an answer acted on with factory acted, with its dated comment, --close and --all, and the close notice", () => {
+	assert.match(factorySpec, /An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once its Manager runs `factory acted`/, "the spec states the one lifecycle");
+	assert.match(factorySpec, /`factory acted <bead id>`[^.]*Acted on/, "the spec's factory acted step writes the acted-on comment");
+	assert.match(factorySpec, /--close/, "the spec names --close on the factory acted step");
+	assert.match(factorySpec, /--all/, "the spec names --all on the factory acted step");
+	assert.match(factorySpec, /while an answered Ask still stands gets one line in that command's output in its own conversation naming the Bead, the Ask's kind and `factory acted <bead id>`/, "the spec's Ask paragraph describes the close notice where a Manager meets it");
+	assert.doesNotMatch(factorySpec, /once it has acted it removes the `answered` label/, "the spec no longer sends a Manager to remove the answered label by hand");
 });
 
 void test("the Decisions section makes a Decision an Ask of kind decision on its Bead, which stays claimed", () => {
