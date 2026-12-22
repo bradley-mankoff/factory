@@ -1555,9 +1555,9 @@ WRAPPER
 	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
 	# it already read its bridge settings at its start, so it keeps the Claude Code copy
 	# it started with -- kept above when one was there for it to keep -- and reads the
-	# Mac's own Claude Code, which this install's settings name, at its next start.
+	# Mac's own Claude Code, which this install's settings name, when they restart.
 	if [ -n "$claude_code_path" ]; then
-		echo "Running Managers keep the Claude Code they started with and pick up this Mac's own Claude Code at their next start."
+		echo "Running Managers keep the Claude Code they started with until they restart, when they pick up this Mac's own Claude Code."
 	fi
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,

@@ -177,6 +177,19 @@ void test("the grilling skill records the round's answer with factory answer", (
 	assert.match(lineContaining(installedSkill("grilling"), "factory answer"), /factory answer <epic id>/);
 });
 
+void test("the grilling skill marks the round's answer acted on with factory acted, not by removing the answered label", () => {
+	const text = installedSkill("grilling");
+	assert.match(lineContaining(text, "factory acted"), /factory acted <epic id>/, "once the round is acted on, grilling runs factory acted on the Epic");
+	assert.doesNotMatch(text, /bd label remove <epic id> answered/, "grilling no longer sends the Manager to remove the answered label by hand");
+});
+
+void test("the to-spec skill marks a Spec review answer acted on with factory acted under ask and under self, not by removing the answered label", () => {
+	const text = installedSkill("to-spec").replaceAll(/\s+/g, " ");
+	assert.match(text, /Once the Human approves, mark every answer acted on with `factory acted --all <epic id>`/, "under ask, approval marks every answer acted on, the changes and the approval, with factory acted --all");
+	assert.match(text, /once the Human has answered and you have acted on it, mark it acted on with `factory acted <epic id>`/, "under self, an acted-on answer is marked acted on with factory acted");
+	assert.doesNotMatch(text, /bd label remove <epic id> answered/, "to-spec no longer sends the Manager to remove the answered label by hand");
+});
+
 void test("the to-spec skill writes the Spec into the Epic the grilling ran on", () => {
 	const text = installedSkill("to-spec");
 	const line = lineContaining(text, "Write the Spec into the Epic's description");

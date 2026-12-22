@@ -42,8 +42,8 @@
  * stand-in Manager session is a real node pi program left running that sets its
  * process title like real pi, and the test stands in that session's pid record as
  * its launcher writes it, and an install with Claude chosen closes by saying
- * running Managers keep the Claude Code they started with and pick up this Mac's
- * own at their next start.
+ * running Managers keep the Claude Code they started with until they restart,
+ * when they pick up this Mac's own Claude Code.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -731,7 +731,7 @@ void test("install over a folder a session is running in keeps its bundled Claud
 	}
 });
 
-void test("an install with Claude chosen closes by saying running Managers keep the Claude Code they started with and pick up this Mac's own at their next start", () => {
+void test("an install with Claude chosen closes by saying running Managers keep the Claude Code they started with until they restart, when they pick up this Mac's own", () => {
 	const mac = makeMac({ bare: true, claudeOnPath: true });
 
 	try {
@@ -742,7 +742,7 @@ void test("an install with Claude chosen closes by saying running Managers keep 
 			.filter((line) => line.includes("Running Managers keep the Claude Code they started with"));
 
 		assert.equal(closing.length, 1, "the closing message says running Managers keep the Claude Code they started with");
-		assert.match(closing[0], /pick up this Mac's own Claude Code at their next start/, "the closing message says they pick up this Mac's own Claude Code at their next start");
+		assert.match(closing[0], /until they restart, when they pick up this Mac's own Claude Code/, "the closing message says they keep the old Claude Code until a restart picks up this Mac's own");
 	} finally {
 		removeMac(mac);
 	}
