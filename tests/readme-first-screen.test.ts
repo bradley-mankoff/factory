@@ -104,10 +104,11 @@ void test("questions reach the Human directly from the Owner, EM and PM that ask
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");
 });
 
-void test("the README counts eleven pi extensions and names the triage agent's, and the Run folder's README lists its files", () => {
-	assert.match(readme, /eleven pi extensions of its own/, "the README counts the eleventh extension, pi-agent/triage-tools.ts");
+void test("the README counts twelve pi extensions and names the triage agent's and the tool-result cap's, and the Run folder's README lists its files", () => {
+	assert.match(readme, /twelve pi extensions of its own/, "the README counts twelve extensions, including project-manager/tool-result-cap.ts");
 	assert.match(readme, /pi-agent\/triage-tools\.ts/, "the README names pi-agent/triage-tools.ts among the Factory's extensions");
-	assert.doesNotMatch(readme, /\bten pi extensions\b/, "the README no longer leaves the triage extension uncounted");
+	assert.match(readme, /project-manager\/tool-result-cap\.ts/, "the README names project-manager/tool-result-cap.ts among the Factory's extensions");
+	assert.doesNotMatch(readme, /\beleven pi extensions\b/, "the README no longer leaves the tool-result-cap extension uncounted");
 	const piAgentReadme = readFileSync(join(root, "pi-agent", "README.md"), "utf8");
 	assert.match(piAgentReadme, /`triage-tools\.ts`/, "pi-agent/README.md lists triage-tools.ts in its file list");
 	assert.match(piAgentReadme, /`agents\/triage\.md`/, "pi-agent/README.md lists agents/triage.md in its file list");
