@@ -35,9 +35,13 @@ be read it prints one line, `herdr-unreadable`, and exits 0, so a caller
 such as `factory update` names that plainly and still succeeds. With no
 `--cutoff` (or any other argument) it prints the usage line and exits 2.
 The restart primitives below (pane reads, dialog and typed-text readings,
-session picking, start commands) are the watchdog's own, moved here so
-bin/watchdog and this command cannot drift apart: the watchdog loads this
-file as a module and calls them.
+session picking, start commands), the one stale guard sequence
+(stale_guard) and the one quit-wait-start routine (quit_wait_start) are the
+watchdog's own, moved here so bin/watchdog and this command cannot drift
+apart: bin/watchdog loads this file as a module, binds those functions once
+and calls them for its stale-launcher backstop and its other restarts, and
+`factory update` runs this command for its own stale restart, so both paths
+weigh the same guards and type the same quit, wait, start and stamp.
 
 FACTORY_WATCHDOG_PM_AGENT_DIR names the Managers' pi folder whose
 sessions/ and pids/ the restart reads, and exists only for tests; the
@@ -522,19 +526,23 @@ def epic_for_pane(pane, kind, cwd, factory):
     return epic or None, None
 
 
-def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session):
-    """Quits and restarts one stale Manager pane on its conversation (or fresh
-    when session is None): (True, None) once its start command was typed, else
-    (False, the reason) so the caller names the pane and goes on to the next."""
+def quit_wait_start(pane, command, quit_first=True):
+    """The one quit-wait-start routine every Manager restart types: `/quit`
+    first when the pane's pi still runs (quit_first), waited on until pi
+    leaves the foreground, then the start command, then the pane's restart
+    stamp. Returns (True, None) once the start command was typed, else
+    (False, the reason) so the caller names the pane and goes on to the next.
+    A start command is never typed into a pane whose pi is still there, and
+    a pane whose quit or start herdr refuses is left with no stamp. Callers
+    build the command (and refuse a restart needing a session it cannot
+    name) before calling, so no pane is quit for a start nobody can type."""
     label = str(pane.get("label") or "")
     pane_id = str(pane.get("pane_id") or "")
-    command = start_command(kind, epic, epic_bead, cwd, session)
-    if not command:
-        return False, "its Epic or branch could not be read"
-    if herdr("pane", "run", pane_id, "/quit") is None:
-        return False, "herdr refused its /quit"
-    if not wait_for_pi_exit(pane_id):
-        return False, "its pi did not leave the foreground after /quit"
+    if quit_first:
+        if herdr("pane", "run", pane_id, "/quit") is None:
+            return False, "herdr refused its /quit"
+        if not wait_for_pi_exit(pane_id):
+            return False, "its pi did not leave the foreground after /quit"
     if herdr("pane", "run", pane_id, command) is None:
         return False, "herdr refused its start command"
     try:
@@ -542,6 +550,97 @@ def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session):
     except OSError:
         pass
     return True, None
+
+
+def stale_guard(pane, cutoff, cooldown_seconds=0):
+    """The one guard sequence a stale restart weighs, for both the update
+    path (this command's own walk) and the watchdog's stale-launcher
+    backstop, so the two paths cannot disagree about which panes are safe
+    to restart. Returns (outcome, reason):
+
+    - "silent": the pane is not provably stale — no cutoff stands, its pane
+      id, foreground process or pi start time cannot be read, its foreground
+      is not pi, or its pi started at or after the cutoff and already runs
+      the new code. The reason names the unreadable reading where one
+      stands, and is None when the pane is simply fresh (or no cutoff
+      stands): a caller that must name every pane it considered, as an
+      update does, names a silent pane carrying a reason and leaves a
+      reasonless one unnamed; a caller weighing this rule beside others, as
+      the watchdog does, falls through silently either way.
+    - "not-idle": the pane is provably stale but herdr does not name it idle
+      or done. An update names it left alone; the watchdog, which weighs
+      this rule only for a pane already idle or done (and for the GM, which
+      no other rule judges), stays silent and goes on.
+    - "left-alone": the pane is provably stale and idle, but a later guard
+      stops the restart — it is focused (or its focus cannot be read), it
+      was restarted within cooldown_seconds where the caller weighs a
+      cooldown rule (the watchdog passes its RESTART_COOLDOWN; the update
+      path passes none, as it did before this sequence was shared), a
+      Manager with its label runs in another pane (or that cannot be read),
+      its pane cannot be read, it shows a pi dialog, or it holds typed text.
+    - "clear": provably stale, idle, and every guard passes.
+
+    Reasons are clauses about the pane ("it is focused ...", "its pane
+    could not be read", "a Manager labelled ... runs in another pane") with
+    no label of their own, so each caller words its own line from the same
+    reason: this command prints the clause after the label, and the
+    watchdog prefixes the label to the clause it logs. Staleness is dated
+    before any status or focus reason is named: a Manager started at or
+    after the cutoff already runs the new code, so it is fresh and silent
+    in every status — focused, working or blocked alike."""
+    label = str(pane.get("label") or "")
+    pane_id = str(pane.get("pane_id") or "")
+    if cutoff is None:
+        return "silent", None
+    if not pane_id:
+        return "silent", "its pane id could not be read"
+    processes = foreground_processes(pane_id)
+    if processes is None:
+        return "silent", "its foreground process could not be read"
+    if "pi" not in [process["name"] for process in processes]:
+        return "silent", "its foreground process is not pi"
+    pid = next((process["pid"] for process in processes if process["name"] == "pi" and process["pid"]), None)
+    started = manager_started_at(pid)
+    if started is None:
+        return "silent", "its start time could not be read"
+    if started >= cutoff:
+        return "silent", None
+    status = pane.get("agent_status")
+    if status not in ("idle", "done"):
+        if isinstance(status, str) and status:
+            return "not-idle", f"herdr names it {status}, not idle or done"
+        return "not-idle", "its agent status could not be read"
+    if pane.get("focused") is not False:
+        return "left-alone", "it is focused or its focus could not be read"
+    if cooldown_seconds and recently_stamped(stamp_path(label), cooldown_seconds):
+        minutes = max(1, round(cooldown_seconds / 60))
+        return "left-alone", f"it was restarted by the watchdog within {minutes} minutes"
+    running = running_elsewhere(label, pane_id)
+    if running is True:
+        return "left-alone", f"a Manager labelled {label} runs in another pane"
+    if running is None:
+        return "left-alone", f"whether a Manager labelled {label} runs elsewhere could not be read"
+    shown = pane_text(pane_id)
+    if shown is None:
+        return "left-alone", "its pane could not be read"
+    if dialog_signature(shown) is not None:
+        return "left-alone", "it is showing a pi dialog"
+    # The typed-text verdict reads the same screen moment as the dialog check above,
+    # so the two reasons never describe two different readings of one pane.
+    if holds_typed_text(shown):
+        return "left-alone", "it has typed text in its editor"
+    return "clear", None
+
+
+def restart_stale_pane(pane, kind, cwd, epic, epic_bead, session):
+    """Quits and restarts one stale Manager pane on its conversation (or fresh
+    when session is None) through quit_wait_start, the one quit-wait-start
+    routine: (True, None) once its start command was typed, else (False, the
+    reason) so the caller names the pane and goes on to the next."""
+    command = start_command(kind, epic, epic_bead, cwd, session)
+    if not command:
+        return False, "its Epic or branch could not be read"
+    return quit_wait_start(pane, command)
 
 
 def restart_stale_managers(cutoff, factory=None):
@@ -568,56 +667,16 @@ def restart_stale_managers(cutoff, factory=None):
         def left_alone(reason):
             outcomes.append({"label": label, "kind": kind, "outcome": "left-alone", "reason": reason})
 
-        # Date the pi process before any status or focus reason is named: a Manager
-        # started at or after the cutoff already runs the new code, so it is fresh
-        # and left alone silently in every status — focused, working or blocked
-        # alike. A foreground that is not pi, or a start time that cannot be read,
-        # stays named above, because then staleness itself cannot be known.
-        if not pane_id:
-            left_alone("its pane id could not be read")
+        outcome, reason = stale_guard(pane, cutoff)
+        if outcome == "silent":
+            # A fresh Manager is left alone silently. One whose staleness itself
+            # cannot be known stays named, because then the update cannot say
+            # the pane already runs the new code.
+            if reason is not None:
+                left_alone(reason)
             continue
-        processes = foreground_processes(pane_id)
-        if processes is None:
-            left_alone("its foreground process could not be read")
-            continue
-        if "pi" not in [process["name"] for process in processes]:
-            left_alone("its foreground process is not pi")
-            continue
-        pid = next((process["pid"] for process in processes if process["name"] == "pi" and process["pid"]), None)
-        started = manager_started_at(pid)
-        if started is None:
-            left_alone("its start time could not be read")
-            continue
-        if started >= cutoff:
-            continue
-        status = pane.get("agent_status")
-        if status not in ("idle", "done"):
-            if isinstance(status, str) and status:
-                left_alone(f"herdr names it {status}, not idle or done")
-            else:
-                left_alone("its agent status could not be read")
-            continue
-        if pane.get("focused") is not False:
-            left_alone("it is focused or its focus could not be read")
-            continue
-        running = running_elsewhere(label, pane_id)
-        if running is True:
-            left_alone(f"a Manager labelled {label} runs in another pane")
-            continue
-        if running is None:
-            left_alone(f"whether a Manager labelled {label} runs elsewhere could not be read")
-            continue
-        shown = pane_text(pane_id)
-        if shown is None:
-            left_alone("its pane could not be read")
-            continue
-        if dialog_signature(shown) is not None:
-            left_alone("it is showing a pi dialog")
-            continue
-        # The typed-text verdict reads the same screen moment as the dialog check above,
-        # so the two reasons never describe two different readings of one pane.
-        if holds_typed_text(shown):
-            left_alone("it has typed text in its editor or its pane could not be read")
+        if outcome in ("not-idle", "left-alone"):
+            left_alone(reason)
             continue
         cwd = pane_folder(pane, factory)
         epic, epic_bead = epic_for_pane(pane, kind, cwd, factory)

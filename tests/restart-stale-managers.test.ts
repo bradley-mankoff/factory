@@ -1,6 +1,6 @@
 /**
  * bin/restart-stale-managers (fac-as77.127.1): the one restart implementation a Factory
- * update calls after it installs, and the watchdog backstop will call later, restarting
+ * update calls after it installs, and the watchdog backstop calls, restarting
  * every Manager pane whose pi started before the cutoff on its own conversation. The
  * seam is the command, run with stand-ins for herdr, bd and ps on PATH, a scratch HOME,
  * scratch session files and pid records: the tests read the herdr calls and the
@@ -16,6 +16,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { herdrStandIn } from "./fixtures/herdr-stand-in.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -55,62 +56,9 @@ const selectorDialog = `${"─".repeat(40)}\n\n Which voice?\n\n → Warm and pl
 /** Pi's main editor holding a person's half-typed draft between two rules. */
 const draftInEditor = `${"─".repeat(40)}\na half-typed draft\n${"─".repeat(40)}\n`;
 
-/** Stand-ins for the system's edges: herdr answers pane reads, listings and runs from fixture files (a
- * `/quit` takes pi out of the foreground, a start command puts it back); bd answers show and list from
- * a scratch Beads state; ps answers a process start time from a fixture, as macOS `ps -o lstart=` prints it. */
-const herdrStub = `#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["HERDR_LOG"], "a") as log:
-    log.write(" ".join(sys.argv[1:]) + "\\n")
-args = sys.argv[1:]
-def fixture_map(name):
-    path = os.environ.get(name, "")
-    if path and os.path.exists(path):
-        return json.load(open(path))
-    return {}
-if args[:2] == ["pane", "list"]:
-    fail = os.environ.get("HERDR_LIST_FAIL_FILE", "")
-    if fail and os.path.exists(fail):
-        print("herdr: pane list could not be read", file=sys.stderr)
-        sys.exit(1)
-    panes = json.load(open(os.environ["HERDR_PANES_FILE"]))
-    print(json.dumps({"result": {"panes": panes}}))
-elif args[:2] == ["pane", "read"]:
-    path = os.path.join(os.environ["HERDR_READS_DIR"], args[2].replace(":", "_") + ".txt")
-    sys.stdout.write(open(path).read() if os.path.exists(path) else ("\\u2500" * 40 + "\\n\\n" + "\\u2500" * 40 + "\\n"))
-elif args[:2] == ["pane", "process-info"]:
-    foreground = fixture_map("HERDR_FOREGROUND_FILE")
-    pane = args[args.index("--pane") + 1] if "--pane" in args else ""
-    entry = foreground.get(pane, {"argv0": "pi", "pid": 4242})
-    if entry == "unreadable":
-        print("herdr: process-info could not be read", file=sys.stderr)
-        sys.exit(1)
-    if isinstance(entry, str):
-        entry = {"argv0": entry, "pid": 4242}
-    print(json.dumps({"result": {"process_info": {"foreground_processes": [entry]}}}))
-elif args[:2] == ["pane", "run"]:
-    pane_id = args[2] if len(args) > 2 else ""
-    command = args[3] if len(args) > 3 else ""
-    fail_file = os.environ.get("HERDR_FAIL_RUN_FILE", "")
-    failing = []
-    if fail_file and os.path.exists(fail_file):
-        failing = [line.strip() for line in open(fail_file) if line.strip()]
-    if command != "/quit" and pane_id in failing:
-        print("herdr: pane run refused", file=sys.stderr)
-        sys.exit(1)
-    foreground = fixture_map("HERDR_FOREGROUND_FILE")
-    path = os.environ.get("HERDR_FOREGROUND_FILE", "")
-    if command == "/quit":
-        foreground[pane_id] = {"argv0": "zsh", "pid": 4242}
-    elif "project-manager" in command:
-        foreground[pane_id] = {"argv0": "pi", "pid": 4242}
-    if path:
-        json.dump(foreground, open(path, "w"))
-    print('{"result":{}}')
-else:
-    print('{"result":{}}')
-`;
-
+/** Stand-ins for the system's other edges: bd answers show and list from a scratch Beads state;
+ * ps answers a process start time from a fixture, as macOS `ps -o lstart=` prints it. The herdr
+ * stand-in is the shared tests/fixtures/herdr-stand-in.ts (fac-as77.127.4). */
 const bdStub = `#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -175,7 +123,7 @@ function makeMachine() {
 	mkdirSync(join(project, ".beads"), { recursive: true });
 	execFileSync("git", ["init", "-q", "-b", "main", project]);
 
-	for (const [name, body] of [["herdr", herdrStub], ["bd", bdStub], ["ps", psStub]] as const) {
+	for (const [name, body] of [["herdr", `#!/usr/bin/env python3\n${herdrStandIn}`], ["bd", bdStub], ["ps", psStub]] as const) {
 		const file = join(stubBin, name);
 		writeFileSync(file, body);
 		chmodSync(file, 0o755);
@@ -384,78 +332,121 @@ void test("a Manager started after the cutoff is left untouched and unnamed in e
 	assert.equal(result.stdout, "", "a fresh Manager is not named at all, focused, working or blocked, because it already runs the new code");
 });
 
-void test("each guard leaves its stale pane alone and names the reason: focused, typed text, blocked, a pi dialog, and a foreground that is not pi", () => {
+void test("a focused stale pane is left alone, naming its focus as the reason", () => {
 	const m = makeMachine();
 	const stale = m.cutoff - 7200;
-
-	const cases: Array<{ paneId: string; label: string; cwd: string; pid: number; foreground: string; read?: string; reason: RegExp; pane: Partial<Pane> }> = [
-		{ paneId: "w1:p1", label: "pm-repo", cwd: m.project, pid: 7201, foreground: "pi", reason: /focused/, pane: { focused: true } },
-		{ paneId: "w1:p2", label: "em-repo-fac-99", cwd: m.epicWorktree, pid: 7202, foreground: "pi", read: draftInEditor, reason: /typed text/, pane: {} },
-		{ paneId: "w1:p3", label: "eo-repo-fac-99", cwd: m.epicWorktree, pid: 7203, foreground: "pi", reason: /blocked/, pane: { agent_status: "blocked" } },
-		{ paneId: "w1:p4", label: "pm-other", cwd: m.project, pid: 7204, foreground: "pi", read: selectorDialog, reason: /dialog/, pane: {} },
-		{ paneId: "w1:p5", label: "em-repo-fac-98", cwd: m.epic98Worktree, pid: 7205, foreground: "vim", reason: /foreground process is not pi/, pane: {} },
-	];
-
-	const sessions: Record<string, string> = {};
-
-	for (const guardCase of cases) {
-		sessions[guardCase.paneId] = m.addSession(guardCase.cwd, `2026-12-20T01-00-00-000Z_${guardCase.paneId.replace(":", "-")}-session.jsonl`, "work", stale);
-		m.addPidRecord(guardCase.pid, stale);
-		m.setForeground(guardCase.paneId, guardCase.foreground, guardCase.pid);
-
-		if (guardCase.read) {
-			m.setRead(guardCase.paneId, guardCase.read);
-		}
-	}
-
-	m.setPanes(cases.map((guardCase) => managerPane({
-		pane_id: guardCase.paneId,
-		label: guardCase.label,
-		cwd: guardCase.cwd,
-		agent_session: { value: sessions[guardCase.paneId] },
-		...guardCase.pane,
-	})));
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", stale);
+	m.addPidRecord(7201, stale);
+	m.setForeground("w1:p1", "pi", 7201);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, focused: true, agent_session: { value: session } })]);
 
 	const result = m.run();
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.deepEqual(m.paneRuns(), [], `no guard pane is quit or started: ${m.paneRuns().join("; ")}`);
-
-	for (const guardCase of cases) {
-		const line = result.stdout.split("\n").find((each) => each.startsWith(`left-alone\t${guardCase.label}\t`));
-		assert.ok(line, `the output names ${guardCase.label} as left alone: ${result.stdout}`);
-		assert.match(line, guardCase.reason, `the reason for ${guardCase.label} is its own guard`);
-	}
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a focused pane");
+	assert.match(result.stdout, /^left-alone\tpm-repo\t.*focused/m, `the output names the pane left alone for its focus: ${result.stdout}`);
 });
 
-void test("a label a running Manager already carries in another pane leaves both panes alone, and the person's own unlabeled pi pane is never touched or named", () => {
+void test("a stale pane with typed text in its editor is left alone, naming the typed text as the reason", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.epicWorktree, "2026-12-20T01-00-00-000Z_em-session.jsonl", "work", stale);
+	m.addPidRecord(7202, stale);
+	m.setForeground("w1:p2", "pi", 7202);
+	m.setRead("w1:p2", draftInEditor);
+	m.setPanes([managerPane({ pane_id: "w1:p2", label: "em-repo-fac-99", cwd: m.epicWorktree, agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a pane holding a draft");
+	assert.match(result.stdout, /^left-alone\tem-repo-fac-99\t.*typed text/m, `the output names the typed text: ${result.stdout}`);
+});
+
+void test("a blocked stale pane is left alone, naming its blocked status as the reason", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.epicWorktree, "2026-12-20T01-00-00-000Z_eo-session.jsonl", "work", stale);
+	m.addPidRecord(7203, stale);
+	m.setForeground("w1:p3", "pi", 7203);
+	m.setPanes([managerPane({ pane_id: "w1:p3", label: "eo-repo-fac-99", cwd: m.epicWorktree, agent_status: "blocked", agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a blocked pane");
+	assert.match(result.stdout, /^left-alone\teo-repo-fac-99\t.*blocked/m, `the output names the blocked status: ${result.stdout}`);
+});
+
+void test("a stale pane showing a pi dialog is left alone, naming the dialog as the reason", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work", stale);
+	m.addPidRecord(7204, stale);
+	m.setForeground("w1:p4", "pi", 7204);
+	m.setRead("w1:p4", selectorDialog);
+	m.setPanes([managerPane({ pane_id: "w1:p4", label: "pm-other", cwd: m.project, agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a pane showing a dialog");
+	assert.match(result.stdout, /^left-alone\tpm-other\t.*dialog/m, `the output names the dialog: ${result.stdout}`);
+});
+
+void test("a stale pane whose foreground process is not pi is left alone, naming the foreground as the reason", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.epic98Worktree, "2026-12-20T01-00-00-000Z_em-session.jsonl", "work", stale);
+	m.addPidRecord(7205, stale);
+	m.setForeground("w1:p5", "vim", 7205);
+	m.setPanes([managerPane({ pane_id: "w1:p5", label: "em-repo-fac-98", cwd: m.epic98Worktree, agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a pane whose foreground is not pi");
+	assert.match(result.stdout, /^left-alone\tem-repo-fac-98\t.*foreground process is not pi/m, `the output names the foreground: ${result.stdout}`);
+});
+
+void test("a label a running Manager already carries in another pane leaves both panes alone, naming the other pane as the reason", () => {
 	const m = makeMachine();
 	const stale = m.cutoff - 7200;
 	const pmSession = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", stale);
 	m.addPidRecord(7301, stale);
 	m.addPidRecord(7302, stale);
-	m.addPidRecord(7303, stale);
 	m.setPanes([
 		managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: pmSession } }),
 		managerPane({ pane_id: "w1:p2", label: "pm-repo", cwd: m.project, agent_session: { value: pmSession } }),
-		managerPane({ pane_id: "w1:p3", label: "my-own-pi", cwd: m.project, agent_session: { value: pmSession } }),
 	]);
 	m.setForeground("w1:p1", "pi", 7301);
 	m.setForeground("w1:p2", "pi", 7302);
-	m.setForeground("w1:p3", "pi", 7303);
 
 	const result = m.run();
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.deepEqual(m.paneRuns(), [], "neither duplicate pane nor the person's pane is quit or started");
+	assert.deepEqual(m.paneRuns(), [], "neither duplicate pane is quit or started");
 	const leftAlone = result.stdout.split("\n").filter((line) => line.startsWith("left-alone\tpm-repo\t"));
 	assert.equal(leftAlone.length, 2, "both panes carrying the duplicated label are named");
 
 	for (const line of leftAlone) {
 		assert.match(line, /runs in another pane/, "the reason is the label another Manager runs under");
 	}
+});
 
-	assert.ok(!result.stdout.includes("my-own-pi"), "the person's own pane is not named");
+void test("the person's own unlabeled pi pane is never touched or named", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const pmSession = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", stale);
+	m.addPidRecord(7303, stale);
+	m.setPanes([managerPane({ pane_id: "w1:p3", label: "my-own-pi", cwd: m.project, agent_session: { value: pmSession } })]);
+	m.setForeground("w1:p3", "pi", 7303);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "the person's pane is not quit or started");
+	assert.equal(result.stdout, "", "the person's own pane is not named at all");
 });
 
 void test("when herdr's named session file does not stand the restart uses the latest session for the pane's kind and folder, and with none standing it starts fresh with no session", () => {

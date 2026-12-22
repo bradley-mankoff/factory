@@ -3809,20 +3809,19 @@ def restart_stale_managers(cutoff):
     the update (fac-as77.127.1). Its outcome lines become plain sentences here —
     which Managers restarted, which were left alone and why, and which could not
     restart — and none of them fails the update: with herdr unreadable it prints
-    one line saying no Manager was restarted because herdr could not be read,
-    whatever the helper could not run at all.
+    one line saying no Manager was restarted because herdr could not be read, the
+    helper's own herdr-unreadable line alone earning that sentence; a helper that
+    is missing, cannot execute or fails is named as the helper failure instead,
+    never as herdr unreadable.
     """
     helper = os.path.join(BIN, "restart-stale-managers")
-    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
-        print("factory: no Manager was restarted because herdr could not be read.", flush=True)
-        return
     try:
         done = subprocess.run([helper, "--cutoff", str(int(cutoff))], capture_output=True, text=True)
     except OSError:
-        print("factory: no Manager was restarted because herdr could not be read.", flush=True)
+        print("factory: no Manager was restarted because the stale Manager restart helper could not be run.", flush=True)
         return
     if done.returncode != 0:
-        print("factory: stale Managers could not be restarted, so none was restarted by this update.", flush=True)
+        print("factory: the stale Manager restart helper failed, so no Manager was restarted by this update.", flush=True)
         return
     for line in done.stdout.splitlines():
         parts = line.split("\t")
@@ -3836,7 +3835,7 @@ def restart_stale_managers(cutoff):
             print("factory: no Manager was restarted because herdr could not be read.", flush=True)
 
 
-def update_extensions(started_at=None):
+def update_extensions(started_at):
     """Refreshes the extensions every Manager and every Run uses, once, from here.
 
     The refresh lives in the factory family and nowhere else, beside the release
@@ -3893,7 +3892,7 @@ def update_extensions(started_at=None):
     done = subprocess.run([refresh_models])
     if done.returncode != 0:
         sys.exit(done.returncode if done.returncode > 0 else 1)
-    restart_stale_managers(started_at if started_at is not None else time.time())
+    restart_stale_managers(started_at)
 
 
 def update(argv):

@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeMac, pinnedValue, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
+import { herdrStandIn } from "./fixtures/herdr-stand-in.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The Factory root on the stand-in Mac, where install keeps its copies. */
@@ -144,11 +145,13 @@ const runUpdate = (
 	writeFileSync(join(root, "decoy-pi.log"), "");
 
 	// A stand-in herdr for the stale-Manager restart the update makes
-	// (fac-as77.127.1): pane listings, reads and process-info answer from fixture
-	// files beside the temporary HOME a test owns, a `/quit` takes pi out of a
-	// pane's foreground and a Manager start puts it back, and every call is
-	// logged, so a test reads the quit and the start command the update typed.
-	// Any other call (install's herdr integration among them) simply succeeds.
+	// (fac-as77.127.1): the one shared stand-in in tests/fixtures/herdr-stand-in.ts
+	// (fac-as77.127.4), answering pane listings, reads and process-info from fixture
+	// files beside the temporary HOME a test owns through the HERDR_* environment
+	// variables below, a `/quit` taking pi out of a pane's foreground and a Manager
+	// start putting it back, every call logged, so a test reads the quit and the
+	// start command the update typed. Any other call (install's herdr integration
+	// among them) simply succeeds.
 	const herdrPanesFile = join(root, "herdr-panes.json");
 	const herdrForegroundFile = join(root, "herdr-foreground.json");
 	const herdrReadsDir = join(root, "herdr-reads");
@@ -163,46 +166,7 @@ const runUpdate = (
 	}
 
 	writeFileSync(join(root, "herdr.log"), "");
-	stub(
-		join(dir, "herdr"),
-		[
-			"import json, os, sys",
-			`log = open(${JSON.stringify(join(root, "herdr.log"))}, "a")`,
-			String.raw`log.write(" ".join(sys.argv[1:]) + "\n"); log.close()`,
-			"args = sys.argv[1:]",
-			'if args[:2] == ["pane", "list"]:',
-			`    if os.path.exists(${JSON.stringify(join(root, "herdr-list-fails"))}):`,
-			'        print("herdr: pane list could not be read", file=sys.stderr); sys.exit(1)',
-			`    panes = json.load(open(${JSON.stringify(join(root, "herdr-panes.json"))}))`,
-			'    print(json.dumps({"result": {"panes": panes}}))',
-			'elif args[:2] == ["pane", "read"]:',
-			`    path = os.path.join(${JSON.stringify(join(root, "herdr-reads"))}, args[2].replace(":", "_") + ".txt")`,
-			String.raw`    sys.stdout.write(open(path).read() if os.path.exists(path) else ("\u2500" * 40 + "\n\n" + "\u2500" * 40 + "\n"))`,
-			'elif args[:2] == ["pane", "process-info"]:',
-			`    foreground = json.load(open(${JSON.stringify(join(root, "herdr-foreground.json"))}))`,
-			'    pane = args[args.index("--pane") + 1] if "--pane" in args else ""',
-			'    entry = foreground.get(pane, {"argv0": "pi", "pid": 4242})',
-			'    if isinstance(entry, str):',
-			'        entry = {"argv0": entry, "pid": 4242}',
-			'    print(json.dumps({"result": {"process_info": {"foreground_processes": [entry]}}}))',
-			'elif args[:2] == ["pane", "run"]:',
-			'    pane_id = args[2] if len(args) > 2 else ""',
-			'    command = args[3] if len(args) > 3 else ""',
-			`    failing = [line.strip() for line in open(${JSON.stringify(join(root, "herdr-fail-run.txt"))})] if os.path.exists(${JSON.stringify(join(root, "herdr-fail-run.txt"))}) else []`,
-			'    if command != "/quit" and pane_id in failing:',
-			'        print("herdr: pane run refused", file=sys.stderr); sys.exit(1)',
-			`    foreground = json.load(open(${JSON.stringify(join(root, "herdr-foreground.json"))}))`,
-			'    if command == "/quit":',
-			'        foreground[pane_id] = {"argv0": "zsh", "pid": 4242}',
-			'    elif "project-manager" in command:',
-			'        foreground[pane_id] = {"argv0": "pi", "pid": 4242}',
-			`    json.dump(foreground, open(${JSON.stringify(join(root, "herdr-foreground.json"))}, "w"))`,
-			String.raw`    print("{\"result\":{}}")`,
-			"else:",
-			String.raw`    print("{\"result\":{}}")`,
-		].join("\n"),
-		"/usr/bin/env python3",
-	);
+	stub(join(dir, "herdr"), herdrStandIn, "/usr/bin/env python3");
 	// The pi log holds every call install made; clear it so a test reads only the
 	// calls the refresh itself made.
 	writeFileSync(mac.logs.pi, "");
@@ -210,7 +174,18 @@ const runUpdate = (
 	return spawnSync(factoryCommand(mac), args, {
 		cwd: cwd ?? mac.home,
 		encoding: "utf8",
-		env: { ...mac.env, PATH: `${dir}:${mac.env.PATH}`, FACTORY_UPDATE_RUNS: fixture, ...extraEnv },
+		env: {
+			...mac.env,
+			PATH: `${dir}:${mac.env.PATH}`,
+			FACTORY_UPDATE_RUNS: fixture,
+			HERDR_LOG: join(root, "herdr.log"),
+			HERDR_PANES_FILE: herdrPanesFile,
+			HERDR_READS_DIR: herdrReadsDir,
+			HERDR_FOREGROUND_FILE: herdrForegroundFile,
+			HERDR_LIST_FAIL_FILE: join(root, "herdr-list-fails"),
+			HERDR_FAIL_RUN_FILE: join(root, "herdr-fail-run.txt"),
+			...extraEnv,
+		},
 	});
 };
 
@@ -435,6 +410,24 @@ void test("with herdr unreadable, factory update still installs and succeeds and
 		const saying = result.stdout.split("\n").filter((line) => line.includes("no Manager was restarted because herdr could not be read"));
 		assert.equal(saying.length, 1, `one line says no Manager was restarted because herdr could not be read: ${result.stdout}`);
 		assert.equal(herdrCalls(mac).filter((call) => call.startsWith("pane run ")).length, 0, "nothing was restarted");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("with the stale Manager restart helper missing, factory update --extensions still succeeds and names the helper, not herdr, as what could not run", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		installRelease(mac, "1.0", releases);
+		rmSync(join(factoryRoot(mac), "bin", "restart-stale-managers"));
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /stale Manager restart helper/, `the output names the helper that could not run: ${result.stdout}`);
+		assert.doesNotMatch(result.stdout, /no Manager was restarted because herdr could not be read/, "a missing helper is never blamed on herdr");
 	} finally {
 		cleanUp(mac, releases);
 	}
