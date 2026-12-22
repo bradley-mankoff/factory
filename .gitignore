@@ -6,5 +6,7 @@
 .beads/proxieddb/
 *.gate.lock*
 
-# Build tooling installs here; install.sh never ships it (fac-edy).
-node_modules/
+# Build tooling installs here; install.sh never ships it (fac-edy). The rule carries no
+# trailing slash, so it matches the shared install's node_modules link as well as a private
+# install folder (fac-as77.129.2).
+node_modules
