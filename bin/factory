@@ -119,7 +119,9 @@ one exists, reopening the Ask. A GM-marked answer is a Bead Ask's answer only:
 the GM answers no Human gate under a grant (fac-as77.31.7).
 
 `factory acted [--all] <bead id> [--close "<reason>"]` is the Manager's one explicit
-"I have acted on this answer", run in the project's folder like `factory answer`. It refuses,
+"I have acted on this answer", run in the project's folder like `factory answer`. An Ask is
+open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that
+label for `answered`, and done once its Manager runs `factory acted`. It refuses,
 writing nothing, a Bead carrying no `answered` label: a mistyped id never closes or changes
 the wrong Bead, not even with --close. The answers it marks are the answer comments on the
 Bead ("The Human's answer, <date>: ..." and the GM's form) that no genuine acted-on comment
@@ -147,6 +149,11 @@ comment naming an answer present is refused with nothing written. It never touch
 one leaves it closed. Nothing else ever marks an
 answer acted on: not the Bead closing, not a comment saying the work was done, not a Notice
 delivered, not time passing, so an answer nobody acted on stays listed even on a closed Bead.
+A Manager that instead closes the Bead with `bd close`, or with `bd update` and `--status
+closed`, while an answered Ask still stands gets one line in that command's output in its own
+conversation, naming the Bead, the Ask's kind and `factory acted <bead id>`; nothing is
+refused or cleared there, and `factory asks` keeps listing the Ask until the Manager runs
+`factory acted` (fac-as77.126.2).
 
 `factory land <epic id>` lands a finished Epic on the project's landing branch (its
 `FACTORY_LANDING_BRANCH` in .archon/.env where it names one, else develop where it has
