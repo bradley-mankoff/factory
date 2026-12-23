@@ -74,23 +74,24 @@
 # kept, so no caller but a Factory helper that derived the pane can use it.
 #
 # --accumulated is the same kind of helper flag, for the GM's second file
-# (fac-as77.31.5): bin/factory passes it with --known when work reaches main, and
-# bin/report-pm when a Project Manager's request to another one was left or kept,
-# so the dated line goes to gm.accumulated beside the GM's Notice file instead of
-# into it. No Notice reader reads that file: the GM's session is handed its lines
-# when the person next sends the GM a message, and the file is emptied as they are
-# handed over (project-manager/notices.ts). --accumulated goes with --known alone
-# and never with --held, so one line is kept one way only and a hand-typed
+# (fac-as77.31.5): bin/factory passes it with --known when work reaches main while
+# its setting is on, and bin/report-pm when a Project Manager's request to another
+# one was left or kept while GM_PM_REQUEST is on or absent (fac-as77.125.3), so the
+# dated line goes to gm.accumulated beside the GM's Notice file instead of into it.
+# No Notice reader reads that file: the GM's session is handed its lines when the
+# person next sends the GM a message, and the file is emptied as they are handed
+# over (project-manager/notices.ts). --accumulated goes with --known alone and
+# never with --held, so one line is kept one way only and a hand-typed
 # --accumulated keeps nothing.
 #
 # --kept is the same kind of helper flag, for the GM's kept-for-catch-up store
-# (fac-as77.125.1): bin/factory passes it with --known while a governed kind's
-# setting is off, so the dated line goes to gm.kept beside the GM's Notice file
-# instead of into it or into gm.accumulated. No Notice reader reads that store
-# and no ordinary message hands it over: the GM takes it only when the person
-# asks to be caught up. --kept goes with --known alone and never with --held
-# or --accumulated, so one line is kept one way only and a hand-typed --kept
-# keeps nothing.
+# (fac-as77.125.1): bin/factory and bin/report-pm pass it with --known while a
+# governed kind's setting is off, so the dated line goes to gm.kept beside the
+# GM's Notice file instead of into it or into gm.accumulated. No Notice reader
+# reads that store and no ordinary message hands it over: the GM takes it only
+# when the person asks to be caught up. --kept goes with --known alone and never
+# with --held or --accumulated, so one line is kept one way only and a hand-typed
+# --kept keeps nothing.
 #
 # The line is dated so a Notice says when it was sent, and it stays one line because
 # the package delivers one line as one Notice: a line break in the message becomes a
@@ -124,7 +125,7 @@ done
 	exit 2
 }
 [ -z "$kept" ] || [ -n "$known" ] || {
-	echo "tell-pm: --kept goes with --known (only bin/factory passes --kept, and it passes --known too), so no line was kept." >&2
+	echo "tell-pm: --kept goes with --known (only bin/factory and bin/report-pm pass --kept, and they pass --known too), so no line was kept." >&2
 	exit 2
 }
 { [ -z "$held" ] || [ -z "$accumulated" ]; } || {
