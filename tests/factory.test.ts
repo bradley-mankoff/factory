@@ -603,6 +603,7 @@ void test("factory ask writes one line to the GM's Notice file naming the projec
 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
+		assert.doesNotMatch(result.stdout, /kept for the catch-up/, "the command does not say the line was kept while the setting is on");
 		assert.equal(mac.kept(), "", "nothing is kept for the catch-up while the setting is on");
 
 		const lines = mac.notice("gm").split("\n").filter(Boolean);
@@ -633,6 +634,7 @@ void test("factory ask warns and ends well when the GM's Notice cannot be left, 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.doesNotMatch(result.stdout, /kept for the catch-up/, "nothing claims the line was kept");
 		assert.match(result.stderr, /could not tell gm/, "the command warns that the GM was not told");
 		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the GM event is attempted");
 		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
@@ -645,7 +647,9 @@ void test("factory ask keeps the new question for the catch-up and leaves no GM 
 	// The setting ships off: a Profile naming no GM_NEW_QUESTION keeps the one dated
 	// line in the kept-for-catch-up store (gm.kept, beside the GM's Notice file) and
 	// leaves nothing in the Notice file, so no GM turn is woken (fac-as77.125.1). The
-	// Ask itself, its label and the pane words behave as they always have.
+	// Ask itself and its label behave as they always have, the pane words still print,
+	// and the success words say the line was kept for the catch-up, as factory stuck's
+	// do while the setting is off (fac-as77.125.10).
 	const mac = makeMac();
 
 	try {
@@ -654,6 +658,7 @@ void test("factory ask keeps the new question for the catch-up and leaves no GM 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.match(result.stdout, /kept for the catch-up/, "the command says the line was kept for the catch-up");
 		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
 		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
 
@@ -669,8 +674,9 @@ void test("factory ask keeps the new question for the catch-up and leaves no GM 
 
 void test("factory ask keeps the new question for the catch-up when the new-question setting names no", () => {
 	// The shipped off value keeps the same way the absent key does: one dated line in
-	// the kept store, nothing in the GM's Notice file, and the Ask recorded as always
-	// (fac-as77.125.1).
+	// the kept store, nothing in the GM's Notice file, the Ask recorded as always, and
+	// the success words saying the line was kept for the catch-up (fac-as77.125.1,
+	// fac-as77.125.10).
 	const mac = makeMac();
 
 	try {
@@ -679,6 +685,7 @@ void test("factory ask keeps the new question for the catch-up when the new-ques
 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /kept for the catch-up/, "the command says the line was kept for the catch-up");
 		assert.equal(mac.notice("gm"), "", "nothing is left in the GM's Notice file");
 		const lines = mac.kept().split("\n").filter(Boolean);
 		assert.equal(lines.length, 1, "the kept event is one line");
@@ -703,6 +710,7 @@ void test("factory ask warns and ends well when the line cannot be kept for the 
 		const result = mac.run(["ask", "fac-1", "decision", "Should the total round up?"], repo);
 		assert.equal(result.status, 0, result.stderr);
 		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.doesNotMatch(result.stdout, /kept for the catch-up/, "nothing claims the line was kept");
 		assert.match(result.stderr, /could not keep the line for the catch-up/, "the command warns that the line was not kept");
 		assert.deepEqual(mac.calls()[0].slice(0, 3), ["comments", "add", "fac-1"], "the Ask is recorded before the line is kept");
 		assert.deepEqual(mac.calls()[1], ["label", "add", "fac-1", "waiting-on-human"], "the Bead waits on the Human");
@@ -2764,6 +2772,24 @@ void test("factory ask records a gate's question on the Bead without the waiting
 		assert.equal(lines[0], "Ask: gate", "the comment names the gate");
 		assert.match(lines[1], /^Asked: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the record is dated");
 		assert.equal(lines[2], "Question: Taste and fit: does the total widget look right?");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory ask says a gate's line was kept for the catch-up while the new-question setting is absent", () => {
+	// A gate takes its own success words, apart from every other kind's, so the kept
+	// words are checked for it too (fac-as77.125.10).
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+
+		const result = mac.run(["ask", "fac-1", "gate", "Taste and fit: does the total widget look right?"], repo);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /show the question in full in the pane/, "the command still says to show the question in full");
+		assert.match(result.stdout, /kept for the catch-up/, "a gate's Ask also says the line was kept for the catch-up");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

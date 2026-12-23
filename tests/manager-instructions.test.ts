@@ -652,7 +652,7 @@ void test("the Notices extension's comment names the settings that send landings
 
 void test("bin/factory's comments name the settings that route a new question and a work-reached-main line (fac-as77.125.6)", () => {
 	const factory = readFileSync(join(root, "bin", "factory"), "utf8");
-	const askCall = factory.indexOf("\n    tell_gm_of_new_ask(record)");
+	const askCall = factory.indexOf("\n    kept_for_catchup = tell_gm_of_new_ask(record)");
 	assert.ok(askCall >= 0, "bin/factory tells the GM of a new Ask at its call site");
 	const askComment = factory.slice(Math.max(0, askCall - 600), askCall);
 	assert.match(askComment, /GM_NEW_QUESTION/, "bin/factory's call-site comment names GM_NEW_QUESTION");

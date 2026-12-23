@@ -1045,7 +1045,10 @@ def tell_gm_of_new_ask(record):
     so a failure here is a warning, never the command's failure: `factory ask` ends well
     and still prints that the question must be shown in full in the pane, so a Manager
     seeing the warning never retries into a duplicate Ask. The GM still meets the
-    question on a fresh read of the board when the person next talks to it.
+    question on a fresh read of the board when the person next talks to it. True only
+    when the line was kept for the catch-up, so `factory ask` can say so in its success
+    words as `factory stuck` does while its setting is off (fac-as77.125.10); False
+    when the line was left in the GM's Notice file, or could not be left or kept.
     """
     notice = (
         f"New question waiting on the person in {record['project']} "
@@ -1054,15 +1057,18 @@ def tell_gm_of_new_ask(record):
     if gm_kind_on("GM_NEW_QUESTION"):
         left = tell_gm(notice)
         failure = "bin/tell-pm could not tell gm, so the GM has not heard of it yet"
+        kept = False
     else:
         left = keep_gm_line_for_catchup(notice)
         failure = (
             "bin/tell-pm could not keep the line for the catch-up, so the line has not been kept yet"
         )
+        kept = left
     if not left:
         sys.stderr.write(
             f"factory: warning: {record['bead']} is now an Ask waiting on the Human, but {failure}\n"
         )
+    return kept
 
 
 def tell_gm_of_work_reaching_main(line):
@@ -1293,9 +1299,13 @@ def ask(argv):
     # Where GM_NEW_QUESTION sends the line is that function's call: the GM's Notice file
     # while on, so it hears of the new question between the person's messages to it, and
     # gm.kept, the kept-for-catch-up store, while off, its shipped default.
-    tell_gm_of_new_ask(record)
+    kept_for_catchup = tell_gm_of_new_ask(record)
     # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
+    # A line kept for the catch-up says so here too, for a gate's question and every
+    # other kind alike, the way factory stuck's words do (fac-as77.125.10).
     delivery = "show the question in full in the pane."
+    if kept_for_catchup:
+        delivery += " The line was kept for the catch-up."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
         # `factory asks` read a second, stale copy of the same gate.
