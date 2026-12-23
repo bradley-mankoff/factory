@@ -219,14 +219,15 @@ void test("the Epic Manager file leaves a stale main checkout alone but settles 
 	assert.doesNotMatch(text, /so you never `git pull` after a landing yourself/, "no sentence forbids the pull its own worktree needs");
 });
 
-void test("the GM file holds only Mac-wide work and reads no Runs or pieces", () => {
+void test("the GM file holds only Mac-wide work and reads no Run's work or pieces beyond the status reads", () => {
 	const text = flat(gm());
 	assert.match(text, /What the person must see is what waits on them/, "the GM's own list of what the person must see, which the shared file does not give");
 	assert.match(text, /roadmap/, "the roadmap");
 	assert.match(text, /route an idea/i, "routing Ideas");
 	assert.match(text, /gm-council/, "councils");
 	assert.match(text, /each time you are prompted/, "a fresh read of the board on each prompt");
-	assert.doesNotMatch(text, /archon workflow runs/, "the GM reads no Runs");
+	assert.match(text, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/, "the GM file names the two filtered status reads, archon workflow runs --status running and --status paused in a project's folder");
+	assert.doesNotMatch(text, /archon workflow get/, "the GM reads no Run's work");
 	assert.doesNotMatch(text, /Writing Workflows/, "the GM file carries no building guide");
 });
 
