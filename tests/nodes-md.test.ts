@@ -210,6 +210,11 @@ void test("the router and NODES.md describe a build's check_command as the scope
 		assert.match(text, /check_command/, `${where} names check_command`);
 		assert.match(text, /scoped check/, `${where} calls check_command the scoped check`);
 		assert.match(text, /recheck[^.]*landing[^.]*FACTORY_CHECK/i, `${where} puts recheck and the landing on the full FACTORY_CHECK`);
+		assert.match(text, /shared-deps/, `${where} prepares a Node project's dependencies through bin/shared-deps`);
+		assert.match(text, /root `package-lock\.json`/, `${where} scopes the helper to a project with a root lockfile`);
+		assert.match(text, /empties the shared install/, `${where} says an installer over the link empties the shared install`);
+		assert.match(text, /rekeys[^.]*when the lockfile changes/, `${where} rekeys through the helper when the lockfile changes`);
+		assert.match(text, /does not fit[^.]*keeps? (its|the)[^.]*install/, `${where} keeps today's install where the helper does not fit`);
 	}
 });
 

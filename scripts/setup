@@ -280,14 +280,16 @@ github_step() {
 # what each one does, so the person choosing its model knows which job they are setting.
 role_purpose() {
 	case "$1" in
-	pm) echo "routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too" ;;
+	pm) echo "routes new work and plans any Epic with no Owner" ;;
 	em) echo "builds one Epic, starting its Runs" ;;
+	eo) echo "plans one Epic and starts its Epic Manager" ;;
 	gm) echo "looks after the whole Mac: admin, the roadmap and questions about the Factory" ;;
 	work) echo "builds each Bead" ;;
 	spec-review) echo "checks that a Run did what its Bead asked" ;;
 	standards-review) echo "checks a Run against the coding standards, and fixes what it finds" ;;
 	demo) echo "records a demo of the change working" ;;
 	scout) echo "looks up one question and hands back a short answer" ;;
+	watchdog) echo "reads a fault the watchdog cannot classify and decides whose it is" ;;
 	esac
 }
 
@@ -654,7 +656,7 @@ addon_reason() {
 	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
-	login-jobs) echo "starts the herdr server and the Beads board at login, and refreshes both model catalogs hourly" ;;
+	login-jobs) echo "starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes (its only model call the triage agent it hands an unnamed fault to)" ;;
 	pi-herdr-ding) echo "a sound when a pane waits for you" ;;
 	pi-soft-delete) echo "keeps what a destructive command would destroy, then lets it run" ;;
 	herdr-click-open) echo "control-click a link in a pane to open it beside the conversation" ;;

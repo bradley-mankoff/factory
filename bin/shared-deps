@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Prepares one worktree's Node dependencies from a single shared install per project
+and lockfile (fac-as77.129.1).
+
+    shared-deps [<worktree>]
+
+`<worktree>` defaults to the current folder. Given a worktree with a root
+package-lock.json beside a root package.json, the helper keys one shared install by the
+hash of that lockfile, that manifest, a root `.npmrc` when one stands, and the Node
+version on PATH, builds the install at
+most once per key under the git common directory every worktree of the project shares
+(`shared-deps/<key>` there), and links the worktree's `node_modules` to it. An install
+runs with `npm ci --ignore-scripts` in a temporary sibling folder and is published by
+rename, so a builder that dies leaves only that sibling behind; the builder holds an
+exclusive flock on the key's lock file for the build, which the operating system frees
+when the builder dies, and a prepare that waits on the lock finds the published install
+and builds nothing. A successful `npm ci` that creates no `node_modules` — a lockfile
+naming no dependencies, where a private install creates none either — is an empty
+install, not a failure: the helper makes the folder, marks it complete and publishes it
+like any other. Prepares of one worktree serialize on a per-worktree lock in the shared
+store, held from the git verdict for the link through linking it, so two prepares racing
+on the same worktree cannot pull a standing install out from under each other; replacing
+what stands at `node_modules` also tolerates a rival's removal. The link is made
+invisible to git before it is relied on: the helper
+ensures `/node_modules` stands in the shared exclude file (`info/exclude` in the git
+common directory, which every worktree reads), because the usual ignore rule with a
+trailing slash does not match a link, and then asks git itself whether a `node_modules`
+link is ignored, because a later negation in that file or a tracked `.gitignore`
+negation, which outranks the exclude file, can leave the link visible however the
+exclude reads. The question is asked of the link before anything standing there is
+destroyed: where a private install folder stands, git would read the path as that
+folder and a directory-only rule last in a tracked `.gitignore` would answer for the
+folder while answering nothing for the link, so the folder is renamed aside under a
+probe name beside it, git is asked with nothing standing at `node_modules` (which it
+reads as a path that is not a folder, as it reads a link), and the folder is renamed
+back before the verdict is used. Nothing is deleted at the gate; the standing folder
+is removed only later, when the link replaces it after a successful build.
+
+The helper owns the link's lifecycle. To change what a worktree points at it removes the
+link itself, never the install the link pointed at, because an installer run over a link
+empties the shared target out from under every other worktree reading it; installs go
+through this helper, never around it. Removing a worktree likewise removes only its
+link, and the shared install stays for its neighbours. Nothing here ever deletes a
+shared install.
+
+Where sharing does not fit — no root lockfile or no root manifest, a root manifest
+naming workspaces or a local `file:`/`link:`/`portal:` dependency, a lockfile carrying
+such a spec or a link entry (whose relative links cannot survive the build folder and
+the rename into the shared install), a manifest or lockfile that cannot be read as
+JSON, no git common directory, no Node to key by, or git does not ignore the link —
+the helper steps aside: it removes a standing `node_modules` link only where
+that link is one it manages — a symlink resolving into this project's
+`shared-deps` store under the git common directory, and not tracked in git —
+builds nothing, links nothing, and exits 0, leaving today's private
+install to the caller. A foreign link, a tracked link or folder, and any real
+folder standing at `node_modules` are left exactly as the helper found them on
+every step-aside path, because they are not the helper's to remove. A failed
+`npm ci` exits nonzero and leaves any previous link standing untouched.
+"""
+
+# Deferred annotations keep `Path | None` and `list[str]` here from being evaluated at
+# import, so the helper runs under the stock macOS Python 3.9 that sibling helpers run
+# under when Node stands ahead of a newer Python on PATH.
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MARKER = ".shared-deps-complete"
+# Forms that match a root node_modules link itself. The trailing-slash forms
+# (node_modules/, /node_modules/) are absent on purpose: a directory-only rule
+# does not match a link, so a link covered only by those still shows in git status.
+COVERING = {"node_modules", "/node_modules", "**/node_modules"}
+# Dependency specs that name a folder beside the project. A shared install copies only
+# the root manifest and lockfile into its build folder and is then renamed under the
+# git common directory, so a relative link named by one of these cannot survive it.
+LOCAL_SPEC_PREFIXES = ("file:", "link:", "portal:")
+
+
+def exclude_covers(lines: list[str]) -> bool:
+    """Whether shared exclude lines leave a root node_modules link covered.
+
+    Lines are read in order, as git reads them: a later pattern overrides an
+    earlier one, so a later negation of node_modules uncovers the link even
+    though an earlier covering form stands. A trailing-slash form matches only
+    a directory and never this link, so it neither covers nor uncovers it.
+    """
+    covered = False
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:].strip() if negated else line
+        if pattern in COVERING:
+            covered = not negated
+    return covered
+
+
+def run_command(command: list[str]) -> subprocess.CompletedProcess[str] | None:
+    """A command run with its output captured, or None where the command itself
+    cannot be run (no such program). Callers turn None into their own safe
+    answer, so one missing program never crashes the helper."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+
+
+def is_tracked_node_modules(worktree: Path) -> bool:
+    """Whether git tracks `node_modules` here, link or folder.
+
+    Tracked content is the project's, not the helper's: deleting or replacing
+    it would leave git status dirty with work the helper has no business
+    doing, so a tracked `node_modules` is preserved exactly as found.
+    """
+    result = run_command(
+        ["git", "-C", str(worktree), "ls-files", "--error-unmatch", "--", "node_modules"]
+    )
+    return result is not None and result.returncode == 0
+
+
+def is_managed_link(worktree: Path, common: Path | None) -> bool:
+    """Whether the standing `node_modules` link is one this helper manages: a
+    symlink resolving into this project's `shared-deps` store under the git
+    common directory, and not tracked in git. A link to any other folder is
+    foreign — someone else's arrangement the helper must not undo — and a
+    tracked link, even one pointing into the store, is content git owns."""
+    if common is None:
+        return False
+    link = worktree / "node_modules"
+    if not link.is_symlink():
+        return False
+    resolved = Path(os.path.realpath(link))
+    store = Path(os.path.realpath(common / "shared-deps"))
+    if resolved != store and store not in resolved.parents:
+        return False
+    return not is_tracked_node_modules(worktree)
+
+
+def remove_link(worktree: Path, common: Path | None = None) -> None:
+    """Removes the worktree's `node_modules` link itself, only where the helper
+    manages that link.
+
+    Stepping aside therefore leaves whatever stands at `node_modules` exactly
+    as found, except a managed, untracked link into the shared store, whose
+    removal protects the shared install from a private installer run over it.
+    The common directory is worked out here where the caller has not already
+    done so, so the early step-aside paths, which step aside before any other
+    git work, preserve foreign and tracked links too. Removing a link never
+    follows it to its target.
+    """
+    if common is None:
+        common = git_common_dir(worktree)
+    if not is_managed_link(worktree, common):
+        return
+    try:
+        (worktree / "node_modules").unlink()
+    except OSError:
+        pass
+
+
+def git_common_dir(worktree: Path) -> Path | None:
+    """The git common directory for a worktree, or None where git knows none."""
+    result = run_command(["git", "-C", str(worktree), "rev-parse", "--git-common-dir"])
+    if result is None or result.returncode != 0:
+        return None
+    shown = result.stdout.strip()
+    if not shown:
+        return None
+    common = Path(shown)
+    if not common.is_absolute():
+        common = worktree / common
+    common = Path(os.path.normpath(common))
+    return common if common.is_dir() else None
+
+
+def ensure_exclude(common: Path) -> bool:
+    """Ensures the shared exclude file covers a root node_modules link.
+
+    Returns False when the file cannot be read or written so the link cannot be kept
+    out of git status, in which case the caller steps aside instead of linking.
+    """
+    exclude = common / "info" / "exclude"
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        data = exclude.read_bytes() if exclude.is_file() else b""
+        lines = data.decode(encoding="utf-8", errors="replace").splitlines()
+        if exclude_covers(lines):
+            return True
+        needs_newline = bool(data) and not data.endswith(b"\n")
+        with exclude.open("a", encoding="utf-8") as handle:
+            if needs_newline:
+                handle.write("\n")
+            handle.write("/node_modules\n")
+        reread = exclude.read_text(encoding="utf-8", errors="replace").splitlines()
+        return exclude_covers(reread)
+    except OSError:
+        return False
+
+
+def node_version() -> str | None:
+    """The Node version that would build the install, or None where node is absent."""
+    result = run_command(["node", "--version"])
+    if result is None:
+        return None
+    shown = result.stdout.strip()
+    return shown if result.returncode == 0 and shown else None
+
+
+def parse_json(document: Path) -> object | None:
+    """The JSON a manifest or lockfile holds, or None where it cannot be read as JSON.
+
+    Decoding is utf-8-sig, so a byte-order mark npm accepts does not defeat the read;
+    every read of the manifest or lockfile goes through here, so no read of either
+    guesses under a different decoding. None is the caller's signal to step aside:
+    an unreadable document names neither workspaces nor local dependencies
+    reliably, and npm ci in the caller's own folder remains the judge of it.
+    """
+    try:
+        return json.loads(document.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        # Recursion exhaustion while parsing counts as unreadable too: a
+        # document nested deeper than the parser's stack names nothing
+        # reliably, and stepping aside leaves npm ci to judge it.
+        return None
+
+
+def has_workspaces(parsed: object) -> bool:
+    """Whether the root manifest names workspaces, in either form npm accepts: a list
+    of workspace folders or an object holding that list."""
+    return isinstance(parsed, dict) and "workspaces" in parsed
+
+
+def walk_document(value: object) -> Iterator[object]:
+    """Every value inside a parsed manifest or lockfile, the document itself first.
+
+    The walk is iterative, its stack a list rather than the call stack, so a
+    document nested thousands of objects deep is read to its leaf instead of
+    dying with a RecursionError where a recursive walk would run out.
+    """
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        yield current
+        if isinstance(current, dict):
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
+def contains_local_spec(value: object) -> bool:
+    """Whether any string inside a parsed manifest or lockfile is a local dependency
+    spec — a `file:`, `link:` or `portal:` value, wherever it stands."""
+    return any(
+        isinstance(node, str) and node.startswith(LOCAL_SPEC_PREFIXES)
+        for node in walk_document(value)
+    )
+
+
+def contains_link_entry(value: object) -> bool:
+    """Whether any object inside a parsed lockfile is a link entry (`"link": true`),
+    the lockfile's own spelling of a dependency resolved to a folder beside the
+    project rather than to a registry copy."""
+    return any(
+        isinstance(node, dict) and node.get("link") is True
+        for node in walk_document(value)
+    )
+
+
+def git_check_ignore(worktree: Path) -> bool:
+    """Whether git, asked in this worktree, ignores `node_modules` as it now
+    stands there — or, where nothing stands there, as a path that is not a
+    folder, which is how git reads the link this helper would leave. The path
+    is named without a trailing slash."""
+    result = run_command(
+        ["git", "-C", str(worktree), "check-ignore", "-q", "--", "node_modules"]
+    )
+    return result is not None and result.returncode == 0
+
+
+def git_ignores_node_modules(worktree: Path) -> bool:
+    """Whether git itself would ignore a `node_modules` link in this worktree,
+    asked of git rather than of the exclude file's lines: a later negation
+    there, or a tracked `.gitignore` negation that outranks the exclude file,
+    leaves the link showing in git status however the exclude reads alone.
+
+    The verdict must be git's verdict for the link, taken before anything
+    standing at `node_modules` is destroyed. A link, a plain file and an
+    absent path are all paths that are not a folder, so git answers for the
+    link itself while any of them stands. A real folder standing there —
+    today's private install, the normal first-prepare state — is read by git
+    as a folder, and a directory-only rule last in a tracked `.gitignore`
+    (`!/node_modules` then `node_modules/`) then answers for the folder while
+    the link that would replace it shows in git status. So where a real
+    folder stands, it is renamed aside under a probe name beside it, git is
+    asked with nothing standing at `node_modules`, and the folder is renamed
+    back before the verdict is used, whatever git answered: nothing is
+    deleted at the gate, a folder that must stand is restored exactly as
+    found for the step-aside that follows, and the folder is removed only
+    later when the link replaces it. Where the folder cannot be renamed
+    aside, git's verdict for the link cannot be asked, so the answer is
+    False and the caller steps aside leaving the folder untouched."""
+    link = worktree / "node_modules"
+    if not link.is_dir() or link.is_symlink():
+        return git_check_ignore(worktree)
+    probe = worktree / f".node_modules.shared-deps-probe-{os.getpid()}"
+    if probe.is_symlink() or probe.exists():
+        return False
+    try:
+        os.rename(link, probe)
+    except OSError:
+        return False
+    restored = False
+    try:
+        ignored = git_check_ignore(worktree)
+    finally:
+        try:
+            os.rename(probe, link)
+            restored = True
+        except OSError:
+            pass
+    # Only a verdict taken with the standing folder restored is usable: a
+    # folder that could not be put back has not been left as found, and the
+    # caller must step aside rather than proceed over whatever now stands
+    # at the path.
+    return ignored and restored
+
+
+def install_key(lockfile: Path, manifest: Path, version: str, npmrc: Path | None) -> str:
+    """The shared install's key: the hash of the lockfile, its manifest, a root
+    `.npmrc` when one stands, and the Node version, so two branches with the same
+    pins share an install and any changed pin, manifest, `.npmrc` or Node gets a
+    different one."""
+    digest = hashlib.sha256()
+    for part in (lockfile.read_bytes(), manifest.read_bytes(), version.encode()):
+        digest.update(part)
+        digest.update(b"\0")
+    if npmrc is None:
+        digest.update(b"no .npmrc\0")
+    else:
+        digest.update(b".npmrc\0")
+        digest.update(npmrc.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def is_complete(target: Path) -> bool:
+    """Whether a published shared install stands at its key: the marker the builder
+    writes inside the install before publishing it by rename."""
+    return (target / MARKER).is_file()
+
+
+def build_install(base: Path, key: str, worktree: Path) -> bool:
+    """Builds the shared install for one key under its lock, or reuses the published
+    one a racing prepare built while this one waited. False when npm ci fails."""
+    target = base / key
+    if is_complete(target):
+        return True
+    lock_handle = open(base / f"{key}.lock", "a+")
+    try:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX)
+        if is_complete(target):
+            return True
+        build_dir = base / f".build-{key}-{os.getpid()}"
+        shutil.rmtree(build_dir, ignore_errors=True)
+        build_dir.mkdir(parents=True)
+        try:
+            shutil.copyfile(worktree / "package.json", build_dir / "package.json")
+            shutil.copyfile(worktree / "package-lock.json", build_dir / "package-lock.json")
+            npmrc = worktree / ".npmrc"
+            if npmrc.is_file():
+                shutil.copyfile(npmrc, build_dir / ".npmrc")
+            result = subprocess.run(["npm", "ci", "--ignore-scripts"], cwd=build_dir, check=False)
+            if result.returncode != 0:
+                return False
+            built = build_dir / "node_modules"
+            # A lockfile naming no dependencies installs successfully and creates no
+            # folder, exactly as a private npm ci leaves none. That is an empty
+            # install, not a failed build, so make the folder before marking and
+            # publishing it rather than failing a caller today's private install
+            # would have satisfied.
+            built.mkdir(parents=True, exist_ok=True)
+            (built / MARKER).write_text(f"{key}\n", encoding="utf-8")
+            try:
+                os.rename(built, target)
+            except OSError:
+                if not is_complete(target):
+                    raise
+            return is_complete(target)
+        finally:
+            shutil.rmtree(build_dir, ignore_errors=True)
+    finally:
+        release_lock(lock_handle)
+
+
+def worktree_lock(base: Path, worktree: Path):
+    """The exclusive lock serializing prepares of one worktree, held from git's
+    verdict for the link through linking it.
+
+    Two prepares racing on the same worktree otherwise pull the same standing
+    install out from under each other — one removing the folder the other is
+    removing, probing or renaming — and one of them dies with a missing-path
+    error for a race it did not cause. The lock file stands in the shared store
+    for a key made from the worktree's own path, so prepares of different
+    worktrees never wait on each other here (they still share the per-key build
+    lock), and the operating system frees the lock when a holder dies, as it
+    frees the build lock."""
+    digest = hashlib.sha256(os.path.realpath(worktree).encode()).hexdigest()
+    handle = open(base / f".worktree-{digest}.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    except OSError:
+        handle.close()
+        raise
+    return handle
+
+
+def release_lock(handle) -> None:
+    """Releases a lock `worktree_lock` took and closes its handle."""
+    try:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+def link_worktree(worktree: Path, target: Path) -> None:
+    """Points the worktree's node_modules at the shared install.
+
+    A previous link is replaced by renaming a fresh link over it, which replaces the
+    link itself and never its target. A private install standing there is removed to
+    make way for the link: it is build tooling the shared install now replaces. This
+    is the only place a standing folder is destroyed, and it is reached only after
+    git's verdict for the link has passed and the shared install has built, so a
+    step-aside or a failed build never reaches it.
+
+    A rival prepare removing or replacing what stands at `node_modules` while
+    this one replaces it is tolerated, not fatal: the removal ignores errors a
+    rival's removal causes and the whole replacement retries against whatever
+    now stands there, so both racing prepares finish with the same correct
+    link standing. The retries are bounded, and a standing link that already
+    points at the target is success however it got there."""
+    link = worktree / "node_modules"
+    fresh = worktree / f".node_modules.shared-deps-{os.getpid()}"
+    last_error: OSError | None = None
+    for _attempt in range(10):
+        try:
+            if link.is_symlink() and os.path.realpath(link) == os.path.realpath(target):
+                return
+            if link.is_symlink() or link.is_file():
+                link.unlink()
+            elif link.is_dir():
+                shutil.rmtree(link, ignore_errors=True)
+            if fresh.is_symlink() or fresh.exists():
+                fresh.unlink()
+            os.symlink(target, fresh)
+            os.replace(fresh, link)
+            return
+        except OSError as error:
+            last_error = error
+    if link.is_symlink() and os.path.realpath(link) == os.path.realpath(target):
+        return
+    raise last_error or OSError(f"could not link {link} to {target}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) > 2:
+        print("usage: shared-deps [<worktree>]", file=sys.stderr)
+        return 2
+    worktree = Path(os.path.abspath(argv[1])) if len(argv) == 2 else Path.cwd()
+    if not worktree.is_dir():
+        print(f"shared-deps: {worktree} is not a folder", file=sys.stderr)
+        return 1
+
+    lockfile = worktree / "package-lock.json"
+    manifest = worktree / "package.json"
+    if not lockfile.is_file() or not manifest.is_file():
+        remove_link(worktree)
+        return 0
+
+    parsed_manifest = parse_json(manifest)
+    parsed_lockfile = parse_json(lockfile)
+    if not isinstance(parsed_manifest, dict) or not isinstance(parsed_lockfile, dict):
+        remove_link(worktree)
+        return 0
+
+    if (
+        has_workspaces(parsed_manifest)
+        or contains_local_spec(parsed_manifest)
+        or contains_local_spec(parsed_lockfile)
+        or contains_link_entry(parsed_lockfile)
+    ):
+        remove_link(worktree)
+        return 0
+
+    common = git_common_dir(worktree)
+    if common is None:
+        # No shared store stands to manage a link into, so there is no managed
+        # link to remove: step aside leaving whatever stands exactly as found.
+        return 0
+
+    if is_tracked_node_modules(worktree):
+        # Tracked content is never the helper's to replace or remove, however
+        # the link part would help: step aside and leave it exactly as found,
+        # rather than dirtying git status by repointing it at a shared install.
+        return 0
+
+    base = common / "shared-deps"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        # From here on a prepare removes, probes and replaces what stands at
+        # this worktree's node_modules, so prepares of this one worktree
+        # serialize on its lock: a rival prepare of the same worktree waits
+        # here and then finds the finished link, instead of racing the folder
+        # removal and dying on a path its rival removed. Every return below
+        # releases the lock through the finally.
+        lock_handle = worktree_lock(base, worktree)
+        try:
+            if not ensure_exclude(common):
+                remove_link(worktree, common)
+                return 0
+
+            if not git_ignores_node_modules(worktree):
+                remove_link(worktree, common)
+                return 0
+
+            version = node_version()
+            if version is None:
+                remove_link(worktree, common)
+                return 0
+
+            npmrc = worktree / ".npmrc"
+            key = install_key(lockfile, manifest, version, npmrc if npmrc.is_file() else None)
+            if not build_install(base, key, worktree):
+                print("shared-deps: npm ci failed to build the shared install", file=sys.stderr)
+                return 1
+            link_worktree(worktree, base / key)
+        finally:
+            release_lock(lock_handle)
+    except OSError as error:
+        print(f"shared-deps: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

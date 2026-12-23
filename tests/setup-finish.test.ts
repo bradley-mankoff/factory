@@ -18,16 +18,18 @@ import type { Mac } from "./fixtures/install-mac.ts";
 const testChains = {
 	pm: [{ model: "test-provider/pm-model", thinking: "high" }],
 	em: [{ model: "test-provider/em-model", thinking: "medium" }],
+	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
 	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
 	"standards-review": [{ model: "test-provider/standards-model", thinking: "medium" }],
 	demo: [{ model: "test-provider/demo-model", thinking: "low" }],
 	scout: [{ model: "test-provider/scout-model", thinking: "low" }],
+	watchdog: [{ model: "test-provider/watchdog-model", thinking: "low" }],
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -252,12 +254,16 @@ void test("the models step without a yes explains each role with its model, name
 		assert.notEqual(result.status, 0, "without a yes the step changes nothing");
 		const printed = result.stdout;
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("em: builds one Epic, starting its Runs (test-provider/em-model at medium)"),
 			"the Epic Manager's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("eo: plans one Epic and starts its Epic Manager (test-provider/eo-model at low)"),
+			"the Epic Owner's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("gm: looks after the whole Mac: admin, the roadmap and questions about the Factory (test-provider/gm-model at low)"),
@@ -282,6 +288,10 @@ void test("the models step without a yes explains each role with its model, name
 		assert.ok(
 			printed.includes("scout: looks up one question and hands back a short answer (test-provider/scout-model at low)"),
 			"the Scout's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("watchdog: reads a fault the watchdog cannot classify and decides whose it is (test-provider/watchdog-model at low)"),
+			"the watchdog triage agent's role and model are one line",
 		);
 		assert.ok(printed.includes(chainsFile(mac)), "the person is pointed to the Chains file");
 		assert.equal(readFileSync(path, "utf8"), before, "the Chains file is unchanged without a yes");
@@ -320,12 +330,14 @@ void test("the models step asks for each role's models, offers only the models t
 		const answers = [
 			"1 high",
 			"test-provider/beta-model medium",
+			"1 low",
 			"2 low",
 			"test-provider/alpha-model max",
 			"1 medium",
 			"2 high",
 			"1 low",
 			"2 xhigh",
+			"2 max",
 		].join("\n") + "\n";
 
 		const printed = runModelsAsking(mac, standin, answers);
@@ -340,12 +352,14 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { roles: factoryRoles.map((name) => ({ name })) } },
 			{ schema: "bar-config/1", values: { "chain.pm": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.spec-review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.standards-review": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.demo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.scout": [{ model: "test-provider/beta-model", thinking: "xhigh", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.watchdog": [{ model: "test-provider/beta-model", thinking: "max", seats: [], fast: false }] } },
 		], "one set adds the roles, then one set writes each role's answer");
 		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "after writing the Chains file the walk runs the model catalog refresh once, so a model an answer named reaches the Runs' catalog at once (fac-as77.52)");
 
@@ -369,7 +383,7 @@ void test("the models step still saves the roles when the model catalog refresh 
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
 		stub(join(mac.home, ".local", "share", "factory", "bin", "refresh-models"), `printf '%s\\n' refreshed >> "${standin.refreshLog}"; exit 7`);
 
-		const printed = runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
+		const printed = runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
 
 		assert.equal(readFileSync(standin.refreshLog, "utf8").trim(), "refreshed", "the refresh was attempted after the Chains file was written");
 		assert.ok(printed.includes("Your model roles are saved"), "the step says plainly that the roles were saved even though the refresh failed");
@@ -382,8 +396,8 @@ void test("a blank answer at the models step keeps the role's whole Chain and wr
 		writeChains(mac, testChains);
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, currentState());
-		const printed = runModelsAsking(mac, standin, ["", "1 medium", "", "", "", "", "", ""].join("\n") + "\n");
-		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
+		const printed = runModelsAsking(mac, standin, ["", "1 medium", ...Array(factoryRoles.length - 2).fill("")].join("\n") + "\n");
+		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
 		assert.deepEqual(setDocuments(standin), [
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 		], "only the role the person answered for is written");
@@ -397,7 +411,7 @@ void test("an answer at the models step names a role's models in order and repla
 		const state = currentState();
 		state.chains["pm"] = [...state.chains["pm"], { model: "test-provider/old-fallback", thinking: "low", seats: [], fast: false }];
 		const standin = makeChainsConfigStandin(mac, state);
-		const printed = runModelsAsking(mac, standin, ["2 medium, 1 high", "", "", "", "", "", "", ""].join("\n") + "\n");
+		const printed = runModelsAsking(mac, standin, ["2 medium, 1 high", ...Array(factoryRoles.length - 1).fill("")].join("\n") + "\n");
 		assert.ok(
 			printed.includes("replaces that role's whole Chain"),
 			"the walk says plainly before writing that an answer replaces the role's whole Chain",
@@ -407,7 +421,7 @@ void test("an answer at the models step names a role's models in order and repla
 			"the Chain the person is replacing is shown whole before they answer",
 		);
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
 			"the written Chain is shown in the order the person typed it",
 		);
 		assert.deepEqual(setDocuments(standin), [
@@ -476,7 +490,7 @@ void test("a sign-in made after the Factory installed reaches its Managers and R
 		installFactory(mac);
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
-		runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
+		runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
 		const personal = readFileSync(join(mac.home, ".pi", "agent", "auth.json"), "utf8");
 		const factory = join(mac.home, ".local", "share", "factory");
 		assert.equal(
@@ -497,7 +511,7 @@ void test("a sign-in made inside the Factory's own pi reaches its Runs", () => {
 		writeFileSync(pmAuth, '{"test-provider":{"type":"oauth","access":"token"}}\n');
 		assert.ok(!existsSync(join(mac.home, ".pi", "agent", "auth.json")), "the person's own pi has no sign-in");
 		const standin = makeChainsConfigStandin(mac, { roles: [], chains: {} });
-		const printed = runModelsAsking(mac, standin, Array(8).fill("1 high").join("\n") + "\n");
+		const printed = runModelsAsking(mac, standin, Array(factoryRoles.length).fill("1 high").join("\n") + "\n");
 		assert.match(printed, /now reaches the Factory's Project Managers and Runs/, "the step says the sign-in reaches both folders");
 		assert.equal(
 			readFileSync(join(factory, "pi-agent", "auth.json"), "utf8"),
@@ -517,7 +531,7 @@ void test("the models step offers to open the Chains file for editing", () => {
 		writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${editorLog}"\n`);
 		chmodSync(editor, 0o755);
 		const standin = makeChainsConfigStandin(mac, currentState());
-		runModelsAsking(mac, standin, Array(8).fill("").join("\n") + "\n", { EDITOR: editor }, "--edit");
+		runModelsAsking(mac, standin, Array(factoryRoles.length).fill("").join("\n") + "\n", { EDITOR: editor }, "--edit");
 		assert.equal(logOf(editorLog).trim(), path, "the offer opens the Chains file, the one place models are set");
 	});
 });
@@ -578,7 +592,7 @@ void test("the add-ons step shows the Factory's add-ons ticked and the vetted on
 		assert.match(result.stdout, /\[x\] archon-web — starts Archon's web page at login/);
 		assert.match(result.stdout, /\[x\] commands — links the Factory's commands into ~\/\.local\/bin/);
 		assert.match(result.stdout, /\[x\] hub — starts the hub page at login/);
-		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, and refreshes both model catalogs hourly/);
+		assert.match(result.stdout, /\[x\] login-jobs — starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes \(its only model call the triage agent it hands an unnamed fault to\)/);
 		assert.match(result.stdout, /\[ \] pi-herdr-ding — a sound when a pane waits for you/);
 		assert.match(result.stdout, /\[ \] pi-soft-delete — keeps what a destructive command would destroy/);
 		assert.match(result.stdout, /\[ \] herdr-click-open — control-click a link in a pane/);
@@ -728,6 +742,7 @@ void test("SETUP.md sends an unsigned-in person to pi's own /login, points at th
 	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
 	assert.match(guide, /ships no models/, "SETUP.md says install ships no models");
 	assert.match(guide, /asks.*each role's models|each role's models.*asks/, "SETUP.md says setup asks for each role's models");
+	assert.match(guide, /ten Factory roles[\s\S]{0,160}the Epic Owner,/, "SETUP.md lists the Epic Owner among the ten Factory roles it asks for");
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 

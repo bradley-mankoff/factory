@@ -353,7 +353,8 @@ void test("the next test file sweeps a direct factory folder that has stood six 
  * to the stand-in, which records the $TMPDIR it was given. The stand-in is the edge (the
  * JavaScript runtime), so the check shell around it is the real thing. Only the check's own
  * test invocation, the one carrying `--test`, is stood in for: every other call a check makes
- * through `node` — `npm ci` installing the linter a fresh checkout does not have, and the
+ * through `node` — the shared install's `npm ci` (run by bin/shared-deps, which the check
+ * calls before linting) preparing the linter a fresh checkout does not have, and the
  * linter itself, both of which start through a node shebang — passes through to the real node
  * this process runs on, or the stand-in would swallow the install and leave no linter to run. */
 type CheckStandIn = {

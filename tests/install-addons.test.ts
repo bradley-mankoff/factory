@@ -3,11 +3,14 @@
  * (fac-amz.5, fac-0r6.2): the `commands` add-on links the Factory's commands into
  * ~/.local/bin and drops the retired Factory links an earlier install left in the shared
  * skills folder, and the `login-jobs` add-on writes the launchd jobs that start the herdr
- * server and the Beads board at login, and the `hub` add-on writes the hub page's login
- * job and, where the Profile names Tailscale serving, forwards a path of the Mac's
- * Tailscale address to it (fac-ook.2). A neutral Profile names none of them, so its install
- * writes nothing outside the Factory's folders but the GM's login job and the /tmp sweep's,
- * which every Mac gets with no setting naming them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
+ * server and the Beads board at login, refresh both model catalogs hourly and run the
+ * watchdog every 2 minutes (no model call except the triage agent it hands a fault
+ * no rule names — a pane's or a Run's — to on the watchdog Chain), and the `hub` add-on
+ * writes the hub page's login job and, where the Profile names Tailscale serving,
+ * forwards a path of the Mac's Tailscale address to it (fac-ook.2). A neutral Profile
+ * names none of them, so its install writes nothing outside the Factory's folders but
+ * the GM's login job and the /tmp sweep's, which every Mac gets with no setting naming
+ * them (fac-as77.31.4, fac-as77.76.1). The seam is installation:
  * scripts/install.sh runs on a temporary Mac with stand-ins at the system's edges, and the
  * test reads back what it left outside those folders. Nothing here looks inside install.sh.
  */
@@ -96,7 +99,7 @@ const hubPort = pinnedValue("hub_port");
 
 /** The login jobs the `login-jobs` add-on writes, by the plist file each leaves. */
 const loginJobs = (mac: Mac): Array<string> =>
-	["factory.herdr.plist", "factory.bdui.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
+	["factory.herdr.plist", "factory.bdui.plist", "factory.models.plist", "factory.watchdog.plist"].map((job) => join(mac.home, "Library", "LaunchAgents", job));
 
 void test("a neutral Profile writes nothing outside the Factory's folders but the GM's and the /tmp sweep's login jobs", () => {
 	const mac = makeMac();
@@ -167,7 +170,7 @@ void test("naming only commands links the Factory's commands and drops its retir
 	}
 });
 
-void test("naming only login-jobs writes the herdr and board jobs, with no command link", () => {
+void test("naming only login-jobs writes the herdr, board, model-refresh and watchdog jobs, with no command link", () => {
 	const mac = makeMac({ profile: addonsProfile("login-jobs") });
 
 	try {
