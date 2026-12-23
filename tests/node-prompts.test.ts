@@ -53,6 +53,8 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 				ARGUMENTS: "pm-factory · fac-qpv.3.1",
 				ARTIFACTS_DIR: artifacts,
 				FACTORY_CHECK: "python3 -m unittest",
+				FACTORY_BASE_BRANCH: "",
+				FACTORY_BASE_COMMIT: "",
 			},
 		});
 
@@ -91,6 +93,33 @@ void test("bin/node-prompts puts a marker naming the node, folders and check in 
 	}
 });
 
+void test("bin/node-prompts prefixes the marker's check with the base variables its Run names, so the Flow check sees them", () => {
+	const folder = makeWorkflow("nodes:\n  - id: work\n", { work: "check-passes\n" });
+
+	try {
+		const result = runNodePrompts(folder.workflow, {
+			FACTORY_CHECK: "python3 -m unittest",
+			FACTORY_BASE_BRANCH: "main",
+			FACTORY_BASE_COMMIT: "abc123",
+		});
+
+		assert.equal(result.status, 0, result.stderr);
+		const parsedPrompts: unknown = JSON.parse(result.stdout);
+
+		if (!isStringRecord(parsedPrompts)) {
+			throw new Error("node-prompts did not print a prompt map");
+		}
+
+		assert.equal(
+			marker(parsedPrompts, "work").check,
+			"export FACTORY_BASE_BRANCH=main FACTORY_BASE_COMMIT=abc123; python3 -m unittest",
+			"the marker's check carries the base the Run named for it (fac-as77.58)",
+		);
+	} finally {
+		rmSync(folder.dir, { recursive: true, force: true });
+	}
+});
+
 /** A temporary Workflow folder: its YAML, its flows files, and nothing else. */
 const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 	const dir = realpathSync(scratchDir("factory-node-prompts-"));
@@ -108,7 +137,9 @@ const makeWorkflow = (yaml: string, flowsFiles: Record<string, string>) => {
 const runNodePrompts = (workflow: string, env: NodeJS.ProcessEnv = {}) =>
 	spawnSync(join(root, "bin", "node-prompts"), [workflow], {
 		encoding: "utf8",
-		env: { ...process.env, ARTIFACTS_DIR: join(workflow, "artifacts"), ...env },
+		// A Run that started these tests names its own base for its checks (fac-as77.58);
+		// spawn leaves an undefined variable out, so only `env` names one here.
+		env: { ...process.env, FACTORY_BASE_BRANCH: undefined, FACTORY_BASE_COMMIT: undefined, ARTIFACTS_DIR: join(workflow, "artifacts"), ...env },
 	});
 
 /** The marker prompt keys the script printed, which a session outside a Run gets none of. */

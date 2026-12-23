@@ -272,6 +272,10 @@ const makeRun = (labelledBranch: string = epicBranch): Run => {
 	delete env.INPUTS_CHECK_COMMAND;
 	delete env.FULL_CHECK_NODE;
 	delete env.FULL_CHECK_PASSED_FILE;
+	// Nor the base variables of whatever Run started these tests: the review's checks
+	// name the base they joined with (fac-as77.58).
+	delete env.FACTORY_BASE_BRANCH;
+	delete env.FACTORY_BASE_COMMIT;
 
 	return {
 		dir,
@@ -358,6 +362,33 @@ const runApprovedReview = (run: Run, baseBranch: string) => {
 
 	return { baseCommit, joinedTree };
 };
+
+/** Run one of the review's check nodes on a named base, and read the base words its check printed. */
+const assertSeesJoinedBase = (node: string) => {
+	const run = makeRun();
+
+	try {
+		addBranchWithFile(run.repo, "review-base", "named.txt", "from the named base\n");
+		// A detached joined tree names no local base ref, so the commit a project's
+		// check compares with must be the one epic-target joined (fac-as77.58).
+		const baseCommit = git(run.repo, ["rev-parse", "refs/heads/review-base"]).trim();
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target", { BASE_BRANCH: "review-base" }).status, 0);
+		const result = run.node(node, { FACTORY_CHECK: String.raw`printf '%s %s\n' "$FACTORY_BASE_BRANCH" "$FACTORY_BASE_COMMIT"` });
+		assert.equal(result.status, 0, `the ${node}: ${result.stderr}`);
+		assert.ok(result.stdout.includes(`review-base ${baseCommit}`), `the ${node} printed the joined base: ${result.stdout}`);
+	} finally {
+		run.remove();
+	}
+};
+
+void test("the review's checks see the base branch and the exact commit the Epic was joined with", () => {
+	assertSeesJoinedBase("checks");
+});
+
+void test("the review's recheck sees the base branch and the exact commit the Epic was joined with", () => {
+	assertSeesJoinedBase("recheck");
+});
 
 void test("epic-target saves the branch, target and head together for the reviews and the approval node", () => {
 	const run = makeRun();

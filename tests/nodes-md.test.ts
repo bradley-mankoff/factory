@@ -218,17 +218,38 @@ void test("the router and NODES.md describe a build's check_command as the scope
 	}
 });
 
+/** The prompts node's bash lines in a Workflow or snippet, from its block scalar or its one-line form: a comment above the node naming the helper is not its bash. */
+const promptsBash = (yaml: string): Array<string> => {
+	const lines = yaml.split("\n");
+	const start = lines.findIndex((line) => line.trim() === "- id: prompts");
+
+	assert.ok(start >= 0, "the prompts node is there");
+	const blockAt = lines.findIndex((line, at) => at > start && line.trim() === "bash: |");
+
+	if (blockAt < 0) {
+		const scalar = lines.slice(start).find((line) => line.includes("bin/node-prompts"));
+
+		assert.ok(scalar, "the prompts node's one-line bash is there");
+
+		return [scalar.trim()];
+	}
+
+	const bash: Array<string> = [];
+
+	for (let at = blockAt + 1; at < lines.length && lines[at].startsWith("      "); at++) {bash.push(lines[at].trim());}
+
+	return bash;
+};
+
 void test("NODES.md's prompts snippet passes the Run's scoped check to bin/node-prompts, as factory-build's prompts node does", () => {
 	const snippet = snippets().find((candidate) => candidate.ids.includes("bead") && candidate.ids.includes("prompts"));
+
 	assert.ok(snippet, "NODES.md has a bead and prompts snippet");
-	const snippetBash = snippet.yaml.split("\n").find((line) => line.includes("bin/node-prompts"))?.trim();
-
-	const workflowBash = readFileSync(workflowFile("factory-build"), "utf8")
-		.split("\n")
-		.find((line) => line.includes("bin/node-prompts"))
-		?.trim();
-
-	assert.equal(snippetBash, workflowBash, "the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs");
+	assert.deepEqual(
+		promptsBash(snippet.yaml),
+		promptsBash(readFileSync(workflowFile("factory-build"), "utf8")),
+		"the snippet's prompts bash is factory-build's, so a Workflow built from it holds the work agent to the same scoped check its checks node runs",
+	);
 });
 
 void test("NODES.md's full-check-events example shows one waited check's waiting and ended lines", () => {

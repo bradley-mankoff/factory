@@ -233,7 +233,12 @@ guard that never ran; then it prints the Bead from the end of the Run's message,
 the Workflow's `flows/`, and fails, naming the file, when a Flows file names no node or a prompt
 asks for a marker no Flows file produces. It also appends `prompts/second-pass.md` to the `work`
 convention when Archon started the Run with `--adopt`, which sets `ADOPTED_RUN_DIR`; without
-`--adopt` the conventions print as they are. Every Workflow with an AI node has it; the last word is
+`--adopt` the conventions print as they are. A build's `prompts` node also names
+`FACTORY_BASE_BRANCH` — the branch the Run lands on, read with `bin/base`, which carries an
+adopting Run's base from the Run it continues — and `FACTORY_BASE_COMMIT`, the merge base of
+`HEAD` with it, for `bin/node-prompts`, which prefixes the marker's check with an export of
+them so the work node's Flow check sees the base it is judged against (fac-as77.58). Every
+Workflow with an AI node has it; the last word is
 this Workflow's folder, so change it to yours.
 
 ```yaml
@@ -243,7 +248,10 @@ this Workflow's folder, so change it to yours.
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   - id: prompts
-    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"'
+    bash: |
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" FACTORY_BASE_BRANCH="$FACTORY_BASE_BRANCH" FACTORY_BASE_COMMIT="$FACTORY_BASE_COMMIT" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"
 ```
 
 ### The shared git config (`git-config`)
@@ -326,6 +334,18 @@ check that found a slot at once writes only its `ended` line, with `wait_began` 
 check outside any Run names no artifacts folder and writes no `full-check-events` at
 all. Nothing in the Factory reads this file back except tests.
 
+Every check a Run runs sees the base it is judged against in `FACTORY_BASE_BRANCH` (the base
+branch's name) and `FACTORY_BASE_COMMIT` (the full id of the base commit) (fac-as77.58). A
+build names the branch the Run lands on — for an adopting Run, the base of the Run it
+continues, never the project's default branch — and the merge base of the Run's work with
+that branch, at the work node's Flow check (through the marker above) and at the `checks`
+and `recheck` nodes, which export both for the scoped command and for `bin/full-check`
+alike. `factory-task`'s `checks` node names the same pair. `factory-epic-review`'s `checks`
+and `recheck` name the base branch and the exact base commit the Epic was joined with,
+read from the artifacts `epic-target` saved. The landing's squash check, inside `bin/land`,
+names the destination branch and the tip the squash is built on — the destination's tip as
+fetched for the squash, moved or not since the Run started.
+
 An empty check command fails a node
 that runs the check, naming the missing `FACTORY_CHECK` (and, where a scoped check could fill
 it, the missing `check_command`), rather than passing a check that never ran: `sh -c ""` exits 0.
@@ -335,6 +355,9 @@ it, the missing `check_command`), rather than passing a check that never ran: `s
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
@@ -364,6 +387,9 @@ research answer from a change.
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
@@ -405,6 +431,9 @@ so it waits — saying so, and for whom — when the Mac's slots are all taken (
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP
@@ -465,7 +494,10 @@ landing does not run. Once the comment lands, the node writes a `withheld` note 
 
 Lands the Run's commits the way the Mac's Profile says: a pull request into the base branch and its
 squash merge, or the commits squashed onto the base branch, checked again on that tree
-(unless this Run's recheck already passed it, as above) and pushed. It refuses a
+(unless this Run's recheck already passed it, as above) and pushed. That squash check sees
+`FACTORY_BASE_BRANCH` and `FACTORY_BASE_COMMIT` naming the destination branch and the tip the
+squash is built on, the moved tip when the destination moved after the Run started
+(fac-as77.58). It refuses a
 protected target before any git command moves a branch, and is the pull request, the merge and the
 push in one node. A build's landing node gives it only the ambient `FACTORY_CHECK`, never the
 Run's scoped check_command, so the squash it checks is judged by the full check even on a Run
@@ -523,7 +555,9 @@ was started with (`$BASE_BRANCH` from `--base`) and that base's commit (origin's
 has an origin, so a stale local branch is never joined by mistake), then joins the base commit
 and the Epic head with `git merge-tree --write-tree`, makes a local commit of the joined tree
 that no branch names, and stands the Run's worktree on it detached, so the checks and both
-reviews judge the tree the Epic makes once joined with its base; the join itself moves no branch
+reviews judge the tree the Epic makes once joined with its base. Its `checks` and `recheck`
+see `FACTORY_BASE_BRANCH` and `FACTORY_BASE_COMMIT` naming that base branch and that exact
+joined-with commit (fac-as77.58). The join itself moves no branch
 and no remote ref. A local Epic branch only behind origin is no failure, and one holding
 commits origin lacks fails the node before any review runs, with one plain sentence naming the
 branch and the unpushed commits and saying to push, commented on the Epic in the same words

@@ -64,11 +64,16 @@ nodes:
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
   # A node that changed nothing leaves a marker, so the landing skips and the last node
-  # can tell an answer from a failure without reading a failed node's output.
+  # can tell an answer from a failure without reading a failed node's output. The check
+  # sees FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT naming the branch this Run lands
+  # on and its merge base with HEAD (fac-as77.58), as a build's checks do.
   - id: checks
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else

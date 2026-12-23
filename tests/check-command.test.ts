@@ -10,6 +10,14 @@
  * that YAML's `inputs:` block declares, the way Archon does, and runs the node in a real
  * repository with the real bin/land. The marker is not enough on its own: a Workflow that
  * drops the input fails this file even when node-prompts' marker test passes.
+ *
+ * fac-as77.58: every check a Run runs also sees the base it is judged against in
+ * FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT — at a build's work-node Flow check the
+ * branch the Run lands on and the merge base of its work with that branch, at its checks
+ * and recheck the same, at factory-task's checks the same, and at bin/land's squash check
+ * the destination branch and the tip the squash is built on. An adopting Run names the
+ * base of the Run it continues. The tests below run a check command that prints both
+ * variables at each site and read the words back.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -142,6 +150,10 @@ const git = (repo: string, args: Array<string>) => execFileSync("git", ["-C", re
 type NodeOutcome = { status: number | null; stdout: string; stderr: string };
 
 type Run = {
+	/** The scratch folder holding the Run's home, repository and artifacts. */
+	dir: string;
+	/** The Run's repository, where its shell nodes run. */
+	repo: string;
 	checkLog: string;
 	/** The temporary HOME whose Profile and slot folder a node's full check takes its slot from. */
 	home: string;
@@ -211,11 +223,17 @@ const makeRun = (): Run => {
 		// Nor does it inherit a node a Run that started these tests happened to name:
 		// each node under test names its own through FULL_CHECK_NODE (fac-as77.73.1).
 		delete env.FULL_CHECK_NODE;
+		// Nor does it inherit the base variables of whatever Run started these tests:
+		// each check site names its own Run's base (fac-as77.58).
+		delete env.FACTORY_BASE_BRANCH;
+		delete env.FACTORY_BASE_COMMIT;
 
 		return { ...env, ...given };
 	};
 
 	return {
+		dir,
+		repo,
 		checkLog,
 		home,
 		artifacts,
@@ -361,7 +379,7 @@ void test("every core Workflow's prompts node names the command --input check_co
 			}
 
 			const prompts = parsed;
-			assert.equal(markerCheck(prompts, node), "printf scoped", `${workflow}'s marker names the scoped check`);
+			assert.equal(markerCheck(prompts, node), markedCheck(run, workflow, "printf scoped"), `${workflow}'s marker names the scoped check, with a build's prefixed by its base`);
 		} finally {
 			run.remove();
 		}
@@ -421,10 +439,167 @@ void test("a Run given no check_command names the ambient FACTORY_CHECK in its c
 			}
 
 			const prompts = parsed;
-			assert.equal(markerCheck(prompts, node), "printf ambient", `${workflow}'s marker names the ambient check when no input scopes it`);
+			assert.equal(markerCheck(prompts, node), markedCheck(run, workflow, "printf ambient"), `${workflow}'s marker names the ambient check when no input scopes it, with a build's prefixed by its base`);
 		} finally {
 			run.remove();
 		}
+	}
+});
+
+/** A check command that prints the base variables a Run names for it (fac-as77.58). */
+const printBase = String.raw`printf '%s %s\n' "$FACTORY_BASE_BRANCH" "$FACTORY_BASE_COMMIT"`;
+
+/**
+ * The base words a check command printed at one site: `main` and the fixture
+ * repository's main commit, the merge base of pm/work with main. Read from the
+ * fixture with git, never recomputed the way the Workflow computes it.
+ */
+const fixtureBase = (run: Run): string => `main ${git(run.repo, ["rev-parse", "main"]).trim()}`;
+
+/** The check the fixture's marker names: a build's carries its base, factory-task's the command alone. */
+const markedCheck = (run: Run, workflow: string, command: string): string => {
+	// factory-task's node has no check-passes Flow check, so it is given no base.
+	if (workflow === "factory-task") {
+		return command;
+	}
+
+	const mainCommit = git(run.repo, ["rev-parse", "main"]).trim();
+
+	return `export FACTORY_BASE_BRANCH=main FACTORY_BASE_COMMIT=${mainCommit}; ${command}`;
+};
+
+/** The check the work node's marker names, from what a prompts node printed. */
+const workMarkerCheck = (result: NodeOutcome, workflow: string): string => {
+	assert.equal(result.status, 0, `${workflow}'s prompts: ${result.stderr}`);
+	const parsed: unknown = JSON.parse(result.stdout);
+
+	if (!isStringRecord(parsed)) {
+		throw new Error(`${workflow}'s prompts did not print a prompt map`);
+	}
+
+	const check = markerCheck(parsed, "work");
+	assert.ok(check, `${workflow}'s marker names a check`);
+
+	return check;
+};
+
+/** Run one check node in a fresh repository, and read the base words its check printed. */
+const assertNodeSeesFixtureBase = (workflow: string, node: string, given: Record<string, string>) => {
+	const run = makeRun();
+
+	try {
+		const result = run.node(workflow, node, given);
+		assert.equal(result.status, 0, `${workflow}'s ${node}: ${result.stderr}`);
+		assert.ok(result.stdout.includes(fixtureBase(run)), `${workflow}'s ${node} printed its base branch and merge-base commit: ${result.stdout}`);
+	} finally {
+		run.remove();
+	}
+};
+
+void test("a build's work-node Flow check sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		const run = makeRun();
+
+		try {
+			const check = workMarkerCheck(run.node(workflow, "prompts", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, printBase) }), workflow);
+			// The Flow check runs the marker's command in the worktree with no base
+			// variables of its own: whatever it prints came through the marker.
+			const env: NodeJS.ProcessEnv = { ...process.env, FACTORY_BASE_BRANCH: undefined, FACTORY_BASE_COMMIT: undefined };
+			const ran = spawnSync("sh", ["-c", check], { cwd: run.repo, encoding: "utf8", env });
+			assert.equal(ran.status, 0, `${workflow}'s Flow check: ${ran.stderr}`);
+			assert.equal(ran.stdout.trim(), fixtureBase(run), `${workflow}'s Flow check sees its base branch and merge-base commit`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a build's checks node's full check sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		assertNodeSeesFixtureBase(workflow, "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "" });
+	}
+});
+
+void test("a build's checks node's scoped check sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		assertNodeSeesFixtureBase(workflow, "checks", { FACTORY_CHECK: "printf ambient", ...scopedCheckEnv(workflow, printBase) });
+	}
+});
+
+void test("a build's recheck sees the Run's base branch and merge-base commit", () => {
+	for (const workflow of ["factory-build", "factory-build-gated"]) {
+		assertNodeSeesFixtureBase(workflow, "recheck", { FACTORY_CHECK: printBase });
+	}
+});
+
+void test("factory-task's checks see the Run's base branch and merge-base commit", () => {
+	assertNodeSeesFixtureBase("factory-task", "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "" });
+});
+
+/**
+ * Make the fixture's Run an adopting one, continuing a Run started from topic/base:
+ * the environment its nodes get, and the base words they should name.
+ */
+const adoptFromTopicBase = (run: Run) => {
+	git(run.repo, ["branch", "topic/base", "pm/work"]);
+	const workTip = git(run.repo, ["rev-parse", "HEAD"]).trim();
+	const adoptedDir = join(run.dir, "adopted", "parent-run");
+	mkdirSync(adoptedDir, { recursive: true });
+	const stubBin = join(run.dir, "stub-bin");
+	mkdirSync(stubBin, { recursive: true });
+	// Archon's record of the adopted Run, at the edge bin/base reads: its dispatch
+	// named topic/base, where this Run's own dispatch names the default, main.
+	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\nprintf '%s' '{\"adopted_from_run_id\":null,\"metadata\":{\"dispatch\":{\"base_branch\":\"topic/base\"}}}'\n", { mode: 0o755 });
+
+	return {
+		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir },
+		branch: "topic/base",
+		commit: workTip,
+	};
+};
+
+void test("an adopting Run's checks name the base of the Run it continues, not the project's default branch", () => {
+	const run = makeRun();
+
+	try {
+		const adopted = adoptFromTopicBase(run);
+		const checks = run.node("factory-build", "checks", { FACTORY_CHECK: printBase, INPUTS_CHECK_COMMAND: "", ...adopted.env });
+		assert.equal(checks.status, 0, `the adopting checks: ${checks.stderr}`);
+		assert.ok(checks.stdout.includes(`${adopted.branch} ${adopted.commit}`), `the adopting checks printed the continued Run's base: ${checks.stdout}`);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("an adopting Run's Flow check names the base of the Run it continues, not the project's default branch", () => {
+	const run = makeRun();
+
+	try {
+		const adopted = adoptFromTopicBase(run);
+		const check = workMarkerCheck(run.node("factory-build", "prompts", { FACTORY_CHECK: printBase, ...adopted.env }), "factory-build");
+		assert.ok(check.includes(`FACTORY_BASE_BRANCH=${adopted.branch} FACTORY_BASE_COMMIT=${adopted.commit}`), `the adopting Flow check names the continued Run's base: ${check}`);
+	} finally {
+		run.remove();
+	}
+});
+
+void test("the squash check sees the destination branch and the tip the squash is built on, moved after the Run started", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["checkout", "-q", "main"]);
+		writeFileSync(join(run.repo, "three.txt"), "three\n");
+		git(run.repo, ["add", "three.txt"]);
+		git(run.repo, ["commit", "-q", "-m", "three"]);
+		git(run.repo, ["push", "-q", "origin", "main"]);
+		const movedTip = git(run.repo, ["rev-parse", "main"]).trim();
+		git(run.repo, ["checkout", "-q", "pm/work"]);
+		const result = run.node("factory-build", "land", { FACTORY_CHECK: printBase });
+		assert.equal(result.status, 0, `the landing: ${result.stderr}`);
+		const output = readFileSync(join(run.artifacts, "squash-check-output"), "utf8");
+		assert.ok(output.includes(`main ${movedTip}`), `the squash check printed the destination and the tip it was built on: ${output}`);
+	} finally {
+		run.remove();
 	}
 });
 

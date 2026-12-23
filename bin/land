@@ -636,9 +636,14 @@ squash)
 		# here, where bin/land's own shell receives the signal, and is reset right after,
 		# so the steps before and after this call keep the signals a person's Ctrl-C gives
 		# them. A stopped helper is read from its own last line, not a range of exit codes,
-		# which a check killed by a signal would also fall in.
+		# which a check killed by a signal would also fall in. The check also sees
+		# FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT naming the destination branch and
+		# $base_tip, the tip the squash was built on as fetched above (fac-as77.58) —
+		# this detached tree has no local target ref to look the base up by, and a base
+		# that moved after the Run started must be judged against the tip actually
+		# squashed onto, not the Run's merge base.
 		trap '' TERM INT HUP
-		out=$(cd "$tmp/tree" && "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
+		out=$(cd "$tmp/tree" && FACTORY_BASE_BRANCH="$base" FACTORY_BASE_COMMIT="$base_tip" "$here/full-check" "squash check" "$FACTORY_CHECK" 2>&1) && check_status=0 || check_status=$?
 		trap - TERM INT HUP
 		if printf '%s\n' "$out" | tail -n 1 | grep -q '^full-check: stopped'; then
 			fail "$out" "the check was stopped before it finished on the squashed tree, so $base is not pushed"

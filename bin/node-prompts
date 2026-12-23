@@ -25,7 +25,13 @@ checks and the project's check command: the word FLOWS, a space, then a JSON obj
 keys are `node`, `flows`, `artifacts` and the optional `check`.
 
 The node is named by the flows file, the folders come from the environment the Run gives
-this node, and the check command from the project's FACTORY_CHECK. That last field is
+this node, and the check command from the project's FACTORY_CHECK. When the Run also
+names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for this node, the marker's check is
+prefixed with an export of whichever it named, so the Flow check command sees the base
+it is judged against (fac-as77.58): the pi-flows package knows no base fields and runs
+only the command the marker names, so the marker's own command is the one channel a
+Workflow has to carry the base into that check, and a field the package ignored would
+carry nothing. That last field is
 optional in the package, so a Mac with no check command leaves it out. The marker names
 no Bead: nothing read that field, and the package's parser no longer knows it (fac-s4s).
 A node without a flows file has no checks, so it gets no marker and the package leaves
@@ -57,6 +63,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import sys
 
 bin_dir = pathlib.Path(__file__).resolve().parent
@@ -94,6 +101,16 @@ def checked_flows_files(workflow, flows):
     return files
 
 
+def with_base(check):
+    """The check, prefixed with an export of whichever base variables the Run names here."""
+    exports = " ".join(
+        f"{name}={shlex.quote(os.environ[name])}"
+        for name in ("FACTORY_BASE_BRANCH", "FACTORY_BASE_COMMIT")
+        if os.environ.get(name)
+    )
+    return f"export {exports}; {check}" if check and exports else check
+
+
 def flow_markers(workflow, flows, artifacts, check):
     """The marker line for each checked node, once the Run's artifacts folder is absolute.
 
@@ -129,7 +146,7 @@ if len(sys.argv) > 1:
     artifacts = os.environ.get("ARTIFACTS_DIR", "")
     check = os.environ.get("FACTORY_CHECK", "")
     if flows.is_dir():
-        prompts.update(flow_markers(workflow, flows, artifacts, check))
+        prompts.update(flow_markers(workflow, flows, artifacts, with_base(check)))
 
 # An adopting Run continues an earlier Run: its work agent gets the second-pass paragraph,
 # which sends it to the review that withheld approval. Without --adopt ADOPTED_RUN_DIR is

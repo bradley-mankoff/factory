@@ -20,6 +20,11 @@
 # has stood untouched for six hours, which those short-lived folders never reach in
 # normal use. tests/fixtures/scratch.ts keeps the same rules for a bare `node --test` run.
 set -e
+# A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
+# the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
+# its own base, so the outer Run's variables must not leak into the Runs they shape:
+# drop them here as a bare `node --test` run's harnesses drop them (fac-as77.58).
+unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
 for entry in "$outer_tmp"/factory-check-*; do

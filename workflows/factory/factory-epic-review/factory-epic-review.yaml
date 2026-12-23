@@ -157,11 +157,18 @@ nodes:
   # STOPPED as its result and prints CHECKS STOPPED rather than CHECKS FAILED, so the
   # verdict comment can tell a stopped check from a failing one (fac-9d33). It reads the
   # stop from the helper's own last line, not a range of exit codes, which a check
-  # killed by a signal would also fall in, and resets the trap after the call.
+  # killed by a signal would also fall in, and resets the trap after the call. The
+  # check sees FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT read from the artifacts
+  # epic-target saved — the base branch and the exact commit this Run joined the Epic
+  # with (fac-as77.58) — because detached on the joined commit there is no local target
+  # ref to look the base up by, and a stale local branch names a different commit.
   - id: checks
     depends_on: [epic-target]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+      FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=checks "$HOME/.local/share/factory/bin/full-check" checks "$FACTORY_CHECK" 2>&1); status=$?
@@ -293,7 +300,8 @@ nodes:
   # check-result, so record-verdict can tell a failed recheck (Check: FAILED) and a
   # stopped one (Check: STOPPED, the check stopped by a signal before it finished —
   # fac-9d33) from a recheck that never ran because the git-config node failed (no
-  # recheck-result at all).
+  # recheck-result at all). When it runs the check, it sees the same joined base the
+  # checks node named, from the same saved artifacts (fac-as77.58).
   - id: recheck
     depends_on: [git-config]
     when: "$standards.output.approved == true"
@@ -307,6 +315,9 @@ nodes:
         printf '%s\n' PASSED >"$ARTIFACTS_DIR/recheck-result"
         exit 0
       fi
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-target)
+      FACTORY_BASE_COMMIT=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-base-commit)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP

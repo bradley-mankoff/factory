@@ -47,9 +47,19 @@ nodes:
       "$HOME/.local/share/factory/bin/bead" "$ARGUMENTS"
 
   # The Factory's conventions for each kind of AI node (prompts/ in the Factory's repo):
-  # every AI node's prompt starts with one of them.
+  # every AI node's prompt starts with one of them. This node also names the base the
+  # work node's Flow check is judged against — the branch this Run lands on (bin/base,
+  # which carries an adopting Run's base from the Run it continues) and the merge base
+  # of HEAD with it, from the local branch or origin's where there is no local one —
+  # for bin/node-prompts to prefix the marker's check with, so that check sees
+  # FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT (fac-as77.58). The checks and recheck
+  # nodes name the same base for their own checks. A base this node cannot name leaves
+  # the marker's check as it was.
   - id: prompts
-    bash: 'FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"'
+    bash: |
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}" FACTORY_BASE_BRANCH="$FACTORY_BASE_BRANCH" FACTORY_BASE_COMMIT="$FACTORY_BASE_COMMIT" "$HOME/.local/share/factory/bin/node-prompts" "${LIBRARY:-$ARCHON_HOME/workflows}/factory/factory-build"
 
   # A Run started with --adopt on a withheld Run gets a second-pass paragraph appended to
   # this prompt by bin/node-prompts: the work agent reads the withholding review on the Bead
@@ -87,11 +97,18 @@ nodes:
   # node then reports CHECKS STOPPED rather than CHECKS FAILED, reading that from the
   # helper's own last line rather than a range of exit codes, which a check killed by a
   # signal would also fall in (fac-9d33). The trap is reset after the call, so the
-  # scoped check, a plain command, keeps the signals a Run's shell gives it.
+  # scoped check, a plain command, keeps the signals a Run's shell gives it. The check
+  # sees FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT naming this Run's base and its
+  # merge base with HEAD, as the prompts node named them for the Flow check
+  # (fac-as77.58): exported here, both the scoped command this node runs itself and the
+  # full check bin/full-check runs inherit them.
   - id: checks
     depends_on: [git-config]
     bash: |
       FACTORY_CHECK="${INPUTS_CHECK_COMMAND:-$FACTORY_CHECK}"
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       if [ -z "$FACTORY_CHECK" ]; then echo "CHECKS FAILED: the project has no FACTORY_CHECK in .archon/.env and the Run was given no check_command" >&2; exit 1; fi
       if [ -n "${INPUTS_CHECK_COMMAND:-}" ]; then
         if out=$(sh -c "$FACTORY_CHECK" 2>&1); then r=PASSED; else r=FAILED; fi
@@ -189,11 +206,16 @@ nodes:
   # The full check again, since the standards review may have changed files: always the
   # project's FACTORY_CHECK, never this Run's scoped check_command, so the full check runs
   # once, here, before the landing. It fails the node, and so stops the landing, when it fails.
+  # The check sees the same FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT the checks node
+  # named for its check (fac-as77.58).
   - id: recheck
     depends_on: [standards]
     when: "$standards.output.approved == true"
     bash: |
       if [ -z "$FACTORY_CHECK" ]; then echo "the project has no FACTORY_CHECK in .archon/.env" >&2; exit 1; fi
+      FACTORY_BASE_BRANCH=$("$HOME/.local/share/factory/bin/base" 2>/dev/null || true)
+      FACTORY_BASE_COMMIT=$(git merge-base HEAD "$FACTORY_BASE_BRANCH" 2>/dev/null || git merge-base HEAD "origin/$FACTORY_BASE_BRANCH" 2>/dev/null || true)
+      export FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
       trap '' TERM INT HUP
       out=$(FULL_CHECK_NODE=recheck "$HOME/.local/share/factory/bin/full-check" recheck "$FACTORY_CHECK" 2>&1); status=$?
       trap - TERM INT HUP
