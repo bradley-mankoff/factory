@@ -12,12 +12,30 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { unpackedCopy } from "./fixtures/install-mac.ts";
+import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
+
+/** A holder folder made directly in the folder above this run's topmost check parent:
+ * the folder a sweep that steps out of every live check above $TMPDIR sweeps beside a
+ * simulated outermost live check. A simulated tree rooted under this run's own check
+ * parent would have a further live check above its outermost one — this run's — and the
+ * sweep beside that one instead, so the folders beside the simulated outermost would
+ * stand too. The holder is registered for the file-end removal like any scratch folder. */
+const holderOutsideLiveChecks = (): string => {
+	let folder = tmpdir();
+
+	while (/^factory-check-\d+-/.test(basename(folder))) {
+		folder = dirname(folder);
+	}
+
+	return trackScratch(mkdtempSync(join(folder, "factory-scratch-test-")));
+};
 
 /** What a child test file reported: its exit, the scratch folders it recorded making,
  * and any factory-* entry its tmpdir() still holds. */
@@ -152,6 +170,49 @@ void test("a pi session a notices test fails inside is stopped, so the test file
 	assert.deepEqual(left, [], "nothing factory-* is left under the child's tmpdir()");
 });
 
+/** Import the scratch helper in a child test file whose $TMPDIR is `tmpFolder`, as the next
+ * test file of a bare run would, and hand back the child's result. The child must not
+ * inherit this file's NODE_TEST_CONTEXT, for the reason runChild gives: with it the child
+ * reports to a harness that is not there. */
+const importScratchHelper = (tmpFolder: string) => {
+	const helper = join(root, "tests", "fixtures", "scratch.ts");
+	const holder = scratchDir("factory-scratch-test-");
+
+	const next = [
+		`import { scratchDir } from ${JSON.stringify(helper)};`,
+		'import { existsSync, writeFileSync } from "node:fs";',
+		'import { join } from "node:path";',
+		'import { test } from "node:test";',
+		"void test(\"the next test file makes a scratch folder\", () => {",
+		"\tconst dir = scratchDir(\"factory-scratch-child-\");",
+		"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
+		"\twriteFileSync(join(dir, \"made\"), \"made\\n\");",
+		"});",
+		"",
+	].join("\n");
+
+	const nextFile = join(holder, "next.test.ts");
+	writeFileSync(nextFile, next);
+	const env = { ...process.env, TMPDIR: tmpFolder };
+	delete env.NODE_TEST_CONTEXT;
+
+	return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
+		encoding: "utf8",
+		env,
+	});
+};
+
+/** Seed in `folder` the check parent of a process that is gone, holding the file a killed
+ * check would leave, and return its path. */
+const seedDeadParent = (folder: string): string => {
+	// No process carries this pid.
+	const deadParent = join(folder, "factory-check-999999-seeded0");
+	mkdirSync(deadParent, { recursive: true });
+	writeFileSync(join(deadParent, "leftover"), "left by a killed check\n");
+
+	return deadParent;
+};
+
 /** The name of a check parent, as both makers name it: the owning pid, then the random part. */
 const checkParentName = /^factory-check-\d+-[A-Za-z0-9]+$/;
 
@@ -208,7 +269,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 	// sweeps parents whose owning process is gone — and only those, so a check still running
 	// in parallel keeps its scratch.
 	const helper = join(root, "tests", "fixtures", "scratch.ts");
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const childTmp = join(holder, "tmp");
 	const marker = join(holder, "killed.txt");
 	mkdirSync(childTmp, { recursive: true });
@@ -260,24 +321,7 @@ void test("a test file killed outright leaves its check parent, which the next t
 
 		// The next test file against the same $TMPDIR imports the helper, which sweeps the
 		// dead child's parent at its start, then makes and removes its own.
-		const next = [
-			`import { scratchDir } from ${JSON.stringify(helper)};`,
-			'import { existsSync } from "node:fs";',
-			'import { test } from "node:test";',
-			"void test(\"the next test file makes a scratch folder\", () => {",
-			"\tconst dir = scratchDir(\"factory-scratch-child-\");",
-			"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
-			"});",
-			"",
-		].join("\n");
-
-		const nextFile = join(holder, "next.test.ts");
-		writeFileSync(nextFile, next);
-
-		const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
-			encoding: "utf8",
-			env,
-		});
+		const result = importScratchHelper(childTmp);
 
 		assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 		assert.equal(existsSync(recorded.parent), false, "the next start swept the killed child's check parent");
@@ -314,34 +358,12 @@ void test("the next test file sweeps a direct factory folder that has stood six 
 	// folders directly in $TMPDIR, with no pid in the name for the sweep to judge them by.
 	// Six hours untouched is the line: a folder a test is still writing to is minutes old,
 	// whatever its top folder's stamp, and one stood that long is a leftover.
-	const helper = join(root, "tests", "fixtures", "scratch.ts");
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const childTmp = join(holder, "tmp");
 	mkdirSync(childTmp, { recursive: true });
 	const { stale, fresh } = seedStaleAndFreshFolders(childTmp);
 
-	const next = [
-		`import { scratchDir } from ${JSON.stringify(helper)};`,
-		'import { existsSync, writeFileSync } from "node:fs";',
-		'import { join } from "node:path";',
-		'import { test } from "node:test";',
-		"void test(\"the next test file makes a scratch folder\", () => {",
-		"\tconst dir = scratchDir(\"factory-scratch-child-\");",
-		"\tif (!existsSync(dir)) {throw new Error(\"no scratch folder under the swept tmpdir\");}",
-		"\twriteFileSync(join(dir, \"made\"), \"made\\n\");",
-		"});",
-		"",
-	].join("\n");
-
-	const nextFile = join(holder, "next.test.ts");
-	writeFileSync(nextFile, next);
-	const env = { ...process.env, TMPDIR: childTmp };
-	delete env.NODE_TEST_CONTEXT;
-
-	const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", nextFile], {
-		encoding: "utf8",
-		env,
-	});
+	const result = importScratchHelper(childTmp);
 
 	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the next start");
@@ -364,7 +386,7 @@ type CheckStandIn = {
 };
 
 const checkStandIn = (): CheckStandIn => {
-	const holder = scratchDir("factory-scratch-test-");
+	const holder = holderOutsideLiveChecks();
 	const outerTmp = join(holder, "tmp");
 	const stubBin = join(holder, "bin");
 	mkdirSync(outerTmp, { recursive: true });
@@ -394,12 +416,15 @@ const checkStandIn = (): CheckStandIn => {
 };
 
 /** Run scripts/check with its stand-in node first on PATH, in its own process group
- * so a test can signal the check and its test processes together, as Archon does. */
-const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang") => {
+ * so a test can signal the check and its test processes together, as Archon does.
+ * `tmpdir` is the $TMPDIR the check starts with, the stand-in's outer folder unless a
+ * test names a live check's folder it runs inside, as the suite's own checks do for
+ * the nested check in tests/lint-check.test.ts. */
+const spawnCheck = (standIn: CheckStandIn, mode: "pass" | "hang", tmpdir: string = standIn.outerTmp) => {
 	const env = {
 		...process.env,
 		PATH: `${standIn.stubBin}:${process.env.PATH}`,
-		TMPDIR: standIn.outerTmp,
+		TMPDIR: tmpdir,
 		CHECK_STUB_MODE: mode,
 		CHECK_TMP_RECORD: standIn.tmpdirRecord,
 	};
@@ -495,4 +520,207 @@ void test("the next scripts/check sweeps a direct factory folder that has stood 
 	assert.equal(code, 0, `the check passes: ${output()}`);
 	assert.equal(existsSync(stale), false, "the direct factory folder stood six hours is swept at the check's start");
 	assert.equal(readFileSync(join(fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct factory folder is left alone, with its contents");
+});
+
+void test("a scripts/check started inside a live check leaves that check's stale-stamped folders standing and sweeps beside it", { timeout: 120_000 }, async () => {
+	// The failure of 2026-12-23 (fac-as77.139.1): the suite's checks run under one live
+	// check parent, and a test copying the checkout into it with `rsync -a` gives the
+	// copy the checkout's own stamp, over six hours old in a long-standing worktree.
+	// The nested check tests/lint-check.test.ts starts inherits that parent as its
+	// $TMPDIR, and its start sweep took the copy for a leftover while another test was
+	// still copying into it, so finished work failed to land. A check never sweeps
+	// inside a live check's folder: it steps out beside it, and sweeps there.
+	const standIn = checkStandIn();
+	const liveParent = join(standIn.outerTmp, `factory-check-${process.pid}-live0`);
+	mkdirSync(liveParent, { recursive: true });
+	const inside = seedStaleAndFreshFolders(liveParent);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", liveParent);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the live check stands, with its contents: the nested check never swept inside its parent");
+	assert.equal(readFileSync(join(inside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh folder inside the live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the live check is still swept at the check's start");
+});
+
+void test("a scripts/check started inside two live checks leaves folders inside the outermost one standing and sweeps beside it", { timeout: 120_000 }, async () => {
+	// A nested check's own parent sits inside the outer live check's parent, so $TMPDIR is
+	// two live checks deep: stepping out only over the inner parent would sweep inside the
+	// outer one. The sweep steps out of every live check above $TMPDIR and sweeps beside the
+	// outermost, leaving folders in the outer parent — beside the inner one — standing too.
+	const standIn = checkStandIn();
+	const outerLive = join(standIn.outerTmp, `factory-check-${process.pid}-outer0`);
+	const innerLive = join(outerLive, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", innerLive);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: the check never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check, beside the inner one, stands too: the check stepped out of both");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept at the check's start");
+});
+
+void test("a scripts/check started inside a live check with an ordinary folder between two live checks leaves folders inside the outermost one standing", { timeout: 120_000 }, async () => {
+	// Stepping out stops at no folder that carries no live pid: an ordinary folder (or a dead
+	// check's folder) between two live checks does not end the walk, because the folder beside
+	// the inner check is still inside the outer live check's scratch.
+	const standIn = checkStandIn();
+	const outerLive = join(standIn.outerTmp, `factory-check-${process.pid}-outer0`);
+	const ordinary = join(outerLive, "ordinary");
+	const innerLive = join(ordinary, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(ordinary);
+	const inOuter = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(standIn.outerTmp);
+	const deadParent = seedDeadParent(standIn.outerTmp);
+
+	const { child, output } = spawnCheck(standIn, "pass", innerLive);
+	const { code } = await waitForExit(child);
+
+	assert.equal(code, 0, `the check passes: ${output()}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: the check never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder in the ordinary folder beside the inner check stands: the walk continued past it to the outer live check");
+	assert.equal(readFileSync(join(inOuter.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept at the check's start");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept at the check's start");
+});
+
+void test("importing the scratch helper inside a live check leaves that check's stale-stamped folders standing and sweeps beside it", () => {
+	// The same rule at the helper's import sweep, for a bare `node --test` run whose
+	// $TMPDIR a live check exported: stepping out beside the live parent is what keeps
+	// a sibling test file's in-flight copy standing however old its stamp looks.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const liveParent = join(outerTmp, `factory-check-${process.pid}-live0`);
+	mkdirSync(liveParent, { recursive: true });
+	const inside = seedStaleAndFreshFolders(liveParent);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(liveParent);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the live check stands, with its contents: importing the helper never swept inside its parent");
+	assert.equal(readFileSync(join(inside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh folder inside the live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the live check is still swept when the helper is imported");
+});
+
+void test("importing the scratch helper inside two live checks leaves folders inside the outermost one standing and sweeps beside it", () => {
+	// The same two-level walk at the helper's import sweep: $TMPDIR two live checks deep is
+	// inside the outer check's scratch, so beside the inner parent is still inside a live
+	// check and the sweep steps out of both, sweeping only beside the outermost.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const outerLive = join(outerTmp, `factory-check-${process.pid}-outer0`);
+	const innerLive = join(outerLive, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(innerLive);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: importing the helper never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check, beside the inner one, stands too: the sweep stepped out of both");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept when the helper is imported");
+});
+
+void test("importing the scratch helper inside a live check with an ordinary folder between two live checks leaves folders inside the outermost one standing", () => {
+	// An ordinary folder between two live checks does not end the walk up from $TMPDIR: the
+	// folder beside the inner check is still inside the outer live check's scratch, so the
+	// sweep steps out past the ordinary folder too.
+	const holder = holderOutsideLiveChecks();
+	const outerTmp = join(holder, "tmp");
+	const outerLive = join(outerTmp, `factory-check-${process.pid}-outer0`);
+	const ordinary = join(outerLive, "ordinary");
+	const innerLive = join(ordinary, `factory-check-${process.pid}-inner0`);
+	mkdirSync(innerLive, { recursive: true });
+	const inside = seedStaleAndFreshFolders(innerLive);
+	const between = seedStaleAndFreshFolders(ordinary);
+	const inOuter = seedStaleAndFreshFolders(outerLive);
+	const beside = seedStaleAndFreshFolders(outerTmp);
+	const deadParent = seedDeadParent(outerTmp);
+
+	const result = importScratchHelper(innerLive);
+
+	assert.equal(result.status, 0, `the next test file passes: ${result.stdout}${result.stderr}`);
+	assert.equal(readFileSync(join(inside.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the inner live check stands: importing the helper never swept inside it");
+	assert.equal(readFileSync(join(between.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder in the ordinary folder beside the inner check stands: the walk continued past it to the outer live check");
+	assert.equal(readFileSync(join(inOuter.stale, "leftover"), "utf8"), "left by a killed check\n", "a stale-stamped folder inside the outer live check stands too");
+	assert.equal(existsSync(beside.stale), false, "a stale direct folder beside the outermost live check is still swept when the helper is imported");
+	assert.equal(readFileSync(join(beside.fresh, "leftover"), "utf8"), "still in use\n", "a fresh direct folder beside the outermost live check is left alone");
+	assert.equal(existsSync(deadParent), false, "a dead check's parent beside the outermost live check is still swept when the helper is imported");
+});
+
+void test("a copy of an old tree made for a test never looks stale, not even while it is being filled, so no sweep can take it for a leftover", () => {
+	// `rsync -a` gives the copy folder the source tree's own stamp, which in a
+	// long-standing worktree is over six hours old (fac-as77.139.1), and it puts that
+	// stamp on the top folder at the start of the copy: restamping after rsync returns
+	// would leave the copy looking like a leftover for the whole time it is being filled,
+	// which is when the nested check deleted one. A stand-in rsync first on PATH runs the
+	// real one and writes down the top folder's stamp before it returns — before any
+	// restamp after the copy could run — so a stamp that only turns fresh afterwards
+	// fails here. The copy itself must never carry the old tree's time, in a bare
+	// `node --test` run beside another check exactly as in a run through scripts/check,
+	// because the helper that makes it always copies that way.
+	const source = scratchDir("factory-old-tree-");
+	writeFileSync(join(source, "marker"), "old tree\n");
+	const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000);
+	utimesSync(source, sevenHoursAgo, sevenHoursAgo);
+
+	const realRsync = spawnSync("which", ["rsync"], { encoding: "utf8" });
+	assert.equal(realRsync.status, 0, `the real rsync is found: ${realRsync.stdout}${realRsync.stderr}`);
+	const bin = scratchDir("factory-rsync-bin-");
+	const duringStamp = join(bin, "during-stamp.txt");
+	writeFileSync(
+		join(bin, "rsync"),
+		[
+			"#!/bin/sh",
+			`${JSON.stringify(realRsync.stdout.trim())} "$@"`,
+			"status=$?",
+			"dest=",
+			"for arg in \"$@\"; do dest=$arg; done",
+			`stat -f '%m' "$dest" > ${JSON.stringify(duringStamp)}`,
+			"exit $status",
+			"",
+		].join("\n"),
+		{ mode: 0o755 },
+	);
+
+	const originalPath = process.env.PATH;
+	process.env.PATH = `${bin}:${originalPath ?? ""}`;
+
+	let copy: string;
+
+	try {
+		copy = unpackedCopy(source);
+	} finally {
+		process.env.PATH = originalPath;
+	}
+
+	const duringMs = Number(readFileSync(duringStamp, "utf8").trim()) * 1000;
+	assert.ok(Date.now() - duringMs < 60_000, "the copy's top folder stamp was already fresh while the copy was being filled, before the copy returned: no sweep in that window takes it for a six-hour leftover");
+	assert.equal(readFileSync(join(copy, "marker"), "utf8"), "old tree\n", "the copy holds the old tree's files");
+	assert.ok(Date.now() - statSync(copy).mtimeMs < 60_000, "the copy's own stamp is fresh, not its old source tree's: no sweep takes it for a six-hour leftover");
 });

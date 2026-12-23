@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { makeMac, pinnedValue, projectRepo, repoRoot, stub } from "./fixtures/install-mac.ts";
+import { makeMac, pinnedValue, projectRepo, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { herdrStandIn } from "./fixtures/herdr-stand-in.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -53,19 +53,6 @@ const factoryCommand = (mac: Mac): string => join(factoryRoot(mac), "bin", "fact
 
 /** The bytes of the version record install left. */
 const versionRecord = (mac: Mac): string => readFileSync(join(factoryRoot(mac), "version.json"), "utf8");
-
-/**
- * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
- * working tree's files, minus the git folder, the Beads database, the live project
- * environment and the build tooling a release never ships.
- */
-const unpackedCopy = (): string => {
-	const copy = scratchDir("factory-release-");
-	mkdirSync(copy, { recursive: true });
-	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
-
-	return copy;
-};
 
 /** Installs from an unpacked copy with the release's version and source, then deletes it. */
 const installRelease = (mac: Mac, version: string, source: string): void => {

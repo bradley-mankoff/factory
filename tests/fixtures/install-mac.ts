@@ -1016,6 +1016,38 @@ exit 0`;
 };
 
 /**
+ * Copy the tree at `source` into the folder `dest`, minus the git folder, the Beads
+ * database, the live project environment and the build tooling a release never ships.
+ * The copy is made with rsync's `--omit-dir-times`, so no folder in it carries the
+ * source tree's own modification time — not the top folder while the copy is still
+ * being filled, which is when a nested check once deleted one (fac-as77.139.1):
+ * `rsync -a` puts the source's old time on the top folder at the start of the copy,
+ * so a copy of a checkout untouched for over six hours looks like a leftover to the
+ * start sweeps in scripts/check and tests/fixtures/scratch.ts for the whole time it
+ * is being filled, and restamping it afterwards would leave that window stale.
+ * Folders in the copy therefore keep the time they were made at, while files inside
+ * keep their times, as a release unpacking would leave them.
+ */
+const copyTree = (source: string, dest: string): void => {
+	mkdirSync(dest, { recursive: true });
+	execFileSync("rsync", ["-a", "--omit-dir-times", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${source}/`, dest]);
+};
+
+/**
+ * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
+ * working tree's files, including uncommitted changes, minus what a release never
+ * ships. `source` is the tree to copy, this checkout unless a test names another, as
+ * tests/scratch.test.ts does with an old-stamped tree. The copy is a registered
+ * scratch folder, removed when the test file ends.
+ */
+export const unpackedCopy = (source: string = repoRoot): string => {
+	const copy = scratchDir("factory-release-");
+	copyTree(source, copy);
+
+	return copy;
+};
+
+/**
  * A release archive standing in for GitHub (fac-y6zb.2): a tarball of the Factory's tree
  * with a top-level folder, as the source archive a release tag unpacks, minus the git
  * folder, the Beads database, the live project environment and the build tooling a release
@@ -1028,8 +1060,7 @@ export const releaseArchive = (
 ) => {
 	const stage = scratchDir("factory-release-stage-");
 	const top = join(stage, `factory-${version}`);
-	mkdirSync(top, { recursive: true });
-	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, top]);
+	copyTree(repoRoot, top);
 	const archive = trackScratch(join(tmpdir(), `factory-release-${process.pid}-${Date.now()}.tar.gz`));
 	execFileSync("tar", ["-czf", archive, "-C", stage, `factory-${version}`]);
 	rmSync(stage, { recursive: true, force: true });

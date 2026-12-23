@@ -11,12 +11,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, makeMac, profileValue, projectRepo, repoRoot, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, profileValue, projectRepo, repoRoot, squashProfile, stub, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
 
 /** The release install.sh records when the installer passes a version and a source. */
 const releaseVersion = "9.9.9-test";
@@ -44,19 +43,6 @@ const setupWithYes = (mac: Mac, step: string, ...rest: Array<string>): string =>
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
 	return result.stdout;
-};
-
-/**
- * A copy of the Factory's tree with no .git folder, as a release archive unpacks: the
- * working tree's files, including uncommitted changes, minus the git folder, the Beads
- * database, the live secrets and the build tooling a release never ships.
- */
-const unpackedCopy = (): string => {
-	const copy = scratchDir("factory-release-");
-	mkdirSync(copy, { recursive: true });
-	execFileSync("rsync", ["-a", "--exclude", ".git", "--exclude", ".beads", "--exclude", ".archon", "--exclude", "node_modules", `${repoRoot}/`, copy]);
-
-	return copy;
 };
 
 /**

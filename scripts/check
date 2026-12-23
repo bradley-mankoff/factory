@@ -19,6 +19,19 @@
 # factory-promote-* holding a git worktree, factory-em-merge.*, factory-runs*) once one
 # has stood untouched for six hours, which those short-lived folders never reach in
 # normal use. tests/fixtures/scratch.ts keeps the same rules for a bare `node --test` run.
+#
+# The sweep never looks inside a live check's parent. A check started inside the suite
+# (tests/lint-check.test.ts) inherits the outer check's parent as its $TMPDIR, and its
+# own parent is made inside that, so $TMPDIR can sit two or more live checks deep; a
+# folder inside a live check is that check's in-flight scratch however old its stamp
+# looks (fac-as77.139.1). So the sweep looks at $TMPDIR and every folder above it and
+# steps out beside the outermost live check's parent among them, leaving everything
+# inside it standing; an ordinary folder or a dead check's folder between two live
+# checks does not end the walk out. With no live check above it, $TMPDIR itself is
+# swept, and a dead check's folder used as $TMPDIR is swept inside, its contents being
+# leftovers the next check beside it then removes whole. This check's own parent is
+# still made under $TMPDIR as before, nested inside a live parent when run from one,
+# and removed by the trap at its end.
 set -e
 # A Run that started this check names FACTORY_BASE_BRANCH and FACTORY_BASE_COMMIT for
 # the check it runs (fac-as77.58). This check's tests shape their own Runs, each naming
@@ -27,19 +40,48 @@ set -e
 unset FACTORY_BASE_BRANCH FACTORY_BASE_COMMIT
 cd "$(dirname "$0")/.."
 outer_tmp=${TMPDIR:-/tmp}
-for entry in "$outer_tmp"/factory-check-*; do
+# Whether pid $1 still runs: ps catches another person's process, which kill -0 refuses.
+running() {
+	kill -0 "$1" 2>/dev/null || [ -n "$(ps -p "$1" -o comm= 2>/dev/null)" ]
+}
+sweep_tmp=$outer_tmp
+walk_tmp=${outer_tmp%/}
+[ -n "$walk_tmp" ] || walk_tmp=/
+while :; do
+	walk_name=${walk_tmp##*/}
+	case "$walk_name" in
+		factory-check-*-*)
+			owner_pid=${walk_name#factory-check-}
+			owner_pid=${owner_pid%%-*}
+			case "$owner_pid" in
+				''|*[!0-9]*) ;;
+				*)
+					if running "$owner_pid"; then
+						sweep_tmp=$(dirname "$walk_tmp")
+					fi
+					;;
+			esac
+			;;
+	esac
+	parent_tmp=$(dirname "$walk_tmp")
+	if [ "$parent_tmp" = "$walk_tmp" ]; then
+		break
+	fi
+	walk_tmp=$parent_tmp
+done
+for entry in "$sweep_tmp"/factory-check-*; do
 	[ -d "$entry" ] || continue
 	pid=${entry##*/factory-check-}
 	pid=${pid%%-*}
 	case "$pid" in
 		''|*[!0-9]*) continue ;;
 	esac
-	if kill -0 "$pid" 2>/dev/null || [ -n "$(ps -p "$pid" -o comm= 2>/dev/null)" ]; then
+	if running "$pid"; then
 		continue
 	fi
 	rm -rf "$entry" || true
 done
-find "$outer_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
+find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
 export TMPDIR=$factory_check_tmp
 trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
