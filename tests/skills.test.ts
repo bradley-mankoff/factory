@@ -223,6 +223,19 @@ void test("the grilling skill keeps grilling with a Manager on a strong model, n
 	assert.match(section, /never hand a round, or the judging of what the Human would notice, to a Scout, a Run or an Epic Manager/, "no round is handed to a Scout, a Run or an Epic Manager");
 });
 
+void test("the grilling skill marks the round's answer acted on with factory acted, not by removing the answered label", () => {
+	const text = installedSkill("grilling");
+	assert.match(lineContaining(text, "factory acted"), /factory acted <epic id>/, "once the round is acted on, grilling runs factory acted on the Epic");
+	assert.doesNotMatch(text, /bd label remove <epic id> answered/, "grilling no longer sends the Manager to remove the answered label by hand");
+});
+
+void test("the to-spec skill marks a Spec review answer acted on with factory acted under ask and under self, not by removing the answered label", () => {
+	const text = installedSkill("to-spec").replaceAll(/\s+/g, " ");
+	assert.match(text, /Once the Human approves, mark every answer acted on with `factory acted --all <epic id>`/, "under ask, approval marks every answer acted on, the changes and the approval, with factory acted --all");
+	assert.match(text, /once the Human has answered and you have acted on it, mark it acted on with `factory acted <epic id>`/, "under self, an acted-on answer is marked acted on with factory acted");
+	assert.doesNotMatch(text, /bd label remove <epic id> answered/, "to-spec no longer sends the Manager to remove the answered label by hand");
+});
+
 void test("the to-spec skill writes the Spec into the Epic the grilling ran on", () => {
 	const text = installedSkill("to-spec");
 	const line = lineContaining(text, "Write the Spec into the Epic's description");
@@ -323,6 +336,9 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	const text = installedSkill("setup");
 	assert.match(text, /~\/\.config\/factory\/chains\.json/, "the skill names the one file that sets the models");
 	assert.ok(text.includes("scripts/setup models --yes --edit"), "the skill runs the guided edit command");
+	assert.match(text, /[Tt]he ten roles are/, "the skill names all ten Factory roles");
+	assert.ok(text.includes("`eo`"), "the skill names the Epic Owner's eo role among them");
+	assert.doesNotMatch(text, /each Epic Owner runs on this role too/, "the skill no longer puts the Epic Owner on the pm role");
 
 	for (const command of [
 		"scripts/setup models --yes",

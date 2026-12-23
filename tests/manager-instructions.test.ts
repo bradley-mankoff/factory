@@ -30,6 +30,14 @@ const gm = (): string => read("gm.md");
 const notAProject = (): string => read("not-a-project.md");
 const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
 
+/** One map/paths.txt entry line, flattened, named by the heading it carries. */
+const pathsEntryFor = (lines: Array<string>, heading: string): string => {
+	const entryLine = lines.find((candidate) => candidate.includes(heading));
+	assert.ok(entryLine, `paths.txt carries a line for ${heading}`);
+
+	return flat(entryLine);
+};
+
 /** One sentence as the file states it, whitespace collapsed, so a rule checked
  * here cannot pass on another sentence's words. */
 const sentences = (text: string): Array<string> =>
@@ -408,11 +416,11 @@ void test("the Project Manager routes each new Idea to an open Epic's Owner when
 	assert.match(text, /Epic opened before Owners existed.*you still plan|An Epic with no Owner.*plan it yourself/, "an Epic with no Owner still finishes with the Project Manager as planner");
 });
 
-void test("the Epic Manager puts no Ask but the demo gate and sends every question, clash and ending without landing to its Epic Owner, or its Project Manager when the Epic has no Owner, then waits (fac-as77.81.7)", () => {
+void test("the Epic Manager puts no Ask but the demo gate and sends every question, clash and ending without landing — apart from a first known machine failure it adopts or resumes at once, once per Run — to its Epic Owner, or its Project Manager when the Epic has no Owner, then waits (fac-as77.81.7)", () => {
 	const text = flat(em());
 	assert.match(text, /You decide nothing/, "the Epic Manager decides nothing");
 	assert.match(text, /[Pp]ut no Ask.*but.*demo gate/, "no Ask but the demo gate");
-	assert.match(text, /every question, clash and ending without landing/, "every question, clash and ending without landing is sent on");
+	assert.match(text, /every question, clash and ending without landing — apart from step 9's first known machine failure, adopted or resumed at once/, "every question, clash and ending without landing, apart from a first known machine failure, is sent on");
 	assert.match(text, /Epic Owner.*when this Epic has no Owner|Epic Owner \(.*Project Manager.*no Owner/, "the sender is the Epic Owner, the Project Manager only when the Epic has no Owner");
 	assert.match(text, /then wait/, "the Epic Manager waits for the answer");
 	assert.doesNotMatch(text, /You ask the Human about your Epic's own Beads yourself/, "the Epic Manager no longer asks the Human about its own Beads itself");
@@ -509,6 +517,8 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	};
 
 	assert.match(entry("Epic Owner"), /answers its Epic Manager|decides.*rework/, "the Epic Owner entry gives the Owner the Epic Manager's questions and the rework");
+	assert.match(entry("Epic Owner"), /`eo` role's Chain/, "the Epic Owner entry puts the Owner on its own eo role's Chain");
+	assert.doesNotMatch(entry("Epic Owner"), /`pm` role's Chain/, "the Epic Owner entry no longer puts the Owner on the pm role's Chain");
 	assert.match(entry("Project Manager"), /routes each new Idea/, "the Project Manager entry routes new Ideas");
 	assert.match(entry("Project Manager"), /promotion|moving develop onto main/, "the Project Manager entry keeps promotion");
 	assert.match(entry("EM (Epic Manager)"), /decides nothing/, "the Epic Manager entry says it decides nothing");
@@ -528,4 +538,132 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	assert.doesNotMatch(spec, /sends its Project Manager one Notice with the Run id/, "the spec no longer sends an unlanded Run's facts to the Project Manager unqualified");
 	assert.doesNotMatch(spec, /until the Project Manager's answer Notice arrives/, "the spec no longer waits on the Project Manager's answer unqualified");
 	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
+});
+
+void test("the glossary's Ask entry says an Ask is done once its Manager runs factory acted, with the acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
+	const text = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	const start = text.indexOf("- **Ask**");
+	assert.ok(start >= 0, "GLOSSARY.md has an Ask entry");
+
+	const next = text.indexOf("- **", start + 1);
+	assert.ok(next > start, "another glossary entry follows the Ask entry");
+	const entry = text.slice(start, next);
+
+	assert.match(entry, /open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once[^.]*runs `factory acted <bead id>`/, "the Ask entry states the one lifecycle, ending with factory acted");
+	assert.match(entry, /`factory acted`[^.]*`Acted on <the answer's date>'s answer, <now>` comment/, "the Ask entry describes the acted-on comment factory acted writes");
+	assert.match(entry, /--close/, "the Ask entry names --close on factory acted");
+	assert.match(entry, /--all/, "the Ask entry names --all on factory acted");
+	assert.match(entry, /closes the Bead with `bd close`[^.]*line naming `factory acted <bead id>`/, "the Ask entry describes the close notice a Manager meets in its own pane");
+});
+
+void test("map/paths.txt describes factory acted with its acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
+	const lines = readFileSync(join(root, "map/paths.txt"), "utf8").split("\n");
+
+	const factoryEntry = pathsEntryFor(lines, "factory  — Puts an Ask");
+	assert.match(factoryEntry, /factory acted \[--all\] <bead id>/, "the map's factory entry names factory acted with --all");
+	assert.match(factoryEntry, /Acted on/, "the map's factory entry describes the acted-on comment");
+	assert.match(factoryEntry, /--close/, "the map's factory entry names --close");
+	const reminderEntry = pathsEntryFor(lines, "ask-reminder.ts  —");
+	assert.match(reminderEntry, /factory acted <bead id>/, "the map's ask-reminder entry describes the close notice naming factory acted");
+	assert.doesNotMatch(factoryEntry, /bd label remove/, "the map's factory entry sends no Manager to remove the answered label by hand");
+});
+
+void test("the Epic Manager adopts or resumes a Run that failed for a known machine reason at once, once per Run, without asking its Epic Owner or its Project Manager, and sends a second failure and every other ending on as before (fac-as77.104.6)", () => {
+	const text = flat(em());
+	assert.match(text, /A first failure for a known machine reason is the exception, and yours to act on at once/, "a first known machine failure is the Epic Manager's to act on at once");
+	assert.match(text, /adopt or resume it at once, once per Run, without asking your Epic Owner — your Project Manager when this Epic has no Owner/, "it is adopted or resumed at once, once per Run, without asking its Epic Owner, its Project Manager when the Epic has no Owner");
+	assert.match(text, /with the Run's own recorded inputs: the same Workflow message and the same `check_command` the Bead records/, "the adoption or resume uses the Run's own recorded inputs");
+	assert.match(text, /Resume it with `archon workflow resume <run id> --detach` when the failed node is past the work node — a check that died waiting for a slot, or a provider timeout in a later node — since a resume skips the completed nodes and keeps the Run's inputs/, "a resume is named for a failure past the work node, which skips the completed nodes");
+	assert.match(text, /adopt it with the adopting command below when the failed node is the work node itself — a work node that timed out after committing, or a provider timeout while it worked — since adoption starts a new pass on that branch with the work agent told it is a second pass/, "an adoption is named for a failure in the work node itself, which starts a new pass on that branch");
+	assert.match(text, /Tell each reason from the Run's record, with `archon workflow get <run id>` and its logs/, "each reason is told from the Run's record");
+	assert.match(text, /a work node that timed out after committing — the work node timed out with its work committed on the Run's branch, which differs from its base/, "a work node timed out after committing is told by the timeout with the work committed on a branch differing from its base");
+	assert.match(text, /a check that died waiting for a full-check slot — the `full-check-events` in the Run's artifacts hold a `waiting` line and an `ended` line stopped while waiting, and the check's last line says it stopped while waiting for a slot/, "a check that died waiting for a slot is told by its full-check-events and its last line");
+	assert.match(text, /a provider timeout — the failed node's record names a provider timeout/, "a provider timeout is told by the failed node's record naming it");
+	assert.match(text, /Every other ending still goes to your Epic Owner first — your Project Manager when this Epic has no Owner — such as a review that withheld approval or a landing that was refused/, "every other ending still goes to its Epic Owner first, its Project Manager when the Epic has no Owner");
+	assert.match(text, /A pass your Epic Owner named — your Project Manager when this Epic has no Owner — counts as a new Run for this rule, so its first failure for a known machine reason is adopted or resumed at once/, "a pass its Epic Owner named counts as a new Run, so its first known machine failure is adopted or resumed at once");
+	assert.match(text, /A pass you started for a known machine failure does not count as a new Run: its ending is that Run's second failure/, "a pass started for a known machine failure does not count as a new Run, so its ending is that Run's second failure");
+	assert.match(text, /A second failure of that Run, the adopted or resumed pass ending without landing again for a machine reason or any other, goes to your Epic Owner the same way/, "a second failure of that Run goes to its Epic Owner, its Project Manager when the Epic has no Owner");
+	assert.match(text, /that second pass is a new Run like any other, so if it too ends without landing apart from a first known machine failure, which the paragraph above adopts or resumes at once, an Epic Manager records it and sends its Epic Owner one Notice again/, "an adopted second pass that ends without landing sends its Epic Owner one Notice again, apart from a first known machine failure, which is adopted or resumed at once");
+	assert.doesNotMatch(text, /what to do after a Run ended without landing — to your Epic Owner by Notice, to your Project Manager when this Epic has no Owner, then wait/, "the opening no longer sends every ending without landing to its Epic Owner unqualified");
+});
+
+void test("map/paths.txt describes the Epic Manager file and this test with the known-machine-failure exception, not the unqualified rule (fac-as77.104.6)", () => {
+	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
+
+	assert.match(pathsEntryFor(lines, "eo.md  —"), /deciding rework after a rejected demo or an ending without landing its Epic Manager sends it/, "the Epic Owner map entry decides rework only after an ending without landing its Epic Manager sends it");
+
+	const entries: Array<[string, string]> = [
+		["manager-instructions.test.ts", pathsEntryFor(lines, "manager-instructions.test.ts  —")],
+		["em.md", pathsEntryFor(lines, "em.md  —")],
+	];
+
+	for (const [heading, entryText] of entries) {
+		assert.match(entryText, /apart from a first known machine failure/, `${heading} map entry carries the known-machine-failure exception`);
+		assert.match(entryText, /adopts or resumes at once, once per Run/, `${heading} map entry says the failure is adopted or resumed at once, once per Run`);
+		assert.match(entryText, /fac-as77\.104\.6/, `${heading} map entry names fac-as77.104.6`);
+		assert.doesNotMatch(entryText, /ending without landing to its Epic Owner, its Project Manager when the Epic has no Owner(, then waits)?[;)]/, `${heading} map entry no longer sends every ending without landing on unqualified`);
+	}
+});
+
+void test("the Epic Owner, Project Manager, GM, Spec and glossary carry the same known-machine-failure exception, so no document still sends every ending without landing to its Epic Owner or Project Manager unqualified (fac-as77.104.6)", () => {
+	const epicOwner = flat(eo());
+	assert.match(epicOwner, /apart from a first failure for a known machine reason \(a work node that timed out after committing, a check that died waiting for a full-check slot, a provider timeout\), which it adopts or resumes at once without asking you, once per Run/, "the Epic Owner hears nothing of a first known machine failure, which its Epic Manager adopts or resumes at once");
+	assert.match(epicOwner, /A second failure of that Run comes to you the same way/, "a second failure of that Run goes to its Epic Owner");
+
+	const projectManager = flat(pm());
+	assert.match(projectManager, /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking its Epic Owner or you/, "the Project Manager file carries the exception for an Epic with no Owner");
+	assert.match(projectManager, /or when a Bead's Run ended without landing apart from a first known machine failure its Epic Manager adopts or resumes at once, once per Run — a second failure of that Run is this case/, "the Project Manager still hears of a second failure, and of every other ending, for an Epic with no Owner");
+
+	assert.match(flat(gm()), /apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way/, "the GM file carries the same exception");
+
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking either/, "the Spec's Epic Manager entry carries the exception");
+	assert.match(spec, /a check that died waiting for a full-check slot/, "the Spec names how a check that died waiting for a slot is told");
+	assert.doesNotMatch(spec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits\./, "the Spec no longer sends every ending without landing to its Epic Owner unqualified");
+
+	assert.match(flat(readFileSync(join(root, "GLOSSARY.md"), "utf8")), /apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking either/, "the glossary's Epic Manager entry carries the same exception");
+});
+
+void test("every Manager file that starts or resumes a Run says what a queued start does at the Mac's building cap (fac-as77.105.1)", () => {
+	const files: Array<[string, string]> = [
+		["instructions.md (Project Manager)", pm()],
+		["eo.md (Epic Owner)", eo()],
+		["em.md (Epic Manager)", em()],
+	];
+
+	for (const [name, text] of files) {
+		const flatText = flat(text);
+		assert.match(flatText, /MAX_RUNS/, `${name} names the Profile's MAX_RUNS cap`);
+		assert.match(flatText, /naming the Run id/, `${name} says the holder names the Run id once a queued start begins`);
+		assert.match(flatText, /queued/, `${name} says a start at the cap is queued`);
+		assert.match(flatText, /detached holder/, `${name} says a detached holder starts it by itself`);
+		assert.match(flatText, /slot lock/, `${name} says the holder runs the call under a slot lock`);
+		assert.match(flatText, /returns/, `${name} says what the call returns`);
+		assert.match(flatText, /names the holder's log/, `${name} says the line names the holder's log`);
+		assert.match(flatText, /removes once Archon accepted the call/, `${name} says the holder removes its log once Archon accepted the call`);
+		assert.match(flatText, /keeps only when Archon refused it/, `${name} says the log stays only when Archon refused it`);
+		assert.match(flatText, /Notice .* names/, `${name} says a Notice names the refusal and the log`);
+	}
+});
+
+void test("the shared file teaches a Manager to size a call before absorbing it, query a stored result by matched lines, and send judgement over a whole oversized result to a Scout (fac-as77.130.3)", () => {
+	const text = flat(shared());
+	assert.match(text, /Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first/, "a Manager sizes a call cheaply before running it when its output may exceed 4KB");
+	assert.match(text, /a byte count, a line count, or a diff summary/, "sizing cheaply means a byte count, a line count, or a diff summary");
+	assert.match(text, /query the stored file by matched lines, counts, and first or last lines/, "specific lines are queried from the stored file by matched lines, counts, and first or last lines");
+	assert.match(text, /When judgement over a whole oversized result is needed/, "judgement over a whole oversized result is named as its own case");
+	assert.match(text, /delegate that reading to a Scout with a stated question and the report shape you need/, "that reading is delegated to a Scout given a stated question and report shape");
+	assert.match(text, /a synthesis over the whole result belongs to a Scout/, "a synthesis over the whole result belongs to a Scout, not to reading the whole result in the Manager's own context");
+});
+
+void test("the shared file states the bd prime memory shape, its stopgap cap, and consolidation upkeep (fac-as77.130.3)", () => {
+	const text = flat(shared());
+	assert.match(text, /at session start.*capped always-on core of standing rules in full plus the keys of every other memory as an index/s, "at session start bd prime injects a capped always-on core of standing rules in full plus the keys of every other memory as an index");
+	assert.match(text, /after a compaction.*workflow text only.*no memories/s, "after a compaction bd prime injects the workflow text only and no memories");
+	assert.match(text, /recall.*in full.*`bd memories <keyword>`/, "full memory text is recalled with bd memories <keyword>");
+	assert.match(text, /20,000 memory characters/, "the stopgap cap is stated as 20,000 memory characters");
+	assert.match(text, /until the tiered selection lands upstream/, "the stopgap cap holds until the tiered selection lands upstream");
+	assert.match(text, /merge duplicates/, "consolidation upkeep merges duplicates");
+	assert.match(text, /supersede replaced lessons in place under their existing key/, "consolidation supersedes replaced lessons in place under their existing key");
+	assert.match(text, /forget spent dated one-off notes/, "consolidation forgets spent dated one-off notes");
 });

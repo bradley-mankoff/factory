@@ -152,6 +152,7 @@ void test("the map names each other project in one line pointing to its root Bea
 		"herdr-click-open",
 		"archon-bar",
 		"opencode_go_newsletter",
+		"pi-image-paste",
 	];
 
 	for (const name of otherProjects) {

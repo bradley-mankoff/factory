@@ -1002,8 +1002,8 @@ void test("an Epic Manager's start does not rename its tab PM", () => {
 	]);
 });
 
-void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts on the pm Chain with the shared file and the Owner's file, and renames no tab", () => {
-	// The Epic Owner runs on the same Chain as the Project Manager (the pm role), in its
+void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts on the eo Chain with the shared file and the Owner's file, and renames no tab", () => {
+	// The Epic Owner runs on its own Chain (the eo role, fac-as77.133.2), in its
 	// Epic's worktree, under its own pane name from bin/pm-pane, reading the common
 	// Manager file and its own Owner file and nothing else (fac-as77.81.2). Its tab was
 	// labelled for its Epic when em opened it, so its start renames no tab PM, as an
@@ -1020,7 +1020,7 @@ void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts o
 	assert.equal(launch.env.FACTORY_EO_EPIC, "fac-123", "the Owner's shell carries the Epic it owns");
 	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "an Owner is no Epic Manager: no EM Epic reaches its shell");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, "main", "the branch of the checkout it stands in reaches its shell, as an EM's does");
-	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/pm"], "the Owner starts on the pm role's Chain");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/eo"], "the Owner starts on the eo role's Chain");
 	const sharedAt = launch.args.indexOf(path.join(repoRoot, "project-manager", "shared.md"));
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
 	const eoFile = launch.args[sharedAt + 2] ?? "";

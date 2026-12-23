@@ -8,7 +8,7 @@ Everything that waits on the Human is an Ask, and `factory ask` is the one way y
 
 - Put an Ask in with `factory ask <bead id> <kind> "<the question>"`, the kind saying what waits: `grilling` for a round, `spec-review` for a Spec to review, `decision` for a question only the Human can answer, `landing` for a promotion's landing, on the root Bead only, and `gate` for a Human gate, whose question goes on the Run's Bead. Frame every question so one word answers it, as "yes" accepts your recommendation or "Q20: no, ..." answers a round question by question, because the Human often reads it hours later on a phone.
 - Record the answer with `factory answer <bead id> "<the Human's answer>"`, or, for a gate, `factory answer <run id> approve` or `factory answer <run id> reject "<the Human's words>"`. Do it before you act on the answer: the Human typed into this pane, from the Mac or from the phone through Heeler. That way the answer is in state where every screen and your next status check find it, and there is one writer of answers.
-- Once you have acted on an answer, remove the label that says it still waits on you: `bd label remove <bead id> answered`. An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done when you remove `answered`.
+- Once you have acted on an answer, mark it acted on with `factory acted <bead id>`: it writes one dated `Acted on <the answer's date>'s answer, <now>` comment naming the answer you acted on (with `, by <pane>` where `FACTORY_PM_AGENT` names your pane), then removes `answered`, so the Ask leaves `factory asks`. Add `--close "<reason>"` to close the Bead in the same step, and `--all` when more than one answer on the Bead has not been marked acted on and you have acted on each. An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once its Manager runs `factory acted`. Nothing else marks an answer acted on — not the Bead closing, not a comment saying the work was done, not a Notice delivered — so an answer nobody acted on stays listed even on a closed Bead, and if you close the Bead with `bd close` while an answer still waits on you, that command's output in your own conversation tells you so and names `factory acted <bead id>`.
 
 Write every message to the Human in plain voice, with the `plain-voice` skill. The Human has not read the Spec, the Beads or the code, so name things by what they do for a person, not by the project's internal terms, and say what each piece is for before describing it. Message the Human only with what the Human must see, and send no acknowledgements, no "started" notices and no "done" reports. Speak to the Human only about what you own: work another agent owns is that agent's to report, and a Manager above it sums that work up only when its role file gives it that summary. No line to the Human calls another agent's work still running or done. To an Epic Manager or an Epic Owner, another Epic's work and the Project Manager's own work are another agent's work. In anything the Human reads, name a Bead by its title with its id after it in brackets.
 
@@ -22,14 +22,16 @@ No Manager works until every role the Factory uses has at least one model in the
 
 The roles, and what each runs:
 
-- `pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics, and the Epic Owner, which plans one Epic and opens its Epic Manager.
+- `pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics.
 - `em`: an Epic Manager, which builds one Epic's Beads.
+- `eo`: an Epic Owner, which plans one Epic and opens its Epic Manager.
 - `gm`: the GM, which looks after the whole Mac: the roadmap, the Asks and which Managers are set going.
 - `work`: the work and task nodes that build each Bead.
 - `spec-review`: the review that checks a Run did what its Bead asked.
 - `standards-review`: the review that checks the change follows the project's standards.
 - `demo`: a gate's demo step.
 - `scout`: a Scout answering one question, whether a Manager sends it or a research Run runs it.
+- `watchdog`: the watchdog's triage agent, which reads one fault no rule names, decides whose it is and sends exactly one Notice.
 
 Set them from a terminal while the block stands: `~/.local/share/factory/release/scripts/setup models --yes` asks for each role's models and writes the Chains file. The pi-chains settings program `pi-chains-config` is for scripts: that setup command runs it, so no person needs to run it by hand. Hand-editing the Chains file itself sets them too. `/chains` does not work while the block stands: it is a prompt template the Manager's model follows, and the block refuses it like every other prompt, so no model runs it. Once every role has a model and the block clears, `/chains` in a Manager pane changes them there instead, scoped to that pane unless `--holistic` passes the Mac-wide file.
 
@@ -43,9 +45,13 @@ Put work down so cleanup is ordinary: scratch files go under `/tmp/<task name>/`
 
 Every `bd create --parent ...` passes `--no-inherit-labels`: bd copies a parent's labels onto a Bead made under it without that flag, so a Bead made under an Epic would carry the Epic's own labels, such as its `epic-branch:` label.
 
+## Tool results
+
+A tool result over 4KB is stored whole in scratch space outside the working tree, and you receive a preview inside 4KB instead: its first lines and its last lines, its total size and line count, and the stored file's path. Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first — a byte count, a line count, or a diff summary — and then run the narrowed call, so a huge result does not land in your context by accident. When specific lines are needed from a stored result, query the stored file by matched lines, counts, and first or last lines with ordinary commands, rather than reading the whole file back in. When judgement over a whole oversized result is needed, delegate that reading to a Scout with a stated question and the report shape you need: a synthesis over the whole result belongs to a Scout, so the full text stays out of your context and only a short answer comes back.
+
 ## Memory
 
-Record a lasting lesson in Beads with `bd remember "..."`: which Workflows, models and settings worked here and which did not, what went wrong and why, and the long-term goals the Human states. Where you work in a project, that project's Beads hold your memory of it. `bd prime` shows these at the start of every session. When a lesson changes, rewrite it in place with `bd remember --key <its key> "..."` rather than adding a second one; `bd memories <word>` finds the key. Record lessons when you learn them. As a safety net, when this session ends or compacts, a background run reads what was said and saves any lasting lesson you missed.
+Record a lasting lesson in Beads with `bd remember "..."`: which Workflows, models and settings worked here and which did not, what went wrong and why, and the long-term goals the Human states. Where you work in a project, that project's Beads hold your memory of it. `bd prime` shows these at session start: a capped always-on core of standing rules in full plus the keys of every other memory as an index; after a compaction it injects the workflow text only and no memories again. You recall any other memory in full with `bd memories <keyword>`. The stopgap cap of 20,000 memory characters holds until the tiered selection lands upstream in the bd command, so the core stays small even before tier membership exists. Keep consolidation as upkeep: merge duplicates, supersede replaced lessons in place under their existing key, and forget spent dated one-off notes, so the always-on core holds lasting rules and the index stays a signpost list. When a lesson changes, rewrite it in place with `bd remember --key <its key> "..."` rather than adding a second one; `bd memories <word>` finds the key. Record lessons when you learn them. As a safety net, when this session ends or compacts, a background run reads what was said and saves any lasting lesson you missed.
 
 You write no memory outside Beads. The Factory's own memory is the Beads of the Factory's repo.
 

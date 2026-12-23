@@ -19,9 +19,24 @@
 # Profile names: `commands` links the Factory's commands into ~/.local/bin, drops a
 # retired Factory link from ~/.agents/skills, and puts ~/.local/bin on the login shell's
 # PATH through one marked line in ~/.zprofile, and `login-jobs` writes the launchd jobs
-# that start the herdr server and the board at login and refresh both pi folders' model
-# catalogs hourly (fac-as77.52), and `archon-web` writes the launchd
-# job that starts Archon's web page at login, and `hub` writes the launchd job that starts
+# that start the herdr server and the board at login, refresh both pi folders' model
+# catalogs hourly (fac-as77.52) and run the watchdog every 2 minutes, which
+# restarts a Manager whose pi has exited with work it can act on, nudges an
+# idle Manager with a Notice that has waited, restarts a Manager whose turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person, restarts a Manager marked working whose
+# session stood still 35 minutes, hands a fault no rule names — a Manager
+# pane in a state no rule names or a Run in a state no rule names — to one
+# short-lived triage agent on the watchdog Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind it has fixed three times in 24 hours — or one needing a Factory
+# machinery change at its first instance — once to the Factory's Project
+# Manager until the Bead filed for it closes (fac-as77.104.1, fac-as77.104.2,
+# fac-as77.104.4, fac-as77.104.3, fac-as77.104.5, fac-as77.104.7,
+# fac-as77.104.8), and
+# `archon-web` writes the launchd job that starts Archon's web page at login, and
+# `hub` writes the launchd job that starts
 # the hub page's server at login and, where the Profile names Tailscale serving, forwards
 # a path of the Mac's Tailscale address to it, so a neutral Profile's install
 # writes nothing outside the Factory's folders but two jobs and a file: factory.gm
@@ -92,19 +107,23 @@ profile=$config/profile
 # match both sets.
 archon_version=0.19.0
 build_pi_version=1.9.0
-manager_pi_version=1.10.0
+manager_pi_version=1.11.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.3,
-# which is upstream 0.13.3 plus three commits: one making bundledClaudeExecutable() find the
-# Claude Agent SDK by walking up from its own folder, one giving a bash call that names no
-# timeout 1800 seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2),
-# and one correcting the fork README's bash-timeout sentence to 1800 seconds. The fork
-# exists because Archon 0.19.0 runs Run nodes inside its compiled program, where the stock
-# lookup by bare name fails and every Claude call falls to the next model. Drop the fork for
-# upstream when upstream fixes it (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
-# Upstream 0.13.3 needs pi >=1.5.1 with no ceiling, so the fork runs under both the build
-# set's pi 1.9.0 and the Managers' 1.10.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.4-factory.2,
+# which is upstream 0.13.4 plus five commits: one making bundledClaudeExecutable() find the
+# Claude Agent SDK by walking up from its own folder, one putting the original maintainer's
+# name at the top of the fork README, one giving a bash call that names no timeout 1800
+# seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2), one correcting
+# the fork README's bash-timeout sentence to 1800 seconds, and one adding the bridge's two
+# GATED_MODELS 5.6 clones, Opus 5.6 cloned from Opus 5.5 and Sonnet 5.6 from Sonnet 5.5, so
+# Run agents on the build set's pi 1.9.0 list both beside the Managers' pi 1.11.0, whose
+# catalog lists them itself. The fork exists because Archon 0.19.0 runs Run nodes inside
+# its compiled program, where the stock lookup by bare name fails and every Claude call
+# falls to the next model. Drop the fork for upstream when upstream fixes it
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.4 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
+# Managers' 1.11.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2
 # The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
 # @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
 # through Google's own agy program. It goes into the Managers' pi folder only:
@@ -112,9 +131,12 @@ bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
 # every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
 # the web search, so pi update --extensions cannot move it, and it sits outside
 # both version sets because its release moves on its own. Its peer range is
-# pi ^1.9.0, which fits the Managers' 1.10.0. 1.23.8 is the release pi-chains
-# supports (its quota wording is checked against that release).
-antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.8
+# pi ^1.9.0, which fits the Managers' 1.11.0. 1.23.12 is the release pi-chains
+# supports (its quota wording is checked against that release), and the first
+# carrying both start-up warning fixes: 1.23.9 silences the duplicate
+# auth-metadata warning, and 1.23.12 checks for the sign-in marker a keychain
+# login leaves on disk, so it no longer reports a missing login.
+antigravity_bridge=npm:@estebanforge/pi-antigravity-bridge@1.23.12
 # The web search the Factory's agents research with (fac-691): pi-web-access, pinned the way
 # the bridge is, so pi update --extensions cannot move it. It sits outside both version
 # sets above, because its release moves on its own.
@@ -126,7 +148,7 @@ web_search=pi-web-access@0.48.0
 bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
-# pi 1.9.0 and the Manager set's pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# pi 1.9.0 and the Manager set's pi 1.11.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4
@@ -151,6 +173,14 @@ hub_port=8794
 # session, so an hour costs nothing and a provider's rename reaches the Runs within
 # the hour instead of never. Loading the job refreshes at once as well (RunAtLoad).
 models_refresh_interval=3600
+
+# How often the launchd job factory.watchdog runs bin/watchdog after it runs at load, in
+# seconds (fac-as77.104.1): every 2 minutes, the Human's choice for the watchdog in Epic
+# fac-as77.104, so a Manager whose pi has exited is set going again within minutes while
+# each pass stays a short script, with no model call except when it hands a fault no
+# rule names to the triage agent. Loading the job runs it at once as
+# well (RunAtLoad).
+watchdog_interval=120
 
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
 # seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
@@ -1132,6 +1162,48 @@ if [ -n "\${FACTORY_PM_BRANCH:-}" ] && [ "\${1:-}" = workflow ] && [ "\${2:-}" =
 		set -- workflow run "\$name" --base "\$branch" "\$@"
 	fi
 fi
+# The Mac builds at most the Profile's MAX_RUNS Runs at once (fac-as77.105.1, four when it
+# names none): every fresh or adopting start and every resume goes through bin/run-slots,
+# which leaves a background holder holding one slot lock, starts the Run under Archon's
+# own detached owner so \`archon workflow cancel\` can stop it, and waits on it in the
+# foreground for the Run's whole life. Once Archon accepted the Run, the holder ignores
+# SIGTERM, SIGINT and SIGHUP, so a logout or restart never cancels a Run that could have
+# been resumed: the Run's process dies with the session and the SIGKILL that follows
+# frees the slot then. \`archon workflow cancel\` is the way to stop a Run; a SIGKILL
+# cannot be caught, so its slot frees at once and its Run keeps building uncounted. A
+# call is accepted only on Archon's own output (a
+# start's transcript or Run id line naming its Run id, or a detached resume's acceptance
+# line); the call returns after its holder reports that Archon accepted it, refused it,
+# or its place in the queue, saying started with the Run's id only when accepted, queued
+# with its place otherwise, and refusing with Archon's error and a nonzero exit; a queued
+# line names which starts hold the slots and where the holder's log is. A queued holder
+# starts the Run by itself when a slot frees, through the same Archon call below, and
+# leaves the starting pane a line naming the Run id once it does. The holder removes its
+# log once Archon accepted the call, even when the Run later fails, and keeps it only when Archon
+# refused it; a refusal of a start already reported queued leaves a Notice in the
+# starting pane naming the refusal and that log (an accepted call sends nothing else
+# from the holder). A Run paused at a Human gate holds no slot, and its resume takes one
+# like any start; a gate answer (approve/reject, with which factory answer resumes a
+# gated Run) goes straight to Archon and takes no slot, so an answer is never queued. A
+# dry run starts nothing and a registration Run takes moments beside a held checkout, so
+# neither waits; when the helper is not there, the call passes through as it did before
+# the cap.
+if [ "\${1:-}" = workflow ] && [ "\${2:-}" = resume ] && [ "\$#" -ge 3 ]; then
+	if [ -x "$factory/bin/run-slots" ]; then
+		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
+	fi
+fi
+if [ "\${1:-}" = workflow ] && [ "\${2:-}" = run ] && [ "\$#" -ge 3 ] && [ "\$3" != factory-register ]; then
+	dry_run=
+	for arg in "\$@"; do
+		case \$arg in
+		--dry-run | --dry-run=*) dry_run=1 ;;
+		esac
+	done
+	if [ -z "\$dry_run" ] && [ -x "$factory/bin/run-slots" ]; then
+		exec "$factory/bin/run-slots" -- "$ARCHON_HOME/bin/archon" "\$@"
+	fi
+fi
 exec "$ARCHON_HOME/bin/archon" "\$@"
 WRAPPER
 	chmod +x "$archon_wrapper"
@@ -1236,17 +1308,22 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The nine extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The eleven extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
 	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
 	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
 	# by telling the GM when its project runs out of work (fac-as77.31.6), the
 	# model-roles block that warns at a Manager's start and refuses its prompts while
-	# a Factory role has no model (fac-as77.29.3), and the Ask reminder that sends a
-	# Manager back to put a question-only ending in as an Ask (fac-mre8.36),
+	# a Factory role has no model (fac-as77.29.3), the Ask reminder that sends a
+	# Manager back to put a question-only ending in as an Ask (fac-mre8.36), and the
+	# generic tool-result cap that stores a text tool result over 4KB whole and shows
+	# a preview inside 4KB (fac-as77.130.1, fac-as77.130.2), and the placeholder tool
+	# declaration a tool-less muse-sdk Ember request carries, direct or routed through
+	# a Chain to Ember, so the Muse host serves it under contributor mode
+	# (fac-as77.132.4, fac-as77.132.6),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -1263,9 +1340,14 @@ WRAPPER
 	# pi's sample subagent extension (fac-60v.20.16) and the Scout, so a Manager sends Scouts
 	# and starts factory-research for a question that can wait. The extension is linked from
 	# the Factory's own pi, not copied, so it moves with pi's pinned version and adds nothing
-	# to the Factory's size; the agents folder is the one that extension reads.
+	# to the Factory's size; the agents folder is the one that extension reads. The watchdog
+	# triage definition is not copied here: install puts it in the Run folder's agents/
+	# alone, the one folder at the Factory root bin/watchdog reads it from, so no Manager's
+	# subagent tool offers a triage agent whose tell_pm, report_pm and look tools do not
+	# exist in a Manager's session; an earlier install's copy here is removed.
 	ln -sfn "$pi_root/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent" "$pm_dir/extensions/subagent"
-	rsync -a --delete "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rsync -a --delete --exclude triage.md "$src/pi-agent/agents/" "$pm_dir/agents/"
+	rm -f "$pm_dir/agents/triage.md"
 	# herdr's pi integration, which forwards a pane's agent state and the blocked mark that
 	# project-manager/blocked-mark.ts raises. herdr installs it into the folder
 	# PI_CODING_AGENT_DIR names, so it lands here rather than in the person's pi. A Mac
@@ -1398,6 +1480,17 @@ WRAPPER
 	# every run; it lives beside activity.ts in this repo because install's Run folder is
 	# the only place it loads -- a Manager's session never runs Flow checks.
 	cp "$src/project-manager/flow-check-heartbeat.ts" "$pi_dir/extensions/flow-check-heartbeat.ts"
+	# The generic tool-result cap (fac-as77.130.1, fac-as77.130.2): a text tool result
+	# over 4KB is stored whole in scratch space and shown as a preview inside 4KB, in
+	# every Run node as in a Manager's session. A real file like the recorder above,
+	# linked into the Managers' folder and copied here, so install replaces it on
+	# every run and no Profile key names it.
+	cp "$src/project-manager/tool-result-cap.ts" "$pi_dir/extensions/tool-result-cap.ts"
+	# The placeholder tool declaration for a tool-less muse-sdk Ember request, direct
+	# or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real file
+	# like the cap above, linked into the Managers' folder and copied here, so a Run's
+	# tool-less Ember request carries it as a Manager's does.
+	cp "$src/project-manager/tool-less-ember.ts" "$pi_dir/extensions/tool-less-ember.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
@@ -1426,6 +1519,12 @@ WRAPPER
 	# The subagent extension reads agent definitions from <pi folder>/agents; a Run loads
 	# no subagent extension, and the Manager's copy and the Scout are set up above.
 	rsync -a --delete "$src/pi-agent/agents/" "$pi_dir/agents/"
+	# The watchdog triage agent's one extension (fac-as77.104.5): bin/watchdog loads it
+	# with -e from this folder, beside the agents folder holding its definition in the Run
+	# folder alone, when it starts that agent detached with the Managers' pi folder as it
+	# is, plus -e its own extension and the --tools allowlist naming its seven tools; it is
+	# a real file, not a link into extensions/, so no Run or Manager session loads it.
+	cp "$src/pi-agent/triage-tools.ts" "$pi_dir/triage-tools.ts"
 	# This folder borrows the person's login too. On a computer with no personal pi, log in
 	# once with PI_CODING_AGENT_DIR set to this folder instead (the Human, 2026-10-21); the
 	# Manager folder's notice above already says it for a Mac with neither.
@@ -1435,15 +1534,21 @@ WRAPPER
 	# (fac-3mz.7). Every project's .archon/.env names it as FACTORY_DEMOS.
 	mkdir -p "$factory/demos"
 	publish_demos
-	# The login jobs that start the herdr server and the board and refresh both pi
-	# folders' model catalogs, only where the Profile names the login-jobs add-on, so a
-	# neutral install writes no LaunchAgent (fac-amz.5).
+	# The login jobs that start the herdr server and the board, refresh both pi
+	# folders' model catalogs and run the watchdog every 2 minutes (with no model call
+	# except its triage handoff), only where the
+	# Profile names the login-jobs add-on, so a neutral install writes no LaunchAgent
+	# (fac-amz.5, fac-as77.104.1).
 	if addon_on login-jobs; then herdr_job; fi
 	if addon_on login-jobs; then board_job; fi
 	# The hourly model catalog refresh is a login job too (fac-as77.52): Archon's
 	# bundled pi never refreshes the Runs' catalog, so without this job a renamed
 	# model breaks every Run while Managers keep working.
 	if addon_on login-jobs; then models_job; fi
+	# The watchdog every 2 minutes is a login job too (fac-as77.104.1): without it a
+	# Manager whose pi has exited sits stopped until the person looks, which is the
+	# clog the watchdog Epic exists to end.
+	if addon_on login-jobs; then watchdog_job; fi
 	# Archon's web page at login, only where the Profile names the archon-web add-on: a
 	# Mac that does not name it, such as the other Mac, gets no such job (fac-mre8.16).
 	if addon_on archon-web; then archon_web_job; fi
@@ -1470,9 +1575,9 @@ WRAPPER
 	# With Claude chosen, the closing word on what a running Manager keeps (fac-as77.68.1):
 	# it already read its bridge settings at its start, so it keeps the Claude Code copy
 	# it started with -- kept above when one was there for it to keep -- and reads the
-	# Mac's own Claude Code, which this install's settings name, at its next start.
+	# Mac's own Claude Code, which this install's settings name, when they restart.
 	if [ -n "$claude_code_path" ]; then
-		echo "Running Managers keep the Claude Code they started with and pick up this Mac's own Claude Code at their next start."
+		echo "Running Managers keep the Claude Code they started with until they restart, when they pick up this Mac's own Claude Code."
 	fi
 	# Last, so it stays the closing lines: a shell whose PATH still lacks ~/.local/bin
 	# cannot run the commands this install linked, so the person opens a new terminal,
@@ -1862,6 +1967,52 @@ models_job() {
 PLIST
 )
 	login_job factory.models "$new"
+}
+
+# The watchdog, every 2 minutes (fac-as77.104.1): bin/watchdog reads herdr's
+# panes, Archon's Runs and each Manager's Beads, and restarts a Manager whose
+# pi has exited with work it can act on, nudges a Manager idle with a Notice
+# that has waited longer than one pass, restarts a Manager whose last turns
+# all failed with work it can act on or a Notice that has waited, cancels a
+# dialog no Ask shows the person with Escape, restarts a Manager marked
+# working whose session stood still 35 minutes — each restart on its own
+# conversation — hands a fault no rule names, a Manager pane in a state no
+# rule names or a Run in a state no rule names (a transcript unstirred 60
+# minutes, a gate no Ask names, an ended Run named in no Notice file), to one
+# short-lived triage agent on the watchdog Chain, the pass's only model call, which
+# sends exactly one Notice to whoever owns it, leaves alone, logged, a
+# project below this Mac's priority floor or paused or retired, and reports a
+# fault kind three times in 24 hours, or one needing a Factory machinery
+# change at its first instance, once to the Factory's Project Manager until
+# the Bead filed for it closes (fac-as77.104.2, fac-as77.104.4,
+# fac-as77.104.3, fac-as77.104.5, fac-as77.104.7, fac-as77.104.8). It starts
+# at load and then every
+# watchdog_interval seconds; loading the job runs a pass at
+# once, so an exited Manager is set going at login too. login_job writes the file
+# again and reloads the job only
+# when its text changes, so a second install leaves the schedule standing. The job's
+# PATH carries the Factory's commands folder first, ahead of Homebrew's and the person's
+# own bin folder, the way the hub job's does: bin/watchdog asks a bare `archon` about
+# Runs through bin/factory, which finds the wrapper install keeps in that folder with
+# no commands add-on needed, and herdr and bd by name in the folders after it.
+watchdog_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.watchdog</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/watchdog</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>$factory/commands:/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$watchdog_interval</integer>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.watchdog "$new"
 }
 
 # The Archon home config's retention switch. Retention is on by default since Archon
