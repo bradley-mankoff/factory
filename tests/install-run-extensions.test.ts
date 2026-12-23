@@ -75,6 +75,29 @@ void test("install loads the tool-result cap in the Runs' pi folder", () => {
 	}
 });
 
+void test("install loads the tool-less Ember placeholder in the Runs' pi folder", () => {
+	// The placeholder declaration is generic to a tool-less muse-sdk Ember request,
+	// direct or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real
+	// file install copies into the Runs' folder's
+	// extensions/, which pi discovers at start, replaced on every install and
+	// needing no Profile key, as a Manager's session loads its linked copy.
+	const mac = makeMac({ profile: squashProfile });
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const installed = join(extensionsFolder(mac), "tool-less-ember.ts");
+		assert.equal(lstatSync(installed).isSymbolicLink(), false, "the placeholder is install's own file, not a Profile's link");
+		assert.equal(
+			readFileSync(installed, "utf8"),
+			readFileSync(join(import.meta.dirname, "..", "project-manager", "tool-less-ember.ts"), "utf8"),
+			"the Runs' pi folder holds the tool-less Ember placeholder this repo ships",
+		);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("a Profile that names an extra pi extension links it into the Factory's pi folder", () => {
 	const mac = makeMac({ profile: squashProfile, profileExtra: "RUN_EXTENSIONS=$HOME/work/extensions/chatgpt-seats.ts\n" });
 

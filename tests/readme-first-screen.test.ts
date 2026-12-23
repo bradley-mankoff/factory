@@ -112,11 +112,12 @@ void test("the README says an answered Ask is done once its Manager runs factory
 	assert.match(readme, /adds a line naming `factory acted <bead id>` to a Manager's own close of a Bead still carrying an answered Ask/, "the README describes the close notice where a Manager meets it");
 });
 
-void test("the README counts twelve pi extensions and names the triage agent's and the tool-result cap's, and the Run folder's README lists its files", () => {
-	assert.match(readme, /twelve pi extensions of its own/, "the README counts twelve extensions, including project-manager/tool-result-cap.ts");
+void test("the README counts thirteen pi extensions and names the triage agent's, the tool-result cap's and the tool-less Ember placeholder's, and the Run folder's README lists its files", () => {
+	assert.match(readme, /thirteen pi extensions of its own/, "the README counts thirteen extensions, including project-manager/tool-result-cap.ts and project-manager/tool-less-ember.ts");
 	assert.match(readme, /pi-agent\/triage-tools\.ts/, "the README names pi-agent/triage-tools.ts among the Factory's extensions");
 	assert.match(readme, /project-manager\/tool-result-cap\.ts/, "the README names project-manager/tool-result-cap.ts among the Factory's extensions");
-	assert.doesNotMatch(readme, /\beleven pi extensions\b/, "the README no longer leaves the tool-result-cap extension uncounted");
+	assert.match(readme, /project-manager\/tool-less-ember\.ts/, "the README names project-manager/tool-less-ember.ts among the Factory's extensions");
+	assert.doesNotMatch(readme, /\btwelve pi extensions\b/, "the README no longer leaves the tool-less Ember extension uncounted");
 	const piAgentReadme = readFileSync(join(root, "pi-agent", "README.md"), "utf8");
 	assert.match(piAgentReadme, /`triage-tools\.ts`/, "pi-agent/README.md lists triage-tools.ts in its file list");
 	assert.match(piAgentReadme, /`agents\/triage\.md`/, "pi-agent/README.md lists agents/triage.md in its file list");
