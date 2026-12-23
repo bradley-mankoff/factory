@@ -76,8 +76,9 @@ void test("install loads the tool-result cap in the Runs' pi folder", () => {
 });
 
 void test("install loads the tool-less Ember placeholder in the Runs' pi folder", () => {
-	// The placeholder declaration is generic to a tool-less direct muse-sdk Ember
-	// request (fac-as77.132.4): a real file install copies into the Runs' folder's
+	// The placeholder declaration is generic to a tool-less muse-sdk Ember request,
+	// direct or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real
+	// file install copies into the Runs' folder's
 	// extensions/, which pi discovers at start, replaced on every install and
 	// needing no Profile key, as a Manager's session loads its linked copy.
 	const mac = makeMac({ profile: squashProfile });
