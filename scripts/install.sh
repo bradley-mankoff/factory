@@ -1917,10 +1917,10 @@ EOF
 # Tailscale against.
 # login_job writes the file again and reloads the job only when its text changes, so a
 # second install leaves it running. The job's PATH carries the Factory's commands
-# folder first, ahead of ~/.local/bin: bin/hub-serve calls a bare `archon`, which is
-# the wrapper install keeps in that folder, and without the commands add-on no
-# ~/.local/bin/archon link exists — with only the usual folders every Archon read
-# would fail and the page would silently show no Runs at all (fac-ook.2).
+# folder first, ahead of ~/.local/bin: bin/hub-serve runs `factory asks` for the open
+# Human gates, and that command calls a bare `archon`, which is the wrapper install keeps
+# in that folder. Without the commands add-on no ~/.local/bin/archon link exists, so with
+# only the usual folders the page would lose its open Human gates (fac-ook.2).
 hub_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -8,9 +8,10 @@ by priority, then name A to Z. The page asks this server for its data every
 few seconds and
 renders it; a script builds that data from the Factory's own state — the
 project list, each project's root Bead and open Epics (bd), its open Asks
-(`factory asks --open --json --project <repo>`), its Runs (archon, told apart by each
-Run's own codebase registration and recorded paths, never by the folder the list was
-asked from), and which Manager panes herdr has up — an Epic Manager's project is read
+(`factory asks --open --json --project <repo>`), its Runs (archon-bar's snapshot alone,
+each told to its project and Manager pane by its own tags — this server runs no archon
+command to build the page, so Runs have one source on every screen, fac-as77.24.7), and
+which Manager panes herdr has up — an Epic Manager's project is read
 from its working folder under the Factory's epics root, not from its label, whose
 project part bin/pm-pane truncates to fit 32 characters. No model takes part. One build reads every
 project, and on a Mac with many projects that takes seconds even with the
@@ -27,15 +28,19 @@ project, one
 section per Epic Manager whose pane is up — its project and Epic read from the
 pane's working folder, its heading the Epic Bead's title read from the project's
 Beads (the id when no Bead answers to it), its Run count from the Runs its pane
-started — carries that Epic Manager's in-progress Beads: a Bead with a Run
-running or paused now,
-or whose latest Run ended without landing in the last seven days while the
-Bead is still open (a Run landed when its land node completed, the way
-archon-bar reads a Run's nodes from `archon workflow get --verbose`, models
-and durations included). Each Bead rides along collapsed to its title and its
-state in plain words ("in progress", never Beads' "in_progress"), with its
-Run's node tree and its own text, which the page renders as Markdown. The page
-keeps one section element per project, Epic Manager and Bead across its
+started — lists those live Runs, each as one line: its workflow, epic and Bead,
+then the node it is on and that node's model, a Run waiting on the person
+marked. A Run stands under the section of the Manager pane its snapshot tags
+name as the one that started it: an Epic Manager's build Runs under that Epic
+Manager, a Project Manager's epic reviews and research Runs (and any Run
+whose Epic Manager pane is not up) at the project's own level. The tags
+alone place a Run, never its title; a Run naming no project, or a project
+this Mac does not list, stands on no section and counts nowhere. Building
+the page leaves archon-bar's wanted marker alone, because the main page needs
+none of a Run's nodes, and on a Mac without archon-bar (no snapshot file and
+no snapshot program) the page shows Managers and Asks with no Run lines and no
+error. The page
+keeps one section element per project and Epic Manager across its
 refreshes, so a section the person opens does not snap shut when the next data
 arrives. Every open Ask rides along in full —
 its question word for word as factory asks reads it, its demo video playable on
@@ -221,9 +226,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -240,34 +243,14 @@ with open(os.path.join(BIN, "open-props-license.txt"), encoding="utf-8") as hand
 # How many of the slow outside reads, and of a global go's Notice-leavings, run
 # at once: enough to overlap the waits, few enough not to crowd the Mac.
 PARALLEL_LIMIT = 8
-IN_MOTION = ("running", "paused")
-ENDED = ("completed", "failed", "cancelled")
-STALLED_DAYS = 7
-# A Bead's state as the page shows it: plain words, never Beads' raw value
-# ("in_progress"). A state with no known form has its underscores read as spaces.
-READABLE_STATES = {
-    "in_progress": "in progress",
-    "open": "open",
-    "blocked": "blocked",
-    "deferred": "deferred",
-    "closed": "closed",
-}
-# Model ids as archon-bar shows them: the provider prefix dropped, then the words a
-# reader knows the id by. An id with no known form is shown as it is.
-READABLE_MODELS = {
-    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
-    "claude-opus-5-6": "Claude Opus 5.6",
-    "claude-sonnet-5-6": "Claude Sonnet 5.6",
-    "muse-spark-1.3-contributor": "Muse Spark 1.3 Contributor",
-}
 
 
 def run_json(argv, cwd=None):
     """A command's JSON answer, or None when it could not answer.
 
-    A read that fails — Archon naming no Runs for a folder, bd refusing a
-    project — is no answer, never an empty list the caller mistakes for one:
-    a broken project contributes nothing and hides nothing else.
+    A read that fails — herdr not answering, bd refusing a project — is no
+    answer, never an empty list the caller mistakes for one: a broken
+    project contributes nothing and hides nothing else.
     """
     try:
         result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
@@ -518,125 +501,6 @@ def ask_context(asks, beads):
     return asks
 
 
-@dataclass
-class ArchonRegistration:
-    """One project's Archon registration: the codebase id and name Archon answers for it."""
-
-    codebase_id: str = None
-    codebase_name: str = None
-
-
-def archon_registrations():
-    """Archon's registered projects by their folder: {folder: ArchonRegistration}.
-
-    `archon project list --json` names each registration's folder as `default_cwd`,
-    the folder a project in the Factory's project list sits in. A project with no
-    entry is one Archon has not registered. When the list cannot be read the answer
-    is empty, and a Run's project is then told from the paths the Run itself records.
-    """
-    answer = run_json(["archon", "project", "list", "--json"])
-    projects = answer.get("projects") if isinstance(answer, dict) else None
-    registrations = {}
-    if not isinstance(projects, list):
-        return registrations
-    for project in projects:
-        if not isinstance(project, dict):
-            continue
-        folder = text_or_none(project.get("default_cwd"))
-        if folder is None:
-            continue
-        registrations[os.path.realpath(folder)] = ArchonRegistration(
-            codebase_id=text_or_none(project.get("id")),
-            codebase_name=text_or_none(project.get("name")) or text_or_none(project.get("key")),
-        )
-    return registrations
-
-
-def run_belongs_to(run, repo, registration):
-    """Whether a Run belongs to the project at `repo`, told from the Run itself (fac-ook.9).
-
-    In a folder Archon has not registered, `archon workflow runs --json` lists every
-    project's Runs, so the folder a list was asked from never decides a Run's project.
-    A Run's codebase id (or name) against this project's registration decides it when
-    both sides record one. Otherwise the paths the Run records decide it: its codebase
-    name, the workspace folder it ran in (`output_root`, and the project segment of its
-    `working_path` under a `workspaces` folder), or a `working_path` inside this
-    project's own folder. A Run recording none of these belongs to no project here.
-    """
-    codebase_id = text_or_none(run.get("codebase_id"))
-    codebase_name = text_or_none(run.get("codebase_name"))
-    if registration is not None:
-        if codebase_id is not None and registration.codebase_id is not None:
-            return codebase_id == registration.codebase_id
-        if codebase_name is not None and registration.codebase_name is not None:
-            return codebase_name == registration.codebase_name
-    name = project_name(repo)
-    recorded_names = []
-    if codebase_name is not None:
-        recorded_names.append(codebase_name.rsplit("/", 1)[-1])
-    output_root = text_or_none(run.get("output_root"))
-    if output_root is not None:
-        recorded_names.append(os.path.basename(output_root.rstrip("/")))
-    working_path = text_or_none(run.get("working_path"))
-    if working_path is not None:
-        recorded = os.path.realpath(working_path)
-        folder = os.path.realpath(repo)
-        if recorded == folder or recorded.startswith(folder + os.sep):
-            return True
-        segments = recorded.split(os.sep)
-        if "workspaces" in segments:
-            workspaces_at = segments.index("workspaces")
-            if len(segments) > workspaces_at + 2:
-                recorded_names.append(segments[workspaces_at + 2])
-    return name in recorded_names
-
-
-def project_runs(repo, registration):
-    """A project's Runs, newest first: Archon's list for its folder, kept to its own Runs.
-
-    The list alone is not trusted, because Archon answers a folder it has not
-    registered with every project's Runs; `run_belongs_to` keeps only the Runs that
-    belong to this project, so an unregistered project keeps none of the others'.
-    """
-    answer = run_json(["archon", "workflow", "runs", "--json", "--limit", "100"], cwd=repo)
-    runs = answer.get("runs") if isinstance(answer, dict) else None
-    if not isinstance(runs, list):
-        return []
-    return [run for run in runs if isinstance(run, dict) and run_belongs_to(run, repo, registration)]
-
-
-def bead_state_text(status):
-    """A Bead's state in plain words: "in progress", never Beads' "in_progress"."""
-    if not isinstance(status, str) or not status:
-        return "open"
-    return READABLE_STATES.get(status, status.replace("_", " "))
-
-
-def run_message_parts(run):
-    """The pane and Bead a Run's opening message names: `<pane> · <bead id>`.
-
-    A Run started by hand has a sentence instead, which names neither a pane
-    in the form this page trusts nor a Bead in this project, so it can join
-    the counts but never an Epic Manager's Beads.
-    """
-    message = run.get("user_message")
-    if not isinstance(message, str) or " \u00b7 " not in message:
-        return None, None
-    parts = message.split(" \u00b7 ")
-    return parts[0].strip(), parts[-1].strip()
-
-
-def elapsed_text(seconds):
-    """A length in whole seconds as archon-bar shows it: "42s", "4m", "1h4m", "2h"."""
-    length = max(0, int(seconds))
-    if length < 60:
-        return f"{length}s"
-    if length < 3600:
-        return f"{length // 60}m"
-    hours, minutes = divmod(length // 60, 60)
-    return f"{hours}h" if minutes == 0 else f"{hours}h{minutes}m"
-
-
 def em_from_cwd(cwd, project_names):
     """The project and Epic an Epic Manager pane leads, named by its working folder.
 
@@ -696,8 +560,8 @@ def profile_value(key):
 
     FACTORY.file_value is the one Profile reading — the first line naming the
     key wins, as `factory floor` and the roadmap read it — with $HOME in the
-    value read as this home, as this server's CHAINS and ARCHON_HOME lines
-    are written. A key no line names is None: the caller takes its default.
+    value read as this home, as the Profile's lines are written. A key no
+    line names is None: the caller takes its default.
     """
     home = os.path.expanduser("~")
     value = FACTORY.file_value(FACTORY.PROFILE, key)
@@ -706,365 +570,9 @@ def profile_value(key):
     return value.strip().replace("${HOME}", home).replace("$HOME", home)
 
 
-@dataclass
-class ModelFiles:
-    """The files a node's model is read from, loaded once for one build, and the Workflow models already read from them."""
-
-    chains: dict
-    aliases: dict
-    library: str
-    pi_agent: str
-    workflows: dict = field(default_factory=dict)
-
-
-def model_files():
-    """The files a node's model is read from, loaded once for one build.
-
-    The Chains file the Profile names (CHAINS, else ~/.config/factory/chains.json)
-    turns a role into its models in order; Archon's config under ARCHON_HOME turns
-    a Workflow's alias into its Chain; the Workflow library the Profile names
-    (LIBRARY, else ARCHON_HOME/workflows) holds each Workflow's own node models;
-    and PI_AGENT_DIR (else the Factory's pi folder) holds the sessions that name
-    the model that answered a started node. A file that is not there names
-    nothing, so the node shows no model rather than a guess.
-    """
-    home = os.path.expanduser("~")
-    archon_home = profile_value("ARCHON_HOME") or os.path.join(home, ".local", "share", "factory", "archon")
-    chains_path = profile_value("CHAINS") or os.path.join(home, ".config", "factory", "chains.json")
-    try:
-        with open(chains_path) as handle:
-            chains = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        chains = {}
-    if not isinstance(chains, dict):
-        chains = {}
-    aliases = {}
-    try:
-        with open(os.path.join(archon_home, "config.yaml")) as handle:
-            config_text = handle.read()
-    except OSError:
-        config_text = ""
-    for alias, model in re.findall(r'"(@[^"]+)"\s*:\s*\{[^{}]*\bmodel\s*:\s*([^,}\s]+)', config_text):
-        aliases[alias] = model.strip("\"'")
-    return ModelFiles(
-        chains=chains,
-        aliases=aliases,
-        library=profile_value("LIBRARY") or os.path.join(archon_home, "workflows"),
-        pi_agent=profile_value("PI_AGENT_DIR") or os.path.join(home, ".local", "share", "factory", "pi-agent"),
-    )
-
-
-def chain_role(model):
-    """The role a requested model names, the part of chain/<role> after chain/, or None."""
-    if isinstance(model, str) and model.startswith("chain/") and len(model) > len("chain/"):
-        return model[len("chain/"):]
-    return None
-
-
-def readable_model(model):
-    """A model id as the page shows it: its last part, in the words a reader knows."""
-    model_id = model.rsplit("/", 1)[-1]
-    return READABLE_MODELS.get(model_id, model_id)
-
-
-def chain_model_text(chain, answered_model=None):
-    """The model text a Chain shows for a node: the model that answered, or the Chain's first.
-
-    With an answered model, the entry naming that same model gives its thinking
-    level; a model outside the Chain shows without a level rather than the
-    first entry's.
-    """
-    entries = [entry for entry in chain if isinstance(entry, dict) and isinstance(entry.get("model"), str)]
-    if answered_model:
-        thinking = next((entry.get("thinking") for entry in entries if entry.get("model") == answered_model), None)
-        text = readable_model(answered_model)
-    elif entries:
-        first = entries[0]
-        thinking = first.get("thinking")
-        text = readable_model(first["model"])
-    else:
-        return None
-    return f"{text} \u00b7 {thinking}" if isinstance(thinking, str) and thinking else text
-
-
-def yaml_scalar(raw):
-    """A Workflow definition value as written: no trailing comment, quotes or spaces."""
-    return raw.split(" #", 1)[0].strip().strip("\"'")
-
-
-def workflow_node_models(workflow_name, loaded_model_files):
-    """Each node's model in a Workflow's definition, by node id, or {} when unread.
-
-    The definition is <library>/<group>/<workflow>/<workflow>.yaml. A Workflow
-    lists its nodes as `- id: <id>` items, and a `model:` line at the item's
-    own key indentation is the node's; a prompt under the node can mention a
-    model too, at a deeper indentation, so it is not read.
-    """
-    if not isinstance(workflow_name, str) or not workflow_name:
-        return {}
-    cache = loaded_model_files.workflows
-    if workflow_name in cache:
-        return cache[workflow_name]
-    library = loaded_model_files.library
-    try:
-        groups = sorted(os.listdir(library))
-    except OSError:
-        groups = []
-    candidates = [
-        os.path.join(library, folder, workflow_name, f"{workflow_name}.{extension}")
-        for folder in ["", *groups]
-        for extension in ("yaml", "yml")
-    ]
-    models = {}
-    for candidate in candidates:
-        if not os.path.isfile(candidate):
-            continue
-        try:
-            with open(candidate) as handle:
-                lines = handle.read().splitlines()
-        except OSError:
-            continue
-        current, node_indent, key_indent = None, 0, None
-        for line in lines:
-            indent = len(line) - len(line.lstrip(" "))
-            trimmed = line.strip()
-            if trimmed.startswith("- id:"):
-                value = yaml_scalar(trimmed[len("- id:"):])
-                current, node_indent, key_indent = value, indent, None
-                continue
-            if current is None or not trimmed:
-                continue
-            if indent <= node_indent:
-                current = None
-                continue
-            if key_indent is None:
-                key_indent = indent
-            if indent == key_indent and trimmed.startswith("model:"):
-                models[current] = yaml_scalar(trimmed[len("model:"):])
-        break
-    cache[workflow_name] = models
-    return models
-
-
-def session_folder_name(working_path):
-    """The folder pi names for a working path: --, every slash, backslash and colon
-    turned to a dash, then --, with one leading slash dropped first."""
-    path = working_path[1:] if working_path[:1] in ("/", "\\") else working_path
-    safe = path.replace("/", "-").replace("\\", "-").replace(":", "-")
-    return f"--{safe}--"
-
-
-def answered_model(session_preview, working_path, agent_dir):
-    """The provider/model on a pi session's last assistant reply, or None.
-
-    pi writes one session file per node session in <agent>/sessions/<folder for
-    the working path>/, named with the session's id after its last underscore.
-    The newest file whose id starts with the preview answered last.
-    """
-    if not isinstance(session_preview, str) or not session_preview or not isinstance(working_path, str):
-        return None
-    folder = os.path.join(agent_dir, "sessions", session_folder_name(working_path))
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return None
-    matches = []
-    for name in names:
-        if not name.endswith(".jsonl") or "_" not in name:
-            continue
-        session_id = name[: -len(".jsonl")].rsplit("_", 1)[-1]
-        if session_id.startswith(session_preview):
-            path = os.path.join(folder, name)
-            try:
-                matches.append((os.path.getmtime(path), path))
-            except OSError:
-                continue
-    if not matches:
-        return None
-    path = max(matches)[1]
-    try:
-        with open(path) as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return None
-    for line in reversed(lines):
-        try:
-            entry = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        message = entry.get("message")
-        if entry.get("type") == "message" and isinstance(message, dict) and message.get("role") == "assistant":
-            model = message.get("model")
-            if isinstance(model, str) and model:
-                provider = message.get("provider")
-                return f"{provider}/{model}" if isinstance(provider, str) and provider else model
-    return None
-
-
-def node_model(node_id, node, workflow_models, loaded_model_files, working_path=None):
-    """The model a node shows, or None for a shell node or one no file names.
-
-    A started node shows the model that answered it, at the level its role's
-    Chain sets for that model; one not answered yet shows its role's first
-    choice. A node that has not started names its model in its Workflow,
-    through an alias Archon's config resolves to a Chain.
-    """
-    chains = loaded_model_files.chains
-    if node is None:
-        requested = workflow_models.get(node_id)
-        if isinstance(requested, str) and requested.startswith("@"):
-            requested = loaded_model_files.aliases.get(requested)
-        role = chain_role(requested)
-        if role is None or role not in chains:
-            return readable_model(requested) if isinstance(requested, str) and requested and "/" in requested else None
-        return chain_model_text(chains.get(role) or [])
-    execution = node.get("execution") if isinstance(node.get("execution"), dict) else {}
-    binding = execution.get("binding") if isinstance(execution.get("binding"), dict) else {}
-    model_binding = binding.get("model") if isinstance(binding.get("model"), dict) else {}
-    requested = model_binding.get("requested")
-    role = chain_role(requested)
-    if role is not None:
-        chain = chains.get(role)
-        if not isinstance(chain, list):
-            return None
-        answered = answered_model(binding.get("sessionPreview"), working_path, loaded_model_files.pi_agent)
-        return chain_model_text(chain, answered)
-    if isinstance(requested, str) and requested:
-        return readable_model(requested)
-    return None
-
-
-def run_nodes(run_id, repo, loaded_model_files):
-    """One Run's node tree and whether it landed, from `archon workflow get --verbose`.
-
-    Nodes come in Workflow order from the reply's terminal graph; a node the
-    reply does not list has not been reached and is pending. Each node carries
-    its state, its duration as archon-bar shows it (a finished node's fixed
-    time, a running node's time from its start to now), and its model. A Run
-    landed when its land node completed: a withheld, rejected or failed Run
-    skips or fails that node, so the Bead it left open is stalled work.
-    """
-    reply = run_json(["archon", "workflow", "get", run_id, "--json", "--verbose"], cwd=repo)
-    if not isinstance(reply, dict):
-        return [], False
-    nodes_by_id = {}
-    for node in reply.get("nodes") or []:
-        if isinstance(node, dict) and isinstance(node.get("nodeId"), str):
-            nodes_by_id.setdefault(node["nodeId"], node)
-    graph = reply.get("metadata", {}).get("terminal_graph", {}) if isinstance(reply.get("metadata"), dict) else {}
-    node_order = graph.get("node_ids") if isinstance(graph, dict) else None
-    if not isinstance(node_order, list) or not node_order:
-        node_order = list(nodes_by_id)
-    workflow_models = workflow_node_models(reply.get("workflow_name"), loaded_model_files)
-    now = datetime.now(timezone.utc)
-    nodes = []
-    landed = False
-    for node_id in node_order:
-        if not isinstance(node_id, str):
-            continue
-        listed_node = nodes_by_id.get(node_id)
-        if listed_node is not None and node_id == "land" and listed_node.get("state") == "completed":
-            landed = True
-        state = listed_node.get("state") if listed_node and isinstance(listed_node.get("state"), str) else "pending"
-        duration = None
-        if listed_node is not None:
-            if state in ("completed", "failed") and isinstance(listed_node.get("durationMs"), (int, float)):
-                duration = elapsed_text(listed_node["durationMs"] / 1000)
-            elif state == "running":
-                started = FACTORY.due_moment(listed_node.get("startedAt"))
-                if started is not None:
-                    duration = elapsed_text((now - started).total_seconds())
-        nodes.append({
-            "id": node_id,
-            "state": state,
-            "duration": duration,
-            "model": node_model(node_id, listed_node, workflow_models, loaded_model_files, reply.get("working_path")),
-        })
-    return nodes, landed
-
-
-def run_activity(run):
-    """The moment a Run last moved, as Archon wrote it: an ended Run's finish, a running Run's start."""
-    if run.get("status") in ENDED:
-        return run.get("completed_at") or run.get("started_at") or ""
-    return run.get("started_at") or run.get("completed_at") or ""
-
-
 def beads_by_id(beads):
     """The project's Beads by id: only a Bead recorded as a dict with a text id can be found."""
     return {bead.get("id"): bead for bead in beads if isinstance(bead, dict) and isinstance(bead.get("id"), str)}
-
-
-def latest_run_for_each_bead(runs, bead_ids):
-    """Each named Bead's latest Run, by the one ordering both readers share.
-
-    A Run in motion outranks an ended one, then the moment the Run last moved,
-    then its id, so the choice never depends on the order Archon lists Runs in.
-    Runs in neither state, and Runs naming no Bead among `bead_ids`, are left out.
-    """
-    latest = {}
-    for run in runs:
-        _pane, bead_id = run_message_parts(run)
-        if bead_id not in bead_ids:
-            continue
-        status = run.get("status")
-        if status not in IN_MOTION and status not in ENDED:
-            continue
-        key = (1 if status in IN_MOTION else 0, run_activity(run), run.get("id") or "")
-        if bead_id not in latest or key > latest[bead_id][0]:
-            latest[bead_id] = (key, run)
-    return {bead_id: run for bead_id, (_key, run) in latest.items()}
-
-
-def in_progress_beads(beads, runs, em_labels, repo, loaded_model_files):
-    """A project's in-progress Beads grouped by the Epic Manager pane that started
-    each one's Run: {label: [bead entries]}.
-
-    A Bead is in progress when a Run for it is running or paused now, or its
-    latest Run ended without landing in the last seven days while the Bead is
-    still open. A Run's Bead and pane come from its opening message. A Bead
-    whose latest Run landed is done with that Run even when the Bead stays
-    open for after-landing steps, so it is not in progress.
-    """
-    by_id = beads_by_id(beads)
-    candidates = latest_run_for_each_bead(runs, by_id)
-    grouped = {}
-    cutoff = datetime.now(timezone.utc) - timedelta(days=STALLED_DAYS)
-    for bead_id, run in candidates.items():
-        pane, _named_bead = run_message_parts(run)
-        if pane is None or pane not in em_labels:
-            continue
-        bead = by_id[bead_id]
-        status = run.get("status")
-        if status in ENDED:
-            if bead.get("status") == "closed":
-                continue
-            ended_at = FACTORY.due_moment(run_activity(run))
-            if ended_at is None or ended_at < cutoff:
-                continue
-        nodes, landed = run_nodes(run.get("id"), repo, loaded_model_files) if isinstance(run.get("id"), str) else ([], False)
-        if status in ENDED and landed:
-            continue
-        entry = {
-            "id": bead_id,
-            "title": bead.get("title") if isinstance(bead.get("title"), str) else bead_id,
-            "state": bead_state_text(bead.get("status")),
-            "description": bead.get("description") if isinstance(bead.get("description"), str) else "",
-            "run": {"id": run.get("id"), "status": status, "nodes": nodes},
-        }
-        grouped.setdefault(pane, []).append((run_activity(run), entry))
-    # Work in motion first, most recently begun first, then stalled work by
-    # when its Run ended: what changed last is what the person looks for, and
-    # the order is the Runs', so it does not shuffle between refreshes.
-    def activity_key(item):
-        activity, bead = item
-        moment = FACTORY.due_moment(activity)
-        when = -moment.timestamp() if moment is not None else 0
-        return (0 if bead["run"]["status"] in IN_MOTION else 1, when, bead["id"])
-
-    return {pane: [bead for _activity, bead in sorted(entries, key=activity_key)] for pane, entries in grouped.items()}
 
 
 def roadmap_entry(repo):
@@ -1120,14 +628,12 @@ def below_priority_floor(repo):
     return floor if entry_below_floor(roadmap_entry(repo), floor) else None
 
 
-def project_state(repo, em_panes, registration):
-    """One project's roadmap entry, open Epics, open Asks, Runs and Epic Managers.
+def project_state(repo, em_panes):
+    """One project's roadmap entry, open Epics, open Asks and Epic Managers.
 
-    `em_panes` is the Epic Manager panes up in this project ({label, epic} each);
-    each carries its Runs in motion (those its pane started) and its
-    in-progress Beads. `registration` is this project's Archon registration
-    (codebase id and name, or None when Archon has not registered it), which
-    tells this project's Runs from the Runs Archon lists for its folder.
+    `em_panes` is the Epic Manager panes up in this project ({label, epic} each).
+    Runs are not read here: the page draws them from archon-bar's snapshot,
+    read once for the whole build (live_runs_by_project, from build_data).
 
     The priority is the root Bead's, read the way `factory roadmap` reads it
     (earliest_root_bead, through FACTORY.is_root_bead on the Beads already
@@ -1161,7 +667,6 @@ def project_state(repo, em_panes, registration):
         "open_epics": epics,
         "open_asks": len(asks),
         "asks": asks,
-        "runs": project_runs(repo, registration),
         "em_panes": em_panes,
     }
 
@@ -1169,10 +674,13 @@ def project_state(repo, em_panes, registration):
 def build_data():
     """The page's data: the in-motion counts and one entry per active project.
 
-    Each project's Beads, Asks and Runs are read in parallel — the reads are
-    slow commands (bd, archon, factory), not work this server does — so one
+    Each project's Beads and Asks are read in parallel — the reads are
+    slow commands (bd, factory), not work this server does — so one
     build over every project takes a few seconds, not a few seconds a project.
-    A project is listed when it has an open Epic, an EM up, a Run in motion or
+    The Runs come from archon-bar's snapshot alone (fac-as77.24.7), read once
+    for the build: this server starts no archon command to build the page, and
+    on a Mac without archon-bar no Run stands anywhere on it. A project is
+    listed when it has an open Epic, an EM up, a Run in motion or
     an open Ask, by priority then name A to Z (a project with no root Bead
     counts at the P2 default). The data also carries this Mac's priority
     floor (fac-ook.14), read through bin/factory's priority_floor — the one
@@ -1180,19 +688,14 @@ def build_data():
     """
     repos = [repo for repo in listed_repos() if os.path.isdir(repo)]
     em_total, em_by_project = em_panes(repos)
-    registrations = archon_registrations()
-    loaded_model_files = model_files()
+    runs_by_project = live_runs_by_project(archon_bar_snapshot())
     # Each Manager section's latest turn and account usage (fac-as77.24.6):
     # one read of the activity record and one of usage-bar's snapshot, as the
     # Usage page reads it, serve every section in this build.
     turns = latest_manager_turns()
     usage_snapshot = manager_usage_snapshot()
     def state_for(repo):
-        return project_state(
-            repo,
-            em_by_project.get(project_name(repo), []),
-            registrations.get(os.path.realpath(repo)),
-        )
+        return project_state(repo, em_by_project.get(project_name(repo), []))
 
     with ThreadPoolExecutor(max_workers=min(PARALLEL_LIMIT, len(repos)) or 1) as pool:
         states = list(pool.map(state_for, repos))
@@ -1200,34 +703,22 @@ def build_data():
     ordered = []
     run_total = 0
     projects_in_motion = 0
-    # A backstop beside run_belongs_to: a Run Archon lists for more than one folder
-    # counts once, under the first project in the projects file it belongs to, in
-    # the project count, the top count and each Epic Manager's count alike.
-    seen_run_ids = set()
     for repo, state in zip(repos, states):
         name = project_name(repo)
         em_panes_up = state["em_panes"]
         ems = len(em_panes_up)
-        own_runs = []
-        for run in state["runs"]:
-            run_id = run.get("id")
-            if isinstance(run_id, str) and run_id:
-                if run_id in seen_run_ids:
-                    continue
-                seen_run_ids.add(run_id)
-            own_runs.append(run)
-        runs = [run for run in own_runs if run.get("status") in IN_MOTION]
+        runs = runs_by_project.get(name, [])
         run_total += len(runs)
         if ems or runs:
             projects_in_motion += 1
         if state["open_epics"] or ems or runs or state["open_asks"]:
-            labels = {pane["label"] for pane in em_panes_up}
-            grouped = in_progress_beads(state["beads"], own_runs, labels, repo, loaded_model_files)
-            runs_by_pane = {}
-            for run in runs:
-                pane_label, _bead_id = run_message_parts(run)
-                if pane_label is not None:
-                    runs_by_pane[pane_label] = runs_by_pane.get(pane_label, 0) + 1
+            # Each live Run sits under the Manager pane that started it: an
+            # Epic Manager's under its section when that pane is up, every
+            # other Run — a Project Manager's, or an Epic Manager's whose pane
+            # is down — at the project's own level.
+            em_labels = {pane["label"] for pane in em_panes_up}
+            runs_by_em = {label: [run for run in runs if run["pane"] == label] for label in em_labels}
+            project_runs = [run for run in runs if run["pane"] not in em_labels]
             # The Epic a pane leads is headed by that Epic Bead's title, read
             # from this project's Beads by the id its folder names; a folder
             # naming no Bead here leaves the title to fall back to the id.
@@ -1250,9 +741,9 @@ def build_data():
                     "epic_title": titles_by_id.get(pane["epic"]),
                     "label": pane["label"],
                     "manager": manager_fact(pane["label"], turns, usage_snapshot),
-                    "run_count": runs_by_pane.get(pane["label"], 0),
+                    "run_count": len(runs_by_em[pane["label"]]),
+                    "runs": runs_by_em[pane["label"]],
                     "asks": em_asks.get(pane["label"], []),
-                    "beads": grouped.get(pane["label"], []),
                 }
                 for pane in sorted(em_panes_up, key=lambda pane: (pane["epic"] or "", pane["label"]))
             ]
@@ -1271,6 +762,7 @@ def build_data():
                         "due": state["due"],
                         "em_count": ems,
                         "run_count": len(runs),
+                        "runs": project_runs,
                         "open_epics": state["open_epics"],
                         "open_asks": state["open_asks"],
                         "asks": project_asks,
@@ -1974,10 +1466,12 @@ def run_bar_snapshot_program(source):
     return run_bar_program(bar_snapshot_program(source), [], parse_bar_snapshot)
 
 
-def bar_snapshot(page):
+def bar_snapshot(page, wanted=True):
     """One bar page's snapshot and its plain line: (snapshot or None, line or None).
 
-    While the page is open the wanted marker is touched. A fresh file is
+    While the page is open the wanted marker is touched, unless the caller
+    reads for the main page (`wanted` false): the main page needs only a
+    bar's cheap facts, so it never asks the bar for its expensive detail. A fresh file is
     read as it stands and no process is started for it. A missing or stale
     file runs the snapshot program once — a fresh answer is served from
     that one run until the snapshot's own refreshSeconds pass, and a
@@ -1986,7 +1480,8 @@ def bar_snapshot(page):
     line is handed back instead of a snapshot.
     """
     source = page["source"]
-    touch_bar_wanted(source)
+    if wanted:
+        touch_bar_wanted(source)
     snapshot, needs_fresh, refresh = read_bar_snapshot(source)
     if snapshot is not None and not needs_fresh:
         return snapshot, None
@@ -2006,6 +1501,87 @@ def bar_snapshot(page):
     if snapshot is not None:
         return snapshot, None
     return None, f"{page['title']} is not available right now."
+
+
+def live_runs(snapshot):
+    """archon-bar's live Runs and its other sections: ([run], [section]).
+
+    Every live Run is a group item in the snapshot's waiting and working
+    sections; a run is {waiting, id, item, tags}, its tags the dict archon-bar
+    wrote or an empty one. Waiting Runs stand first, the snapshot's order kept
+    within each kind. Any other section comes back as written. The one reading
+    both the Runs page and the main page's Run lines share, so the two never
+    disagree about what a Run is.
+    """
+    runs = []
+    others = []
+    for section in snapshot.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        if section.get("kind") != "groups" or section.get("id") not in ("waiting", "working"):
+            others.append(section)
+            continue
+        items = section.get("items")
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict):
+                tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+                runs.append({"waiting": section.get("id") == "waiting", "id": text_or_none(item.get("id")), "item": item, "tags": tags})
+    runs.sort(key=lambda run: not run["waiting"])
+    return runs, others
+
+
+def run_words(tags):
+    """A Run's words from its tags alone: (title, detail).
+
+    The title is its workflow, epic and Bead, or "Run" when it has none of
+    them; the detail is its node and model, empty when it has neither. The
+    Runs page and the main page's Run lines both word a Run here.
+    """
+    def joined(*names):
+        return " \u00b7 ".join(part for part in (text_or_none(tags.get(name)) for name in names) if part is not None)
+    return joined("workflow", "epic", "bead") or "Run", joined("node", "model")
+
+
+def archon_bar_snapshot():
+    """archon-bar's snapshot for the main page's Run lines, or None when this Mac has none to read.
+
+    The one place the main page learns of a Run: the snapshot the Runs page
+    draws, through bar_snapshot, without touching archon-bar's wanted marker.
+    A Mac without archon-bar (no file, no program) gets None, and its main
+    page shows Managers and Asks with no Run lines.
+    """
+    for page in BAR_PAGES:
+        if page["source"] == "archon-bar":
+            snapshot, _message = bar_snapshot(page, wanted=False)
+            return snapshot
+    return None
+
+
+def live_runs_by_project(snapshot):
+    """The main page's Run lines by the project that started each: {project: [run line]}.
+
+    A line carries the Run's id, the pane that started it and whether it waits
+    on the person, its workflow, epic, bead, node and model, read from the
+    snapshot item's tags alone, never its title (a tag the Run lacks is None),
+    and the title and detail run_words makes of them. Lines stand in
+    live_runs' order. A Run naming no project belongs to none, so it stands on
+    no section.
+    """
+    if not isinstance(snapshot, dict):
+        return {}
+    runs, _others = live_runs(snapshot)
+    by_project = {}
+    for run in runs:
+        tags = run["tags"]
+        project = text_or_none(tags.get("project"))
+        if project is None:
+            continue
+        line = {name: text_or_none(tags.get(name)) for name in ("pane", "workflow", "epic", "bead", "node", "model")}
+        line["id"] = run["id"]
+        line["waiting"] = run["waiting"]
+        line["title"], line["detail"] = run_words(tags)
+        by_project.setdefault(project, []).append(line)
+    return by_project
 
 
 def open_ask_run_ids():
@@ -2104,43 +1680,30 @@ def runs_snapshot(snapshot, runs_filter=None):
         return snapshot
     grouped = {}
     has_waiting_run = False
-    others = []
-    for section in snapshot.get("sections") or []:
-        if not isinstance(section, dict):
+    runs, others = live_runs(snapshot)
+    for run in runs:
+        tags = run["tags"]
+        tag_values = {name: text_or_none(tags.get(name)) for name in RUNS_FILTER_NAMES}
+        if runs_filter and any(runs_filter.get(name) and tag_values[name] != runs_filter[name] for name in RUNS_FILTER_NAMES):
             continue
-        if section.get("kind") != "groups" or section.get("id") not in ("waiting", "working"):
-            others.append(section)
-            continue
-        waiting = section.get("id") == "waiting"
-        for item in section.get("items") or []:
-            if not isinstance(item, dict):
-                continue
-            tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
-            tag_values = {name: text_or_none(tags.get(name)) for name in RUNS_FILTER_NAMES}
-            if runs_filter and any(runs_filter.get(name) and tag_values[name] != runs_filter[name] for name in RUNS_FILTER_NAMES):
-                continue
-            key = (tag_values["project"] or "", tag_values["pane"] or "")
-            run_id = text_or_none(item.get("id"))
-            grouped.setdefault(key, []).append((waiting, run_id, item, tags))
-            if waiting and run_id is not None:
-                has_waiting_run = True
+        key = (tag_values["project"] or "", tag_values["pane"] or "")
+        grouped.setdefault(key, []).append(run)
+        if run["waiting"] and run["id"] is not None:
+            has_waiting_run = True
     ask_runs = open_ask_run_ids() if has_waiting_run else set()
     sections = []
     for number, key in enumerate(sorted(grouped, key=lambda group: (name_order(group[0]), name_order(group[1])))):
-        entries = sorted(grouped[key], key=lambda entry: 0 if entry[0] else 1)
         items = []
-        for waiting, run_id, item, tags in entries:
-            shown = dict(item)
-            title_parts = [text_or_none(tags.get(name)) for name in ("workflow", "epic", "bead")]
-            shown["title"] = " \u00b7 ".join(part for part in title_parts if part is not None) or "Run"
-            detail_parts = [text_or_none(tags.get(name)) for name in ("node", "model")]
-            detail = " \u00b7 ".join(part for part in detail_parts if part is not None)
+        for run in grouped[key]:
+            run_id = run["id"]
+            shown = dict(run["item"])
+            shown["title"], detail = run_words(run["tags"])
             if detail:
                 shown["detail"] = detail
             else:
                 shown.pop("detail", None)
             actions = []
-            if waiting and run_id is not None and run_id in ask_runs:
+            if run["waiting"] and run_id is not None and run_id in ask_runs:
                 actions.append({
                     "id": "open-ask",
                     "label": "Answer its question on the main page",
@@ -2616,7 +2179,7 @@ function keyForAsk(projectName, ask) {
 // so the element itself — and the open or closed state the person chose for
 // it — survives each poll. position is the section's wanted place among its
 // parent's children in this refresh's data — its priority order at the top
-// level, and likewise for Epic Manager and Bead sections inside their
+// level, and likewise for Epic Manager sections inside their
 // parent — so sections follow that order however often data arrives, a
 // section that becomes active landing at its place rather than at the
 // bottom, moved only when its place really changed (placeAt above).
@@ -3034,7 +2597,7 @@ function grillingRoundView(entry, round) {
 // kind, question or context changed, keeping each card's typed words and chosen Yes.
 // position is the Ask's place
 // among its section's Asks this refresh: Asks sit directly under the
-// section's summary, ahead of the Epic Manager and Bead sections inside it,
+// section's summary, ahead of the Epic Manager sections inside it,
 // on the first load and after every refresh alike, and a block already
 // sitting in its place is left where it is rather than moved.
 const askEntries = new Map();
@@ -3510,6 +3073,43 @@ function managerBlock(key, parent, manager, position) {
   placeAt(parent, entry, position);
   return true;
 }
+// One Manager's live Runs as lines under its section (fac-as77.24.7), from
+// archon-bar's snapshot tags: each line is the Run's workflow, epic and Bead,
+// then the node it is on and that node's model, with a Run waiting on the
+// person marked. The block and the signature of the lines it was built from
+// are kept by the section's key like the Manager row, so the lines are
+// rebuilt only when they change; a Manager with no Run leaves no block
+// behind. Returns whether a block stands there, which the sections below it
+// count in their wanted places.
+const runLineBlocks = new Map();
+function runLinesBlock(key, parent, runs, position) {
+  let block = runLineBlocks.get(key);
+  if (!runs || !runs.length) {
+    if (block) {block.entry.remove(); runLineBlocks.delete(key);}
+    return false;
+  }
+  if (!block) {
+    const entry = document.createElement('div');
+    entry.className = 'run-lines';
+    block = {entry, signature: null};
+    runLineBlocks.set(key, block);
+  }
+  const lines = runs.map(({title, detail, waiting}) => ({title, detail, waiting}));
+  const signature = JSON.stringify(lines);
+  if (block.signature !== signature) {
+    while (block.entry.children.length) {block.entry.children[block.entry.children.length - 1].remove();}
+    for (const line of lines) {
+      const row = document.createElement('div');
+      row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
+      row.appendChild(managerSpan('run-line-title', line.title));
+      if (line.detail) {row.appendChild(managerSpan('run-line-detail', line.detail));}
+      block.entry.appendChild(row);
+    }
+    block.signature = signature;
+  }
+  placeAt(parent, block.entry, position);
+  return true;
+}
 function render(data) {
   renderSidebar(data.pages);
   renderGlobal(data, document.getElementById('global'));
@@ -3552,6 +3152,9 @@ function render(data) {
       shownAsks.add(keyForAsk(project.project, ask));
       askBlock(project.project, ask, projectEntry.section, askPosition++);
     }
+    // The Runs a Project Manager started, and any whose Epic Manager is not
+    // up, stand under the project's Asks, ahead of the Epic Manager sections.
+    const projectRunsShown = runLinesBlock(project.project, projectEntry.section, project.runs, 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length);
     let emPosition = 0;
     for (const em of project.epic_managers || []) {
       const emKey = project.project + '\0' + em.label;
@@ -3559,7 +3162,7 @@ function render(data) {
       // The Epic Manager sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + emPosition++);
+      const emEntry = section(emKey, projectEntry.section, (em.epic_title || em.epic || em.label) + ' · ' + counted(em.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + emPosition++);
       // That Epic Manager's information icon (fac-as77.24.2): only the Runs
       // its pane started, named by its project and its pane label.
       runsInfoIcon(emKey + '\0runs', emEntry.header, runsHref, project.project, em.label);
@@ -3570,37 +3173,12 @@ function render(data) {
         shownAsks.add(keyForAsk(project.project, ask));
         askBlock(project.project, ask, emEntry.section, emAskPosition++);
       }
-      let beadPosition = 0;
-      for (const bead of em.beads || []) {
-        const beadKey = emKey + '\0' + bead.id;
-        shown.add(beadKey);
-        // The Bead sections sit under the summary, the Epic Manager row and
-        // the Epic Manager's own Ask blocks, ahead of nothing else, so their
-        // wanted place counts all of those ahead of them.
-        const beadEntry = section(beadKey, emEntry.section, bead.title + ' · ' + bead.state, 1 + (emManagerShown ? 1 : 0) + (em.asks || []).length + beadPosition++);
-        // The Bead's contents are redrawn each refresh under its kept header:
-        // its Run's node tree, then the Bead's text as Markdown.
-        while (beadEntry.section.children.length > 1) {
-          beadEntry.section.children[beadEntry.section.children.length - 1].remove();
-        }
-        const tree = document.createElement('div');
-        for (const node of bead.run.nodes || []) {
-          const line = document.createElement('div');
-          line.textContent = [node.id, node.state, node.duration, node.model].filter(Boolean).join(' · ');
-          tree.appendChild(line);
-        }
-        beadEntry.section.appendChild(tree);
-        if (bead.description) {
-          const text = document.createElement('div');
-          text.innerHTML = markdownHtml(bead.description);
-          beadEntry.section.appendChild(text);
-        }
-      }
+      runLinesBlock(emKey, emEntry.section, em.runs, 1 + (emManagerShown ? 1 : 0) + (em.asks || []).length);
     }
   }
   clearAsks(shownAsks);
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runsInfoIcons.delete(key + '\0runs'); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); seenAsks.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
   }
 }
 // The block the page's own address names, scrolled into view once it stands.

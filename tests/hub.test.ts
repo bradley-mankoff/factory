@@ -1,26 +1,26 @@
 /**
  * The hub page (fac-ook.1, fac-ook.3): one read-only page on the loopback address that
  * counts what is in motion and lists each active project by priority, then name, with each Epic
- * Manager's in-progress Beads inside it. The seam is the page's own interface: HTTP on one
+ * Manager's section inside it, holding its live Runs. The seam is the page's own interface: HTTP on one
  * side, and the Factory's own state on the other — a scratch Mac whose projects file names
  * scratch git repos with real Beads (roots, Epics, an open Ask made by the real factory
  * command), a stand-in herdr naming Epic Manager panes standing in their Epic folders, a
- * stand-in Archon answering each registered project's Runs, every Run for a folder it has
- * not registered (the way real Archon answers there), the registered projects themselves,
- * and one Run's gets, and the files a node's model is read from (a Chains file, an Archon
- * config, a Workflow definition and a pi session). A caller reads /data.json the way the
+ * stand-in Archon answering only the gates' attention queue and the approvals that `factory
+ * asks` and `factory answer` make, and archon-bar's snapshot file, the one source of every
+ * Run the page shows (fac-as77.24.7). A caller reads /data.json the way the
  * page does every few seconds, and / the way a browser does.
  *
- * Speed (fac-as77.102): one build reads every scratch project's Beads, Asks and Runs
+ * Speed (fac-as77.102): one build reads every scratch project's Beads and Asks
  * over slow `bd` and `factory` commands, so a test that only needs the page's HTML or
  * one data build takes it from a shared server or a shared build instead of starting
  * a server and rebuilding per test. The mutations — answering, priority, go and the
  * floor — still go over HTTP to a fresh server each, because each changes the scratch
- * Mac the next test reads. Two places reach inside bin/hub-serve, both with a slow
- * stand-in build because no caller at the HTTP seam can hold a build open: the
- * cache-race fixture below, and the in-process builds the shared data tests read
- * through (tests/fixtures/hub-build.py), which prints the same JSON /data.json
- * carries.
+ * Mac the next test reads. A test that writes its own archon-bar snapshot likewise
+ * starts a fresh server over the shared Mac, with the snapshot restored after it.
+ * Two places reach inside bin/hub-serve, both with a slow stand-in build because no
+ * caller at the HTTP seam can hold a build open: the cache-race fixture below, and
+ * the in-process builds the shared data tests read through (tests/fixtures/hub-build.py),
+ * which prints the same JSON /data.json carries.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
@@ -32,6 +32,7 @@ import { homedir, networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import type { TestContext } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -42,14 +43,18 @@ const pmPane = join(repoRoot, "bin", "pm-pane");
 
 type Reply = { status: number; headers: Record<string, string | Array<string> | undefined>; body: string };
 
-type HubNode = { id: string; state: string; duration: string | null; model: string | null };
-
-type HubBead = {
-	id: string;
+/** One live Run under a Manager's section (fac-as77.24.7), as archon-bar's snapshot tags it: the pane that started it, whether it waits on the person, and its workflow, epic, Bead, node and model, each null when the Run lacks the tag. */
+type HubRun = {
+	id: string | null;
+	pane: string | null;
+	waiting: boolean;
+	workflow: string | null;
+	epic: string | null;
+	bead: string | null;
+	node: string | null;
+	model: string | null;
 	title: string;
-	state: string;
-	description: string;
-	run: { id: string; status: string; nodes: Array<HubNode> };
+	detail: string;
 };
 
 type HubAsk = {
@@ -94,9 +99,11 @@ type HubData = {
 		em_count: number;
 		run_count: number;
 		asks: Array<HubAsk>;
+		/** The Runs at the project's own level: those a Project Manager started, and any whose Epic Manager pane is not up. Absent only on older fixtures. */
+		runs?: Array<HubRun>;
 		/** The project's Project Manager's latest turn (fac-as77.24.6), or null when the activity record names no turn for its pane. Absent only on older fixtures. */
 		manager?: HubManager | null;
-		epic_managers: Array<{ epic: string | null; epic_title: string | null; label: string; run_count: number; asks: Array<HubAsk>; beads: Array<HubBead>; /** That Epic Manager's latest turn (fac-as77.24.6), or null when the activity record names no turn for its pane. Absent only on older fixtures. */ manager?: HubManager | null }>;
+		epic_managers: Array<{ epic: string | null; epic_title: string | null; label: string; run_count: number; asks: Array<HubAsk>; /** The Runs that Epic Manager's pane started (fac-as77.24.7). Absent only on older fixtures. */ runs?: Array<HubRun>; /** That Epic Manager's latest turn (fac-as77.24.6), or null when the activity record names no turn for its pane. Absent only on older fixtures. */ manager?: HubManager | null }>;
 	}>;
 };
 
@@ -143,24 +150,20 @@ function isNumberOrNothing(value: unknown): value is number | null {
 	return typeof value === "number" || value === null;
 }
 
-/** A guard that checks one Run node in the page's data before the test reads it. */
-function isHubNode(value: unknown): value is HubNode {
-	return isRecord(value) && isText(value.id) && isText(value.state) && isTextOrNothing(value.duration) && isTextOrNothing(value.model);
-}
-
-/** A guard that checks one Bead in the page's data before the test reads it. */
-function isHubBead(value: unknown): value is HubBead {
+/** A guard that checks one Run line in the page's data before the test reads it. */
+function isHubRun(value: unknown): value is HubRun {
 	return (
 		isRecord(value) &&
-		isText(value.id) &&
-		isText(value.title) &&
-		isText(value.state) &&
-		isText(value.description) &&
-		isRecord(value.run) &&
-		isText(value.run.id) &&
-		isText(value.run.status) &&
-		Array.isArray(value.run.nodes) &&
-		value.run.nodes.every(isHubNode)
+		isTextOrNothing(value.id) &&
+		isTextOrNothing(value.pane) &&
+		typeof value.waiting === "boolean" &&
+		isTextOrNothing(value.workflow) &&
+		isTextOrNothing(value.epic) &&
+		isTextOrNothing(value.bead) &&
+		isTextOrNothing(value.node) &&
+		isTextOrNothing(value.model) &&
+		typeof value.title === "string" &&
+		typeof value.detail === "string"
 	);
 }
 
@@ -216,8 +219,8 @@ function isEpicManagerEntry(value: unknown): value is HubData["projects"][number
 		isNumber(value.run_count) &&
 		Array.isArray(value.asks) &&
 		value.asks.every(isHubAsk) &&
-		Array.isArray(value.beads) &&
-		value.beads.every(isHubBead) &&
+		Array.isArray(value.runs) &&
+		value.runs.every(isHubRun) &&
 		(value.manager === undefined || value.manager === null || isHubManager(value.manager))
 	);
 }
@@ -232,6 +235,8 @@ function isHubProject(value: unknown): value is HubData["projects"][number] {
 		isNumber(value.run_count) &&
 		Array.isArray(value.asks) &&
 		value.asks.every(isHubAsk) &&
+		Array.isArray(value.runs) &&
+		value.runs.every(isHubRun) &&
 		(value.manager === undefined || value.manager === null || isHubManager(value.manager)) &&
 		Array.isArray(value.epic_managers) &&
 		value.epic_managers.every(isEpicManagerEntry)
@@ -307,9 +312,6 @@ function isPriorityReadings(value: unknown): value is { first: { priority: numbe
 function isLaterPriority(value: unknown): value is { later: { priority: number } } {
 	return isRecord(value) && isRecord(value.later) && isNumber(value.later.priority);
 }
-
-/** The markdown the running Bead below carries, as bd holds it. */
-const runningDescription = "# Heading\n\nSome **bold** text.\n\n- one\n- two\n\n<script>alert(1)</script>";
 
 /** The open Asks the scratch Mac carries, word for word as each was put in. */
 const gammaQuestion = "Ship the plain list first?";
@@ -838,15 +840,6 @@ const scratchProject = (parent: string, name: string, priority: number, due?: st
 /** A stand-in element address resolved against the page's address, as a browser resolves it. */
 const resolvedAddress = (raw: string): string => (raw ? new URL(raw, "http://hub.test/").href : "");
 
-/** The day, `days` days before now, as an ISO date. */
-const daysAgo = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
-
-/** The hour, `hours` hours before now, as an ISO date. */
-const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
-
-/** One Run's user message naming its pane and its Bead, as Archon records it. */
-const message = (pane: string, beadId: string): string => `${pane} \u00b7 ${beadId}`;
-
 /** One gate item in a stand-in attention file, as a gated Run's pause writes it. */
 const gateItem = (run: string, question: string) => ({
 	kind: "attention",
@@ -855,15 +848,6 @@ const gateItem = (run: string, question: string) => ({
 	pausedAt: new Date().toISOString(),
 	run: { id: run, workflow: "factory-build-gated" },
 });
-
-/** A node duration in the bar's one format, in seconds. */
-const durationSeconds = (text: string): number => {
-	const hours = /^(\d+)h(\d+)?m?$/.exec(text);
-
-	if (hours) {return Number(hours[1]) * 3600 + Number(hours[2] ?? 0) * 60;}
-
-	return Number(text.replace(/[sm]$/, "")) * (text.endsWith("m") ? 60 : 1);
-};
 
 /** Five turns of the event loop, so promise-lived work settles the way a timer firing settles it. */
 const tick = async (): Promise<void> => {
@@ -969,8 +953,8 @@ const buildScratchMac = async (): Promise<Mac> => {
 
 	const projectResults = projectSpecs.map((spec) => scratchProject(root, spec.name, spec.priority, spec.due));
 
-	// alpha (P2) is the project in motion: an EM pane is up and two of its six Runs below
-	// are running or paused; the rest count for nothing in motion.
+	// alpha (P2) is the project in motion: an EM pane is up, and archon-bar's snapshot,
+	// where a test writes one, names its Runs.
 	const alpha = projectResults[0];
 	// beta (P0) has an open Epic, partly done (below); gamma (P1, due) only an open Ask.
 	// Both still get a section, ahead of alpha by priority.
@@ -978,15 +962,14 @@ const buildScratchMac = async (): Promise<Mac> => {
 	const gamma = projectResults[2];
 	// delta (P0) has nothing open, up or running, so it gets no section at all.
 	const delta = projectResults[3];
-	// epsilon (P0, due after beta) has only a Run in motion: no EM up, no open Epic, no
-	// open Ask. It still gets a section, behind beta on the name tiebreak between
+	// epsilon (P0, due after beta) has an open Epic and nothing else: no EM up, no
+	// open Ask. It gets a section, behind beta on the name tiebreak between
 	// two P0 projects and ahead of every P1 project.
 	const epsilon = projectResults[4];
-	// zeta (P2, no due date) carries only a claimed Bead whose Run ended without
-	// landing (its Run fixture is below): a loose end with the weakest roadmap
-	// place of the projects the global-go test ranks, so the test can show a
-	// loose end never getting a below-floor project set going. It has no
-	// open Epic, Epic Manager, Run in motion or open Ask, so it gets no section.
+	// zeta (P2, no due date) has the weakest roadmap place of the projects the
+	// global-go test ranks, so the test can show a below-floor project never being
+	// set going. It has no open Epic, Epic Manager, Run in motion or open Ask, so
+	// it gets no section.
 	const zeta = projectResults[5];
 	// socratic-dialogue-facilitator (P1, no due date) is in motion only because its Epic
 	// Manager is up. Its 29-character name is over the line bin/pm-pane draws: the EM
@@ -1009,33 +992,12 @@ const buildScratchMac = async (): Promise<Mac> => {
 	assert.equal(autocorrectEm, "em-pi--pi-prompt-autocorrect-9na", "and this one, sharing the em-pi- prefix");
 	const emCwd = (name: string, epic: string): string => join(home, ".local", "share", "factory", "epics", name, epic);
 
-	// Alpha's in-progress Beads under its Epic Manager (em-alpha-fac-99, already in
-	// the panes below): one Running, one Paused, one whose Run failed two days ago
-	// and never landed, and three that must not appear — one tried ten days ago, one
-	// whose Run landed (its land node completed) beside the Bead left open, and one
-	// failed two days ago whose Bead is closed.
-	// Alpha's six task Beads are made in turn; the claim and close that follow
-	// run together.
-	const alphaTaskArgs: Array<Array<string>> = [
-		["--type=task", "--title=Running bead", `--description=${runningDescription}`],
-		["--type=task", "--title=Paused bead", "--description=Paused work."],
-		["--type=task", "--title=Stalled bead", "--description=Stalled work."],
-		["--type=task", "--title=Old bead", "--description=Old work."],
-		["--type=task", "--title=Landed bead", "--description=Landed work."],
-		["--type=task", "--title=Closed bead", "--description=Closed work."],
-	];
-
-	const [runningBead, pausedBead, stalledBead, oldBead, landedBead, closedBead] = alphaTaskArgs.map((args) => bead(alpha.repo, args));
-	await Promise.all([
-		runAsync(alpha.repo, "bd", ["update", runningBead, "--claim"]),
-		runAsync(alpha.repo, "bd", ["update", pausedBead, "--claim"]),
-		runAsync(alpha.repo, "bd", ["close", closedBead]),
-	]);
 	// Alpha's Epic Manager pane stands in this Epic's folder, so the page heads
 	// its section with this Bead's title, read from alpha's Beads by the folder's
 	// Epic id — never with the id itself.
 	const alphaEpic = bead(alpha.repo, ["--type=epic", "--title=Alpha Epic Title", `--parent=${alpha.rootId}`]);
 
+	bead(epsilon.repo, ["--type=epic", "--title=Epsilon Epic", `--parent=${epsilon.rootId}`]);
 	const betaEpic = bead(beta.repo, ["--type=epic", "--title=Beta Epic", `--parent=${beta.rootId}`]);
 	// Beta's Epic is partly done: one of its Beads is closed and one is still open.
 	const betaDoneBead = bead(beta.repo, ["--type=task", "--title=Beta done bead", `--parent=${betaEpic}`]);
@@ -1147,66 +1109,14 @@ const buildScratchMac = async (): Promise<Mac> => {
 
 	await runAsyncEnv(delta.repo, factoryCommand, ["answer", deltaBead, "yes, start it"], env);
 
-	const runsDir = join(root, "runs");
-	mkdirSync(runsDir);
-
-	// Each Run records the codebase it belongs to and the Archon workspace folder for
-	// that codebase, the way real Archon answers: codebase_id and codebase_name name
-	// the registration, output_root is that workspace folder, and working_path is the
-	// Run's worktree inside it. Alpha and epsilon are the two projects this stand-in
-	// Archon has registered; every other project's folder answers with all of these
-	// Runs, as real Archon lists every project's Runs for a folder it has not
-	// registered (fac-ook.9), so the page must tell a Run's project from the Run itself.
-	const codebaseFor = (project: string) => ({
-		codebase_id: `codebase-${project}`,
-		codebase_name: `bradley-mankoff/${project}`,
-		output_root: join(home, ".local", "share", "factory", "archon", "workspaces", "bradley-mankoff", project),
-	});
-
-	const runFor = (project: string, run: Record<string, string>) => {
-		const codebase = codebaseFor(project);
-
-		return { ...codebase, working_path: join(codebase.output_root ?? "", "worktrees", "archon", `task-${run.id}`), ...run };
-	};
-
-	const alphaRuns = [
-		runFor("alpha", { id: "run-1", status: "running", user_message: message("em-alpha-fac-99", runningBead), started_at: hoursAgo(1) }),
-		runFor("alpha", { id: "run-2", status: "paused", user_message: message("em-alpha-fac-99", pausedBead), started_at: hoursAgo(2) }),
-		runFor("alpha", { id: "run-3", status: "completed", user_message: message("em-alpha-fac-99", landedBead), started_at: daysAgo(2), completed_at: daysAgo(1) }),
-		runFor("alpha", { id: "run-stalled", status: "failed", user_message: message("em-alpha-fac-99", stalledBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
-		runFor("alpha", { id: "run-old", status: "failed", user_message: message("em-alpha-fac-99", oldBead), started_at: daysAgo(11), completed_at: daysAgo(10) }),
-		runFor("alpha", { id: "run-closed", status: "failed", user_message: message("em-alpha-fac-99", closedBead), started_at: daysAgo(3), completed_at: daysAgo(2) }),
-	];
-
-	const epsilonRuns = [runFor("epsilon", { id: "run-4", status: "running" })];
-	const zetaRuns = [runFor("zeta", { id: "run-zeta-stalled", status: "failed", user_message: message("pm-zeta", zetaBead), started_at: daysAgo(3), completed_at: daysAgo(2) })];
-	const runsByProject = { alpha: alphaRuns, epsilon: epsilonRuns, zeta: zetaRuns };
-	const allRuns = [...alphaRuns, ...epsilonRuns, ...zetaRuns];
-
-	for (const repo of allRepos) {
-		const name = basename(repo);
-		writeFileSync(join(runsDir, `${name}.json`), `${JSON.stringify({ runs: runsByProject[name] ?? allRuns })}\n`);
-	}
-
-	// The projects this stand-in Archon knows, as `archon project list --json` answers:
-	// each registration's folder is the project's repo, and beta, gamma, delta and the
-	// other scratch projects are absent because Archon has never registered them.
-	const archonProjects = join(root, "archon-projects.json");
-	writeFileSync(archonProjects, `${JSON.stringify({ projects: [alpha, epsilon].map(({ repo }) => {
-		const project = basename(repo);
-
-		return { id: `codebase-${project}`, name: `bradley-mankoff/${project}`, key: `bradley-mankoff/${project}`, default_cwd: repo };
-	}) })}\n`);
-
-	// The stand-in Archon, at the edge: each project's Runs from its own fixture, keyed
-	// by the folder it was asked in — all Runs for a folder it has not registered, as
-	// real Archon answers there; the registered projects (`project list`); one Run's
-	// nodes (`workflow get`) from its fixture, keyed by Run id; and an empty attention
-	// queue (no Human gates in this Mac).
-	// The get fixtures: run-1's nodes as
-	// archon-bar reads them (a shell bead node, a work node answered on the work
-	// Chain's second seat, a running checks node, and a spec node not reached yet),
-	// and run-3's, whose land node completed, so that Run landed.
+	// The stand-in Archon, at the edge: the attention queue (a Human gate each paused
+	// Run waits at), each gate Run's own get (the pane that asked it, which `factory
+	// asks` reads), and the approvals and rejections `factory answer` makes. It
+	// answers no Run list, no project list and no Run's nodes: the page reads Runs
+	// from archon-bar's snapshot alone (fac-as77.24.7), and a command asking for
+	// them would be the page reading Archon again. Every call it takes is logged
+	// with the command that made it when a test names a log, so a test can tell
+	// which program asked.
 	const getDir = join(root, "gets");
 	mkdirSync(getDir);
 
@@ -1214,50 +1124,6 @@ const buildScratchMac = async (): Promise<Mac> => {
 		writeFileSync(join(getDir, `${id}.json`), `${JSON.stringify(reply)}\n`);
 	};
 
-	const startedRecently = new Date(Date.now() - 30_000).toISOString();
-	getFor("run-1", {
-		workflow_name: "factory-build-gated",
-		working_path: alpha.repo,
-		metadata: { terminal_graph: { node_ids: ["bead", "work", "checks", "spec"] } },
-		nodes: [
-			{ nodeId: "bead", state: "completed", durationMs: 5000 },
-			{ nodeId: "work", state: "completed", durationMs: 65_000, execution: { binding: { model: { requested: "chain/work" }, sessionPreview: "sessA" } } },
-			{ nodeId: "checks", state: "running", startedAt: startedRecently, execution: { binding: { model: { requested: "chain/work" } } } },
-		],
-	});
-	getFor("run-2", {
-		workflow_name: "factory-build-gated",
-		working_path: alpha.repo,
-		metadata: { terminal_graph: { node_ids: ["work"] } },
-		nodes: [{ nodeId: "work", state: "running", startedAt: startedRecently, execution: { binding: { model: { requested: "chain/work" } } } }],
-	});
-	getFor("run-stalled", {
-		workflow_name: "factory-build-gated",
-		working_path: alpha.repo,
-		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
-		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
-			{ nodeId: "land", state: "skipped" },
-		],
-	});
-	getFor("run-zeta-stalled", {
-		workflow_name: "factory-build-gated",
-		working_path: zeta.repo,
-		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
-		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
-			{ nodeId: "land", state: "skipped" },
-		],
-	});
-	getFor("run-3", {
-		workflow_name: "factory-build-gated",
-		working_path: alpha.repo,
-		metadata: { terminal_graph: { node_ids: ["work", "land"] } },
-		nodes: [
-			{ nodeId: "work", state: "completed", durationMs: 120_000, execution: { binding: { model: { requested: "chain/work" } } } },
-			{ nodeId: "land", state: "completed", durationMs: 3000 },
-		],
-	});
 	// Gamma's five paused Human gates: the attention queue for gamma's folder lists every
 	// Run, and asking after one Run alone names its item, as real Archon answers each.
 	// Each Run's message names gamma's Project Manager pane and the Bead it gates.
@@ -1287,9 +1153,8 @@ const buildScratchMac = async (): Promise<Mac> => {
 	writeFileSync(
 		join(standin, "archon"),
 		`#!/bin/sh
+[ -n "$HUB_ARCHON_LOG" ] && printf '%s :: %s\\n' "$(ps -o command= -p "$PPID")" "$*" >> "$HUB_ARCHON_LOG"
 case "$1 $2" in
-\t"project list") cat "$HUB_PROJECTS" ;;
-\t"workflow runs") cat "$HUB_RUNS/$(basename "$PWD").json" 2>/dev/null || printf '{"runs":[]}\\n' ;;
 \t"workflow get") cat "$HUB_GET/$3.json" 2>/dev/null || printf '{}\\n' ;;
 \t"workflow attention") case "\${3-}" in -*) cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; "") cat "$HUB_ATTENTION/$(basename "$PWD").json" 2>/dev/null || printf '{"ok":true,"items":[]}\\n' ;; *) cat "$HUB_ATTENTION/run-$3.json" 2>/dev/null || printf '{"ok":true,"item":null}\\n' ;; esac ;;
 \t"workflow approve") printf '%s %s\\n' "$PWD" "$*" >> "$HUB_ARCHON_CALLS"; python3 -c 'import json,sys; p,r=sys.argv[1],sys.argv[2]; d=json.load(open(p)); d["items"]=[i for i in d.get("items",[]) if not (isinstance(i.get("run"),dict) and i["run"].get("id")==r)]; open(p,"w").write(json.dumps(d)+"\\n")' "$HUB_ATTENTION/$(basename "$PWD").json" "$3" 2>/dev/null || true ;;
@@ -1299,33 +1164,6 @@ esac
 `,
 		{ mode: 0o755 },
 	);
-
-	// The files archon-bar reads a node's model from, under the scratch home: the
-	// Chains file (work falls back from DeepSeek to Claude Sonnet 5.6; spec-review runs
-	// Claude Opus 5.6), Archon's config naming each Workflow alias's Chain, the Workflow
-	// definition naming the spec node's alias, and the pi session whose last
-	// assistant reply answered run-1's work node on Claude Sonnet 5.6.
-	writeFileSync(join(home, ".config", "factory", "chains.json"), `${JSON.stringify({
-		work: [
-			{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
-			{ model: "claude-bridge/claude-sonnet-5-6", thinking: "high" },
-		],
-		"spec-review": [{ model: "claude-bridge/claude-opus-5-6", thinking: "high" }],
-	})}\n`);
-	const archonHome = join(home, ".local", "share", "factory", "archon");
-	mkdirSync(join(archonHome, "workflows", "factory", "factory-build-gated"), { recursive: true });
-	writeFileSync(join(archonHome, "config.yaml"), 'aliases: {"@work": {provider: pi, model: chain/work}, "@spec-review": {provider: pi, model: chain/spec-review}}\n');
-	writeFileSync(
-		join(archonHome, "workflows", "factory", "factory-build-gated", "factory-build-gated.yaml"),
-		'name: factory-build-gated\nnodes:\n  - id: work\n    model: "@work"\n  - id: spec\n    model: "@spec-review"\n',
-	);
-	const sessionFolder = join(home, ".local", "share", "factory", "pi-agent", "sessions", `--${alpha.repo.replace(/^\//, "").replaceAll("/", "-")}--`);
-	mkdirSync(sessionFolder, { recursive: true });
-	writeFileSync(join(sessionFolder, "2026-01-01T00-00-00_sessA1.jsonl"), `${[
-		JSON.stringify({ type: "message", message: { role: "user", content: "work" } }),
-		JSON.stringify({ type: "message", message: { role: "assistant", provider: "opencode-go", model: "deepseek-v4.1-flash" } }),
-		JSON.stringify({ type: "message", message: { role: "assistant", provider: "claude-bridge", model: "claude-sonnet-5-6" } }),
-	].join("\n")}\n`);
 
 	mac = {
 		home,
@@ -1343,7 +1181,7 @@ esac
 		attention: attentionDir,
 		// A one-second cache, so the cache test below can watch a stale answer turn
 		// fresh without waiting out the server's own few seconds.
-		env: { ...env, HUB_PANES: panes, HUB_RUNS: runsDir, HUB_PROJECTS: archonProjects, HUB_GET: getDir, HUB_ATTENTION: attentionDir, HUB_ARCHON_CALLS: archonCalls, HUB_CACHE_SECONDS: "1" },
+		env: { ...env, HUB_PANES: panes, HUB_GET: getDir, HUB_ATTENTION: attentionDir, HUB_ARCHON_CALLS: archonCalls, HUB_CACHE_SECONDS: "1" },
 	};
 
 	return mac;
@@ -1732,17 +1570,27 @@ void describe("the page data", { concurrency: 1 }, () => {
 
 			await sharedData();
 		});
-	void test("the page's data counts what is in motion and lists each active project by priority, then name A to Z", async () => {
-		const data = await sharedDataParsed();
-		// Alpha, epsilon, socratic-dialogue-facilitator, pi-plain-voice and
-		// pi-prompt-autocorrect are in motion: alpha's EM is up with two Runs running or
-		// paused, epsilon has one Run running, and the other three projects' EMs are up
-		// under the truncated pane names bin/pm-pane gives them. The completed Run, the
-		// stopped EM pane and the PM pane count for nothing.
-		assert.deepEqual(data.counts, { projects: 5, ems: 4, runs: 3 });
+
+	void test("the page's data counts what is in motion and lists each active project by priority, then name A to Z", async (t) => {
+		withRunsSnapshot(t, await macReady());
+		const hub = await start();
+		t.after(hub.stop);
+
+		const answer = await hub.ask("/data.json");
+		assert.equal(answer.status, 200);
+		assert.match(String(answer.headers["content-type"]), /application\/json/);
+
+		const data = hubDataOf(answer.body);
+		// Alpha, beta, gamma, socratic-dialogue-facilitator, pi-plain-voice and
+		// pi-prompt-autocorrect are in motion: alpha's EM is up with three Runs in the
+		// snapshot (two its own pane's, one its Project Manager's), beta and gamma
+		// each have one Run, and the other three projects' EMs are up under the
+		// truncated pane names bin/pm-pane gives them. The stopped EM pane and the PM
+		// panes count for nothing.
+		assert.deepEqual(data.counts, { projects: 6, ems: 4, runs: 5 });
 		assert.equal(data.priority_floor, null, "the scratch Profile names no priority floor, so the data carries none and every project may be set going");
 		// One section per project with an open Epic, an EM up, a Run in motion or an open Ask —
-		// beta (open Epic), epsilon (Run in motion only), gamma (open Ask),
+		// beta (open Epic and a Run), epsilon (open Epic only), gamma (open Ask and a Run),
 		// socratic-dialogue-facilitator and both pi-* projects (EM up only, under their
 		// truncated pane names) and alpha (in motion) — by priority, then name A to Z
 		// within the priority (beta ahead of epsilon at P0, gamma ahead of the pi-*
@@ -1758,13 +1606,13 @@ void describe("the page data", { concurrency: 1 }, () => {
 				run_count: project.run_count,
 			})),
 			[
-				{ project: "beta", priority: 0, em_count: 0, run_count: 0 },
-				{ project: "epsilon", priority: 0, em_count: 0, run_count: 1 },
-				{ project: "gamma", priority: 1, em_count: 0, run_count: 0 },
+				{ project: "beta", priority: 0, em_count: 0, run_count: 1 },
+				{ project: "epsilon", priority: 0, em_count: 0, run_count: 0 },
+				{ project: "gamma", priority: 1, em_count: 0, run_count: 1 },
 				{ project: "pi-plain-voice", priority: 1, em_count: 1, run_count: 0 },
 				{ project: "pi-prompt-autocorrect", priority: 1, em_count: 1, run_count: 0 },
 				{ project: "socratic-dialogue-facilitator", priority: 1, em_count: 1, run_count: 0 },
-				{ project: "alpha", priority: 2, em_count: 1, run_count: 2 },
+				{ project: "alpha", priority: 2, em_count: 1, run_count: 3 },
 			],
 		);
 	});
@@ -1774,104 +1622,6 @@ void describe("the page data", { concurrency: 1 }, () => {
 
 		await sharedData();
 		assert.equal(noticeFor(machine, "pm-beta"), "", "no get-to-work Notice was left for beta's Project Manager by building the data");
-	});
-
-	void test("a Run counts once, under the project it belongs to, when Archon lists it for a project it does not know", async () => {
-		const data = await sharedDataParsed();
-
-		const runCountOf = (projectName: string): number => {
-			const project = data.projects.find((each) => each.project === projectName);
-			assert.ok(project, `${projectName} has a section`);
-
-			return project.run_count;
-		};
-
-		// The stand-in Archon lists alpha's and epsilon's Runs for beta too, because it
-		// has never registered beta's folder (fac-ook.9). Beta's own count stays at 0,
-		// alpha and epsilon keep their own Runs, and the top count is the Runs in motion
-		// themselves (alpha's two and epsilon's one), not those Runs under every project.
-		assert.equal(runCountOf("beta"), 0, "beta has no Run of its own, so the Runs Archon lists for its unregistered folder count nothing there");
-		assert.equal(runCountOf("alpha"), 2);
-		assert.equal(runCountOf("epsilon"), 1);
-		assert.equal(data.counts.runs, 3, "the top count is the three Runs in motion, counted once each");
-		// Alpha's Epic Manager counts the same Runs its pane started, under alpha only.
-		const alpha = data.projects.find((each) => each.project === "alpha");
-		assert.deepEqual(alpha?.epic_managers.map((em) => em.run_count), [2], "alpha's Epic Manager carries alpha's two Runs in motion");
-	});
-
-	void test("inside a project, each running Epic Manager carries its in-progress Beads under it", async () => {
-		const data = await sharedDataParsed();
-		const project = data.projects.find((each) => each.project === "alpha");
-		assert.ok(project, "alpha has a section");
-		// One section for alpha's one Epic Manager whose pane is up, carrying its two
-		// Runs in motion and the Beads in progress under it: the Running and Paused
-		// Beads, and the Stalled Bead whose Run failed two days ago without landing
-		// while the Bead is still open. The ten-day-old failure, the landed Run's Bead
-		// and the closed Bead are not in progress, so none of them is listed.
-		assert.deepEqual(
-			project.epic_managers.map((em) => ({
-				epic_title: em.epic_title,
-				label: em.label,
-				run_count: em.run_count,
-				beads: em.beads.map((bead) => ({ title: bead.title, state: bead.state })),
-			})),
-			// The Epic Manager section is headed by its Epic's title, and a Bead's
-			// state is in plain words, never Beads' raw value.
-			[{
-				epic_title: "Alpha Epic Title",
-				label: "em-alpha-fac-99",
-				run_count: 2,
-				beads: [
-					{ title: "Running bead", state: "in progress" },
-					{ title: "Paused bead", state: "in progress" },
-					{ title: "Stalled bead", state: "open" },
-				],
-			}],
-		);
-	});
-
-	void test("an Epic Manager up in another project gets a section with nothing in progress under it yet", async () => {
-		const data = await sharedDataParsed();
-		const socratic = data.projects.find((each) => each.project === "socratic-dialogue-facilitator");
-		assert.ok(socratic, "socratic-dialogue-facilitator has a section");
-		assert.deepEqual(
-			// No Bead with that id is in this project, so no title is read for it: the
-			// page falls back to the id the pane's folder names.
-			socratic.epic_managers.map((em) => ({ epic: em.epic, epic_title: em.epic_title, run_count: em.run_count, beads: em.beads.length })),
-			[{ epic: "fac-as77", epic_title: null, run_count: 0, beads: 0 }],
-		);
-	});
-
-	void test("an opened Bead shows its Run's node tree and the Bead's text as Markdown", async () => {
-		const data = await sharedDataParsed();
-
-		const running = data.projects
-			.find((each) => each.project === "alpha")
-			?.epic_managers[0]?.beads.find((bead) => bead.title === "Running bead");
-
-		assert.ok(running, "the running Bead is listed under alpha's Epic Manager");
-		// The Bead's own text rides along whole, for the page to render as Markdown.
-		assert.equal(running.description, runningDescription);
-		assert.equal(running.run.id, "run-1");
-		assert.equal(running.run.status, "running");
-		// The Run's node tree in Workflow order, each node with its state, the duration
-		// archon-bar shows (a finished node's fixed time, a running node's time so
-		// far, nothing for one not reached) and its model: the work node shows the
-		// model that answered it (Claude Sonnet 5.6, the work Chain's second seat), the
-		// running checks node shows its Chain's first choice, and the unreached spec
-		// node shows its role's first choice through the Workflow's alias.
-		assert.equal(running.run.nodes.length, 4);
-		assert.deepEqual(running.run.nodes[0], { id: "bead", state: "completed", duration: "5s", model: null });
-		assert.deepEqual(running.run.nodes[1], { id: "work", state: "completed", duration: "1m", model: "Claude Sonnet 5.6 \u00b7 high" });
-		const checks = running.run.nodes[2];
-		assert.equal(checks?.id, "checks");
-		assert.equal(checks?.state, "running");
-		assert.equal(checks?.model, "DeepSeek V4.1 Flash \u00b7 max");
-		assert.match(checks?.duration ?? "", /^(\d+s|\d+m|\d+h(\d+m)?)$/, "a running node's duration is its time so far, in the bar's one format");
-
-		assert.ok(durationSeconds(checks?.duration ?? "0s") >= 30, "and at least the thirty seconds the fixture node has been running");
-		assert.deepEqual(running.run.nodes[3], { id: "spec", state: "pending", duration: null, model: "Claude Opus 5.6 \u00b7 high" });
-	});
 	});
 
 	void test("the page's data carries the priority floor the Profile names, through the one reading bin/factory makes", async (t) => {
@@ -1945,8 +1695,174 @@ void describe("the page data", { concurrency: 1 }, () => {
 		);
 	});
 
+	void test("a Run is counted under the project its tag names, and a Run naming no project or a project this Mac does not list counts nowhere", async (t) => {
+		const snapshot: unknown = JSON.parse(runsSnapshotText());
+		assert.ok(isRecord(snapshot) && Array.isArray(snapshot.sections), "the fixed snapshot holds sections");
+		const working = snapshot.sections.find((section) => isRecord(section) && section.id === "working");
+		assert.ok(isRecord(working) && Array.isArray(working.items), "its working section holds Runs");
+		// Two Runs the main page can place under no section: one with no project tag at
+		// all, one for a project this Mac's project list does not name.
+		working.items.push(
+			{ id: "run-no-project", title: "WRONG TITLE", tags: { pane: "pm-alpha", workflow: "factory-build" } },
+			{ id: "run-unlisted", title: "WRONG TITLE", tags: { project: "not-on-this-mac", pane: "pm-not-on-this-mac", workflow: "factory-build" } },
+		);
+		withRunsSnapshot(t, await macReady(), JSON.stringify(snapshot));
+		const hub = await start();
+		t.after(hub.stop);
+
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+
+		const runCountOf = (projectName: string): number => {
+			const project = data.projects.find((each) => each.project === projectName);
+			assert.ok(project, `${projectName} has a section`);
+
+			return project.run_count;
+		};
+
+		assert.equal(runCountOf("alpha"), 3, "alpha's three tagged Runs count under alpha");
+		assert.equal(runCountOf("beta"), 1);
+		assert.equal(runCountOf("epsilon"), 0, "epsilon has no Run in the snapshot");
+		assert.equal(data.counts.runs, 5, "the top count is the five Runs the listed projects own, and the two it cannot place count nowhere");
+		const alpha = data.projects.find((each) => each.project === "alpha");
+		assert.deepEqual(alpha?.epic_managers.map((em) => em.run_count), [2], "alpha's Epic Manager counts the two Runs its pane started");
+	});
+
+	void test("each live Run stands under the section of the Manager pane that started it, with its workflow, bead, node and model", async (t) => {
+		withRunsSnapshot(t, await macReady());
+		const hub = await start();
+		t.after(hub.stop);
+
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+
+		const projectNamed = (name: string) => {
+			const found = data.projects.find((each) => each.project === name);
+			assert.ok(found, `${name} has a section`);
+
+			return found;
+		};
+
+		// Alpha's Epic Manager pane is up, so the two Runs it started stand under its
+		// section, the one waiting on the person first. Each reads its words from its
+		// snapshot tags, never from its title, which the fixed snapshot makes wrong.
+		assert.deepEqual(projectNamed("alpha").epic_managers.map((em) => em.runs), [[
+			{ id: "run-alpha-waiting", pane: "em-alpha-fac-99", waiting: true, workflow: "factory-build-gated", epic: "Alpha epic", bead: "fac-alpha-9", node: "ask-human", model: "Claude Opus 5.5 \u00b7 high", title: "factory-build-gated \u00b7 Alpha epic \u00b7 fac-alpha-9", detail: "ask-human \u00b7 Claude Opus 5.5 \u00b7 high" },
+			{ id: "run-alpha-working", pane: "em-alpha-fac-99", waiting: false, workflow: "factory-build", epic: "Alpha epic", bead: "fac-alpha-2", node: "work", model: "Muse Spark \u00b7 max", title: "factory-build \u00b7 Alpha epic \u00b7 fac-alpha-2", detail: "work \u00b7 Muse Spark \u00b7 max" },
+		]]);
+		// A Project Manager's Run stands at the project's own level, ahead of no Epic Manager's.
+		assert.deepEqual(projectNamed("alpha").runs, [
+			{ id: "run-alpha-pm", pane: "pm-alpha", waiting: false, workflow: "factory-build", epic: null, bead: "fac-alpha-1", node: "checks", model: "DeepSeek V4.1 Flash \u00b7 high", title: "factory-build \u00b7 fac-alpha-1", detail: "checks \u00b7 DeepSeek V4.1 Flash \u00b7 high" },
+		]);
+		// A Run missing tags carries what it has and nothing made up.
+		assert.deepEqual(projectNamed("beta").runs, [
+			{ id: "run-beta-working", pane: "pm-beta", waiting: false, workflow: "factory-build", epic: null, bead: null, node: "checks", model: null, title: "factory-build", detail: "checks" },
+		]);
+		assert.equal(projectNamed("gamma").runs?.[0]?.id, "run-gate-1", "gamma's waiting Run stands under gamma's Project Manager");
+		assert.deepEqual(projectNamed("socratic-dialogue-facilitator").epic_managers.map((em) => em.runs), [[]], "an Epic Manager that started no Run has none under its section");
+	});
+
+	void test("the page draws each Run as a line under the section of the Manager that started it", async (t) => {
+		withRunsSnapshot(t, await macReady());
+		const hub = await start();
+		t.after(hub.stop);
+
+		const data = hubDataOf((await hub.ask("/data.json")).body);
+		const shell = await hub.ask("/");
+		const page = await runPage(shell.body, () => data);
+		const alphaSection = page.sectionUnder(page.projects, "alpha \u00b7");
+		const emSection = page.sectionUnder(alphaSection, "Alpha Epic Title \u00b7");
+		const runLines = (root: PageElement): Array<string> => withClassPart(root, "run-line").map((line) => line.textContent);
+		const underEpicManager = runLines(emSection);
+		assert.equal(underEpicManager.length, 2, "the Epic Manager's section lists its two Runs");
+		assert.match(underEpicManager[0] ?? "", /factory-build-gated.*Alpha epic.*fac-alpha-9.*ask-human.*Claude Opus 5\.5 \u00b7 high/, "the waiting Run first, each line reading its workflow, epic, bead, node and model");
+		assert.match(underEpicManager[1] ?? "", /factory-build.*Alpha epic.*fac-alpha-2.*work.*Muse Spark \u00b7 max/, "then the working one");
+		// The Project Manager's Run stands in the project's section, outside the Epic
+		// Manager's, and nowhere else.
+		const direct = Array.from(alphaSection.children).filter((child) => child.className === "run-lines").flatMap((block) => runLines(block));
+		assert.equal(direct.length, 1, "the project's own level holds the Project Manager's one Run");
+		assert.match(direct[0] ?? "", /fac-alpha-1.*checks.*DeepSeek V4\.1 Flash \u00b7 high/);
+		assert.equal(withClassPart(emSection, "run-line-waiting").length, 1, "and the Run waiting on the person is marked");
+	});
+
+	void test("a Mac with no archon-bar snapshot or program shows Managers and Asks with no Run lines, and no error", async (t) => {
+		const machine = await macReady();
+		const saved = archonBarsBackupOf(machine);
+		t.after(() => restoreFiles(saved));
+		restoreFiles(saved.map((file) => ({ ...file, content: null, modified: null })));
+		const hub = await start();
+		t.after(hub.stop);
+
+		const answer = await hub.ask("/data.json");
+		assert.equal(answer.status, 200, "the data is built without archon-bar");
+		const data = hubDataOf(answer.body);
+		assert.deepEqual(data.counts, { projects: 4, ems: 4, runs: 0 }, "no Run is in motion, and only the four projects with an Epic Manager up are");
+		assert.ok(data.projects.length > 0, "the projects still stand");
+		assert.ok(data.projects.every((project) => project.run_count === 0 && project.runs?.length === 0 && project.epic_managers.every((em) => em.run_count === 0 && em.runs?.length === 0)), "no section carries a Run");
+		const gamma = data.projects.find((each) => each.project === "gamma");
+		assert.ok(gamma && gamma.asks.length > 0, "and gamma's open Asks still stand");
+		const shell = await hub.ask("/");
+		const page = await runPage(shell.body, () => data);
+		assert.equal(withClassPart(page.projects, "run-lines").length, 0, "the page draws no Run line");
+		assert.ok(page.sectionUnder(page.projects, "alpha \u00b7"), "though alpha's section is drawn");
+	});
+
+	void test("a snapshot whose waiting or working section has items that are not a list still shows Managers and Asks", async (t) => {
+		const snapshot: unknown = JSON.parse(runsSnapshotText());
+		assert.ok(isRecord(snapshot) && Array.isArray(snapshot.sections), "the fixed snapshot holds sections");
+
+		for (const section of snapshot.sections) {
+			if (isRecord(section) && (section.id === "working" || section.id === "waiting")) {
+				section.items = 5;
+			}
+		}
+
+		withRunsSnapshot(t, await macReady(), JSON.stringify(snapshot));
+		const hub = await start();
+		t.after(hub.stop);
+
+		const answer = await hub.ask("/data.json");
+		assert.equal(answer.status, 200, "the data is built");
+
+		const data = hubDataOf(answer.body);
+		assert.equal(data.counts.runs, 0, "no Run line is read from items that are not a list");
+		assert.ok(data.projects.length > 0 && data.counts.ems > 0, "and the Managers still stand");
+
+		const gamma = data.projects.find((each) => each.project === "gamma");
+		assert.ok(gamma && gamma.asks.length > 0, "and gamma's open Asks still stand");
+	});
+
+	void test("the hub server runs no archon command while building the page", async (t) => {
+		const machine = await macReady();
+		withRunsSnapshot(t, machine);
+		const log = join(machine.home, "archon-all-calls.log");
+		rmSync(log, { force: true });
+		const hub = await start(hubServe, { ...machine.env, HUB_ARCHON_LOG: log });
+		t.after(hub.stop);
+
+		await hub.ask("/data.json");
+		const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+		// Each call names the program that made it. `factory asks` reads each project's
+		// gates from Archon's attention queue, so the log is not empty; the hub server
+		// itself, the program under test, appears in none of its lines.
+		assert.ok(calls.length > 0, "the stand-in Archon logged the calls the build's `factory asks` made, so its log can tell the callers apart");
+		assert.deepEqual(calls.filter((call) => call.includes("hub-serve")), [], "no archon command was run by the hub server");
+		assert.ok(calls.every((call) => call.includes("bin/factory")), "every archon command the build caused was run by bin/factory");
+	});
+
+	void test("building the main page never touches archon-bar's wanted marker", async (t) => {
+		const machine = await macReady();
+		withRunsSnapshot(t, machine);
+		// An earlier test's visit to the Runs page may have left the marker; this test wants none standing before it builds the page.
+		rmSync(wantedPathOf(machine, "archon-bar"), { force: true });
+		const hub = await start();
+		t.after(hub.stop);
+
+		await hub.ask("/data.json");
+		assert.equal(existsSync(wantedPathOf(machine, "archon-bar")), false, "only the Runs page, which draws a Run's nodes, asks archon-bar for them");
+	});
+
 	void test("the page's data is rebuilt at most once a second, so polling every few seconds stays cheap", async (t) => {
 		const machine = await macReady();
+		withRunsSnapshot(t, machine);
 		const hub = await start();
 		t.after(hub.stop);
 
@@ -1963,7 +1879,7 @@ void describe("the page data", { concurrency: 1 }, () => {
 
 		// Their panes stop. The page asks again straight away and gets the answer just
 		// built, not a second rebuild: on a Mac with many projects one build reads
-		// every project's Beads, Runs and Asks, and the page asks every few seconds.
+		// every project's Beads and Asks, and the page asks every few seconds.
 		writeFileSync(machine.panes, stoppedPanes);
 		const again = hubDataOf((await hub.ask("/data.json")).body);
 		assert.equal(again.counts.ems, 4, "the answer just built is served again, not rebuilt");
@@ -1977,11 +1893,11 @@ void describe("the page data", { concurrency: 1 }, () => {
 			settled = hubDataOf((await hub.ask("/data.json")).body);
 		}
 
-		// Alpha's two Runs are still in motion beside epsilon's one; only the Epic Managers stopped.
-		assert.deepEqual(settled.counts, { projects: 2, ems: 0, runs: 3 }, "after the cache expires the stopped Epic Managers no longer count");
+		// The snapshot's five Runs are still in motion, under alpha, beta and gamma; only the Epic Managers stopped.
+		assert.deepEqual(settled.counts, { projects: 3, ems: 0, runs: 5 }, "after the cache expires the stopped Epic Managers no longer count");
+	});
 	});
 });
-
 
 void describe("the page over HTTP", { concurrency: 6 }, () => {
 	void test("the page served on the loopback address polls for its data and collapses each project", async (t) => {
@@ -2060,8 +1976,8 @@ void describe("the page over HTTP", { concurrency: 6 }, () => {
 			return counts.textContent;
 		};
 
-		assert.equal(await countsWhenOpenedAt("/hub/"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at /hub/, the page loads its data through the stripped /hub prefix");
-		assert.equal(await countsWhenOpenedAt("/hub"), "5 projects \u00b7 4 Epic Managers \u00b7 3 Runs in motion", "opened at a bare /hub, the page still loads its data through the /hub prefix");
+		assert.equal(await countsWhenOpenedAt("/hub/"), "4 projects \u00b7 4 Epic Managers \u00b7 0 Runs in motion", "opened at /hub/, the page loads its data through the stripped /hub prefix");
+		assert.equal(await countsWhenOpenedAt("/hub"), "4 projects \u00b7 4 Epic Managers \u00b7 0 Runs in motion", "opened at a bare /hub, the page still loads its data through the /hub prefix");
 	});
 
 	void test("a write to the hub server is refused", async () => {
@@ -2163,23 +2079,13 @@ const runPage = async (body: string, data: () => HubData, postReply?: () => { st
 	};
 };
 
-/** One Bead as the page tests below hand it to the page: its node tree and its Markdown text. */
-const openedBead: HubBead = {
-	id: "alpha-1",
-	title: "Running bead",
-	state: "in progress",
-	description: runningDescription,
-	run: {
-		id: "run-1",
-		status: "running",
-		nodes: [
-			{ id: "work", state: "completed", duration: "1m", model: "Claude Sonnet 5.6 \u00b7 high" },
-			{ id: "checks", state: "running", duration: "30s", model: "DeepSeek V4.1 Flash \u00b7 max" },
-		],
-	},
-};
+/** Two Runs as the page tests below hand them to the page, under one Epic Manager. */
+const epicManagerRuns: Array<HubRun> = [
+	{ id: "run-1", pane: "em-alpha-fac-99", waiting: true, workflow: "factory-build-gated", epic: "Mobile page", bead: "alpha-1", node: "ask-human", model: "Claude Opus 5.5 \u00b7 high", title: "factory-build-gated \u00b7 Mobile page \u00b7 alpha-1", detail: "ask-human \u00b7 Claude Opus 5.5 \u00b7 high" },
+	{ id: "run-2", pane: "em-alpha-fac-99", waiting: false, workflow: "factory-build", epic: null, bead: "alpha-2", node: "work", model: null, title: "factory-build \u00b7 alpha-2", detail: "work" },
+];
 
-const openedBeadData: HubData = {
+const openedEpicManagerData: HubData = {
 	counts: { projects: 1, ems: 1, runs: 2 },
 	projects: [{
 		project: "alpha",
@@ -2187,7 +2093,8 @@ const openedBeadData: HubData = {
 		em_count: 1,
 		run_count: 2,
 		asks: [],
-		epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 2, asks: [], beads: [openedBead] }],
+		runs: [],
+		epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 2, asks: [], runs: epicManagerRuns }],
 	}],
 };
 
@@ -2220,33 +2127,31 @@ void describe("the page in the browser stand-in", { concurrency: 8 }, () => {
 	});
 
 
-	void test("the page shows an opened Bead's Run node tree and its text as Markdown", async () => {
-		const page = await runPage(await sharedPage(), () => openedBeadData);
-		const sectionUnder = page.sectionUnder;
-		const projectSection = sectionUnder(page.projects, "alpha \u00b7");
-		const emSection = sectionUnder(projectSection, "Mobile page \u00b7");
+	void test("a Run line reads its workflow, epic and bead, then its node and model, and leaves out a tag the Run lacks", async (t) => {
+		const hub = await start();
+		t.after(hub.stop);
+
+		const answer = await hub.ask("/");
+		const page = await runPage(answer.body, () => openedEpicManagerData);
+		const emSection = page.sectionUnder(page.sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7");
 		assert.equal(emSection.children[0]?.textContent ?? "", "Mobile page \u00b7 2 Runs", "the Epic Manager header carries its Epic's title and its Run count");
-		const beadSection = sectionUnder(emSection, "Running bead \u00b7");
-		assert.equal(beadSection.children[0]?.textContent ?? "", "Running bead \u00b7 in progress", "a Bead starts collapsed to its title and state");
-		assert.equal(beadSection.open, false, "a Bead starts closed");
-		const treeText = Array.from(beadSection.children).map((child) => child.textContent).join("\n");
-		assert.match(treeText, /work \u00b7 completed \u00b7 1m \u00b7 Claude Sonnet 5.6 \u00b7 high/, "each node shows its state, duration and model");
-		assert.match(treeText, /checks \u00b7 running \u00b7 30s \u00b7 DeepSeek V4.1 Flash \u00b7 max/);
-		const rendered = Array.from(beadSection.children).map((child) => child.innerHTML).join("\n");
-		assert.match(rendered, /<h1>Heading<\/h1>/, "the Bead's Markdown heading renders as one");
-		assert.match(rendered, /<strong>bold<\/strong>/, "its bold renders as one");
-		assert.match(rendered, /<li>one<\/li>/, "its list items render as ones");
-		assert.match(rendered, /&lt;script&gt;/, "markup in the Bead's text is shown as text, never run");
-		assert.doesNotMatch(rendered, /<script>alert/, "no script tag from the Bead's text reaches the page as markup");
+		assert.deepEqual(
+			withClassPart(emSection, "run-line").map((line) => Array.from(line.children).map((part) => part.textContent)),
+			[
+				["factory-build-gated \u00b7 Mobile page \u00b7 alpha-1", "ask-human \u00b7 Claude Opus 5.5 \u00b7 high"],
+				["factory-build \u00b7 alpha-2", "work"],
+			],
+			"each line shows what its Run has: the second has no epic and no model, so its detail is its node alone",
+		);
 	});
 
 	void test("each count word agrees with its number, one and two included", async (t) => {
 		const answer = { body: await sharedPage() };
 
 		const oneOfEach: HubData = {
-			...openedBeadData,
+			...openedEpicManagerData,
 			counts: { projects: 1, ems: 1, runs: 1 },
-			projects: openedBeadData.projects.map((project) => ({
+			projects: openedEpicManagerData.projects.map((project) => ({
 				...project,
 				run_count: 1,
 				epic_managers: project.epic_managers.map((em) => ({ ...em, run_count: 1 })),
@@ -2272,7 +2177,7 @@ void describe("the page in the browser stand-in", { concurrency: 8 }, () => {
 				run_count: 2,
 				epic_managers: [
 					...project.epic_managers,
-					{ epic: "fac-98", epic_title: "Second epic", label: "em-alpha-fac-98", run_count: 1, beads: [] },
+					{ epic: "fac-98", epic_title: "Second epic", label: "em-alpha-fac-98", run_count: 1, asks: [], runs: [] },
 				],
 			})),
 		};
@@ -2280,18 +2185,29 @@ void describe("the page in the browser stand-in", { concurrency: 8 }, () => {
 		assert.equal(page.sectionUnder(page.projects, "alpha \u00b7").children[0]?.textContent ?? "", "alpha \u00b7 P0P1P2P3P4go \u00b7 2 EMs \u00b7 2 Runs", "and two Epic Managers read in the plural in a project's header");
 	});
 
-	void test("an opened Epic Manager and Bead stay open across a refresh", async () => {
-		const page = await runPage(await sharedPage(), () => openedBeadData);
+	void test("an opened Epic Manager stays open across a refresh, its Run lines redrawn in place", async (t) => {
+		const hub = await start();
+		t.after(hub.stop);
+
+		const answer = await hub.ask("/");
+		let data = openedEpicManagerData;
+		const page = await runPage(answer.body, () => data);
 		const sectionUnder = page.sectionUnder;
 		const emSection = sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7");
-		const beadSection = sectionUnder(emSection, "Running bead \u00b7");
 
-		// The person opens the Epic Manager and its Bead; the next data arrives.
+		// The person opens the Epic Manager; the next data arrives with one Run gone.
 		emSection.open = true;
-		beadSection.open = true;
+		data = {
+			...openedEpicManagerData,
+			projects: openedEpicManagerData.projects.map((project) => ({
+				...project,
+				epic_managers: project.epic_managers.map((em) => ({ ...em, run_count: 1, runs: em.runs?.slice(1) })),
+			})),
+		};
 		await page.refreshPage();
-		assert.equal(sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7").open, true, "the Epic Manager section stays open across the refresh");
-		assert.equal(sectionUnder(sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7"), "Running bead \u00b7").open, true, "and so does the Bead's");
+		const after = sectionUnder(sectionUnder(page.projects, "alpha \u00b7"), "Mobile page \u00b7");
+		assert.equal(after.open, true, "the Epic Manager section stays open across the refresh");
+		assert.equal(withClassPart(after, "run-line").length, 1, "and its Run lines follow the data, the finished Run gone");
 	});
 
 	void test("the hub server answers on the loopback address only", async (t) => {
@@ -2497,6 +2413,12 @@ const assertBelowFloorGoRefused = async (machine: Mac, hub: Hub, project: string
 const walkPage = (root: PageElement): Array<PageElement> =>
 	[root, ...Array.from(root.children).flatMap((child) => walkPage(child))];
 
+/** One Epic Manager's entry in the page's data with no Run and no Ask under it. */
+const em = (epic: string, title: string, label: string) => ({ epic, epic_title: title, label, run_count: 0, asks: [], runs: [] });
+
+const mobileEm = em("fac-99", "Mobile page", "em-alpha-fac-99");
+const secondEm = em("fac-98", "Second epic", "em-alpha-fac-98");
+
 void describe("Asks and demo videos in the page data", { concurrency: 4 }, () => {
 	void test("every open Ask shows in full in the data, at the project or Epic Manager it belongs to", async () => {
 		const data = await sharedDataParsed();
@@ -2653,8 +2575,9 @@ const dataWithAsk = async (project: string, beadId: string): Promise<{ data: Hub
 void describe("the page rendering Asks", { concurrency: 8 }, () => {
 	void test("on the page an Ask shows in full and never collapsed, at its project or Epic Manager, and its controls send the answer the person gave", async (t) => {
 		const answer = { body: await sharedPage() };
-		assert.match(answer.body, /white-space:\s*pre-wrap/, "a long question keeps its lines on the page");
-		assert.match(answer.body, /overflow-wrap:\s*anywhere/, "and wraps inside the page's width rather than running off it");
+		const sheet = (await stylesheetOf(await shared(), "/", answer.body)).body;
+		assert.match(sheet, /white-space:\s*pre-wrap/, "a long question keeps its lines on the page");
+		assert.match(sheet, /overflow-wrap:\s*anywhere/, "and wraps inside the page's width rather than running off it");
 		const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
 		const emAsk: HubAsk = { bead: "fac-99", run: null, kind: "decision", question: alphaAskQuestion, video: null, asking_pane: "em-alpha-fac-99" };
 
@@ -2666,7 +2589,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 				em_count: 1,
 				run_count: 0,
 				asks: [gateAsk],
-				epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: [emAsk], beads: [] }],
+				epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: [emAsk] }],
 			}],
 		};
 
@@ -2733,12 +2656,13 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 
 	void test("on a wide screen the page grows beyond the phone cap, and its answer boxes grow with it", async (t) => {
 		const answer = { body: await sharedPage() };
-		assert.match(answer.body, /body\s*\{[^}]*max-width:\s*720px/, "a narrow screen keeps the 720px phone cap");
-		const wideRule = /@media \(min-width:\s*(\d+)px\)[\s\S]*?body\s*\{[^}]*max-width:\s*(\d+)px/.exec(answer.body);
+		const sheet = (await stylesheetOf(await shared(), "/", answer.body)).body;
+		assert.match(sheet, /body\s*\{[^}]*max-width:\s*720px/, "a narrow screen keeps the 720px phone cap");
+		const wideRule = /@media \(min-width:\s*(\d+)px\)[\s\S]*?body\s*\{[^}]*max-width:\s*(\d+)px/.exec(sheet);
 		assert.ok(wideRule, "a wide-screen rule widens the page");
 		assert.ok(Number(wideRule[1]) > 720, "and it asks for a screen wider than the phone cap before it widens");
 		assert.ok(Number(wideRule[2]) > 720, "and the widened page uses room beyond the 720px cap");
-		assert.match(answer.body, /\.ask textarea\s*\{[^}]*width:\s*100%/, "and an answer box fills the page's width, so it grows wider with the page on a wide screen");
+		assert.match(sheet, /\.ask textarea\s*\{[^}]*width:\s*100%/, "and an answer box fills the page's width, so it grows wider with the page on a wide screen");
 	});
 
 	void test("a gate and a landing Ask each play their demo video on the page, with the link kept under the player", async (t) => {
@@ -3297,8 +3221,8 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 				run_count: 0,
 				asks: [gateAsk],
 				epic_managers: [
-					{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: [], beads: [] },
-					{ epic: "fac-98", epic_title: "Second epic", label: "em-alpha-fac-98", run_count: 0, asks: [], beads: [] },
+					{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: [] },
+					{ epic: "fac-98", epic_title: "Second epic", label: "em-alpha-fac-98", run_count: 0, asks: [] },
 				],
 			}],
 		};
@@ -3352,7 +3276,7 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 				em_count: 1,
 				run_count: 0,
 				asks: projectAsks,
-				epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: emAsks, beads: [] }],
+				epic_managers: [{ epic: "fac-99", epic_title: "Mobile page", label: "em-alpha-fac-99", run_count: 0, asks: emAsks }],
 			}],
 		});
 
@@ -3389,18 +3313,13 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 	void test("projects follow the data's priority order on a refresh while the page is open, a new project takes its place, and a typed box in a section that kept its place keeps focus", async (t) => {
 		const answer = { body: await sharedPage() };
 		const gateAsk: HubAsk = { bead: "alpha-1", run: "run-gate-1", kind: "gate", question: gateQuestion1, video: gateVideo("run-gate-1"), asking_pane: "pm-alpha" };
-		const beadA: HubBead = { ...openedBead, id: "alpha-1", title: "Alpha bead" };
-		const beadB: HubBead = { ...openedBead, id: "alpha-2", title: "Beta bead" };
-		const em = (epic: string, title: string, label: string, beads: Array<HubBead>) => ({ epic, epic_title: title, label, run_count: 0, asks: [], beads });
-		const mobile = (beads: Array<HubBead>) => em("fac-99", "Mobile page", "em-alpha-fac-99", beads);
-		const second = () => em("fac-98", "Second epic", "em-alpha-fac-98", []);
-		const project = (name: string, priority: number, asks: Array<HubAsk>, epicManagers: Array<ReturnType<typeof em>>) => ({ project: name, priority, em_count: epicManagers.length, run_count: 0, asks, epic_managers: epicManagers });
+		const project = (name: string, priority: number, asks: Array<HubAsk>, epicManagers: Array<ReturnType<typeof em>>) => ({ project: name, priority, em_count: epicManagers.length, run_count: 0, asks, runs: [], epic_managers: epicManagers });
 
-		// First data: alpha ahead of beta, its Epic Managers and Beads in this order.
+		// First data: alpha ahead of beta, its Epic Managers in this order.
 		let data: HubData = {
 			counts: { projects: 2, ems: 2, runs: 0 },
 			projects: [
-				project("alpha", 1, [gateAsk], [mobile([beadA, beadB]), second()]),
+				project("alpha", 1, [gateAsk], [mobileEm, secondEm]),
 				project("beta", 2, [], []),
 			],
 		};
@@ -3414,14 +3333,14 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 		typed.focused = true;
 
 		// The next poll, while the page stays open: gamma arrives at P0, beta rises
-		// to P1 and alpha falls to P2, and alpha's Epic Managers and Beads swap
+		// to P1 and alpha falls to P2, and alpha's Epic Managers swap
 		// places too. Every section takes the place the new data gives it.
 		data = {
 			counts: { projects: 3, ems: 2, runs: 0 },
 			projects: [
 				project("gamma", 0, [], []),
 				project("beta", 1, [], []),
-				project("alpha", 2, [gateAsk], [second(), mobile([beadB, beadA])]),
+				project("alpha", 2, [gateAsk], [secondEm, mobileEm]),
 			],
 		};
 		await page.refreshPage();
@@ -3432,8 +3351,6 @@ void describe("the page rendering Asks", { concurrency: 8 }, () => {
 			"the projects stand in the new order the data gives them, the new arrival at its priority's place rather than at the bottom",
 		);
 		assert.deepEqual(headersOf(alphaSection), ["Second epic", "Mobile page"], "alpha's Epic Manager sections stand in their new order too");
-		const mobileSection = page.sectionUnder(alphaSection, "Mobile page \u00b7");
-		assert.deepEqual(headersOf(mobileSection), ["Beta bead", "Alpha bead"], "and so do the Bead sections under an Epic Manager");
 		// Alpha's section ends where beta's move leaves it: it was never itself
 		// moved, so the person typing in it keeps the keyboard through the reorder.
 		assert.equal(typed.focused, true, "the typed box in the section that kept its place still has focus after the reordering refresh");
@@ -4008,6 +3925,7 @@ void describe("the page header and global section controls", { concurrency: 8 },
 
 	void test("a project header's go and priority messages stand on their own line below its counts, in normal weight", async (t) => {
 		const answer = { body: await sharedPage() };
+		const sheet = (await stylesheetOf(await shared(), "/", answer.body)).body;
 		let reply = { status: 409, message: "alpha is below the priority floor P1, so it was not set going and its Project Manager was not told" };
 
 		const current: HubData = {
@@ -4030,8 +3948,8 @@ void describe("the page header and global section controls", { concurrency: 8 },
 		control.value = "4";
 		await control.onchange?.();
 		assert.equal(priorityMessage.textContent, reply.message, "the priority change's answer stands in the header's priority message");
-		assert.match(answer.body, /\.go-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the go message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
-		assert.match(answer.body, /\.priority-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*0\.25rem/, "the priority message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+		assert.match(sheet, /\.go-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*var\(--size-1\)/, "the go message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
+		assert.match(sheet, /\.priority-message[^{]*\{[^}]*display:\s*block[^}]*font-weight:\s*400[^}]*margin-top:\s*var\(--size-1\)/, "the priority message stands on its own line below the header row, in normal weight with a small top margin, so the counts read whole and the message reads as its own sentence");
 	});
 });
 
@@ -4147,7 +4065,7 @@ void describe("the page actions that set projects going and change the floor", {
 			runOrFail(epsilonRepo, "bd", ["update", machine.epsilonRoot, "-s", "open"]);
 		});
 		runOrFail(deltaRepo, "bd", ["update", machine.deltaRoot, "-s", "deferred"]);
-		runOrFail(epsilonRepo, "bd", ["close", machine.epsilonRoot]);
+		runOrFail(epsilonRepo, "bd", ["close", machine.epsilonRoot, "--force"]);
 		// Every at-or-above project's Project Manager stands running for this tap,
 		// paused and retired ones included, so report-pm alone would leave each
 		// one's Notice at once: the stand-in panes gain the PM panes the shared
@@ -5385,7 +5303,6 @@ void test("each Manager row on the main page carries its model, answered time an
 				label: "em-alpha-fac-99",
 				run_count: 0,
 				asks: [],
-				beads: [],
 				manager: {
 					pane: "em-alpha-fac-99",
 					model: "opencode-go/muse-ember-1.1",
@@ -5638,6 +5555,13 @@ const archonBarsBackupOf = (machine: Mac): Array<SavedFile> =>
 		configProgramPathOf(machine, "archon-bar"),
 		join(barsFolderOf(machine), "archon-bar-program.log"),
 	]);
+
+/** Writes a fixed archon-bar snapshot under the scratch Mac for one test, the Runs the main page and the Runs page both read, and puts every archon-bar file back as it stood when the test ends. */
+const withRunsSnapshot = (t: TestContext, machine: Mac, text: string = runsSnapshotText()): void => {
+	const saved = archonBarsBackupOf(machine);
+	t.after(() => restoreFiles(saved));
+	writeSnapshotFile(machine, "archon-bar", text);
+};
 
 /**
  * A fixed archon-bar snapshot for the Runs page (fac-as77.24.5): a working section written before the waiting one, and every Run's title saying something the tags do not, so a page reading a title instead of the tags cannot pass. Five Runs across three projects and four Manager panes: alpha under its Epic Manager (one waiting, one working) and its Project Manager, beta with no bead or model tag, and gamma's waiting Run \u2014 by default the scratch Mac's first gated Run, or the waiting Run and question a caller names so its own fresh Ask joins to it.

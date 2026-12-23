@@ -162,6 +162,11 @@ details details details { margin-left: var(--size-4); }
 .manager-window-fill { display: block; height: 5px; border-radius: var(--radius-round); }
 .manager-window-left { color: var(--ink); font-weight: var(--font-weight-6); white-space: nowrap; }
 .manager-window-reset { font-size: .85em; }
+.run-lines { margin: var(--size-1) 0; min-width: 0; }
+.run-line { display: flex; flex-wrap: wrap; column-gap: var(--size-3); font-size: var(--font-size-fluid-0); min-width: 0; }
+.run-line-title { overflow-wrap: anywhere; min-width: 0; }
+.run-line-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.run-line-waiting .run-line-title { color: var(--waiting); font-weight: var(--font-weight-6); }
 .ask { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-2) 0; margin-top: var(--size-2); }
 .ask p { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--size-1) 0; }
 .ask a { overflow-wrap: anywhere; }

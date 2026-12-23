@@ -220,9 +220,10 @@ void test("with hub named and Tailscale serving named, install writes the hub pa
 			"and this Mac's own Tailscale name is recorded beside it (its trailing dot dropped), so the hub server accepts answers only at that name or the loopback address",
 		);
 		// The commands add-on is not named here, so no ~/.local/bin/archon link exists
-		// for the page's server to find: its bare `archon` reads must resolve through
-		// the Factory's own commands folder on the job's PATH, or every Run read fails
-		// and the page silently shows none.
+		// for the page's server to find: `factory asks`, which the server runs for the
+		// open Human gates, calls a bare `archon`, so that wrapper must resolve through
+		// the Factory's own commands folder on the job's PATH or the page loses its
+		// open Human gates.
 		assert.equal(existsSync(join(mac.home, ".local", "bin", "archon")), false, "the commands add-on is off, so no archon link stands on the usual PATH folder");
 		assert.ok(
 			(job.EnvironmentVariables.PATH ?? "").split(":").includes(join(mac.home, ".local", "share", "factory", "commands")),
