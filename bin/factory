@@ -154,10 +154,15 @@ factory land where no Run lands it) in its pull request and squash commit — a 
 landing, which passes no title, keeps its current one (fac-as77.70.1) —
 the way the project lands, so protected targets still apply (and, under --onto, are
 refused here first); where that target is main, the
-landing also leaves a one-line accumulated event for the GM through bin/tell-pm
---accumulated, so the GM meets it with the person's next message rather than being woken
-for it, and a landing on develop leaves none until a promotion moves the work onto main
-(fac-as77.31.5), and, the landing having happened, whichever worktree of the repo
+landing also leaves a one-line work-reached-main event for the GM where the reaching-main
+setting (GM_REACHING_MAIN in the Profile, off when the key is absent) sends it: on, an
+accumulated event through bin/tell-pm --accumulated, so the GM meets it with the person's
+next message rather than being woken for it, as today (fac-as77.31.5); off, the
+kept-for-catch-up store beside that file (gm.kept), waking nothing and handed with no
+ordinary message until the person asks to be caught up (fac-as77.125.2). A landing on
+develop leaves none until a promotion moves the work onto main, and a failure to leave
+or keep the line only warns, as a failure to tell the GM warns today. The landing having
+happened, whichever worktree of the repo
 stands on the target is fast-forwarded to it and, when that worktree was the main
 checkout, the project's AFTER_LAND command, when its `.archon/.env` names one, runs
 there in the background logging to a file the output names (fac-mre8.39, fac-as77.75);
@@ -191,8 +196,8 @@ landing closes nothing and leaves the Epic open, as it left everything else stan
 Ask on the project's root Bead is approved, listing the Epics develop carries onto main
 (those carrying `carried-on-develop`); it refuses without that approval and on a project
 with no develop, and one approval promotes once, the way an Epic approval lands once. A
-promotion that happened leaves the same one-line accumulated event for the GM, naming the
-Epics it carried (fac-as77.31.5). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
+promotion that happened leaves the same one-line event where the reaching-main setting
+sends it, naming the Epics it carried (fac-as77.31.5, fac-as77.125.2). A rejected promotion landing Ask is answered to the pane that asked it, with the Human's
 words, as every Ask's answer is.
 
 `factory update` brings this Mac to the newest release (fac-y6zb.4). It reads the version
@@ -981,22 +986,35 @@ def tell_gm_of_new_ask(record):
 
 
 def tell_gm_of_work_reaching_main(line):
-    """Leaves one accumulated line for the GM saying work reached main in a project.
+    """Leaves one line for the GM saying work reached main in a project, where its setting sends it.
 
-    The line goes through bin/tell-pm with --known and --accumulated, so it is dated and
-    kept in the GM's second file beside its Notice file (gm.accumulated), never in the
-    Notice file itself: no Notice reader delivers it, and the GM is handed it when the
-    person next sends it a message (fac-as77.31.5). It runs only after the landing
-    happened, so a failure here is a warning, never the landing command's failure: the
-    work is already on main, and failing would invite a retry on an approval already spent.
-    True when the line was left, False when it was not, so a caller in `factory land` can
-    name telling the GM among the steps it left for the Manager that started the review (fac-as77.77).
+    While GM_REACHING_MAIN is on, the line goes through bin/tell-pm with --known and
+    --accumulated, so it is dated and kept in the GM's second file beside its Notice file
+    (gm.accumulated), never in the Notice file itself: no Notice reader delivers it, and
+    the GM is handed it when the person next sends it a message, exactly as today
+    (fac-as77.31.5). While it is off -- its shipped default, key absent included -- the
+    same line is kept for the catch-up instead (gm.kept, beside both files), where no
+    ordinary message hands it over, so it waits only for the person's catch-up ask
+    (fac-as77.125.2). Either way it runs only after the landing happened, so a failure
+    here is a warning, never the landing command's failure: the work is already on main,
+    and failing would invite a retry on an approval already spent. True when the line
+    was left or kept, False when it was not, so a caller in `factory land` can name
+    telling the GM among the steps it left for the Manager that started the review
+    (fac-as77.77).
     """
-    if not tell_gm(line, where="accumulated"):
-        sys.stderr.write(
-            f"factory: warning: {line} but bin/tell-pm could not keep the copy for gm, "
-            "so the GM has not heard of it yet\n"
+    if gm_kind_on("GM_REACHING_MAIN"):
+        left = tell_gm(line, where="accumulated")
+        failure = (
+            "bin/tell-pm could not keep the copy for gm, "
+            "so the GM has not heard of it yet"
         )
+    else:
+        left = keep_gm_line_for_catchup(line)
+        failure = (
+            "bin/tell-pm could not keep the line for the catch-up, so the line has not been kept yet"
+        )
+    if not left:
+        sys.stderr.write(f"factory: warning: {line} but {failure}\n")
         return False
     return True
 
