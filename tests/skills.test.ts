@@ -249,6 +249,21 @@ void test("the wayfinder skill tells the Manager to set an Epic's short_name whe
 	assertSkillSetsShortName("wayfinder", /bd update <map id> --set-metadata short_name=/);
 });
 
+void test("the installed to-beads skill holds a demo Bead's acceptance criteria to what the work node can do and check (fac-as77.114)", () => {
+	const flat = installedSkill("to-beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /A demo Bead's acceptance criteria hold only what the work node can do and check/, "a demo Bead's acceptance criteria hold only what the work node can do and check");
+});
+
+void test("the installed to-beads skill puts what a demo shows in the description under its own heading (fac-as77.114)", () => {
+	const flat = installedSkill("to-beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /What the demo shows goes in the Bead's description under its own heading, `## What the demo shows`, which the demo node reads/, "what the demo shows goes in the description under its own heading, read by the demo node");
+});
+
+void test("the installed to-beads skill's bead template shows the What the demo shows heading (fac-as77.114)", () => {
+	const flat = installedSkill("to-beads").replaceAll(/\s+/g, " ");
+	assert.match(flat, /<bead-template>[\s\S]*## What the demo shows[\s\S]*<\/bead-template>/, "the template shows the What the demo shows heading");
+});
+
 void test("no engineering skill names Pocock's own setup: no issue tracker, setup command, ticket or user to confirm with", () => {
 	const forbidden = /issue[- ]tracker|setup-matt-pocock-skills|\btickets?\b|\busers? to confirm|confirm (?:it|them|the seam|each seam) with (?:a|the) user/i;
 
@@ -297,6 +312,11 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	]) {
 		assert.ok(text.includes(command), `the skill routes a choice through ${command}`);
 	}
+});
+
+void test("the record-demo skill shows what the Bead's What the demo shows section names (fac-as77.114)", () => {
+	const flat = installedSkill("record-demo").replaceAll(/\s+/g, " ");
+	assert.match(flat, /names what its demo shows under `## What the demo shows` in its description; show what that section names/, "a demo shows what the Bead's What the demo shows section names");
 });
 
 /** The record-demo skill's rule for real product only (fac-mre8.27): a demo staged a made-up
