@@ -1023,8 +1023,8 @@ void test("an Epic Owner's start names its pane eo-<project>-<epic id>, starts o
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
 	const eoFile = launch.args[sharedAt + 2] ?? "";
 	assert.match(eoFile, /Epic Owner for Epic fac-123/, "the Owner file naming the Epic follows the shared file");
-	assert.match(eoFile, /on its branch, main/, "the Owner file names the branch it stands on, filled in for its <branch> placeholder");
-	assert.doesNotMatch(eoFile, /<epic id>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
+	assert.match(eoFile, /on its branch, main/, "the Owner file names the branch it stands on, filled in for its <epic branch> placeholder");
+	assert.doesNotMatch(eoFile, /<epic id>|<epic branch>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
 	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md") || arg.endsWith("em.md")), "the Owner is given neither the Project Manager file nor the Epic Manager file");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane list",

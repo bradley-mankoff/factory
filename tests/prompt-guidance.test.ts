@@ -717,11 +717,11 @@ const part = (start: string, text: string = instructions): string => {
 	return lines.slice(at, end < 0 ? undefined : end).join("\n");
 };
 
-/** The Epic Manager file `project-manager/start` appends after the shared file when it starts as an EM (fac-as77.31.1); the old em-preamble.md is folded into it. Its `<epic id>` and `<branch>` placeholders are filled in with the Epic and branch the EM leads. */
+/** The Epic Manager file `project-manager/start` appends after the shared file when it starts as an EM (fac-as77.31.1); the old em-preamble.md is folded into it. Its `<epic id>` and `<epic branch>` placeholders are filled in with the Epic and branch the EM leads. */
 void test("the Epic Manager file names the one Epic and branch the EM leads, under the Project Manager who leads the project", () => {
 	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /You are the Epic Manager for Epic <epic id>/);
-	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <branch>/);
+	assert.match(flat, /You lead only that one Epic, in this worktree on its branch, <epic branch>/);
 	assert.match(flat, /The Project Manager leads the project/);
 	assert.match(flat, /You reach your Project Manager through its pane, `pm-<folder>`/, "the preamble names the Project Manager's pane the EM reaches it through");
 });

@@ -929,6 +929,32 @@ void test("the Epic Owner running em starts the Epic Manager in a pane below it,
 	assert.match(emFile, /You only build/, "the Epic Manager file the EM actually starts with limits it to building");
 });
 
+/** The role file a lead's start appended to its system prompt: the text after the shared rules file. */
+function appendedRoleFile(h: ReturnType<typeof makeHarness>, launch: Launch): string {
+	const sharedAt = launch.args.indexOf(fs.realpathSync(path.join(h.factory, "project-manager", "shared.md")));
+	assert.ok(sharedAt >= 0, "the shared rules file is appended before the role file");
+
+	return launch.args[sharedAt + 2] ?? "";
+}
+
+void test("start fills <epic branch> in line 1 of the Epic Manager and Epic Owner files and leaves step 10's <branch> as written", () => {
+	const h = makeHarness();
+	const opened = h.run();
+	assert.equal(opened.status, 0, opened.stderr);
+	const eoFile = appendedRoleFile(h, readLaunch(opened.capture));
+	const eoFirstLine = eoFile.split("\n")[0] ?? "";
+	assert.match(eoFirstLine, /You are the Epic Owner for Epic fac-123/, "the rendered Owner file's line 1 names its Epic");
+	assert.match(eoFirstLine, /on its branch, fac-123-build-the-epic-manager/, "the rendered Owner file's line 1 names the Epic's branch, filled in for its <epic branch> placeholder");
+
+	const started = h.run(ownerRun(h));
+	assert.equal(started.status, 0, started.stderr);
+	const emFile = appendedRoleFile(h, readLaunch(started.capture));
+	const emFirstLine = emFile.split("\n")[0] ?? "";
+	assert.match(emFirstLine, /You are the Epic Manager for Epic fac-123/, "the rendered Epic Manager file's line 1 names its Epic");
+	assert.match(emFirstLine, /on its branch, fac-123-build-the-epic-manager/, "the rendered Epic Manager file's line 1 names the Epic's branch, filled in for its <epic branch> placeholder");
+	assert.match(emFile, /archon complete --force <branch>/, "step 10 keeps <branch> as written, for the Run's own branch, not the Epic's");
+});
+
 void test("the Epic Owner running em a second time starts no second Epic Manager", () => {
 	const h = makeHarness();
 	const opened = h.run();
@@ -1284,8 +1310,8 @@ void test("the Epic Owner's environment carries the Epic branch, the Epic id, th
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
 	const eoFile = launch.args[sharedAt + 2] ?? "";
 	assert.match(eoFile, /Epic Owner for Epic fac-123/, "the Owner file naming the Epic follows the shared file");
-	assert.match(eoFile, /on its branch, fac-123-build-the-epic-manager/, "the Owner file names the branch it leads, filled in for its <branch> placeholder");
-	assert.doesNotMatch(eoFile, /<epic id>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
+	assert.match(eoFile, /on its branch, fac-123-build-the-epic-manager/, "the Owner file names the branch it leads, filled in for its <epic branch> placeholder");
+	assert.doesNotMatch(eoFile, /<epic id>|<epic branch>|<branch>/, "no placeholder is left for the Owner to read as its Epic or branch");
 	assert.match(eoFile, /Grill the Human/, "the Owner file the Owner actually starts with says it grills");
 	assert.match(eoFile, /Write the Spec/, "the Owner file says it writes the Spec");
 	assert.match(eoFile, /Check overlap before splitting/, "the Owner file says it checks overlap with every other open Epic before splitting into Beads");

@@ -401,7 +401,7 @@ fi
 # nothing else of the Managers' instructions, except the not-a-project section below
 # (fac-as77.31.1, fac-as77.78): a Project Manager reads
 # project-manager/instructions.md, an Epic Manager reads project-manager/em.md with its
-# `<epic id>` and `<branch>` placeholders filled with the Epic and branch it leads, and
+# `<epic id>` and `<epic branch>` placeholders filled with the Epic and branch it leads, and
 # an Epic Owner reads project-manager/eo.md the same way, sharing the common file
 # before it (fac-as77.81.2). The
 # arguments are built from the back, each step putting what comes earlier in front of
@@ -423,7 +423,7 @@ if [ -n "$lead_epic" ]; then
 import os, sys
 text = open(sys.argv[1], encoding="utf8").read()
 text = text.replace("<epic id>", os.environ["LEAD_EPIC"])
-text = text.replace("<branch>", os.environ["LEAD_BRANCH"])
+text = text.replace("<epic branch>", os.environ["LEAD_BRANCH"])
 print(text, end="")
 ' "$factory/project-manager/$lead_role.md") || exit 1
 	set -- --append-system-prompt "$lead_instructions" "$@"
