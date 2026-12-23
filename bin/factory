@@ -175,8 +175,10 @@ take: no uncommitted or untracked file and no commit origin does not have, read
 by a short script with no model call. Finding any, it keeps the worktree, still
 closes the Epic and its tab, names in its last line which worktree it kept and
 what it holds so a person or a Manager can look before removing it, and still
-tells the GM the work reached main where the landing is on main, because the work
-reached main either way (fac-as77.71.2, fac-as77.77). Every step after the landing —
+leaves the GM its work-reached-main line where the landing is on main, because the
+work reached main either way. That line goes in `gm.accumulated` while
+`GM_REACHING_MAIN` is on and in the kept store while it is off (fac-as77.71.2,
+fac-as77.77, fac-as77.125.2). Every step after the landing —
 marking the approval used, the develop label, closing or commenting the Epic, closing
 the tab, removing the worktree and telling the GM — runs even when an earlier one
 fails; the command's last line names the landing's reason, the outcome and each failed
@@ -1210,7 +1212,9 @@ def ask(argv):
         # A fresh landing Ask starts unused: whatever an earlier approval landed is
         # history, and this Ask's answer must be asked for again (fac-as77.1.5).
         bd_write(bead, "label", "remove", bead, LANDING_USED)
-    # The GM hears of the new question at once, between the person's messages to it.
+    # Where GM_NEW_QUESTION sends the line is that function's call: the GM's Notice file
+    # while on, so it hears of the new question between the person's messages to it, and
+    # gm.kept, the kept-for-catch-up store, while off, its shipped default.
     tell_gm_of_new_ask(record)
     # The pane is the only way the Human sees this Ask in full, and the line says so plainly.
     delivery = "show the question in full in the pane."

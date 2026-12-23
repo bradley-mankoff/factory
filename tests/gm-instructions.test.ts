@@ -525,6 +525,11 @@ void test("a GM decision is answered with factory answer --gm and listed in the 
 void test("when a spec-review Ask arrives and Spec approval is granted, the GM sends a fresh Spec checker sub-agent the Spec and the grilling rounds and answers recorded on the Epic", () => {
   const mayDo = mayDoText();
   assert.match(mayDo, /when a spec-review Ask arrives[^.]*`spec approval` stands on your grants list/is, "the check starts when a spec-review Ask arrives under the spec approval grant");
+  assert.match(mayDo, /spec-review Ask is a new question under `GM_NEW_QUESTION`, with no carve-out for the grant/, "a spec-review Ask is a new question under GM_NEW_QUESTION, with no carve-out for the grant");
+  assert.match(mayDo, /a Notice brings it to you only while `GM_NEW_QUESTION` is on/, "a Notice brings a spec-review Ask only while GM_NEW_QUESTION is on");
+  assert.match(mayDo, /while that setting is off[^.]*next wake's fresh `factory asks` read/, "while GM_NEW_QUESTION is off the GM finds a spec-review Ask on its next wake's fresh factory asks read");
+  assert.match(mayDo, /a grant approval under spec approval may wait until then/, "while GM_NEW_QUESTION is off a grant approval under spec approval may wait until the next wake");
+  assert.match(mayDo, /still sees the Ask in the asking pane and on the live page/, "while GM_NEW_QUESTION is off the person still sees the Ask in the asking pane and on the live page");
   assert.match(mayDo, /send a fresh sub-agent to check the Spec/, "the GM sends a fresh sub-agent to check the Spec");
   assert.match(mayDo, /the `subagent` tool with the `spec-checker` agent/, "the fresh sub-agent is the spec-checker agent, sent with pi's subagent tool");
   assert.match(mayDo, /give it the project folder and the Epic/s, "the GM gives the checker the project folder and the Epic");
@@ -559,6 +564,10 @@ void test("the toy cases carry a fixture Epic that keeps every answer and passes
   assert.match(kept, /returns `pass`|checker passes|passes the Spec/i, "Case 10's fresh checker passes that Spec");
   assert.match(kept, /`factory answer --gm/, "Case 9 records the GM-marked approval");
   assert.match(kept, /reads no Spec itself|does not check the Spec itself|GM reads no Spec itself/i, "Case 10's GM checks nothing itself");
+  assert.match(kept, /finds the Ask on a fresh `factory asks` read/, "Case 10's GM finds the Ask on a fresh factory asks read");
+  assert.match(kept, /a Notice brings it to the GM only while `GM_NEW_QUESTION` is on/, "Case 10 says a Notice brings the Ask only while GM_NEW_QUESTION is on");
+  assert.match(kept, /with that setting off[^.]*wakes nothing/, "Case 10 says the Ask wakes nothing while GM_NEW_QUESTION is off");
+  assert.doesNotMatch(kept, /The Ask reaches the GM as a Notice/, "Case 10 no longer says the Ask reaches the GM as a Notice");
 
   const dropped = caseText(11);
   assert.match(dropped, /drops the recorded answer|drops a recorded answer/i, "Case 11's Spec drops a recorded answer");

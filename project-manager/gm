@@ -23,13 +23,18 @@
 # them, named below the way pi's discovery would have found them
 # (fac-as77.31.2). A second start finds that pane and jumps to
 # it, as a second pm does. It loads the Managers' Notice reader on its own Notice file
-# (~/.local/share/factory/notices/gm.md), so a real-time project event reaches it between
-# the person's messages, never inside a turn the person is in; it still reads the board
-# fresh each time it answers, rather than acting on the Notice line alone (fac-as77.31.4).
-# Its accumulated events (work reaching main, requests between Project Managers) wait in a
-# second file beside that one (gm.accumulated, exported as FACTORY_ACCUMULATED_FILE): no
-# Notice reader delivers them, and the Notices extension hands them to the turn the person's
-# next message starts and empties the file as it does so, so they wake nothing (fac-as77.31.5).
+# (~/.local/share/factory/notices/gm.md), so a real-time project event sent to that file
+# reaches it between the person's messages, never inside a turn the person is in; it still
+# reads the board fresh each time it answers, rather than acting on the Notice line alone
+# (fac-as77.31.4).
+# Work reaching main and requests between Project Managers wait in a second file beside
+# that one (gm.accumulated, exported as FACTORY_ACCUMULATED_FILE) only while their settings
+# are on — GM_REACHING_MAIN for work reaching main, off by default, and GM_PM_REQUEST for
+# requests between Project Managers, on by default — and in the kept-for-catch-up store
+# (gm.kept) while their setting is off: no Notice reader delivers either file's lines, and
+# the Notices extension hands the accumulated file's lines to the turn the person's next
+# message starts and empties that file as it does so, so they wake nothing, while kept
+# lines wait only for bin/gm-catchup on a catch-up (fac-as77.31.5, fac-as77.125.1, fac-as77.125.3).
 # readlink -f resolves the ~/.local/bin/gm link install makes, as pm does, so the
 # Factory folder is the checkout's, never the link's folder, when gm is typed on PATH.
 here=$(dirname "$(readlink -f "$0")")
@@ -117,16 +122,20 @@ export FACTORY_PM_AGENT="$pane"
 # pane starts on the shared routing and diverges alone after its first scoped save.
 PI_CHAINS_FILE=$PI_CODING_AGENT_DIR/chains/$pane.json
 export PI_CHAINS_FILE
-# The GM's own Notice file, the one factory ask and the other real-time senders write
-# with bin/tell-pm --known gm: the Notices extension the Managers' folder loads delivers
-# each line as a follow-up message, so it waits until the person's current turn with the
-# GM ends and never lands inside it. pi-links still makes each Bead id a link to the board
-# on the port the Profile names.
+# The GM's own Notice file, which real-time senders write with bin/tell-pm --known gm: factory
+# ask while GM_NEW_QUESTION is on and factory stuck while GM_STUCK is on (each line waits in
+# gm.kept while its setting is off, the shipped default), and, with no setting, the out of work
+# event and the peer Mac's lines. The Notices extension the Managers' folder loads delivers
+# each line as a follow-up message, so it waits until the person's current turn with the GM
+# ends and never lands inside it. pi-links still makes each Bead id a link to the board on the
+# port the Profile names.
 FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
 # The GM's second file, the accumulated one: bin/factory and bin/report-pm keep work reaching
-# main and requests between Project Managers there through bin/tell-pm --accumulated, and the
-# Notices extension hands its lines to the turn the person's next message starts, emptying it
-# as it does, so neither kind wakes the GM (fac-as77.31.5).
+# main there through bin/tell-pm --accumulated while GM_REACHING_MAIN is on, and requests
+# between Project Managers there while GM_PM_REQUEST is on, and the Notices extension hands
+# its lines to the turn the person's next message starts, emptying it as it does, so neither
+# kind wakes the GM; while a kind's setting is off its line waits in gm.kept for the catch-up
+# instead (fac-as77.31.5, fac-as77.125.2, fac-as77.125.3).
 FACTORY_ACCUMULATED_FILE=$HOME/.local/share/factory/notices/$pane.accumulated
 # The GM's grants list, in its state folder beside its councils (fac-as77.31.7): the
 # kinds of decision the person has granted it, one a line, which it changes only on

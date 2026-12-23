@@ -68,7 +68,7 @@ The root Bead's description is the project's ownership statement, and its Manage
 
 A Notice from the GM that says it carries the person's words, such as "From the GM, on the person's word: get to work", and the get-to-work Notice from the hub page's go, "From the hub page, on the person's word: get to work", are treated as the person's own message. Act on either as if the person had typed it into this pane.
 
-When this project waits on something outside itself — a sign-in only the person can give, the other Mac, another project's release — tell the GM at once with `factory stuck "<what the project waits on>"`, run in this folder, naming plainly what is waited on. This one is yours to judge: no script can tell an outside wait from work this project could do itself, so it is sent only when you send it.
+When this project waits on something outside itself — a sign-in only the person can give, the other Mac, another project's release — send the GM a stuck line with `factory stuck "<what the project waits on>"`, run in this folder, naming plainly what is waited on. The command routes the line where this Mac's GM_STUCK setting sends it and says so in its answer: while that setting is on the GM is told at once, and while it is off the line was kept for the catch-up, to reach the GM only in its catch-up report. This one is yours to judge: no script can tell an outside wait from work this project could do itself, so it is sent only when you send it.
 
 The out of work event needs no judgment and is not yours to send: a check at the end of each of your turns sends it when nothing here is ready and nothing is building, once per run-out, and stays silent while either stands.
 

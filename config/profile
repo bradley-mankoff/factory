@@ -217,6 +217,35 @@ PRIORITY_FLOOR=
 # Hand-edited; no setup step writes it.
 GM_PEER=
 
+# Which kinds of project news reach the GM between the person's messages, and which wait
+# quietly for the catch-up instead. One setting per kind, holding yes while the kind is on
+# and no while it is off. While a kind is off, its news wakes nothing, is not handed to the
+# GM with the person's ordinary messages and waits in the kept-for-catch-up store
+# (`gm.kept` beside the GM's Notice file), separate from the file handed over with an
+# ordinary message. The GM empties that store only in the one catch-up report it gives
+# when the person asks to be caught up in any words or for a status check. While a kind
+# is on, its news keeps the route it had before these settings: a new question or a stuck
+# project as a Notice waking the GM between the person's messages, and work reaching main
+# or a request between Project Managers in its second file (`gm.accumulated`), handed to
+# the GM with the person's next message and emptied as they are handed over. Whether the
+# GM behaves exactly as today while a kind is on is deferred (Q7 in fac-as77.125) and is
+# not promised here; the off behaviour above is the settled one, and a request between
+# Project Managers simply stays on its present route by default until that question is
+# decided.
+#   GM_NEW_QUESTION=no  Default: no, off, for a new question waiting on the person. The
+#     person still sees the question in the pane that asked it and on the live page.
+#   GM_STUCK=no  Default: no, off, for a project stuck on something outside itself.
+#   GM_REACHING_MAIN=no  Default: no, off, for work reaching main.
+#   GM_PM_REQUEST=yes  Default: yes, on, for a request between Project Managers.
+# Change any of these by hand in this Mac's copy of the Profile: set the key to yes to
+# turn that kind on or to no to turn it off. A Profile naming none of these keys behaves
+# as the shipped defaults above with no edit: the first three off and requests between
+# Project Managers on. Hand-edited; no setup step writes it.
+GM_NEW_QUESTION=no
+GM_STUCK=no
+GM_REACHING_MAIN=no
+GM_PM_REQUEST=yes
+
 # Whether a Spec waits for the person's review before the planner splits it into Beads.
 # Default: ask, the shipped value below, so a stranger's Specs wait as they always have.
 # Hand-edited; no setup step writes it.
