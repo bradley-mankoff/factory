@@ -298,7 +298,7 @@ void test("a personal extension in the person's pi folder is not in the folder a
 
 		assert.deepEqual(
 			readdirSync(join(managerPiFolder(mac.home), "extensions")).sort(),
-			["activity.ts", "ask-reminder.ts", "blocked-mark.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-result-cap.ts"],
+			["activity.ts", "ask-reminder.ts", "blocked-mark.ts", "herdr-agent-state.ts", "model-roles.ts", "notices.ts", "out-of-work.ts", "pane-name.ts", "scout-lookups.ts", "status-check.md", "status-check.ts", "subagent", "tool-less-ember.ts", "tool-result-cap.ts"],
 			"only the extensions install puts there load for a Manager",
 		);
 	} finally {
@@ -306,14 +306,14 @@ void test("a personal extension in the person's pi folder is not in the folder a
 	}
 });
 
-void test("the Manager folder holds the ten extensions that make a Manager a Manager", () => {
+void test("the Manager folder holds the eleven extensions that make a Manager a Manager", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
 		const result = mac.install();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap"]) {
+		for (const name of ["status-check", "blocked-mark", "notices", "pane-name", "activity", "scout-lookups", "out-of-work", "model-roles", "ask-reminder", "tool-result-cap", "tool-less-ember"]) {
 			const link = join(managerPiFolder(mac.home), "extensions", `${name}.ts`);
 			assert.equal(
 				readlinkSync(link),
@@ -587,7 +587,7 @@ void test("dropping a path from PM_EXTENSIONS removes that link and no other", (
 		assert.equal(hasExtension(mac.home, "old-seats.ts"), false, "the dropped extension's link is gone");
 		assert.equal(readlinkSync(join(managerExtensions(mac.home), "chatgpt-seats.ts")), kept, "the kept extension stays linked");
 
-		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "subagent"]) {
+		for (const name of ["status-check.ts", "status-check.md", "blocked-mark.ts", "notices.ts", "pane-name.ts", "activity.ts", "scout-lookups.ts", "out-of-work.ts", "model-roles.ts", "ask-reminder.ts", "tool-result-cap.ts", "tool-less-ember.ts", "subagent"]) {
 			assert.ok(lstatSync(join(managerExtensions(mac.home), name)).isSymbolicLink(), `${name}, which install links itself, stays linked`);
 		}
 	} finally {

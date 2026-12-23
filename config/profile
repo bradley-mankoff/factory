@@ -147,7 +147,7 @@ PHONE=none
 
 # Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
 # and into that folder alone. Default: none, so a fresh Mac runs its Managers on the core
-# alone: the Needed group, the Factory skills, the ten Manager extensions and herdr's pi
+# alone: the Needed group, the Factory skills, the eleven Manager extensions and herdr's pi
 # integration. A Mac whose Managers keep packages of their own names them here, working
 # like RUN_PACKAGES above. A Manager loads a package's skills only from a local path, an
 # npm: source or a git:github.com/<owner>/<repo> source: a package named in any other form

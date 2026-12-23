@@ -1308,7 +1308,7 @@ WRAPPER
 			echo "note: the Profile's PM_SKILLS_DIR names $PM_SKILLS_DIR, which this Mac does not have, so no Manager loads a Mac's own skill" >&2
 		fi
 	fi
-	# The ten extensions that make a Manager a Manager: the status check (fac-k10), the
+	# The eleven extensions that make a Manager a Manager: the status check (fac-k10), the
 	# blocked mark (fac-3mz.5), the Notices (fac-qpv.2.1), the pane name keeper (fac-mfes.2),
 	# the Scout's lookup gate (fac-60v.20.6), the recorder that appends each turn to the
 	# session activity store (fac-0r6.5), the check that ends a Project Manager's turn
@@ -1317,10 +1317,13 @@ WRAPPER
 	# a Factory role has no model (fac-as77.29.3), the Ask reminder that sends a
 	# Manager back to put a question-only ending in as an Ask (fac-mre8.36), and the
 	# generic tool-result cap that stores a text tool result over 4KB whole and shows
-	# a preview inside 4KB (fac-as77.130.1, fac-as77.130.2),
+	# a preview inside 4KB (fac-as77.130.1, fac-as77.130.2), and the placeholder tool
+	# declaration a tool-less muse-sdk Ember request carries, direct or routed through
+	# a Chain to Ember, so the Muse host serves it under contributor mode
+	# (fac-as77.132.4, fac-as77.132.6),
 	# linked from the installed project-manager/ folder so this one folder holds them and
 	# start passes no extension paths of its own.
-	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder tool-result-cap; do
+	for extension in status-check blocked-mark notices pane-name activity scout-lookups out-of-work model-roles ask-reminder tool-result-cap tool-less-ember; do
 		ln -sfn "$factory/project-manager/$extension.ts" "$pm_dir/extensions/$extension.ts"
 	done
 	# The check text status-check.ts reads from beside itself (fac-oky): one file holds
@@ -1483,6 +1486,11 @@ WRAPPER
 	# linked into the Managers' folder and copied here, so install replaces it on
 	# every run and no Profile key names it.
 	cp "$src/project-manager/tool-result-cap.ts" "$pi_dir/extensions/tool-result-cap.ts"
+	# The placeholder tool declaration for a tool-less muse-sdk Ember request, direct
+	# or routed through a Chain to Ember (fac-as77.132.4, fac-as77.132.6): a real file
+	# like the cap above, linked into the Managers' folder and copied here, so a Run's
+	# tool-less Ember request carries it as a Manager's does.
+	cp "$src/project-manager/tool-less-ember.ts" "$pi_dir/extensions/tool-less-ember.ts"
 	merge_json "$pi_dir/settings.json" "$src/pi-agent/settings.json"
 	# The shipped package list names no bridge. A Mac that chose Claude and has a Claude Code
 	# gets the bridge in its Run folder's list here, after the merge above replaced any
