@@ -2,9 +2,9 @@
  * model-roles: no Manager works until every Factory role has at least one model
  * (fac-as77.29.3, the Epic's Spec, "The block").
  *
- * A GM, Project Manager or Epic Manager still opens while a role is missing, so the person
- * can set the models from the same pane's Mac. At session start this extension shows one
- * warning naming each missing role and the "Setting the model roles" section of the
+ * A GM, Project Manager, Epic Manager or Epic Owner still opens while a role is missing, so
+ * the person can set the models from the same pane's Mac. At session start this extension
+ * shows one warning naming each missing role and the "Setting the model roles" section of the
  * Managers' instructions. The warning is a UI notice only (`ctx.ui.notify`): it is never
  * recorded as a session message, so it never enters the model's context and no stale
  * claim that roles are missing reaches the model once the roles are set. (A recorded
@@ -22,7 +22,7 @@
  * registers at load (fac-as77.29.5). pi-chains registers a model for a role only while
  * the role has an entry, and registers no chain provider at all while no role has one
  * -- a fresh install's blank Chains file, or one whose roles are all empty lists -- so
- * pi started on `chain/pm` (or `chain/em`, `chain/gm`), as the launchers start it,
+ * pi started on `chain/pm` (or `chain/em`, `chain/eo`, `chain/gm`), as the launchers start it,
  * exited on the unknown model before this warning could show. For each Manager role
  * with no model when the extension loads, it therefore registers a virtual model under
  * the same `chain/<role>` name whose route throws, naming the missing role. The block
@@ -132,7 +132,7 @@ const isManager = (): boolean => !process.env.WORKFLOW_ID && Boolean(process.env
 
 /** The roles a Manager starts on its own Chain by, the only ones a placeholder can stand
  * in for: a Manager session opens on one of these, never on a build or review role's. */
-const managerRoles = new Set(["pm", "em", "gm"]);
+const managerRoles = new Set(["pm", "em", "eo", "gm"]);
 
 export default function modelRoles(pi: ExtensionAPI): void {
 	/** The Manager roles this load registered a placeholder for, kept for the load's life so a

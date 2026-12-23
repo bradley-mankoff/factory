@@ -38,6 +38,14 @@ PM_MODEL=chain/pm
 # a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
+# The model an Epic Owner starts on. Default: chain/eo, the Owner's own Chain, severed
+# from the Project Manager's (fac-as77.133.2). It names the role's Chain in the Chains
+# file the same way PM_MODEL does. Changed the same way, with
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Owner still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
+EO_MODEL=chain/eo
+
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
 # the same way PM_MODEL does, and is changed the same way. While any role has no model
