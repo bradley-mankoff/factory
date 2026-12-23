@@ -86,10 +86,12 @@
 #
 # --kept is the same kind of helper flag, for the GM's kept-for-catch-up store
 # (fac-as77.125.1): bin/factory and bin/report-pm pass it with --known while a
-# governed kind's setting is off, so the dated line goes to gm.kept beside the
-# GM's Notice file instead of into it or into gm.accumulated. No Notice reader
-# reads that store and no ordinary message hands it over: the GM takes it only
-# through bin/gm-catchup, when the person asks to be caught up (fac-as77.125.4).
+# governed kind's setting is off, and bin/factory passes it again to keep a copy
+# of an out-of-work line beside its waking Notice (fac-as77.125.8), so the dated
+# line goes to gm.kept beside the GM's Notice file instead of into it or into
+# gm.accumulated. No Notice reader reads that store and no ordinary message
+# hands it over: the GM takes it only through bin/gm-catchup, when the person
+# asks to be caught up (fac-as77.125.4).
 # --kept goes with --known alone and never
 # with --held or --accumulated, so one line is kept one way only and a hand-typed
 # --kept keeps nothing.

@@ -125,9 +125,10 @@ export PI_CHAINS_FILE
 # The GM's own Notice file, which real-time senders write with bin/tell-pm --known gm: factory
 # ask while GM_NEW_QUESTION is on and factory stuck while GM_STUCK is on (each line waits in
 # gm.kept while its setting is off, the shipped default), and, with no setting, the out of work
-# event and the peer Mac's lines. The Notices extension the Managers' folder loads delivers
-# each line as a follow-up message, so it waits until the person's current turn with the GM
-# ends and never lands inside it. pi-links still makes each Bead id a link to the board on the
+# event (a copy of its line also waits in gm.kept for the catch-up) and the peer Mac's lines.
+# The Notices extension the Managers' folder loads delivers each line as a follow-up message,
+# so it waits until the person's current turn with the GM ends and never lands
+# inside it. pi-links still makes each Bead id a link to the board on the
 # port the Profile names.
 FACTORY_NOTICES_FILE=$HOME/.local/share/factory/notices/$pane.md
 # The GM's second file, the accumulated one: bin/factory and bin/report-pm keep work reaching

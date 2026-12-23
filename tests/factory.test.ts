@@ -712,11 +712,12 @@ void test("factory ask warns and ends well when the line cannot be kept for the 
 	}
 });
 
-void test("factory out-of-work writes one line to the GM's Notice file when nothing is ready and nothing is building", () => {
+void test("factory out-of-work writes one line to the GM's Notice file and keeps one line for the catch-up when nothing is ready and nothing is building", () => {
 	// The check at the end of each Project Manager turn: with no Bead ready to
 	// start and none in progress, the project has run out of work, and the GM
 	// hears of it at once as one real-time line naming the project
-	// (fac-as77.31.6).
+	// (fac-as77.31.6), and a copy of the same event waits in the
+	// kept-for-catch-up store so a catch-up can list it (fac-as77.125.8).
 	const mac = makeMac();
 
 	try {
@@ -731,6 +732,17 @@ void test("factory out-of-work writes one line to the GM's Notice file when noth
 		assert.match(lines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the GM line is dated the way tell-pm dates a Notice");
 		assert.ok(lines[0].includes("calc"), `the GM line names the project: ${lines[0]}`);
 		assert.match(lines[0], /out of work/, "the GM line says the project is out of work");
+
+		const keptLines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(keptLines.length, 1, "the kept event is one line");
+		assert.match(keptLines[0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "the kept line is dated the way tell-pm dates a Notice");
+		assert.ok(keptLines[0].includes("calc"), `the kept line names the project: ${keptLines[0]}`);
+		assert.match(keptLines[0], /out of work/, "the kept line says the project is out of work");
+		assert.equal(
+			keptLines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, ""),
+			lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, ""),
+			"the kept line is a copy of the same event as the GM line",
+		);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -739,7 +751,8 @@ void test("factory out-of-work writes one line to the GM's Notice file when noth
 void test("factory out-of-work writes no second line while the project stays out of work", () => {
 	// Once per run-out, not every turn: the check runs at the end of each
 	// Project Manager turn, and a project still out of work at the next turn
-	// ends sends the GM nothing new (fac-as77.31.6).
+	// ends sends the GM nothing new, neither a waking line nor a kept copy:
+	// the one mark governs both (fac-as77.31.6, fac-as77.125.8).
 	const mac = makeMac();
 
 	try {
@@ -751,15 +764,16 @@ void test("factory out-of-work writes no second line while the project stays out
 		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
 
 		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "three turns out of work are still one event");
+		assert.equal(mac.kept().split("\n").filter(Boolean).length, 1, "three turns out of work are still one kept event");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory out-of-work writes a second line only after work has appeared and run out again", () => {
+void test("factory out-of-work writes a second line and a second kept line only after work has appeared and run out again", () => {
 	// Work appearing clears the run-out: a check that finds a Bead in progress
-	// sends nothing and leaves the next run-out free to send again
-	// (fac-as77.31.6).
+	// sends nothing and leaves the next run-out free to send and keep again
+	// (fac-as77.31.6, fac-as77.125.8).
 	const mac = makeMac();
 
 	try {
@@ -773,12 +787,16 @@ void test("factory out-of-work writes a second line only after work has appeared
 		at([{ id: "fac-9" }]);
 		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
 		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "work appearing is not itself an event");
+		assert.equal(mac.kept().split("\n").filter(Boolean).length, 1, "work appearing keeps no second event either");
 		at([]);
 		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
 
 		const lines = mac.notice("gm").split("\n").filter(Boolean);
 		assert.equal(lines.length, 2, "the second run-out sends a second event");
 		assert.match(lines[1], /out of work/, "the second line says the project is out of work");
+		const keptLines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(keptLines.length, 2, "the second run-out keeps a second event");
+		assert.match(keptLines[1], /out of work/, "the second kept line says the project is out of work");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -794,6 +812,7 @@ void test("factory out-of-work writes nothing while a Bead is ready to start", (
 		const result = mac.run(["out-of-work", "--project", repo], repo);
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(mac.notice("gm"), "", "a project with ready work has not run out of work");
+		assert.equal(mac.kept(), "", "a project with ready work keeps no copy either");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -815,6 +834,7 @@ void test("factory out-of-work pointed at a git repo with no Beads prints nothin
 		assert.equal(result.stderr, "", "bd's error is not printed");
 		assert.deepEqual(mac.calls(), [], "no bd call errors for a folder outside any project");
 		assert.equal(mac.notice("gm"), "", "no out-of-work line is sent");
+		assert.equal(mac.kept(), "", "no out-of-work line is kept");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -834,6 +854,7 @@ void test("factory out-of-work writes nothing and ends nonzero when bd cannot sa
 		assert.notEqual(result.status, 0, "an unreadable ready list ends nonzero");
 		assert.match(result.stderr, /could not read calc/, "the refusal names the project it could not read");
 		assert.equal(mac.notice("gm"), "", "nothing was sent on a guess");
+		assert.equal(mac.kept(), "", "nothing was kept on a guess");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -841,10 +862,11 @@ void test("factory out-of-work writes nothing and ends nonzero when bd cannot sa
 
 void test("factory out-of-work ends nonzero and sends again next turn when the GM line cannot be left", () => {
 	// The run-out is marked only once its line is safely in the GM's Notice file:
-	// a line tell-pm cannot leave writes no mark, so the next turn's check tries
-	// again instead of staying silent for a run-out the GM never heard of
-	// (fac-as77.31.6). The GM's Notice file standing as a folder is where the real
-	// bin/tell-pm cannot write its line, as in the factory ask test above.
+	// a line tell-pm cannot leave writes no mark and keeps no copy either, so the
+	// next turn's check tries again instead of staying silent for a run-out the
+	// GM never heard of (fac-as77.31.6, fac-as77.125.8). The GM's Notice file
+	// standing as a folder is where the real bin/tell-pm cannot write its line,
+	// as in the factory ask test above.
 	const mac = makeMac();
 
 	try {
@@ -856,11 +878,39 @@ void test("factory out-of-work ends nonzero and sends again next turn when the G
 		const refused = mac.run(["out-of-work", "--project", repo], repo);
 		assert.notEqual(refused.status, 0, "a line that cannot be left ends nonzero");
 		assert.match(refused.stderr, /could not tell gm/, "the refusal says the GM was not told");
+		assert.equal(mac.kept(), "", "nothing is kept for a run-out the GM never heard of");
 
 		rmSync(gmFile, { recursive: true, force: true });
 		const sent = mac.run(["out-of-work", "--project", repo], repo);
 		assert.equal(sent.status, 0, sent.stderr);
 		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "the next turn's check sends the line");
+		assert.equal(mac.kept().split("\n").filter(Boolean).length, 1, "the next turn's check keeps the copy too");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory out-of-work warns and sends no second Notice when the line cannot be kept for the catch-up", () => {
+	// A delivered waking Notice is never repeated in the same run-out, whatever
+	// happens to its kept copy: the mark is written once the Notice is left, so
+	// a kept store tell-pm cannot write warns and ends well, and later checks
+	// send neither line again (fac-as77.125.8). The kept store standing as a
+	// folder is where the real bin/tell-pm cannot write its line, as in the
+	// factory ask test above.
+	const mac = makeMac();
+
+	try {
+		const repo = mac.project("calc");
+		mac.beads({ [repo]: { list: [], ready: [], building: [], comments: {} } });
+		mkdirSync(join(mac.dir, "home", ".local", "share", "factory", "notices", "gm.kept"), { recursive: true });
+
+		const first = mac.run(["out-of-work", "--project", repo], repo);
+		assert.equal(first.status, 0, first.stderr);
+		assert.match(first.stderr, /warning: .* could not keep the line for the catch-up/, "the warning says the line was not kept");
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+		assert.equal(mac.run(["out-of-work", "--project", repo], repo).status, 0);
+
+		assert.equal(mac.notice("gm").split("\n").filter(Boolean).length, 1, "repeated checks leave exactly one waking Notice");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

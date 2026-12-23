@@ -2,9 +2,10 @@
 # The explicit catch-up take (fac-as77.125.4): prints the GM's kept-for-catch-up
 # store and leaves it empty for the next interval. The store is gm.kept beside
 # the GM's Notice file, where bin/tell-pm --kept leaves one dated line for each
-# kind of GM news whose setting is off, so nothing wakes or hands kept lines
-# over. The GM runs this command when the person asks to be caught up, and
-# reads what it prints as the lines kept since the last catch-up; no other
+# kind of GM news whose setting is off and a copy of each out-of-work line
+# beside its waking Notice, so nothing wakes or hands kept lines over. The GM
+# runs this command when the person asks to be caught up, and reads what it
+# prints as the lines kept since the last catch-up; no other
 # reader touches the store, and an ordinary message from the person never
 # empties it.
 #

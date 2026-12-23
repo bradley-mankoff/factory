@@ -312,10 +312,14 @@ presence (fac-as77.37.4).
 Project Manager turn, which project-manager/out-of-work.ts runs: it reads the project's
 Beads the way the status check does — any Bead in progress is work building, and
 `bd ready --exclude-type=spike,epic` is work ready to start — and when neither exists it
-leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project.
-It writes the project's folder in gm.out-of-work beside the GM's Notice file once that
-line is sent, and sends nothing while the mark stands; a check that finds work again
-takes the mark away, so the next run-out sends again: once per run-out, not every turn.
+leaves one real-time line in the GM's Notice file through bin/tell-pm, naming the project,
+and one dated copy of the same line in the kept-for-catch-up store beside that file
+(gm.kept), so a later catch-up lists the run-out the waking line had the GM dispatch on.
+It writes the project's folder in gm.out-of-work beside the GM's Notice file once the
+waking line is left, before it tries to keep the copy, and sends neither while the mark
+stands; a check that finds work again takes the mark away, so the next run-out sends
+both again: once per run-out, not every turn. A kept line tell-pm cannot write warns
+and ends well, never repeating the waking line already delivered.
 A read bd cannot answer completely sends nothing, changes no mark and ends nonzero,
 because a check that cannot see the state must not claim a project ran out of work on
 a guess (fac-as77.31.6). Pointed at a folder with no Beads it prints nothing and ends
@@ -945,10 +949,12 @@ def tell_gm(line, where="notice"):
 def keep_gm_line_for_catchup(line):
     """Keeps one dated line for the GM in the kept-for-catch-up store (gm.kept).
 
-    The writer every governed kind shares while its setting is off (fac-as77.125.1): the
-    line goes through bin/tell-pm with --known and --kept, so tell-pm dates it and
-    flattens it to one line beside the GM's Notice file, where no Notice reader delivers
-    it and no ordinary message hands it over. True when the line is kept; on failure
+    The writer every governed kind shares while its setting is off (fac-as77.125.1),
+    and the one `factory out-of-work` uses for its copy of a waking line
+    (fac-as77.125.8): the line goes through bin/tell-pm with --known and --kept, so
+    tell-pm dates it and flattens it to one line beside the GM's Notice file, where
+    no Notice reader delivers it and no ordinary message hands it over. True when
+    the line is kept; on failure
     tell-pm's own words are passed on and False comes back, so each caller decides what
     the failure means for the work it already did.
     """
@@ -2105,14 +2111,20 @@ def out_of_work(argv):
 
     It takes the project folder as --project, with ~ and a link resolved, the way
     `factory quiet` does, and reads the project's state from there. Work found
-    clears the run-out's mark and sends nothing; no work sends one line and writes
-    the mark, unless the mark already stands, when it sends nothing. A read that
-    cannot answer ends nonzero and changes no mark, and a line tell-pm cannot
-    leave ends nonzero with no mark written, so the next turn's check tries again:
-    the caller is a Project Manager's turn-end script, which ignores the answer,
-    and a person running it by hand sees why nothing was sent (fac-as77.31.6). A folder
-    with no Beads is no project and has no work: it prints nothing, makes no bd call
-    and ends well, so the per-turn check stays silent there (fac-as77.78).
+    clears the run-out's mark and sends nothing; no work sends one waking line,
+    writes the mark, and then keeps one dated copy of it for the catch-up,
+    unless the mark already stands, when it sends neither (fac-as77.125.8).
+    The waking line goes first, so no copy waits for a run-out the GM never heard
+    of, and the mark is written as soon as that line is left: a delivered Notice is
+    never repeated in the same run-out, whatever happens to the kept copy. A read
+    that cannot answer ends nonzero and changes no mark, and a waking line tell-pm
+    cannot leave ends nonzero with no mark written, so the next turn's check tries
+    again; a kept copy tell-pm cannot write warns and ends well, the mark standing
+    so no check repeats the wake. The caller is a Project Manager's turn-end
+    script, which ignores the answer, and a person running it by hand sees why
+    nothing was sent (fac-as77.31.6). A folder with no Beads is no project and has
+    no work: it prints nothing, makes no bd call and ends well, so the per-turn
+    check stays silent there (fac-as77.78).
     """
     project = None
     while argv:
@@ -2139,9 +2151,15 @@ def out_of_work(argv):
         return
     if out_of_work_told(repo):
         return
-    if not tell_gm(f"{name} is out of work: nothing ready and nothing building"):
+    line = f"{name} is out of work: nothing ready and nothing building"
+    if not tell_gm(line):
         sys.exit(f"factory: out-of-work could not tell gm that {name} is out of work")
     mark_out_of_work_told(repo)
+    if not keep_gm_line_for_catchup(line):
+        sys.stderr.write(
+            f"factory: warning: {line} but bin/tell-pm could not keep the line "
+            "for the catch-up, so no catch-up will list this run-out\n"
+        )
 
 
 def stuck(argv):
