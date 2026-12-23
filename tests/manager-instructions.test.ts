@@ -517,6 +517,8 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	};
 
 	assert.match(entry("Epic Owner"), /answers its Epic Manager|decides.*rework/, "the Epic Owner entry gives the Owner the Epic Manager's questions and the rework");
+	assert.match(entry("Epic Owner"), /`eo` role's Chain/, "the Epic Owner entry puts the Owner on its own eo role's Chain");
+	assert.doesNotMatch(entry("Epic Owner"), /`pm` role's Chain/, "the Epic Owner entry no longer puts the Owner on the pm role's Chain");
 	assert.match(entry("Project Manager"), /routes each new Idea/, "the Project Manager entry routes new Ideas");
 	assert.match(entry("Project Manager"), /promotion|moving develop onto main/, "the Project Manager entry keeps promotion");
 	assert.match(entry("EM (Epic Manager)"), /decides nothing/, "the Epic Manager entry says it decides nothing");

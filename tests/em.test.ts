@@ -249,6 +249,7 @@ exit 0
 const completeChains = {
 	pm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	em: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
+	eo: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	gm: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	work: [{ model: "test-provider/em-chain-model", thinking: "medium" }],
 	"spec-review": [{ model: "test-provider/em-chain-model", thinking: "medium" }],
@@ -676,6 +677,7 @@ exit 0
 	delete baseEnv.PI_HERDR_DING_HOLD_COMMAND;
 	delete baseEnv.PM_MODEL;
 	delete baseEnv.EM_MODEL;
+	delete baseEnv.EO_MODEL;
 	let count = 0;
 
 	const pmPane = { label: "pm-repo", agent: "pi", pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1" };
@@ -915,7 +917,7 @@ void test("the Epic Owner running em starts the Epic Manager in a pane below it,
 	assert.equal(launch.env.FACTORY_EM_EPIC, "fac-123", "the pane below is the Epic Manager for this Epic");
 	assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "the Epic Manager's shell carries no Owner Epic");
 	assert.equal(launch.env.FACTORY_PM_BRANCH, branch);
-	assert.equal(launch.env.PM_MODEL, "chain/em", "with no EM_MODEL in the Profile, the Epic Manager starts on chain/em, under its Owner on chain/pm");
+	assert.equal(launch.env.PM_MODEL, "chain/em", "with no EM_MODEL in the Profile, the Epic Manager starts on chain/em, under its Owner on chain/eo");
 	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/em"]);
 	const firstMessage = launch.args.find((arg) => arg.includes("get to work")) ?? "";
 	assert.equal(firstMessage, "*Epic fac-123: get to work. Read the Epic with bd show fac-123, then build its Beads in this worktree.", "pi starts with one first message naming the Epic and telling the EM to get to work on it");
@@ -1247,7 +1249,7 @@ void test("em --branch adopts the existing branch instead of cutting one", () =>
 	assert.ok(!branches.includes("fac-123-"), "no new Epic branch was cut");
 });
 
-void test("the Epic Owner's environment carries the Epic branch, the Epic id, the linked .env and the pm role's model, with the shared file and the Owner file", () => {
+void test("the Epic Owner's environment carries the Epic branch, the Epic id, the linked .env and the eo role's model, with the shared file and the Owner file", () => {
 	const h = makeHarness();
 	const result = h.run();
 
@@ -1256,7 +1258,8 @@ void test("the Epic Owner's environment carries the Epic branch, the Epic id, th
 	assert.equal(launch.env.FACTORY_PM_BRANCH, "fac-123-build-the-epic-manager");
 	assert.equal(launch.env.FACTORY_EO_EPIC, "fac-123");
 	assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "the Owner's shell carries no EM Epic: it is no Epic Manager");
-	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/pm-model"], "with PM_MODEL in the Profile, the Owner starts on the pm role's model from it");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "chain/eo"], "with no EO_MODEL in the Profile, the Owner starts on chain/eo, never on the PM_MODEL the Profile names for a Project Manager");
+	assert.equal(launch.env.PM_MODEL, "chain/eo", "the Owner's model rides as PM_MODEL, as the Epic Manager's does under its own name");
 	assert.equal(launch.env.WORKSPACE, "<unset>", "the old workspace key is not named: the archon wrapper adds --base from FACTORY_PM_BRANCH alone");
 	assert.equal(
 		launch.env.ARCHON_HOME,
@@ -1390,6 +1393,14 @@ void test("an Epic Manager still loads the skills a pi package ships, from a loc
 		].map((skill) => fs.realpathSync(skill)).sort(),
 		"the package's shipped skill loads beside archon-cli, tdd, record-demo and report-factory-fault, and no planning skill does",
 	);
+});
+
+void test("the Epic Owner starts on the Profile's EO_MODEL when it names one", () => {
+	const h = makeHarness({ ...standardFixture(), profileLines: profileLines("EO_MODEL=test-provider/eo-model") });
+	const result = h.run();
+	const launch = readLaunch(result.capture);
+	assert.equal(launch.env.PM_MODEL, "test-provider/eo-model");
+	assert.deepEqual(launch.args.slice(0, 2), ["--model", "test-provider/eo-model"]);
 });
 
 void test("the EM starts on the Profile's EM_MODEL when it names one", () => {
