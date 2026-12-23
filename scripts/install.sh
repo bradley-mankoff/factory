@@ -1245,10 +1245,10 @@ WRAPPER
 	mkdir -p "$pm_dir/extensions" "$pm_dir/agents" "$pm_dir/skills" "$pm_dir/chains"
 	# The Chains link, so a Manager starts on its Chain (fac-qpv.1.4): pi-chains reads
 	# <agent dir>/chains.json, with PI_CHAINS_FILE naming the pane's own file when one
-	# exists. A real file is a scoped edit (fac-tue.2) and is kept as it is, so the next
-	# install never silently wipes it; a missing file or a link is pointed at the
-	# Profile's Chains (fac-tue.1). Real files under chains/ are each pane's own routing
-	# and are never linked or removed.
+	# exists. A real chains.json is kept as it is, so the next install never silently wipes
+	# it; a missing file or a link is pointed at the Profile's Chains (fac-tue.1). Real
+	# files under chains/ are each pane's own routing, created only when a scoped /chains
+	# edit is saved (fac-as77.139.2), and are never linked or removed.
 	if [ ! -e "$pm_dir/chains.json" ] || [ -L "$pm_dir/chains.json" ]; then
 		ln -sfn "$CHAINS" "$pm_dir/chains.json"
 	fi

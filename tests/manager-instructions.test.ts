@@ -667,3 +667,36 @@ void test("the shared file states the bd prime memory shape, its stopgap cap, an
 	assert.match(text, /supersede replaced lessons in place under their existing key/, "consolidation supersedes replaced lessons in place under their existing key");
 	assert.match(text, /forget spent dated one-off notes/, "consolidation forgets spent dated one-off notes");
 });
+
+void test("every Manager pane reads the shared Chains file unless the person ran /chains in that pane without --holistic, and no agent makes a pane file any other way (fac-as77.139.2)", () => {
+	const text = flat(shared());
+	assert.match(text, /Every Manager pane reads the Mac's shared Chains file unless the person ran `\/chains` in that pane without `--holistic`/, "a pane follows the shared Chains file until the person runs /chains there without --holistic");
+	assert.match(text, /No agent writes, edits or copies a pane's own Chains file any other way/, "no agent writes, edits or copies a pane's Chains file any other way");
+	assert.match(text, /When the person asks you to change models without running `\/chains`, make the change in the shared file and tell the person that running `\/chains` in a pane is the way to change only that pane/, "a model change asked for without /chains goes to the shared file, and the person is told /chains in a pane changes only that pane");
+	assert.match(text, /The person may also hand-edit the shared Chains file/, "hand-editing stays something the person may do to the shared file");
+	assert.doesNotMatch(text, /a pane's own copy beside it after a scoped edit/, "the old pane-copy description is gone");
+});
+
+void test("the GM's own file points to the shared Chains rule and creates a pane Chains file only at a /chains save (fac-as77.139.2)", () => {
+	const text = flat(gm());
+	assert.match(text, /Setting the model roles/, "the GM points to the shared model-roles rule");
+	assert.match(text, /create a pane Chains file only when you save an edit the person started with `\/chains` in this pane without `--holistic`/, "the GM creates a pane Chains file only when it saves a scoped /chains edit started in its pane");
+	assert.doesNotMatch(text, /never create a pane Chains file yourself/, "the GM is not told never to create the pane file, which would refuse the save /chains asks it to make");
+});
+
+void test("the /chains prompt creates a pane's file only at the save of a finished scoped edit (fac-as77.139.2)", () => {
+	const text = flat(read("chains.md"));
+	assert.match(text, /when this pane's file already stands, copy it to the scratch file/, "a later /chains starts from the pane's own existing file");
+	assert.match(text, /when it is missing, copy the Mac-wide file to the scratch file instead/, "a first scoped edit starts from a scratch copy of the shared file");
+	assert.match(text, /Do not create this pane's file[^.]*yet: it comes into being only at the save/, "the pane's file is created only at the save");
+	assert.match(text, /an abandoned or refused edit leaves no pane file/, "an abandoned or refused edit leaves no pane file");
+	assert.match(text, /for a scoped save, first make the target's folder if it is missing/, "the pane's folder is made at the save, just before the move");
+	assert.doesNotMatch(text, /copy the Mac-wide file into its place/, "the prompt no longer copies the shared file into the pane's place before editing");
+	assert.doesNotMatch(text, /first make the pane's file its own copy/, "the prompt no longer makes the pane's file its own copy before editing");
+});
+
+void test("the /chains prompt still sends a --holistic edit to the Mac-wide file, starting from that file (fac-as77.139.2)", () => {
+	const text = flat(read("chains.md"));
+	assert.match(text, /A \*holistic\* edit touches the Mac-wide file/, "--holistic still touches the Mac-wide file");
+	assert.match(text, /For a holistic edit, the starting file is the target/, "a holistic edit starts from the Mac-wide file it will replace");
+});

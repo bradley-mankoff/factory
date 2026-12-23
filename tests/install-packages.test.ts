@@ -24,6 +24,7 @@ const runPiFolder = (home: string): string => join(home, ".local", "share", "fac
 
 /** The Managers' pi folder, which every Project Manager reads. */
 const managerPiFolder = (home: string): string => join(home, ".local", "share", "factory", "pm-agent");
+const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
 
 /** The pi commands install ran for one folder, in the order pi received them. */
 const commandsFor = (log: string, folder: string): Array<string> =>
@@ -352,7 +353,7 @@ void test("the Manager folder holds the worktree-check prompt template beside th
 	}
 });
 
-void test("the Manager folder holds the chains prompt template beside the check's text", () => {
+void test("the installed /chains prompt, linked into the Manager folder, and shared rules say a pane's Chains file is made only at a /chains save (fac-as77.139.2)", () => {
 	const mac = makeMac({ profile: squashProfile });
 
 	try {
@@ -364,6 +365,16 @@ void test("the Manager folder holds the chains prompt template beside the check'
 			join(mac.home, ".local", "share", "factory", "project-manager", "chains.md"),
 			"/chains is linked from the installed project-manager folder into the prompts pi loads",
 		);
+
+		const installedShared = flat(readFileSync(join(mac.home, ".local", "share", "factory", "project-manager", "shared.md"), "utf8"));
+		assert.match(installedShared, /Every Manager pane reads the Mac's shared Chains file unless the person ran `\/chains` in that pane without `--holistic`/, "the installed shared rules say a pane follows the shared Chains file until the person runs /chains there without --holistic");
+		assert.match(installedShared, /No agent writes, edits or copies a pane's own Chains file any other way/, "the installed shared rules say no agent makes a pane's Chains file any other way");
+
+		const installedChains = flat(readFileSync(join(managerPiFolder(mac.home), "prompts", "chains.md"), "utf8"));
+		assert.match(installedChains, /when it is missing, copy the Mac-wide file to the scratch file instead/, "the installed /chains prompt starts a first scoped edit from a scratch copy of the shared file");
+		assert.match(installedChains, /Do not create this pane's file[^.]*yet: it comes into being only at the save/, "the installed /chains prompt creates the pane's file only at the save");
+		assert.match(installedChains, /an abandoned or refused edit leaves no pane file/, "the installed /chains prompt leaves no pane file after an abandoned or refused edit");
+		assert.match(installedChains, /for a scoped save, first make the target's folder if it is missing/, "the installed /chains prompt makes the pane's folder at the save, just before the move");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

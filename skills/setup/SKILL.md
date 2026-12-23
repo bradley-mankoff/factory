@@ -44,9 +44,12 @@ To change a role's models, run:
 ```
 
 It asks each role again, with the same rules as above, and then opens that file; the
-change applies at the next install. In a Manager pane, `/chains`
-edits the pane's own file instead, so the edit reaches only that pane, and `/chains
---holistic` edits the Mac-wide file, so one edit reaches every Project Manager.
+change applies at the next install. Every Manager pane reads the Mac-wide Chains
+file unless the person ran `/chains` in that pane without `--holistic`: `/chains` creates
+that pane's file only when it saves the person's finished edit, so the saved edit reaches
+only that pane, an abandoned or refused edit leaves no pane file, and no agent writes a
+pane's file any other way. `/chains --holistic` edits the Mac-wide file, so one edit
+reaches every Project Manager.
 
 Claude is used only on a Mac installed with --claude, through the Claude bridge, which
 uses the Claude Code sign-in: run `claude auth login` once in a terminal. Without that
