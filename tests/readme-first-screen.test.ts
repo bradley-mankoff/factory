@@ -106,6 +106,25 @@ void test("questions reach the Human directly from the Owner, EM and PM that ask
 	assert.doesNotMatch(readme, /Questions travel up/i, "the README does not route questions up EM, PM, GM");
 });
 
+void test("the README says an answered Ask is done once its Manager runs factory acted, which writes the acted-on comment, with --close and --all, and names the close notice (fac-as77.126.3)", () => {
+	assert.match(readme, /marks it acted on with `factory acted <bead id>`/, "the README's questions prose names factory acted as the step that finishes an answered Ask");
+	assert.match(readme, /`Acted on/, "the README describes the acted-on comment");
+	assert.match(readme, /--close/, "the README names --close on factory acted");
+	assert.match(readme, /--all/, "the README names --all on factory acted");
+	assert.match(readme, /adds a line naming `factory acted <bead id>` to a Manager's own close of a Bead still carrying an answered Ask/, "the README describes the close notice where a Manager meets it");
+});
+
+void test("the README counts thirteen pi extensions and names the triage agent's, the tool-result cap's and the tool-less Ember placeholder's, and the Run folder's README lists its files", () => {
+	assert.match(readme, /thirteen pi extensions of its own/, "the README counts thirteen extensions, including project-manager/tool-result-cap.ts and project-manager/tool-less-ember.ts");
+	assert.match(readme, /pi-agent\/triage-tools\.ts/, "the README names pi-agent/triage-tools.ts among the Factory's extensions");
+	assert.match(readme, /project-manager\/tool-result-cap\.ts/, "the README names project-manager/tool-result-cap.ts among the Factory's extensions");
+	assert.match(readme, /project-manager\/tool-less-ember\.ts/, "the README names project-manager/tool-less-ember.ts among the Factory's extensions");
+	assert.doesNotMatch(readme, /\btwelve pi extensions\b/, "the README no longer leaves the tool-less Ember extension uncounted");
+	const piAgentReadme = readFileSync(join(root, "pi-agent", "README.md"), "utf8");
+	assert.match(piAgentReadme, /`triage-tools\.ts`/, "pi-agent/README.md lists triage-tools.ts in its file list");
+	assert.match(piAgentReadme, /`agents\/triage\.md`/, "pi-agent/README.md lists agents/triage.md in its file list");
+});
+
 void test("the moved run-folder list keeps its original wording", () => {
 	assert.match(readme, /pi-chains, pi-flows and pi-bash-timeout in the Factory's Run pi folder/, "the moved paragraph keeps 'and' before pi-bash-timeout");
 });

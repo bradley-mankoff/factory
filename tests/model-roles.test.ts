@@ -28,11 +28,11 @@ const noticesExtension = path.join(repoRoot, "project-manager", "notices.ts");
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
-/** Every role the Factory uses, from the Epic fac-as77.29's Spec, in its order. */
-const allRoles = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout"];
+/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2) and watchdog tenth (fac-as77.131.2). */
+const allRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, em, gm, work, spec-review, standards-review, demo, scout";
+const missingEveryRole = "Missing: pm, em, eo, gm, work, spec-review, standards-review, demo, scout, watchdog";
 
 /** Every place an installed pi-chains extension file is looked for on this Mac, wherever
  * install or the person's own pi put the package: the tests that start a Manager on its
@@ -863,6 +863,10 @@ void test("the GM on chain/gm opens blocked on a blank Chains file", async (t) =
 
 void test("an Epic Manager on chain/em opens blocked on a blank Chains file", async (t) => {
 	await assertOpensBlockedOnBlankChainsFile(t, "em-calc-fac-1", "chain/em", "the Epic Manager");
+});
+
+void test("an Epic Owner on chain/eo opens blocked on a blank Chains file", async (t) => {
+	await assertOpensBlockedOnBlankChainsFile(t, "eo-calc-fac-1", "chain/eo", "the Epic Owner");
 });
 
 void test("a Project Manager on chain/pm with every role set takes its prompt through its Chain and shows no warning", async (t) => {

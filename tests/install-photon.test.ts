@@ -7,7 +7,7 @@
  * found and every resize returns nothing. install puts the file beside the
  * provider program, at $ARCHON_HOME/plugins/photon_rs_bg.wasm, from the
  * Factory's own pi, because both the build set's pi 1.9.0 and the Manager set's
- * pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly. The seam is
+ * pi 1.11.0 pin @silvia-odwyer/photon-node 0.3.4 exactly. The seam is
  * installation: scripts/install.sh runs on a temporary Mac with stand-ins at
  * the system's edges, and the test reads back the file install leaves beside
  * the provider. Nothing here looks inside install.sh.

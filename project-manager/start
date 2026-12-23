@@ -8,7 +8,9 @@
 # to the session activity store (fac-0r6.5), the check that ends each turn by
 # telling the GM when this project runs out of work (fac-as77.31.6), and the
 # model-roles block that warns at start and refuses prompts while any Factory role
-# has no model (fac-as77.29.3).
+# has no model (fac-as77.29.3), and the generic tool-result cap that stores a text
+# tool result over 4KB whole in scratch space and shows a preview inside 4KB in its
+# place, so a failed result keeps its ending visible (fac-as77.130.1, fac-as77.130.2).
 #
 #   project-manager/start [--status-check] [pi arguments...]
 #
@@ -62,9 +64,10 @@ pi=$factory/commands/pi
 # project's .env are read, so neither file can choose or lose them, and both names are
 # taken back out of the environment until the role below puts the one this start leads
 # back, so no file the start reads can smuggle in the other role's Epic. Reading
-# EM_MODEL below, the EM starts on the em role's Chain (by default) and leads its
-# worktree (fac-as77.1.3); the Owner starts on the pm role's Chain, as the Project
-# Manager does, and leads the same worktree (fac-as77.81.2).
+# EM_MODEL and EO_MODEL below, the EM starts on the em role's Chain (by default) and
+# leads its worktree (fac-as77.1.3); the Owner starts on the eo role's Chain and leads
+# the same worktree, severed from the pm role's Chain it shared until fac-as77.133.2
+# (fac-as77.81.2).
 # The lead role is decided here once, as lead_role=em or eo (empty for a Project Manager),
 # with the Epic it leads in lead_epic, the Epic Manager's where both names somehow stand:
 # every check below derives its pane, role text, exports, skills and instructions file
@@ -118,10 +121,10 @@ main_checkout=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree
 profile=$HOME/.config/factory/profile
 read_profile() {
 	[ -f "$profile" ] || { echo "start: no Profile at $profile; run scripts/install.sh" >&2; exit 2; }
-	# PM_MODEL, EM_MODEL and CHAINS belong to the Mac, so a project's file cannot choose any of them.
+	# PM_MODEL, EM_MODEL, EO_MODEL and CHAINS belong to the Mac, so a project's file cannot choose any of them.
 	# SPEC_REVIEW is unset here too, so the second read below puts the Mac's value back;
 	# the project's own SPEC_REVIEW, saved between the two reads, wins over it (fac-as77.4).
-	unset PM_MODEL WORKSPACE EM_MODEL CHAINS SPEC_REVIEW
+	unset PM_MODEL WORKSPACE EM_MODEL EO_MODEL CHAINS SPEC_REVIEW
 	# shellcheck source=/dev/null
 	. "$profile"
 	# The Mac-wide workspace setting is gone (fac-as77.1.6): a Profile that still names
@@ -129,10 +132,11 @@ read_profile() {
 	[ -z "${WORKSPACE+x}" ] || [ -n "${WORKSPACE_NOTED-}" ] || { echo "note: WORKSPACE in $profile is no longer read and is ignored." >&2; WORKSPACE_NOTED=1; }
 	unset WORKSPACE
 	# The PM's model, the pm role's Chain (named by bin/archon-roles, fac-as77.29.1) unless
-	# the Profile names one, and the EM's model beside it likewise unless the Profile names
-	# another (fac-as77.1.7).
+	# the Profile names one, and the EM's and the Owner's models beside it likewise unless
+	# the Profile names another for either (fac-as77.1.7, fac-as77.133.2).
 	PM_MODEL=${PM_MODEL:-$("$factory/bin/archon-roles" --chain pm)}
 	EM_MODEL=${EM_MODEL:-$("$factory/bin/archon-roles" --chain em)}
+	EO_MODEL=${EO_MODEL:-$("$factory/bin/archon-roles" --chain eo)}
 }
 read_profile
 # The Mac's Spec review setting, saved before the project's file is read, so the
@@ -235,18 +239,19 @@ fi
 # while no role has one, a blank file or all empty lists -- so the model-roles extension
 # registers a placeholder chain/em model that routes nowhere for pi to open on; once
 # the roles are set pi-chains' re-read registers the real model in its place and the
-# next prompt runs on it, with no restart (fac-as77.29.5). A Project Manager starts on
-# chain/pm the same way.
+# next prompt runs on it, with no restart (fac-as77.29.5). An Epic Owner starts on
+# chain/eo the same way, and a Project Manager on chain/pm.
 case $lead_role in
 em)
 	PM_MODEL=$EM_MODEL
 	export FACTORY_EM_EPIC=$lead_epic PM_MODEL
 	;;
 eo)
-	# The Owner runs on the pm role's Chain (fac-as77.81.2): PM_MODEL already names it
-	# from the Profile or the pm default above, so only its Epic is exported here, and
-	# no EM_MODEL fallback ever reaches it.
-	export FACTORY_EO_EPIC=$lead_epic
+	# The Owner runs on the eo role's Chain (fac-as77.133.2), named here as PM_MODEL,
+	# the variable start execs pi with, as the EM's does above: no PM_MODEL or EM_MODEL
+	# fallback ever reaches it.
+	PM_MODEL=$EO_MODEL
+	export FACTORY_EO_EPIC=$lead_epic PM_MODEL
 	;;
 esac
 
@@ -383,8 +388,8 @@ done
 # role loads with --skill. It is sourced here, before the prompt files below
 # are put in front of the arguments, so the skills stand after the glossary
 # and before any message. An Epic Owner loads the Project Manager's planning
-# skills (fac-as77.81.2): it plans, so it takes the pm role's skills with the
-# pm role's Chain, and no new role is named in the Chains file for it.
+# skills (fac-as77.81.2): it plans, so it takes the pm role's skills, on
+# its own eo role's Chain (fac-as77.133.2), which the Chains file names for it.
 if [ "$lead_role" = em ]; then
 	skill_role=em
 else

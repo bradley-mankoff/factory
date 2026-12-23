@@ -324,3 +324,18 @@ void test("every core Workflow's marker names the node Archon runs", () => {
 		}
 	}
 });
+
+void test("the work and task prompts teach sizing a call cheaply before running it and querying a stored result by matched lines, and never teach delegation to a Scout (fac-as77.130.3)", () => {
+	const prompts: Array<[string, string]> = [
+		["factory-build work", corePrompts("factory-build").work.replaceAll(/\s+/g, " ")],
+		["factory-task task", corePrompts("factory-task").task.replaceAll(/\s+/g, " ")],
+	];
+
+	for (const [name, prompt] of prompts) {
+		assert.match(prompt, /Before a call whose output may exceed the 4KB tool-result cap, size it cheaply first/, `${name} sizes a call cheaply before running it when its output may exceed 4KB`);
+		assert.match(prompt, /a byte count, a line count, or a diff summary/, `${name} sizes cheaply with a byte count, a line count, or a diff summary`);
+		assert.match(prompt, /query the stored file by matched lines, counts, and first or last lines/, `${name} queries the stored file by matched lines, counts, and first or last lines`);
+		assert.doesNotMatch(prompt, /scout/i, `${name} never teaches delegation to a Scout: Run agents never delegate`);
+		assert.doesNotMatch(prompt, /stated question and[^.]*report shape|synthesis over the whole result/i, `${name} never teaches sending a whole-result synthesis to a Scout`);
+	}
+});

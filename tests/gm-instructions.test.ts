@@ -141,6 +141,13 @@ void test("factory out-of-work and factory stuck are machinery the GM file names
   assert.match(words, /`factory out-of-work`.*`factory stuck`.*machinery/s, "the two event commands are machinery for Managers, left out of the GM's own commands");
 });
 
+void test("the GM file states the Ask lifecycle ending with factory acted and lists factory acted as machinery (fac-as77.126.3)", () => {
+  const words = text();
+  assert.match(words, /An Ask stays open while its Bead carries `waiting-on-human`; `factory answer` marks it answered by swapping that label for `answered`; it is done when the Manager that owns the question runs `factory acted`/, "it states the one lifecycle: open while waiting-on-human, answered by factory answer's swap, done by factory acted");
+  assert.doesNotMatch(words, /An Ask is open until the person answers and done once its Manager has acted on the answer/, "the old lifecycle sentence that omitted the answered state and factory acted is gone");
+  assert.match(words, /`factory ask`, `factory acted`, `factory out-of-work`.*machinery/s, "factory acted is listed as machinery beside factory ask and factory out-of-work");
+});
+
 void test("the instructions say what the GM never does", () => {
   const words = text();
   assert.match(words, /never answer/i, "it never answers a question for the person");

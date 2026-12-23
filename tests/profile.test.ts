@@ -556,6 +556,7 @@ void test("the one shipped Profile is a neutral example that installs nothing ou
 		assert.equal(value("CHAINS"), join(mac.home, ".config", "factory", "chains.json"));
 		assert.equal(value("PM_MODEL"), "chain/pm");
 		assert.equal(value("EM_MODEL"), "chain/em", "the shipped Profile names the EM's Chain beside the PM's");
+		assert.equal(value("EO_MODEL"), "chain/eo", "the shipped Profile names the Epic Owner's Chain beside the PM's");
 		assert.equal(value("GM_MODEL"), "chain/gm", "the shipped Profile names the GM's Chain beside the PM's");
 		assert.equal(value("BOARD_PORT"), "3917");
 		assert.equal(value("SPEC_REVIEW"), "ask", "the shipped Profile names ask, the default a stranger starts with");

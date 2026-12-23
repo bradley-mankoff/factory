@@ -102,6 +102,24 @@ void test("the work prompt keeps the work in the work agent's own session, even 
 	assert.match(line, /work another agent does is work the Run cannot see/);
 });
 
+/** A work or task prompt's shared-install rule (fac-as77.129.3): prepare a Node project's dependencies through bin/shared-deps, never install over its link, rekey for new pins, and install privately only where the helper does not fit. */
+const assertSharedDepsGuidance = (prompt: string, name: string): void => {
+	const flat = prompt.replaceAll(/\s+/g, " ");
+	assert.match(flat, /prepare dependencies through `~\/\.local\/share\/factory\/bin\/shared-deps`/, `${name} prepares dependencies through the shared-install helper`);
+	assert.match(flat, /never run `npm ci` or another installer over a linked `node_modules`/, `${name} never runs an installer over the helper's link`);
+	assert.match(flat, /empties the shared install/, `${name} says why: an installer over the link empties the shared install`);
+	assert.match(flat, /lockfile was edited[^.]*rekeys the worktree/, `${name} rekeys through the helper when the lockfile's pins change`);
+	assert.match(flat, /Where the helper does not fit[^.]*install privately exactly as before/, `${name} keeps the private install where the helper does not fit`);
+};
+
+void test("the work prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(buildPrompts.work, "the work prompt");
+});
+
+void test("the task prompt prepares a Node project's dependencies through the shared-install helper, never installs over its link, and rekeys for new pins (fac-as77.129.3)", () => {
+	assertSharedDepsGuidance(taskPrompts.task, "the task prompt");
+});
+
 void test("the work prompt runs only the scoped check, leaves the whole check to recheck, and waits for the results it needs", () => {
 	const flat = buildPrompts.work.replaceAll(/\s+/g, " ");
 	assert.match(flat, /run only that one and leave the project's whole check to recheck/);
@@ -763,7 +781,7 @@ void test("the EM preamble puts only the demo gate to the Human, shown in full i
 
 void test("the EM preamble sends a question a Bead's Run that ended without landing leaves to its Epic Owner, not to the Human from the Epic Manager itself (fac-as77.81.7)", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /what to do after a Run ended without landing — to your Epic Owner by Notice, to your Project Manager when this Epic has no Owner, then wait/, "an unlanded Run's question goes to the Epic Owner, or the Project Manager when there is no Owner");
+	assert.match(flat, /what to do after a Run ended without landing apart from a first known machine failure, which step 9 has you adopt or resume at once without asking — to your Epic Owner by Notice, to your Project Manager when this Epic has no Owner, then wait/, "an unlanded Run's question, apart from a first known machine failure, goes to the Epic Owner, or the Project Manager when there is no Owner");
 	assert.doesNotMatch(flat, /reaches the Human through your Project Manager's answer, not from you/, "no question reaches the Human through the Project Manager's answer unqualified");
 });
 
@@ -801,13 +819,14 @@ void test("the EM preamble says to run epic-ready before the ready-to-land Notic
 
 void test("the EM preamble's third Notice case names the facts of a Run that ended without landing", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
-	assert.match(flat, /a Bead's Run ended without landing, naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
+	assert.match(flat, /a Bead's Run ended without landing apart from step 9's first known machine failure \(a second failure of that Run is this case\), naming the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state/);
 });
 
 void test("the EM preamble says the EM records an unlanded Run, sends one Notice to its Epic Owner, ends its turn, and waits for that answer (fac-as77.81.7)", () => {
 	const flat = emPreamble.replaceAll(/\s+/g, " ");
 	assert.match(flat, /you record the Run on its Bead first, send your Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — your Project Manager instead when this Epic has no Owner — and end your turn/);
-	assert.match(flat, /You do not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
+	assert.match(flat, /apart from a first known machine failure, which step 9 adopts or resumes at once, once per Run, without asking your Epic Owner/);
+	assert.match(flat, /you do not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
 	assert.match(flat, /then you do the next step it names/);
 });
 
@@ -927,9 +946,9 @@ void test("an EM carries on with its ready Beads and sends a status check's find
 	assert.doesNotMatch(check, /how it will finish it/, "the old follow-up wording is gone: the EM does not say how it will finish an unlanded Run");
 });
 
-void test("the Project Manager's instructions say the EM decides nothing and sends every ending without landing to its Epic Owner, to the Project Manager only when there is no Owner (fac-as77.81.7)", () => {
+void test("the Project Manager's instructions say the EM decides nothing and sends every ending without landing — apart from a first failure for a known machine reason it adopts or resumes at once, once per Run — to its Epic Owner, to the Project Manager only when there is no Owner (fac-as77.81.7, fac-as77.104.6)", () => {
 	const flat = instructions.replaceAll(/\s+/g, " ");
-	assert.match(flat, /It decides nothing: it puts no Ask but a Bead's demo gate, and sends every question, clash and ending without landing to its Epic Owner — to you when its Epic has no Owner — then waits for the answer\./);
+	assert.match(flat, /It decides nothing: it puts no Ask but a Bead's demo gate, and sends every question, clash and ending without landing — apart from a first failure for a known machine reason, which it adopts or resumes at once, once per Run, without asking its Epic Owner or you — to its Epic Owner — to you when its Epic has no Owner — then waits for the answer\./);
 	assert.doesNotMatch(flat, /decides what comes next inside its Epic/, "the old line that the EM decides what comes next inside its Epic is gone");
 });
 
@@ -959,7 +978,16 @@ void test("the Epic Manager's instructions give every build Run on a project wit
 	assert.match(flat, /cannot land until that red check is fixed on the base first/, "a Run scoped past a red base is told it cannot land until the base is fixed");
 });
 
-void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
+void test("the Epic Manager's instructions tell it to prepare a Node project's dependencies through the shared-install helper in a scoped check instead of an install-if-missing prefix, never install over the link, and keep today's install where the helper does not fit (fac-as77.129.3)", () => {
+	const flat = part("## Building the Beads", emInstructions).replaceAll(/\s+/g, " ");
+	assert.match(flat, /root `package-lock\.json` beside (a|its) root `package\.json`/);
+	assert.match(flat, /prepare them through the shared-install helper — `~\/\.local\/share\/factory\/bin\/shared-deps` — as the command's first step, instead of an install-if-missing prefix/);
+	assert.match(flat, /rekeys to a new shared install when the lockfile changes/);
+	assert.match(flat, /Never write a scoped check that runs an installer such as `npm ci` over a `node_modules` link the helper made/);
+	assert.match(flat, /Where the helper does not fit[^.]*keep the command's own install step exactly as today/);
+});
+
+void test("the Building steps say an EM waits for its Epic Owner's answer after a Run ends without landing apart from a first known machine failure, its Project Manager's only when there is no Owner (fac-as77.81.7)", () => {
 	const flat = emInstructions.replaceAll(/\s+/g, " ");
 	assert.match(flat, /you record the Run on its Bead first, send your Epic Owner one Notice with the Run id/);
 	assert.match(flat, /send your Epic Owner one Notice with the Run id/);
@@ -972,7 +1000,9 @@ void test("the Building steps adopt a withheld Run only on the Epic Owner's answ
 });
 
 void test("the Factory spec states the new rule for a Run that ends without landing", () => {
-	assert.match(factorySpec, /When a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits/);
+	assert.match(factorySpec, /a first failure for a known machine reason, which the Epic Manager records on its Bead and adopts or resumes at once, once per Run, without asking its Epic Owner/);
+	assert.match(factorySpec, /A second failure of that Run goes to its Epic Owner as the next sentences say/);
+	assert.match(factorySpec, /Apart from that one first machine failure, when a Bead's Run ends without landing, the Epic Manager records the Run on its Bead, sends its Epic Owner one Notice with the Run id, the Bead, the Workflow, the node where the Run ended, the withheld findings or the failing check, and the branch and worktree state — its Project Manager instead when its Epic has no Owner — and ends its turn, then waits/);
 	assert.match(factorySpec, /does not adopt, resume, rerun, merge, hand-edit or write a new Bead until that answer Notice arrives/);
 	assert.match(factorySpec, /Then its Epic Owner \(its Project Manager when the Epic has no Owner\) reads the Run and the Bead, decides the next step and the rework, may change the Bead or the Epic's Spec or write a new Bead, and answers by Notice naming that step/);
 	assert.doesNotMatch(factorySpec, /exactly two cases|only in the two cases/);
@@ -993,7 +1023,7 @@ void test("the Factory spec says the em role runs DeepSeek v4.1 Flash at high on
 
 void test("the GM's instructions say an EM reports back in three cases", () => {
 	const gm = readFileSync(join(root, "project-manager", "gm.md"), "utf8").replaceAll(/\s+/g, " ");
-	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing — and to its Project Manager instead for an Epic opened before Owners existed/);
+	assert.match(gm, /reports back only to its Owner when the Epic is ready to land, when the Epic itself is wrong, or when a Bead's Run ended without landing apart from a first known machine failure it adopts or resumes at once, once per Run, without asking its Owner — a second failure of that Run reports back to its Owner the same way — and to its Project Manager instead for an Epic opened before Owners existed/);
 	assert.match(gm, /while its Owner's pane is down reaches its Project Manager instead, who brings the Owner back in its Epic Manager's tab and sends it on and decides nothing on it/, "the GM file carries the same fallback as the Project Manager file (fac-as77.81.7)");
 });
 
@@ -1035,9 +1065,26 @@ void test("the instructions record an answer typed into the pane with factory an
 	assert.match(line, /before you act/);
 });
 
-void test("the instructions remove the answered label once the Project Manager has acted", () => {
-	const line = lineMatching(sharedInstructions, "bd label remove <bead id> answered");
-	assert.match(line, /acted/i);
+void test("the instructions mark an answer acted on with factory acted once the Manager has acted on it, with --close and --all", () => {
+	const line = lineMatching(sharedInstructions, "factory acted <bead id>");
+	assert.match(line, /acted on an answer/, "once the Manager has acted on the answer, the step is factory acted");
+	assert.match(line, /Acted on/, "the step writes the dated acted-on comment naming the answer");
+	assert.match(line, /--close/, "the step can close the Bead in the same step with --close");
+	assert.match(line, /--all/, "the step can mark every waiting answer with --all");
+	assert.match(line, /open while its Bead carries `waiting-on-human`/, "an Ask is open while its Bead carries waiting-on-human");
+	assert.match(line, /answered once `factory answer` swaps that label for `answered`/, "an Ask is answered once factory answer swaps the label");
+	assert.match(line, /done once its Manager runs `factory acted`/, "an Ask is done once its Manager runs factory acted");
+	assert.match(line, /bd close/, "a Manager that closes with bd close instead is told in its own command's output");
+	assert.doesNotMatch(sharedInstructions, /bd label remove <bead id> answered/, "no instruction sends a Manager to remove the answered label by hand");
+});
+
+void test("the spec's Ask paragraph marks an answer acted on with factory acted, with its dated comment, --close and --all, and the close notice", () => {
+	assert.match(factorySpec, /An Ask is open while its Bead carries `waiting-on-human`, answered once `factory answer` swaps that label for `answered`, and done once its Manager runs `factory acted`/, "the spec states the one lifecycle");
+	assert.match(factorySpec, /`factory acted <bead id>`[^.]*Acted on/, "the spec's factory acted step writes the acted-on comment");
+	assert.match(factorySpec, /--close/, "the spec names --close on the factory acted step");
+	assert.match(factorySpec, /--all/, "the spec names --all on the factory acted step");
+	assert.match(factorySpec, /while an answered Ask still stands gets one line in that command's output in its own conversation naming the Bead, the Ask's kind and `factory acted <bead id>`/, "the spec's Ask paragraph describes the close notice where a Manager meets it");
+	assert.doesNotMatch(factorySpec, /once it has acted it removes the `answered` label/, "the spec no longer sends a Manager to remove the answered label by hand");
 });
 
 void test("the Decisions section makes a Decision an Ask of kind decision on its Bead, which stays claimed", () => {
@@ -1289,6 +1336,39 @@ void test("the Spec checker decides nothing and writes nothing", () => {
 	assert.match(flat, /no comment, no answer, no Bead edit and no memory/, "the checker leaves no comment, answer, edit or memory");
 	assert.match(flat, /never run `bd comments add`, `bd update` or `factory answer`/i, "the checker is told by name never to run the write commands its bash could run");
 	assert.match(flat, /you decide nothing/i, "the checker decides nothing: the GM decides from its verdict");
+});
+
+void test("the triage agent has no bash, write, edit, land or answer tool: read access plus tell-pm and report-pm, through its own tell_pm, report_pm and look tools only", () => {
+	const triage = readFileSync(join(root, "pi-agent", "agents", "triage.md"), "utf8");
+	const flat = triage.replaceAll(/\s+/g, " ");
+	const tools = lineMatching(triage, /^tools: /).slice("tools: ".length).split(", ");
+
+	for (const name of ["read", "grep", "find", "ls", "tell_pm", "report_pm", "look"]) {
+		assert.ok(tools.includes(name), `the triage agent can use ${name}: ${tools.join(", ")}`);
+	}
+
+	for (const name of ["bash", "write", "edit", "web_search", "fetch_content"]) {
+		assert.ok(!tools.includes(name), `the triage agent has no ${name} tool: ${tools.join(", ")}`);
+	}
+
+	assert.equal(tools.join(","), "read,grep,find,ls,tell_pm,report_pm,look", "the triage agent's tools are the read tools plus tell_pm, report_pm and look and nothing else");
+	assert.match(flat, /you never fix, land or answer an Ask/i, "the triage agent never fixes, lands or answers an Ask");
+	assert.match(flat, /you have no bash, write or edit tool/i, "the triage agent is told it has no bash tool through which land or answer could be reached");
+	assert.match(flat, /`factory land`, `factory answer` and `git push` cannot be run here at all/, "land and answer are named as commands look refuses, so no tool here can run them");
+	assert.match(flat, /the one write you may make is the one Notice above, through tell_pm or report_pm/i, "the one write available to it is its one Notice through its own tools");
+});
+
+void test("the triage agent runs on the watchdog Chain and sends exactly one Notice, to the Manager that owns the stuck work or to the Factory Project Manager when the machinery is at fault", () => {
+	const triage = readFileSync(join(root, "pi-agent", "agents", "triage.md"), "utf8");
+	const flat = triage.replaceAll(/\s+/g, " ");
+	const model = /^model:\s*(\S+)\s*$/m.exec(triage)?.[1];
+	assert.equal(model, "chain/watchdog", "the triage agent definition names the watchdog Chain, not a model");
+	assert.match(triage, /name: triage/, "the agent is named triage, as the watchdog starts it");
+	assert.match(flat, /Send exactly one Notice: one `tell_pm` or one `report_pm` call, never both and never a second one/, "the triage agent sends exactly one Notice");
+	assert.match(flat, /names the pane `blocked` and no dialog stands in it and no open Ask names it/, "a blocked pane with no dialog and no Ask is stuck work its Manager owns");
+	assert.match(flat, /names a status no watchdog rule names/, "an unnamed status is the machinery at fault");
+	assert.match(flat, /Send your Notice to that pane with `tell_pm`/, "work it owns goes to that Manager's pane through tell_pm");
+	assert.match(flat, /Send your Notice to the Factory's Project Manager with `report_pm`/, "a machinery fault goes to the Factory's Project Manager through report_pm");
 });
 
 /** Runs one command in a folder, failing the test with its output when the command fails. */

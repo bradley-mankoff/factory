@@ -28,6 +28,18 @@
  * per question-ending turn, never a loop of reminders chasing a Manager that repeats its
  * question. A later turn from the person, or from a Notice, is reminded as any other is.
  *
+ * A second backstop watches the closes a Manager makes by hand (fac-as77.126.2). When a
+ * bash command closes a Bead — `bd close`, or `bd update ... --status closed` — and
+ * `factory asks --json` for the Manager's folder lists that Bead as answered, one line
+ * is added to the command's output in the Manager's own conversation: the Bead still
+ * carries an answered Ask of that kind, run `factory acted <bead id>` once the answer
+ * has been acted on, and until then `factory asks` keeps listing it. The Manager learns
+ * it in the turn that closed the Bead, and can clear the Ask in the same turn. Nothing
+ * is refused, blocked or cleared for it, and nothing infers that an answer was acted
+ * on: only `factory acted` marks that. An ordinary close of a Bead with no answered
+ * Ask stays quiet, and when the answered list cannot be read or fails, the command's
+ * output is unchanged.
+ *
  * Only a Manager's session is read, the way the other Manager extensions tell one apart:
  * a Run's agent inherits the Manager's name but carries `WORKFLOW_ID`, and a plain pi
  * session has no Manager name at all (`FACTORY_PM_AGENT`, which the launchers export).
@@ -38,6 +50,7 @@
  * last paragraph, is not the ending this backstop reads: the mechanical shape is a
  * final message whose last paragraph asks a question.
  */
+import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** The one follow-up a question-ending turn with no Ask earns. */
@@ -102,28 +115,165 @@ export function lastParagraphHasQuestionMark(text: string): boolean {
 }
 
 /**
- * Whether a shell command runs `factory ask`: one of its parts runs the `factory`
- * program with `ask` first, through any path, after any `VAR=value` assignments.
- * Listing the Asks (`factory asks`), or naming the command in a sentence an `echo`
- * prints, runs no Ask in. An Ask hidden inside another shell expression, such as
- * `$(factory ask ...)` or `bash -c "factory ask ..."`, is not seen; a turn that put
- * its Ask in that way gets one needless reminder, which is harmless.
+ * The words of each part of a shell command, parts split on `;`, `&`, `|` and newlines.
+ * A token's surrounding quotes are taken off and `VAR=value` assignments are left out,
+ * so the first word left is the program a part runs. What a part runs inside another
+ * shell expression, such as `$(...)` or `bash -c "..."`, is not seen: a command hidden
+ * that way gets at most a needless reminder, which is harmless.
  */
-export function runsFactoryAsk(command: string): boolean {
-	for (const part of command.split(/[;&|\n]+/)) {
-		const words = part
+function shellParts(command: string): Array<Array<string>> {
+	return command.split(/[;&|\n]+/).map((part) =>
+		part
 			.trim()
 			.split(/\s+/)
 			.map((token) => token.replaceAll(/^["']+|["']+$/g, ""))
-			.filter((token) => token !== "" && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
+			.filter((token) => token !== "" && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)),
+	);
+}
 
-		if (words.length >= 2 && (words[0].split("/").pop() ?? "") === "factory" && words[1] === "ask") {
+/** The program a part of a shell command runs: its first word without any path. */
+function programOf(words: Array<string>): string {
+	return words[0]?.split("/").pop() ?? "";
+}
+
+/**
+ * Whether a shell command runs `factory ask`: one of its parts runs the `factory`
+ * program with `ask` first, through any path, after any `VAR=value` assignments.
+ * Listing the Asks (`factory asks`), or naming the command in a sentence an `echo`
+ * prints, runs no Ask in.
+ */
+export function runsFactoryAsk(command: string): boolean {
+	for (const words of shellParts(command)) {
+		if (words.length >= 2 && programOf(words) === "factory" && words[1] === "ask") {
 			return true;
 		}
 	}
 
 	return false;
 }
+
+/** The global `bd` flags whose value is the word after them, so the subcommand a part
+ * names is the first word after them that is no flag and no flag's value. */
+const BD_FLAGS_WITH_VALUE = new Set([
+	"-C",
+	"--directory",
+	"--actor",
+	"--database",
+	"--db",
+	"--dolt-auto-commit",
+	"--mem-profile",
+]);
+
+/**
+ * Whether a shell command closes a Bead: one of its parts runs the `bd` program,
+ * through any path or global flags such as `bd -C <repo> close`, with `close` as its
+ * subcommand, or with `update` and `--status closed` or `--status=closed` among its
+ * words. Naming `bd close` in a sentence an `echo` prints closes nothing.
+ */
+export function closesBead(command: string): boolean {
+	for (const words of shellParts(command)) {
+		if (programOf(words) !== "bd") {continue;}
+
+		let index = 1;
+
+		while (index < words.length) {
+			const word = words[index];
+
+			if (word === "close") {return true;}
+
+			if (word === "update") {
+				for (let rest = index + 1; rest < words.length; rest += 1) {
+					if (words[rest] === "--status=closed") {return true;}
+
+					if (words[rest] === "--status" && words[rest + 1] === "closed") {return true;}
+				}
+
+				break;
+			}
+
+			if (word.startsWith("-")) {
+				index += word.includes("=") || !BD_FLAGS_WITH_VALUE.has(word) ? 1 : 2;
+				continue;
+			}
+
+			break;
+		}
+	}
+
+	return false;
+}
+
+/** One Ask as `factory asks --json` lists it, as far as the close notice reads it. */
+export type ListedAsk = { bead: string; kind: string; status: string };
+
+/**
+ * The answered Asks a shell command names: a command that closes no Bead names none,
+ * and an Ask is named only when its Bead's id stands in the command as a whole word —
+ * not flanked by a letter, digit, hyphen, dot or underscore, so `fac-12` and a child
+ * Bead's `fac-1.2` do not name `fac-1`. One Ask per Bead, in the list's order.
+ */
+export function answeredAsksNamed(command: string, asks: Array<ListedAsk>): Array<ListedAsk> {
+	if (!closesBead(command)) {return [];}
+
+	const named: Array<ListedAsk> = [];
+	const seen = new Set<string>();
+
+	for (const ask of asks) {
+		if (ask.status !== "answered" || seen.has(ask.bead)) {continue;}
+
+		const escaped = ask.bead.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+		if (new RegExp(`(?<![A-Za-z0-9._-])${escaped}(?![A-Za-z0-9._-])`).test(command)) {
+			seen.add(ask.bead);
+			named.push(ask);
+		}
+	}
+
+	return named;
+}
+
+/** A guard that checks one parsed Ask before the close notice reads its Bead, kind and status. */
+function isListedAsk(value: unknown): value is ListedAsk {
+	if (!isObject(value) || !("bead" in value && "kind" in value && "status" in value)) {
+		return false;
+	}
+
+	return isString(value.bead) && isString(value.kind) && isString(value.status);
+}
+
+/** A guard that checks the parsed `factory asks --json` answer before the close notice reads it as an Ask list. */
+function isListedAsks(value: unknown): value is Array<ListedAsk> {
+	return Array.isArray(value) && value.every(isListedAsk);
+}
+
+/**
+ * The project's Asks, or undefined when `factory` could not answer in time: a `factory`
+ * that fails, is missing or answers with something other than the Asks list leaves the
+ * command's output unchanged, so the close goes through exactly as it did before.
+ */
+function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
+	return new Promise((resolve) => {
+		execFile("factory", ["asks", "--project", repo, "--json"], { encoding: "utf8", timeout: 5000 }, (error, stdout) => {
+			if (error) {return resolve(undefined);}
+
+			let asks: Array<ListedAsk> | undefined;
+
+			try {
+				const parsed: unknown = JSON.parse(stdout);
+
+				asks = isListedAsks(parsed) ? parsed : undefined;
+			} catch {
+				asks = undefined;
+			}
+
+			resolve(asks);
+		});
+	});
+}
+
+/** The one line a close of a Bead still carrying an answered Ask adds to the command's output. */
+const closeNotice = (ask: ListedAsk): string =>
+	`${ask.bead} still carries an answered ${ask.kind} Ask: once you have acted on that answer, run factory acted ${ask.bead}; until you act and run that command, factory asks keeps listing it.`;
 
 /** Whether this session is a Manager's: a Run node inherits the Manager's name but carries
  * `WORKFLOW_ID`, a plain pi session has no Manager name at all, and the GM's name is
@@ -171,6 +321,50 @@ export default function askReminder(pi: ExtensionAPI): void {
 		if (toolName !== "bash" || !isObject(input) || !("command" in input) || !isString(input.command)) {return;}
 
 		if (runsFactoryAsk(input.command)) {askedThisRun = true;}
+	});
+
+	pi.on("tool_result", async (event, ctx) => {
+		if (!isManager() || event.toolName !== "bash") {return;}
+
+		const input: unknown = event.input;
+
+		if (!isObject(input) || !("command" in input) || !isString(input.command)) {return;}
+
+		if (!closesBead(input.command)) {return;}
+
+		try {
+			const asks = await listedAsks(ctx.cwd);
+
+			if (asks === undefined) {return;}
+
+			const named = answeredAsksNamed(input.command, asks);
+
+			if (named.length === 0) {return;}
+
+			const lines = named.map(closeNotice).join("\n");
+			const content = [...event.content];
+			let appended = false;
+
+			for (let index = content.length - 1; index >= 0; index -= 1) {
+				const part = content[index];
+
+				if (part.type !== "text") {continue;}
+
+				const separator = part.text && !part.text.endsWith("\n") ? "\n" : "";
+
+				content[index] = { ...part, text: `${part.text}${separator}${lines}` };
+				appended = true;
+				break;
+			}
+
+			if (!appended) {content.push({ type: "text", text: lines });}
+
+			return { content };
+		} catch {
+			// Listing the Asks is a notice on a command that has already run: a read
+			// that fails leaves the command's output as it was and blocks nothing.
+			return;
+		}
 	});
 
 	pi.on("agent_end", async (event) => {

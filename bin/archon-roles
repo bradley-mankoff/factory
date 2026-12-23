@@ -1,14 +1,16 @@
 #!/bin/sh
-# The Factory's roles, named once here (fac-as77.29.1): pm, em, gm, work, spec-review,
-# standards-review, demo and scout. Each role runs on its own Chain, chain/<role>. The
-# Manager start scripts read a role's Chain with `--chain <role>` instead of naming it
-# themselves, and `--list` prints the roles one per line for whoever must walk them all.
+# The Factory's roles, named once here (fac-as77.29.1): pm, em, eo, gm, work, spec-review,
+# standards-review, demo, scout and watchdog (fac-as77.131.2 for watchdog, fac-as77.133.2
+# for eo). Each role runs on its own Chain, chain/<role>. The Manager start scripts read a role's
+# Chain with `--chain <role>` instead of naming it themselves, and `--list` prints the roles one
+# per line for whoever must walk them all.
 #
 # With no argument it sets the roles Archon names — its small, medium and large tiers and
 # the @aliases its Workflows use — to the Mac's Chain models, so no Workflow names a model
 # or a seat (fac-qpv.1.4). Each alias role runs on its own Chain; the tiers, Archon's
-# default and @reviewer stay on chain/work. The pm, em and gm roles have no @alias: a
-# Manager starts on chain/<role> itself. It also unsets every other install-scope alias,
+# default and @reviewer stay on chain/work. The pm, em, eo and gm roles have no @alias: a
+# Manager starts on chain/<role> itself, and watchdog has none either: the watchdog starts
+# its triage agent on chain/watchdog itself. It also unsets every other install-scope alias,
 # such as the work Mac's @worker and @general that named a model directly before Chains,
 # because a Workflow using one of those would skip the Chain (fac-qpv.1.7). Aliases at
 # user scope are the person's own, so they stay.
@@ -23,7 +25,7 @@
 # which the pi-chains package reads when pi starts.
 set -eu
 # Every role the Factory uses, named once (fac-as77.29.1).
-all_roles="pm em gm work spec-review standards-review demo scout"
+all_roles="pm em eo gm work spec-review standards-review demo scout watchdog"
 case "${1:-}" in
 	--list)
 		[ "$#" -eq 1 ] || { echo "usage: archon-roles --list" >&2; exit 2; }

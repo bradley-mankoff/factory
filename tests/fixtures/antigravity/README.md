@@ -5,11 +5,11 @@ kept here as the exact artifacts rather than fetched, so the tests need no netwo
 and run the same code on every Mac. Both are unpacked in a scratch folder per test
 by `tests/fixtures/antigravity-mac.ts`.
 
-- `pi-antigravity-bridge-1.23.8.tgz`: `@estebanforge/pi-antigravity-bridge`
-  1.23.8 from npm, the release `scripts/install.sh` pins as
+- `pi-antigravity-bridge-1.23.12.tgz`: `@estebanforge/pi-antigravity-bridge`
+  1.23.12 from npm, the release `scripts/install.sh` pins as
   `antigravity_bridge`. The tests load it as the Managers' pi folder does, with a
   stub `agy` in place of Google's CLI. sha256
-  `b0db7ce8868d330b086bf996f712e9406ccaa69cb6736b524fade84f9eb320af`.
+  `8df972976d2179101708b04cd447eda1a46e40a2021f86db9942ca53302f92c2`.
 - `pi-soft-delete-0.1.0.tgz`: pi-soft-delete 0.1.0, the Human's own package
   (`git:github.com/bradley-mankoff/pi-soft-delete`), trimmed to its extension
   files, its package files and the `cc-safety-net` 2.8.1 `api` entry and chunk

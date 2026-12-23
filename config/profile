@@ -38,6 +38,14 @@ PM_MODEL=chain/pm
 # a warning naming the missing roles (fac-as77.29.3).
 EM_MODEL=chain/em
 
+# The model an Epic Owner starts on. Default: chain/eo, the Owner's own Chain, severed
+# from the Project Manager's (fac-as77.133.2). It names the role's Chain in the Chains
+# file the same way PM_MODEL does. Changed the same way, with
+# scripts/setup models --yes --edit or by hand in any pane with the setup skill. While
+# any role has no model an Epic Owner still starts on this Chain and is blocked, with
+# a warning naming the missing roles (fac-as77.29.3).
+EO_MODEL=chain/eo
+
 # The model the GM starts on. Default: chain/gm, a cheap fast model for admin, roadmap
 # changes and questions about the Factory. It names the role's Chain in the Chains file
 # the same way PM_MODEL does, and is changed the same way. While any role has no model
@@ -83,12 +91,28 @@ PROJECTS_DIR=$HOME/Projects
 # install.sh acts on four of the Factory's own at the next install: `commands` links the
 # Factory's commands into ~/.local/bin and drops the retired Factory links an earlier
 # install left in the shared skills folder, `login-jobs` writes the launchd jobs that
-# start the herdr server and the Beads board at login and refresh both Factory pi
-# folders' model catalogs hourly, so the Runs' catalog stays as fresh as the Managers'
-# (fac-as77.52), `archon-web` writes the launchd
-# job factory.archon-web that runs Archon's web server through the Factory's archon
-# wrapper at login, on the port install.sh pins, so a Run's page opens from its Bead
-# (fac-mre8.16), and `hub` writes the launchd job factory.hub that runs the hub page's
+# start the herdr server and the Beads board at login, refresh both Factory pi
+# folders' model catalogs hourly, so the Runs' catalog stays as fresh as the
+# Managers' (fac-as77.52), and run the watchdog every 2 minutes, which
+# restarts a Manager whose pi has exited with work it can act on, nudges one
+# idle with a Notice that has waited longer than one pass, restarts a Manager
+# whose turns all failed with work it can act on or a Notice that has waited,
+# cancels a dialog no Ask shows the person, restarts a Manager marked working
+# whose session stood still 35 minutes, hands a fault no rule names — a
+# Manager pane in a state no rule names or a Run in a state no rule names
+# (an ended Run named in no Notice file among them) — to one short-lived
+# triage agent on the watchdog Chain, the pass's only model
+# call, which sends exactly one Notice to whoever owns it, leaves alone,
+# logged, a project below this Mac's priority floor or paused or retired, and
+# reports a fault kind it has fixed three times in 24 hours — or one needing
+# a Factory machinery change at its first instance — once to the Factory's
+# Project Manager until the Bead filed for it is closed (fac-as77.104.1,
+# fac-as77.104.2, fac-as77.104.4, fac-as77.104.3, fac-as77.104.5,
+# fac-as77.104.7, fac-as77.104.8), `archon-web` writes
+# the launchd job factory.archon-web that runs Archon's web server through the
+# Factory's archon wrapper at login, on the port install.sh pins, so a Run's page
+# opens from its Bead (fac-mre8.16), and `hub` writes the launchd job factory.hub
+# that runs the hub page's
 # server (bin/hub-serve) at login on the loopback address at the port install.sh pins
 # and, where DEMOS_SERVE=tailscale below names Tailscale serving, forwards the /hub/
 # path of this Mac's Tailscale address to it, so the phone reaches the page from
@@ -123,7 +147,7 @@ PHONE=none
 
 # Extra pi packages the Project Managers' pi folder loads, in the same form as RUN_PACKAGES
 # and into that folder alone. Default: none, so a fresh Mac runs its Managers on the core
-# alone: the Needed group, the Factory skills, the nine Manager extensions and herdr's pi
+# alone: the Needed group, the Factory skills, the eleven Manager extensions and herdr's pi
 # integration. A Mac whose Managers keep packages of their own names them here, working
 # like RUN_PACKAGES above. A Manager loads a package's skills only from a local path, an
 # npm: source or a git:github.com/<owner>/<repo> source: a package named in any other form

@@ -42,10 +42,17 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # The linter reads oxlint.config.ts, which imports the packages package.json pins, and a
-# fresh checkout or Run worktree has no node_modules, so install them once, exactly as
-# package-lock.json pins them, and reuse that install on every later run in this checkout.
-# node_modules is gitignored build tooling, so installing it here never dirties the tree.
-if [ ! -x node_modules/.bin/oxlint ]; then
+# fresh checkout or Run worktree has no node_modules, so prepare them through the shared
+# install (bin/shared-deps) on every run: the first check in a project builds the shared
+# install once for the lockfile and links node_modules to it, later checkouts install
+# nothing, and a lockfile edited in this checkout rekeys through the helper instead of
+# reusing the old pins. Calling the helper every run, not only while the linter is missing,
+# is what makes the rekey happen. Where sharing does not fit the helper steps aside with no
+# link and no install, and this check keeps today's private install — but never over a link,
+# which an installer run over a link would empty out from under every worktree reading it.
+# node_modules is ignored build tooling, so either install leaves the tree clean.
+bin/shared-deps .
+if [ ! -x node_modules/.bin/oxlint ] && [ ! -L node_modules ]; then
 	echo "installing the pinned lint tools (npm ci) ..."
 	npm ci --ignore-scripts
 fi
