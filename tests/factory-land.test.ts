@@ -124,6 +124,17 @@ const lastLandingLine = (stdout: string): string => {
 const subjectAt = (mac: Mac, branch: string): string =>
 	execFileSync("git", ["-C", mac.remote, "log", "-1", "--format=%s", branch], { encoding: "utf8" }).trim();
 
+/** A clone beside the bare remote that a check can push a commit from, standing in for another writer. */
+const concurrentWriter = (mac: Mac, branch: string): string => {
+	const writer = join(mac.dir, `writer-${branch.replaceAll("/", "-")}`);
+	execFileSync("git", ["clone", "-q", mac.remote, writer]);
+	git(writer, "config", "user.name", "Factory Test");
+	git(writer, "config", "user.email", "factory-test@example.invalid");
+	git(writer, "checkout", "-q", branch);
+
+	return writer;
+};
+
 /**
  * Waits until the file at the path holds every line given, then reads it: the background
  * AFTER_LAND command may still be writing after the landing has printed, so a single
@@ -1285,6 +1296,76 @@ function assertKeptWorktreeLanding(mac: Mac, result: ReturnType<Mac["run"]>, dev
 		"herdr is still asked to close the Epic's tab",
 	);
 }
+
+void test("a destination rewound during the squash check fails the landing and leaves the Epic's approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const ancestor = git(mac.repo, "rev-parse", "develop~1");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(check, `#!/bin/sh\ngit -C "$REMOTE" update-ref refs/heads/develop "$REWIND_TO"\n`, { mode: 0o755 });
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: check, REWIND_TO: ancestor } });
+
+		assert.notEqual(result.status, 0, "the landing is refused when develop was rewound");
+		assert.equal(ref(mac, "develop"), ancestor, "develop stays rewound");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval stays unused");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approved Epic whose destination moved on during the check lands on the newer tip and marks its approval used", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const writer = concurrentWriter(mac, "develop");
+		const moved = join(mac.dir, "moved");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\nif [ ! -e "$MOVED" ]; then\n\t: > "$MOVED"\n\techo moved >> "$WRITER/mover.txt"\n\tgit -C "$WRITER" add mover.txt\n\tgit -C "$WRITER" commit -q -m "Another push moved the destination"\n\tgit -C "$WRITER" push -q origin develop\nfi\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: check, MOVED: moved, WRITER: writer } });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is marked used after the push succeeded");
+		assert.equal(fileAt(mac, "develop", "mover.txt"), "moved\n", "the newer tip's work is still there");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic landed on top of it");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approved Epic whose destination keeps moving during the check fails the landing and leaves the Epic's approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const writer = concurrentWriter(mac, "develop");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\ngit -C "$WRITER" pull -q --rebase origin develop\necho moved >> "$WRITER/mover.txt"\ngit -C "$WRITER" add mover.txt\ngit -C "$WRITER" commit -q -m "Another push moved the destination"\ngit -C "$WRITER" push -q origin develop\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.run(["land", epic], { env: { FACTORY_CHECK: check, WRITER: writer } });
+
+		assert.notEqual(result.status, 0, "the landing fails when develop keeps moving");
+		const writerTip = git(writer, "rev-parse", "HEAD");
+		assert.equal(ref(mac, "develop"), writerTip, "develop stays at the other writer's tip");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval stays unused");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
 
 void test("factory land keeps the EM's worktree when it holds an untracked file, names it, and still closes the Epic and its tab", () => {
 	const mac = makeMac();

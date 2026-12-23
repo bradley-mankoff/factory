@@ -23,16 +23,28 @@
 #                 landing cannot strand it on a stale local branch and have the push
 #                 refused; a repo with no origin has no such tip, so its local base
 #                 branch is the one. The push names that fetched tip as its expected
-#                 old value, so a base that changed after the fetch — a rewind to an
-#                 ancestor included, which a plain push would take as a fast-forward
-#                 and undo — is refused in one plain sentence, moves nothing and
-#                 leaves the approval unused; a push refused for any other reason
-#                 carries git's own reason instead (fac-as77.118).
+#                 old value, so a base that changed after the fetch is never overwritten —
+#                 a rewind to an ancestor included, which a plain push would take as a
+#                 fast-forward and undo: a rewound or rewritten base is refused in one
+#                 plain sentence, moves nothing and leaves the approval unused, a base
+#                 that only moved on is landed on its newer tip after the full check there
+#                 (the queue below), and a push refused for any other reason carries
+#                 git's own reason instead (fac-as77.118).
 #   epic branch   when the base branch is the branch some open Epic names in its
 #                 epic-branch label, the Run lands by squash onto that branch and pushes
 #                 it, whatever the project's own landing is, and never through a pull
 #                 request (fac-as77.1.2): the gate guards the whole Epic's landing on
 #                 develop or main later, never a single Bead's landing on its Epic branch.
+#
+# Every squash landing waits its turn in one queue for its repo and destination branch on
+# the Mac, a lock under the Factory root held around the whole landing: reading the
+# destination's tip, building the squash on it, running the full check and pushing it.
+# Two landings onto one branch never race, and the second builds on the first. The push
+# names the tip the landing read as the expected value, so it never overwrites a
+# destination that moved, was rewound or was rewritten meanwhile. A destination that only
+# moved on, or a push refused with no move, releases the queue and goes back in once, to be
+# rebuilt and checked on the newer tip where it moved on, then reports in one plain sentence
+# if it fails again; a rewound or rewritten destination is reported at once and never landed on.
 #
 #   --hold        stop before the base branch moves, for a Workflow that puts a Human gate
 #                 in between: open the pull request, or build and check the squash.
@@ -560,6 +572,55 @@ pull-request)
 	update_landed_worktree
 	;;
 squash)
+	# One queue per repo and destination branch on the Mac, held around the whole landing:
+	# the fetch below, the squash built on it, its full check and the push. The lock is a
+	# lockf lock on one file under the Factory root, so the operating system frees it when
+	# the landing's process dies, and a held one makes the next landing wait here. The
+	# landing runs itself under the lock, so the wait happens before any of its work; a
+	# failed push that may succeed on a newer tip exits 75 and the wrapper below puts it
+	# back in the queue once.
+	queue_file=$HOME/.local/share/factory/land-queues/$repo/$base.lock
+	mkdir -p "$(dirname "$queue_file")"
+	# Only the wrapper below may say this landing already holds the queue, and it proves
+	# it by this process's parent: lockf, holding this branch's lock file. A shell that
+	# happens to carry the queued marker (a Run that spawned a landing, a stray export)
+	# has no such parent, so it still waits its turn instead of slipping past a queue
+	# the first landing holds. (A lock probe cannot prove it: a BSD lock is per-process,
+	# so the child could never re-take its parent's lock even when the parent held it
+	# rightly, and a token file two wrappers share would race the same way.)
+	queued_marker=${FACTORY_LAND_QUEUED:-}
+	unset FACTORY_LAND_QUEUED
+	queued=
+	if [ -n "$queued_marker" ]; then
+		parent_cmd=$(ps -o command= -p "$PPID" 2>/dev/null || true)
+		case $parent_cmd in
+		*lockf*"$queue_file"*) queued=1 ;;
+		esac
+	fi
+	if [ -z "$queued" ]; then
+		command -v lockf >/dev/null 2>&1 || refuse "the landing queue needs lockf, which is not on PATH"
+		# The arguments were shifted away by the parsing above, so the child is given the
+		# landing this one resolved: the same flags and the branch already settled.
+		set --
+		[ -z "$hold" ] || set -- "$@" --hold
+		[ -z "$keep_branch" ] || set -- "$@" --keep-branch
+		[ -z "$factory_land" ] || set -- "$@" --factory-land
+		[ -z "$landing_title" ] || set -- "$@" --title "$landing_title"
+		set -- "$@" --base "$base"
+		queue_attempt=1
+		while :; do
+			queue_status=0
+			FACTORY_LAND_QUEUED=1 FACTORY_LAND_ATTEMPT=$queue_attempt lockf -k "$queue_file" "$0" "$@" || queue_status=$?
+			[ "$queue_status" -eq 75 ] || exit "$queue_status"
+			queue_attempt=$((queue_attempt + 1))
+			[ "$queue_attempt" -le 2 ] || exit 1
+		done
+	fi
+	queue_attempt=${FACTORY_LAND_ATTEMPT:-1}
+	# The marker is read once and taken out of the environment, so nothing this landing
+	# starts -- its check, a git hook, the project's AFTER_LAND -- can enter the queue as
+	# if it already held it.
+	unset FACTORY_LAND_QUEUED FACTORY_LAND_ATTEMPT
 	# The squash is built on origin's tip, fetched here, never on the main checkout's local
 	# base branch: that branch moves only when somebody pulls, so a landing since the last
 	# pull leaves it behind, and a squash built on it is refused at the push as a
@@ -573,7 +634,9 @@ squash)
 	git rev-parse --verify -q "$base_commit" >/dev/null || refuse "there is no $base branch to land on"
 	# The tip the squash is built on, read once here while it is the fetched tip: the push
 	# below names it as its expected old value, so a base that moves after this read is
-	# refused, never overwritten (fac-as77.118).
+	# refused, never overwritten (fac-as77.118). A landing that goes back in the queue
+	# after a failed push is restarted under the lock above, so it reads the tip again
+	# and its squash, its check and its push all name the newer tip it then builds on.
 	base_tip=$(git rev-parse "$base_commit")
 	[ -n "$(git rev-list "$base_tip..HEAD")" ] || refuse "the Run made no commits to land"
 
@@ -666,22 +729,50 @@ squash)
 		printf '%s\n' "$held"
 		exit 0
 	fi
-	# The push names the tip it built on as the expected old value, so a base that changed
-	# in any way since it was read — rewound to an ancestor included, which a plain push
-	# takes as a fast-forward — is refused rather than overwritten, and the approval stays
-	# unused (fac-as77.118). Git's own rejection decides which sentence refuses it: only a
-	# lease rejection, which git reports as "(stale info)", is a base that changed after it
-	# was fetched. Any other failure — a hook declining the push, branch protection, a
-	# network loss, a repo with no origin to push to — carries git's own reason instead,
-	# taken by git_failure_reason above, so a base that never moved is never blamed for
-	# one (fac-as77.118, fac-as77.77).
+	# The push names the tip it built on as the expected old value, so a destination that
+	# changed in any way since it was read — rewound to an ancestor included, which a plain
+	# push takes as a fast-forward — is refused rather than overwritten (fac-as77.118).
+	# After a failed push the destination's tip is read back
+	# from origin, and what it did decides what happens next, in this one place:
+	# a rewound or rewritten destination (the tip this landing read is no ancestor of the
+	# tip now there) is reported at once in one plain sentence and never landed on, so a
+	# landing never undoes a rewind by going back in; a destination that only moved on
+	# releases the queue and goes back in once, to be rebuilt and checked on the newer
+	# tip, then reports if it moves again; a push refused with the destination still where
+	# it was read does the same once, then reports carrying git's own reason from
+	# git_failure_reason, so a base that never moved is never blamed for another failure
+	# (fac-as77.118, fac-as77.77); and where origin itself cannot be read back, no move
+	# can be proven, so the push is reported at once, carrying git's reason — or, where
+	# git reported the lease itself as "(stale info)", naming the changed base.
 	if ! push_out=$(git -C "$tmp/tree" push -q origin --force-with-lease="refs/heads/$base:$base_tip" "HEAD:refs/heads/$base" 2>&1); then
+		push_reason=$(git_failure_reason "$push_out")
+		moved_to=
+		destination_read=
+		if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null; then
+			destination_read=1
+			moved_to=$(git rev-parse --verify -q "refs/remotes/origin/$base" || true)
+		fi
+		if [ -n "$destination_read" ] && { [ -z "$moved_to" ] || ! git merge-base --is-ancestor "$base_tip" "$moved_to" 2>/dev/null; }; then
+			fail "$push_out" "$base changed after it was fetched: it was rewound or rewritten while the landing was checked, so the squash was not pushed and nothing was landed"
+		fi
+		moved_on=
+		if [ -n "$moved_to" ] && [ "$moved_to" != "$base_tip" ]; then moved_on=1; fi
+		if [ -n "$destination_read" ] && [ "$queue_attempt" -lt 2 ]; then
+			if [ -n "$moved_on" ]; then
+				printf 'land: %s moved on while the landing was checked, so the landing goes back in the queue once\n' "$base" >&2
+			else
+				printf 'land: the push to %s was refused, so the landing goes back in the queue once\n' "$base" >&2
+			fi
+			exit 75
+		fi
+		if [ -n "$moved_on" ]; then
+			refuse "$base moved again while the landing was checked, so it was not pushed"
+		fi
 		case $push_out in
 		*"(stale info)"*)
 			fail "$push_out" "$base changed after it was fetched, so the squash was not pushed and nothing was landed"
 			;;
 		esac
-		push_reason=$(git_failure_reason "$push_out")
 		if [ -n "$push_reason" ]; then
 			fail "$push_out" "the squash was not pushed to $base: $push_reason"
 		fi

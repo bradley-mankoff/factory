@@ -29,7 +29,9 @@ type Mac = {
 	// The file the stand-in gh reads a stale pull request head from, when a test writes one
 	// there: the head GitHub serves for the first few reads after a push (fac-mre8.21).
 	ghStaleHead: string;
-	// The environment bin/land runs with, for a test that starts it itself to signal it mid-run.
+	// The environment every landing from this Mac gets, so a test can land from another
+	// worktree of the same repo with the same Profile, check and remote, and a test that
+	// starts bin/land itself to signal it mid-run runs it with this environment.
 	env: NodeJS.ProcessEnv;
 	land: (args?: Array<string>, envOverrides?: Record<string, string | null>) => { status: number | null; stdout: string; stderr: string };
 };
@@ -471,6 +473,107 @@ const recheckPasses = (mac: Mac, check: string, env: Record<string, string>) => 
 /** What a stub check command wrote to its log, or nothing when it never ran. */
 const checkLog = (log: string): string => (existsSync(log) ? readFileSync(log, "utf8") : "");
 
+/** Waits until a condition holds, then gives up loudly: a landing that never reaches it fails the test. */
+const waitUntil = (condition: () => boolean, what: string): void => {
+	for (let attempt = 0; attempt < 200; attempt++) {
+		if (condition()) {return;}
+
+		execFileSync("sleep", ["0.05"]);
+	}
+
+	throw new Error(`waited for ${what} and it never happened`);
+};
+
+/**
+ * Starts bin/land from one worktree and gives back a promise of how it ended, so two
+ * landings can run at once: spawnSync would run them one after the other and hide a race.
+ */
+const startLanding = (
+	mac: Mac,
+	worktree: string,
+	envOverrides: Record<string, string> = {},
+): Promise<{ status: number | null; stdout: string; stderr: string }> => {
+	const child = spawn(join(root, "bin", "land"), [], { cwd: worktree, env: { ...mac.env, ...envOverrides } });
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+	child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+
+	return new Promise((resolve) => {
+		child.on("close", (status) => resolve({ status, stdout, stderr }));
+	});
+};
+
+/** A second Run's worktree in the same repo, on its own branch cut from the base, with one commit. */
+const secondRunWorktree = (mac: Mac, branch: string, base: string, file: string, content: string): string => {
+	const worktree = join(mac.dir, branch);
+	execFileSync("git", ["-C", mac.main, "worktree", "add", "-q", "-b", branch, worktree, base]);
+	writeFileSync(join(worktree, file), content);
+	execFileSync("git", ["-C", worktree, "add", file]);
+	execFileSync("git", ["-C", worktree, "commit", "-qm", `Add ${file}`]);
+
+	return worktree;
+};
+
+/** A clone beside the bare remote that a check can push a commit from, standing in for another writer. */
+const concurrentWriter = (mac: Mac, branch: string): string => {
+	const clone = join(mac.dir, `writer-${branch.replaceAll("/", "-")}`);
+	execFileSync("git", ["clone", "-q", mac.remote, clone]);
+	execFileSync("git", ["-C", clone, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", clone, "config", "user.email", "factory-test@example.invalid"]);
+	execFileSync("git", ["-C", clone, "checkout", "-q", branch]);
+
+	return clone;
+};
+
+/**
+ * Two landings started at once onto one branch of one repo, checked through the queue:
+ * the first check holds the queue open until the test lets it go, the second landing is
+ * started meanwhile, and both must land, the second on top of the first and checked on
+ * that combination. Without the queue both would read the same tip and one push would
+ * fail, so the test fails at the second landing's status. The second landing may be
+ * given extra environment, for a test whose second landing arrives already marked
+ * as queued.
+ */
+const assertTwoLandingsQueue = async (mac: Mac, base: string, secondLandingEnv: Record<string, string> = {}): Promise<void> => {
+	const release = join(mac.dir, "release");
+	const started = join(mac.dir, "started");
+	const log = join(mac.dir, "check.log");
+	const check = join(mac.dir, "check.sh");
+	writeFileSync(
+		check,
+		`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\nif [ ! -e "$RELEASE" ]; then\n\t: > "$STARTED"\n\twhile [ ! -e "$RELEASE" ]; do sleep 0.05; done\nfi\n`,
+		{ mode: 0o755 },
+	);
+	const second = secondRunWorktree(mac, "run-2", base, "second.txt", "second landing\n");
+	const secondArtifacts = join(mac.dir, "artifacts-2");
+	mkdirSync(secondArtifacts, { recursive: true });
+	const firstLanding = startLanding(mac, mac.run, { FACTORY_CHECK: check, CHECK_LOG: log, RELEASE: release, STARTED: started });
+	waitUntil(() => existsSync(started), "the first landing's check to start");
+
+	const secondLanding = startLanding(mac, second, {
+		FACTORY_CHECK: check,
+		CHECK_LOG: log,
+		RELEASE: release,
+		STARTED: started,
+		ARTIFACTS_DIR: secondArtifacts,
+		...secondLandingEnv,
+	});
+
+	execFileSync("sleep", ["0.2"]);
+	writeFileSync(release, "");
+	const [firstResult, secondResult] = await Promise.all([firstLanding, secondLanding]);
+	assert.equal(firstResult.status, 0, firstResult.stderr || firstResult.stdout);
+	assert.equal(secondResult.status, 0, secondResult.stderr || secondResult.stdout);
+	const checked = checkLog(log).trim().split("\n");
+	assert.equal(checked.length, 2, "each landing ran its check once");
+	const [firstChecked, secondChecked] = checked;
+	execFileSync("git", ["-C", mac.remote, "merge-base", "--is-ancestor", firstChecked, secondChecked]);
+	assert.equal(ref(mac, base), secondChecked, "the second landing's checked commit is the destination's tip");
+	assert.equal(fileAt(mac, base, "squash.txt"), "landed by the Run, refined\n", "the first landing's work is still there");
+	assert.equal(fileAt(mac, base, "second.txt"), "second landing\n", "the second landing's work is there");
+};
+
 void test("under the squash landing a Run's commits are squashed onto the Project Manager's branch and pushed, with no pull request", () => {
 	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
 
@@ -654,6 +757,125 @@ void test("an Epic branch the Profile protects is still refused, and nothing mov
 		assert.equal(ref(mac, "fac-9-three-tiers"), before, "the Epic branch does not move");
 		assert.equal(ghCalls(mac), "", "no gh pull request command runs");
 		assert.match(landingNote(mac), /^refused to land: .*myrepo/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("two landings started at once onto one destination land one after the other, the second on the first and checked on that combination", async () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		await assertTwoLandingsQueue(mac, "pm/branch");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("Bead landings onto an Epic branch wait in the same queue, so two land one after the other", async () => {
+	const mac = makeMac({
+		profile: shippedProfile(),
+		repo: "myrepo",
+		base: "fac-9-three-tiers",
+		epicBranch: "fac-9-three-tiers",
+		projectLanding: "pull-request",
+	});
+
+	try {
+		await assertTwoLandingsQueue(mac, "fac-9-three-tiers");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a destination rewound during the squash check is never overwritten: the push fails and the branch stays rewound", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const ancestor = ref(mac, "pm/branch");
+		writeFileSync(join(mac.main, "later.txt"), "later work\n");
+		execFileSync("git", ["-C", mac.main, "add", "later.txt"]);
+		execFileSync("git", ["-C", mac.main, "commit", "-qm", "Later work"]);
+		execFileSync("git", ["-C", mac.main, "push", "-q", "origin", "main:pm/branch"]);
+		const read = ref(mac, "pm/branch");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(check, `#!/bin/sh\ngit -C "$REMOTE" update-ref refs/heads/pm/branch "$REWIND_TO"\n`, { mode: 0o755 });
+
+		const result = mac.land([], { FACTORY_CHECK: check, REWIND_TO: ancestor });
+
+		assert.notEqual(result.status, 0, "the landing fails when the destination was rewound");
+		assert.equal(ref(mac, "pm/branch"), ancestor, "the destination stays rewound");
+		assert.match(result.stderr, /pm\/branch changed after it was fetched/);
+		assert.match(result.stderr, /was rewound or rewritten/);
+		assert.match(result.stderr, /not pushed/);
+		assert.notEqual(read, ancestor, "the tip the landing read was a later commit than the rewind");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a destination moved by another push during the check is not overwritten: the landing goes back in once and lands on the newer tip", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const writer = concurrentWriter(mac, "pm/branch");
+		const moved = join(mac.dir, "moved");
+		const log = join(mac.dir, "check.log");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\nif [ ! -e "$MOVED" ]; then\n\t: > "$MOVED"\n\techo moved >> "$WRITER/mover.txt"\n\tgit -C "$WRITER" add mover.txt\n\tgit -C "$WRITER" commit -q -m "Another push moved the destination"\n\tgit -C "$WRITER" push -q origin pm/branch\nfi\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.land([], { FACTORY_CHECK: check, CHECK_LOG: log, MOVED: moved, WRITER: writer });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const checked = checkLog(log).trim().split("\n");
+		assert.equal(checked.length, 2, "the landing checked twice: before the move and again on the newer tip");
+		const [firstChecked, secondChecked] = checked;
+		const writerTip = execFileSync("git", ["-C", writer, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.notEqual(firstChecked, secondChecked);
+		execFileSync("git", ["-C", mac.remote, "merge-base", "--is-ancestor", writerTip, secondChecked]);
+		assert.equal(ref(mac, "pm/branch"), secondChecked, "the newer tip carries the landing");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a push that keeps failing goes back in once, reports in one plain sentence, and releases the queue", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const writer = concurrentWriter(mac, "pm/branch");
+		const log = join(mac.dir, "check.log");
+		const check = join(mac.dir, "check.sh");
+		writeFileSync(
+			check,
+			`#!/bin/sh\ngit rev-parse HEAD >> "$CHECK_LOG"\ngit -C "$WRITER" pull -q --rebase origin pm/branch\necho moved >> "$WRITER/mover.txt"\ngit -C "$WRITER" add mover.txt\ngit -C "$WRITER" commit -q -m "Another push moved the destination"\ngit -C "$WRITER" push -q origin pm/branch\n`,
+			{ mode: 0o755 },
+		);
+
+		const result = mac.land([], { FACTORY_CHECK: check, CHECK_LOG: log, WRITER: writer });
+
+		assert.notEqual(result.status, 0, "the landing fails when the destination keeps moving");
+		assert.match(result.stderr, /land: pm\/branch moved again while the landing was checked, so it was not pushed/);
+		assert.equal(checkLog(log).trim().split("\n").length, 2, "it went back in exactly once");
+		const writerTip = execFileSync("git", ["-C", writer, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.equal(ref(mac, "pm/branch"), writerTip, "the destination stays at the other writer's tip");
+		const later = mac.land([], { FACTORY_CHECK: "true" });
+		assert.equal(later.status, 0, later.stderr || later.stdout);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a landing that arrives already marked as queued still waits its turn in the queue", async () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		await assertTwoLandingsQueue(mac, "pm/branch", { FACTORY_LAND_QUEUED: "1" });
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
