@@ -87,6 +87,10 @@ that work to answer: a second pass that changes nothing, on a branch that alread
 from its base, does not end at work-finished, because `bin/work-finished` spends the
 changed-files failure and the reviews run on the work as committed (fac-as77.103).
 
+## Maintainer checks
+
+When `skills/grilling/SKILL.md` changes, a Factory maintainer runs `scripts/grilling-check` from the Factory repo (it is not installed) before landing the change. It calls real models, so the full check never runs it; the script's opening comment says what it proves (fac-as77.94.2).
+
 ## Checks
 
 Each AI node can be held to checks that run when its agent tries to finish; a failing check sends the agent back with its message, at most twice (Flows, fac-qpv.3). A Workflow lists a node's checks in `flows/<name>` beside its YAML, one per line, and the node's prompt begins with `$prompts.output.marker_<name>`, which the `prompts` node prints when given the Workflow's folder; that key spells the file's dashes as underscores, so `flows/look-a` is `marker_look_a`. That node reads the Workflow's YAML and fails, naming the file, when a flows file names no node or a prompt asks for a marker no flows file produces, so a mismatch stops the Run before an unchecked agent starts (fac-wtw). The checks, each one job with no conditions: `changed-files`, `no-changes`, `file-exists <path>` (worktree, or relative to the Run's artifacts), `check-passes`, `closing-account`. Assign only the checks that fit the node: a build's work node `changed-files`, `check-passes`, `closing-account`; a research node its findings file and `no-changes`. A build runs `work-finished` after its checks, so failed checks end the Run before the reviews. A Workflow is the one place a node's checks live: when a Bead's definition of done differs from its Workflow's checks, fork the Workflow with that node's `flows/` file and start the Run on the fork; a Bead never restates them.
