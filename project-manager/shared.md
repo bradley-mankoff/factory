@@ -22,8 +22,9 @@ No Manager works until every role the Factory uses has at least one model in the
 
 The roles, and what each runs:
 
-- `pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics, and the Epic Owner, which plans one Epic and opens its Epic Manager.
+- `pm`: the Project Manager, which routes new work, plans only an Epic with no Owner and opens its Epics.
 - `em`: an Epic Manager, which builds one Epic's Beads.
+- `eo`: an Epic Owner, which plans one Epic and opens its Epic Manager.
 - `gm`: the GM, which looks after the whole Mac: the roadmap, the Asks and which Managers are set going.
 - `work`: the work and task nodes that build each Bead.
 - `spec-review`: the review that checks a Run did what its Bead asked.

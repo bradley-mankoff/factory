@@ -1187,16 +1187,16 @@ esac
 	);
 
 	// The files archon-bar reads a node's model from, under the scratch home: the
-	// Chains file (work falls back from DeepSeek to Claude Haiku; spec-review runs
-	// Claude Opus), Archon's config naming each Workflow alias's Chain, the Workflow
+	// Chains file (work falls back from DeepSeek to Claude Sonnet 5.6; spec-review runs
+	// Claude Opus 5.6), Archon's config naming each Workflow alias's Chain, the Workflow
 	// definition naming the spec node's alias, and the pi session whose last
-	// assistant reply answered run-1's work node on Claude Haiku.
+	// assistant reply answered run-1's work node on Claude Sonnet 5.6.
 	writeFileSync(join(home, ".config", "factory", "chains.json"), `${JSON.stringify({
 		work: [
 			{ model: "opencode-go/deepseek-v4.1-flash", thinking: "max" },
-			{ model: "claude-bridge/claude-haiku-5-5", thinking: "high" },
+			{ model: "claude-bridge/claude-sonnet-5-6", thinking: "high" },
 		],
-		"spec-review": [{ model: "claude-bridge/claude-opus-5-5", thinking: "high" }],
+		"spec-review": [{ model: "claude-bridge/claude-opus-5-6", thinking: "high" }],
 	})}\n`);
 	const archonHome = join(home, ".local", "share", "factory", "archon");
 	mkdirSync(join(archonHome, "workflows", "factory", "factory-build-gated"), { recursive: true });
@@ -1210,7 +1210,7 @@ esac
 	writeFileSync(join(sessionFolder, "2026-01-01T00-00-00_sessA1.jsonl"), `${[
 		JSON.stringify({ type: "message", message: { role: "user", content: "work" } }),
 		JSON.stringify({ type: "message", message: { role: "assistant", provider: "opencode-go", model: "deepseek-v4.1-flash" } }),
-		JSON.stringify({ type: "message", message: { role: "assistant", provider: "claude-bridge", model: "claude-haiku-5-5" } }),
+		JSON.stringify({ type: "message", message: { role: "assistant", provider: "claude-bridge", model: "claude-sonnet-5-6" } }),
 	].join("\n")}\n`);
 
 	mac = {
@@ -1664,12 +1664,12 @@ void describe("the page data", { concurrency: 1 }, () => {
 		// The Run's node tree in Workflow order, each node with its state, the duration
 		// archon-bar shows (a finished node's fixed time, a running node's time so
 		// far, nothing for one not reached) and its model: the work node shows the
-		// model that answered it (Claude Haiku, the work Chain's second seat), the
+		// model that answered it (Claude Sonnet 5.6, the work Chain's second seat), the
 		// running checks node shows its Chain's first choice, and the unreached spec
 		// node shows its role's first choice through the Workflow's alias.
 		assert.equal(running.run.nodes.length, 4);
 		assert.deepEqual(running.run.nodes[0], { id: "bead", state: "completed", duration: "5s", model: null });
-		assert.deepEqual(running.run.nodes[1], { id: "work", state: "completed", duration: "1m", model: "Claude Haiku 5.5 \u00b7 high" });
+		assert.deepEqual(running.run.nodes[1], { id: "work", state: "completed", duration: "1m", model: "Claude Sonnet 5.6 \u00b7 high" });
 		const checks = running.run.nodes[2];
 		assert.equal(checks?.id, "checks");
 		assert.equal(checks?.state, "running");
@@ -1677,7 +1677,7 @@ void describe("the page data", { concurrency: 1 }, () => {
 		assert.match(checks?.duration ?? "", /^(\d+s|\d+m|\d+h(\d+m)?)$/, "a running node's duration is its time so far, in the bar's one format");
 
 		assert.ok(durationSeconds(checks?.duration ?? "0s") >= 30, "and at least the thirty seconds the fixture node has been running");
-		assert.deepEqual(running.run.nodes[3], { id: "spec", state: "pending", duration: null, model: "Claude Opus 5.5 \u00b7 high" });
+		assert.deepEqual(running.run.nodes[3], { id: "spec", state: "pending", duration: null, model: "Claude Opus 5.6 \u00b7 high" });
 	});
 	});
 
@@ -1964,7 +1964,7 @@ const openedBead: HubBead = {
 		id: "run-1",
 		status: "running",
 		nodes: [
-			{ id: "work", state: "completed", duration: "1m", model: "Claude Haiku 5.5 \u00b7 high" },
+			{ id: "work", state: "completed", duration: "1m", model: "Claude Sonnet 5.6 \u00b7 high" },
 			{ id: "checks", state: "running", duration: "30s", model: "DeepSeek V4.1 Flash \u00b7 max" },
 		],
 	},
@@ -2021,7 +2021,7 @@ void describe("the page in the browser stand-in", { concurrency: 8 }, () => {
 		assert.equal(beadSection.children[0]?.textContent ?? "", "Running bead \u00b7 in progress", "a Bead starts collapsed to its title and state");
 		assert.equal(beadSection.open, false, "a Bead starts closed");
 		const treeText = Array.from(beadSection.children).map((child) => child.textContent).join("\n");
-		assert.match(treeText, /work \u00b7 completed \u00b7 1m \u00b7 Claude Haiku 5.5 \u00b7 high/, "each node shows its state, duration and model");
+		assert.match(treeText, /work \u00b7 completed \u00b7 1m \u00b7 Claude Sonnet 5.6 \u00b7 high/, "each node shows its state, duration and model");
 		assert.match(treeText, /checks \u00b7 running \u00b7 30s \u00b7 DeepSeek V4.1 Flash \u00b7 max/);
 		const rendered = Array.from(beadSection.children).map((child) => child.innerHTML).join("\n");
 		assert.match(rendered, /<h1>Heading<\/h1>/, "the Bead's Markdown heading renders as one");

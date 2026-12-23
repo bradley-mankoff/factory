@@ -107,19 +107,23 @@ profile=$config/profile
 # match both sets.
 archon_version=0.19.0
 build_pi_version=1.9.0
-manager_pi_version=1.10.0
+manager_pi_version=1.11.0
 # One bridge for both Factory pi folders and the Managers' settings: the Factory's fork of
-# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.3-factory.3,
-# which is upstream 0.13.3 plus three commits: one making bundledClaudeExecutable() find the
-# Claude Agent SDK by walking up from its own folder, one giving a bash call that names no
-# timeout 1800 seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2),
-# and one correcting the fork README's bash-timeout sentence to 1800 seconds. The fork
-# exists because Archon 0.19.0 runs Run nodes inside its compiled program, where the stock
-# lookup by bare name fails and every Claude call falls to the next model. Drop the fork for
-# upstream when upstream fixes it (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
-# Upstream 0.13.3 needs pi >=1.5.1 with no ceiling, so the fork runs under both the build
-# set's pi 1.9.0 and the Managers' 1.10.0.
-bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
+# pi-claude-bridge, github.com/bradley-mankoff/pi-claude-bridge at tag v0.13.4-factory.2,
+# which is upstream 0.13.4 plus five commits: one making bundledClaudeExecutable() find the
+# Claude Agent SDK by walking up from its own folder, one putting the original maintainer's
+# name at the top of the fork README, one giving a bash call that names no timeout 1800
+# seconds under a Claude model instead of Claude Code's 120 (fac-as77.100.2), one correcting
+# the fork README's bash-timeout sentence to 1800 seconds, and one adding the bridge's two
+# GATED_MODELS 5.6 clones, Opus 5.6 cloned from Opus 5.5 and Sonnet 5.6 from Sonnet 5.5, so
+# Run agents on the build set's pi 1.9.0 list both beside the Managers' pi 1.11.0, whose
+# catalog lists them itself. The fork exists because Archon 0.19.0 runs Run nodes inside
+# its compiled program, where the stock lookup by bare name fails and every Claude call
+# falls to the next model. Drop the fork for upstream when upstream fixes it
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9). Upstream 0.13.4 needs pi
+# >=1.5.1 with no ceiling, so the fork runs under both the build set's pi 1.9.0 and the
+# Managers' 1.11.0.
+bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.2
 # The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
 # @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan
 # through Google's own agy program. It goes into the Managers' pi folder only:
@@ -127,7 +131,7 @@ bridge=git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.3-factory.3
 # every agy command would run twice (fac-as77.99.1). It is pinned exactly, like
 # the web search, so pi update --extensions cannot move it, and it sits outside
 # both version sets because its release moves on its own. Its peer range is
-# pi ^1.9.0, which fits the Managers' 1.10.0. 1.23.12 is the release pi-chains
+# pi ^1.9.0, which fits the Managers' 1.11.0. 1.23.12 is the release pi-chains
 # supports (its quota wording is checked against that release), and the first
 # carrying both start-up warning fixes: 1.23.9 silences the duplicate
 # auth-metadata warning, and 1.23.12 checks for the sign-in marker a keychain
@@ -144,7 +148,7 @@ web_search=pi-web-access@0.48.0
 bdui_version=0.12.6
 # The image resize a Run's agents read through (fac-61pv): pi resizes every image it reads
 # with Photon, whose code loads photon_rs_bg.wasm from its own folder. Both the build set's
-# pi 1.9.0 and the Manager set's pi 1.10.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
+# pi 1.9.0 and the Manager set's pi 1.11.0 pin @silvia-odwyer/photon-node 0.3.4 exactly, so
 # install copies that file from the Factory's own pi to beside the pi provider program,
 # where pi's fallback finds it, and Runs see images because install places this file.
 photon_version=0.3.4

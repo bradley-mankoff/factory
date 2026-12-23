@@ -284,6 +284,9 @@ void test("the setup skill routes every guided choice to the step that owns it, 
 	const text = installedSkill("setup");
 	assert.match(text, /~\/\.config\/factory\/chains\.json/, "the skill names the one file that sets the models");
 	assert.ok(text.includes("scripts/setup models --yes --edit"), "the skill runs the guided edit command");
+	assert.match(text, /[Tt]he ten roles are/, "the skill names all ten Factory roles");
+	assert.ok(text.includes("`eo`"), "the skill names the Epic Owner's eo role among them");
+	assert.doesNotMatch(text, /each Epic Owner runs on this role too/, "the skill no longer puts the Epic Owner on the pm role");
 
 	for (const command of [
 		"scripts/setup models --yes",

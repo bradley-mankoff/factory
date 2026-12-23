@@ -18,6 +18,7 @@ import type { Mac } from "./fixtures/install-mac.ts";
 const testChains = {
 	pm: [{ model: "test-provider/pm-model", thinking: "high" }],
 	em: [{ model: "test-provider/em-model", thinking: "medium" }],
+	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
 	"spec-review": [{ model: "test-provider/spec-model", thinking: "medium" }],
@@ -28,7 +29,7 @@ const testChains = {
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -253,12 +254,16 @@ void test("the models step without a yes explains each role with its model, name
 		assert.notEqual(result.status, 0, "without a yes the step changes nothing");
 		const printed = result.stdout;
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"),
 			"the Project Manager's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("em: builds one Epic, starting its Runs (test-provider/em-model at medium)"),
 			"the Epic Manager's role and model are one line",
+		);
+		assert.ok(
+			printed.includes("eo: plans one Epic and starts its Epic Manager (test-provider/eo-model at low)"),
+			"the Epic Owner's role and model are one line",
 		);
 		assert.ok(
 			printed.includes("gm: looks after the whole Mac: admin, the roadmap and questions about the Factory (test-provider/gm-model at low)"),
@@ -325,6 +330,7 @@ void test("the models step asks for each role's models, offers only the models t
 		const answers = [
 			"1 high",
 			"test-provider/beta-model medium",
+			"1 low",
 			"2 low",
 			"test-provider/alpha-model max",
 			"1 medium",
@@ -346,6 +352,7 @@ void test("the models step asks for each role's models, offers only the models t
 			{ schema: "bar-config/1", values: { roles: factoryRoles.map((name) => ({ name })) } },
 			{ schema: "bar-config/1", values: { "chain.pm": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/beta-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.spec-review": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
@@ -390,7 +397,7 @@ void test("a blank answer at the models step keeps the role's whole Chain and wr
 		signIn(mac);
 		const standin = makeChainsConfigStandin(mac, currentState());
 		const printed = runModelsAsking(mac, standin, ["", "1 medium", ...Array(factoryRoles.length - 2).fill("")].join("\n") + "\n");
-		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
+		assert.ok(printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
 		assert.deepEqual(setDocuments(standin), [
 			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 		], "only the role the person answered for is written");
@@ -414,7 +421,7 @@ void test("an answer at the models step names a role's models in order and repla
 			"the Chain the person is replacing is shown whole before they answer",
 		);
 		assert.ok(
-			printed.includes("pm: routes new work and plans any Epic with no Owner; each Epic Owner runs on this role too (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
+			printed.includes("pm: routes new work and plans any Epic with no Owner (test-provider/beta-model at medium, then test-provider/alpha-model at high)"),
 			"the written Chain is shown in the order the person typed it",
 		);
 		assert.deepEqual(setDocuments(standin), [
@@ -735,6 +742,7 @@ void test("SETUP.md sends an unsigned-in person to pi's own /login, points at th
 	assert.ok(guide.includes("scripts/setup models --yes --edit"), "SETUP.md offers to open that file");
 	assert.match(guide, /ships no models/, "SETUP.md says install ships no models");
 	assert.match(guide, /asks.*each role's models|each role's models.*asks/, "SETUP.md says setup asks for each role's models");
+	assert.match(guide, /ten Factory roles[\s\S]{0,160}the Epic Owner,/, "SETUP.md lists the Epic Owner among the ten Factory roles it asks for");
 	assert.match(guide, /links that sign-in/, "SETUP.md says a later sign-in reaches the Factory's folders");
 });
 

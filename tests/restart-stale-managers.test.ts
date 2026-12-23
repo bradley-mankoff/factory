@@ -56,6 +56,12 @@ const selectorDialog = `${"─".repeat(40)}\n\n Which voice?\n\n → Warm and pl
 /** Pi's main editor holding a person's half-typed draft between two rules. */
 const draftInEditor = `${"─".repeat(40)}\na half-typed draft\n${"─".repeat(40)}\n`;
 
+/** Pi's main editor empty between two rules, with pi's footer usage line below it: the percent sign sits inside the last line ("13% resets Sun"), not at a shell prompt. */
+const emptyEditorWithUsageFooter = `${"─".repeat(40)}\n\n${"─".repeat(40)}\n13% resets Sun\n`;
+
+/** A draft typed at a shell prompt: the prompt symbol leads the last nonempty line, with the draft after it. */
+const draftAtShellPrompt = `$ a half-typed command\n`;
+
 /** Stand-ins for the system's other edges: bd answers show and list from a scratch Beads state;
  * ps answers a process start time from a fixture, as macOS `ps -o lstart=` prints it. The herdr
  * stand-in is the shared tests/fixtures/herdr-stand-in.ts (fac-as77.127.4). */
@@ -361,6 +367,41 @@ void test("a stale pane with typed text in its editor is left alone, naming the 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a pane holding a draft");
 	assert.match(result.stdout, /^left-alone\tem-repo-fac-99\t.*typed text/m, `the output names the typed text: ${result.stdout}`);
+});
+
+void test("a stale pane whose pi editor is empty and whose footer shows a usage percentage restarts on its own conversation, not left alone for typed text", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", stale);
+	m.addPidRecord(7206, stale);
+	m.setForeground("w1:p1", "pi", 7206);
+	m.setRead("w1:p1", emptyEditorWithUsageFooter);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const runs = m.paneRuns();
+	assert.equal(runs.length, 2, `the pane is quit and then started: ${runs.join("; ")}`);
+	assert.ok(runs[0]?.endsWith("/quit"), `the quit is typed first: ${runs[0]}`);
+	assert.ok(runs[1]?.includes(session), `the start carries the pane's own conversation: ${runs[1]}`);
+	assert.match(result.stdout, /^restarted\tpm-repo\tpm/m, `the output names the restart, not typed text: ${result.stdout}`);
+});
+
+void test("a stale pane with a draft typed at a shell prompt is left alone, naming the typed text as the reason", () => {
+	const m = makeMachine();
+	const stale = m.cutoff - 7200;
+	const session = m.addSession(m.project, "2026-12-20T01-00-00-000Z_pm-session.jsonl", "work on the project", stale);
+	m.addPidRecord(7207, stale);
+	m.setForeground("w1:p1", "pi", 7207);
+	m.setRead("w1:p1", draftAtShellPrompt);
+	m.setPanes([managerPane({ pane_id: "w1:p1", label: "pm-repo", cwd: m.project, agent_session: { value: session } })]);
+
+	const result = m.run();
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(m.paneRuns(), [], "no quit and no start reaches a pane holding a shell draft");
+	assert.match(result.stdout, /^left-alone\tpm-repo\t.*typed text/m, `the output names the typed text: ${result.stdout}`);
 });
 
 void test("a blocked stale pane is left alone, naming its blocked status as the reason", () => {
