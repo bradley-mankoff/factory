@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { MANAGER_LAUNCH_ENV } from "./fixtures/manager-launch-env.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -239,7 +240,7 @@ function startSession(machine: Machine, pane: string, t: TestContext, extraEnv: 
 	// Run and pane settings this test process inherited never reach the launcher, whose own
 	// files (the scratch Profile) choose instead.
 	if (launch) {
-		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "FACTORY_EM_EPIC", "FACTORY_PM_BRANCH", "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
+		for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", ...MANAGER_LAUNCH_ENV, "PM_MODEL", "EM_MODEL", "GM_MODEL"]) {delete env[key];}
 
 		// The calling shell's live Archon home never reaches the launcher either:
 		// it carries the scratch home inside the machine's temporary HOME, the one

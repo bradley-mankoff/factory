@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -125,13 +126,12 @@ exit 0
 
   delete baseEnv.FACTORY_CHECK;
   delete baseEnv.WORKSPACE;
-  delete baseEnv.FACTORY_PM_BRANCH;
   delete baseEnv.FACTORY_NOTICES_FILE;
   delete baseEnv.FACTORY_ACCUMULATED_FILE;
-  // The calling shell's live Archon home and Epic Manager identity are a
+  // The calling shell's live Archon home and Manager launch identity are a
   // Manager's launch settings, not this test's: the child carries the scratch
   // Archon home below and no inherited Epic (fac-as77.41.1).
-  delete baseEnv.FACTORY_EM_EPIC;
+  stripManagerLaunchEnv(baseEnv);
   delete baseEnv.ARCHON_HOME;
   delete baseEnv.PM_MODEL;
   delete baseEnv.GM_MODEL;

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { makeMac, squashProfile } from "./fixtures/install-mac.ts";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -660,13 +661,13 @@ exit 0
 	);
 
 	delete baseEnv.FACTORY_CHECK;
-	delete baseEnv.FACTORY_EM_EPIC;
-	delete baseEnv.FACTORY_EO_EPIC;
+	// The Manager launch variables name the calling shell's own Manager: a test
+	// that means an Epic Manager or Owner names them itself, over this base.
+	stripManagerLaunchEnv(baseEnv);
 	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
 	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
 	delete baseEnv.ARTIFACTS_DIR;
 	delete baseEnv.WORKFLOW_ID;
-	delete baseEnv.FACTORY_PM_BRANCH;
 	// The calling shell's live Archon home and Notice file never reach em or the
 	// pane it starts start in: the scratch home below is the one a registration
 	// from that start reaches, and start names the scratch pane's Notice file

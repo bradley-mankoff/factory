@@ -12,6 +12,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { logOf, makeMac, squashProfile, stub } from "./fixtures/install-mac.ts";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 /** Where the wrapper sits on a Mac's PATH, the path FactoryClaw calls. */
@@ -28,8 +29,7 @@ const installedWrapper = (mac: Mac): string => join(mac.home, ".local", "share",
 const runWrapper = (mac: Mac, args: Array<string>, overrides: NodeJS.ProcessEnv = {}) => {
 	const env: NodeJS.ProcessEnv = { ...mac.env };
 	delete env.WORKSPACE;
-	delete env.FACTORY_PM_BRANCH;
-	delete env.FACTORY_EM_EPIC;
+	stripManagerLaunchEnv(env);
 	Object.assign(env, overrides);
 
 	return spawnSync(installedWrapper(mac), args, { encoding: "utf8", env });
@@ -1278,8 +1278,7 @@ void test("a starter killed mid-lookup loses no start and blocks nobody behind i
 
 		const victimEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "5" };
 		delete victimEnv.WORKSPACE;
-		delete victimEnv.FACTORY_PM_BRANCH;
-		delete victimEnv.FACTORY_EM_EPIC;
+		stripManagerLaunchEnv(victimEnv);
 		const victim = spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: victimEnv });
 
 		// The victim's holder stands in the queue (its own pid on its entry) while its
@@ -1445,8 +1444,7 @@ void test("a newcomer with unread priorities does not sort ahead of a known wait
 
 		const newcomerEnv = { ...mac.env, ...env, BD_SLOW_SECONDS: "2" };
 		delete newcomerEnv.WORKSPACE;
-		delete newcomerEnv.FACTORY_PM_BRANCH;
-		delete newcomerEnv.FACTORY_EM_EPIC;
+		stripManagerLaunchEnv(newcomerEnv);
 		spawn(installedWrapper(mac), ["workflow", "run", "factory-build", "--detach", "pm-repo · fac-epic.1.1"], { env: newcomerEnv });
 
 		await waitFor(() => entryCount(mac) === 3, "the newcomer's holder stands in the queue");

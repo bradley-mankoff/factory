@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { loadedSkillPaths, writePackage, writeSkill } from "./fixtures/manager-skills.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 
@@ -157,13 +158,10 @@ exit 0
 	// the key and names the branch itself, so a test reads what start did and never one
 	// inherited from the Run that runs it (fac-02k).
 	delete baseEnv.WORKSPACE;
-	delete baseEnv.FACTORY_PM_BRANCH;
-	// A Run an EM started carries the Epic it leads: start would take this test's PM for
-	// that EM, so the test reads a Project Manager start and never the Run's Epic (fac-hotw).
-	delete baseEnv.FACTORY_EM_EPIC;
-	// Likewise a Run an Epic Owner started carries its Epic: start would take this test's
-	// Manager for that Owner, so the test reads a start of its own (fac-as77.81.2).
-	delete baseEnv.FACTORY_EO_EPIC;
+	// A Run an Epic Manager or Epic Owner started carries the Epic it leads and the
+	// branch it leads them on: start would take this test's PM for that Manager, so
+	// the test reads a start of its own and never the Run's Epic (fac-hotw, fac-as77.81.2).
+	stripManagerLaunchEnv(baseEnv);
 	// A Run's shell names its Run; start and em refuse the default herdr server there, and a
 	// test reads the launcher with the stand-in herdr, not the Run that runs it (fac-as77.54).
 	delete baseEnv.ARTIFACTS_DIR;

@@ -14,6 +14,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlink
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { stripManagerLaunchEnv } from "./fixtures/manager-launch-env.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -1462,13 +1463,14 @@ function makeArchonHome(prefix: string) {
 /**
  * The environment for an Archon command in a temporary home, as
  * tests/install-workflows.test.ts runs its own: this Run's Factory settings
- * (LIBRARY, FACTORY_PM_BRANCH) name the live Mac's library and branch, never the
- * temporary home's, so they are struck here; a live run also gets its own HOME.
+ * (LIBRARY and the Manager launch variables) name the live Mac's library, epic
+ * and branch, never the temporary home's, so they are struck here; a live run
+ * also gets its own HOME.
  */
 function archonHomeEnv(home: string, live: boolean): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: home, ARCHON_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", PI_SKIP_VERSION_CHECK: "1" };
 	delete env.LIBRARY;
-	delete env.FACTORY_PM_BRANCH;
+	stripManagerLaunchEnv(env);
 	delete env.DEFAULT_AI_ASSISTANT;
 
 	if (live) {env.HOME = join(home, "home");}
