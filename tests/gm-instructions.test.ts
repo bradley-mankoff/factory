@@ -339,6 +339,8 @@ void test("the GM runs factory spaces --close when the person asks it to tidy up
   assert.match(mayDo, /run `factory spaces --close`/, "it runs factory spaces --close");
   assert.match(mayDo, /closes exactly the spaces `factory spaces` marks CLOSE/, "it closes exactly the CLOSE spaces");
   assert.match(mayDo, /prints how to bring each closed space's Manager back/, "it prints how to bring each closed Manager back");
+  assert.match(mayDo, /dead copy of a Manager.*same label in another space has a live agent.*is CLOSE/i, "a space holding only a dead copy of a Manager running live elsewhere is CLOSE");
+  assert.match(mayDo, /dead copy.*prints where the live Manager runs and no bring-back command/i, "closing a dead copy's space prints where the live Manager runs, never a bring-back command");
 });
 
 void test("the GM offers to tidy herdr spaces whenever factory spaces shows a space to close", () => {

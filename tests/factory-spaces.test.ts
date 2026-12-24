@@ -4,8 +4,9 @@
  * person's spaces without ending a Manager that still has work waiting on it. The
  * seam is the subcommand, run against a temporary HOME naming one scratch project,
  * with stand-ins at the system's edges only: a stand-in herdr first on PATH answering
- * `workspace list` and `pane list` from a fixture and writing down every call (never
- * the real herdr, which finds its socket outside HOME), a stand-in `bd` answering
+ * `workspace list`, `pane list` and `pane process-info` from a fixture and writing
+ * down every call (never the real herdr, which finds its socket outside HOME), a
+ * stand-in `bd` answering
  * from scratch Beads state, a stand-in `archon` answering from scratch Archon
  * state, and a stand-in `pi` that resolves `--session` the way real pi does:
  * a value with a slash is a session file path that must stand, and a bare value
@@ -77,7 +78,7 @@ type Machine = {
 	listRepo: (repoPath: string) => void;
 	beads: (state: BeadsState) => void;
 	archon: (state: ArchonState) => void;
-	herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => void;
+	herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane>; foreground?: Record<string, string> }) => void;
 	run: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
 	/** Runs a printed command in a shell with the stand-ins first on PATH. */
 	runCommand: (command: string) => { status: number | null; stdout: string; stderr: string };
@@ -121,13 +122,23 @@ case "$*" in
 esac
 `;
 
-/** The stand-in herdr: answers the two lists from its fixture files and writes down
- * every call, `workspace close` included, so a test reads what the command asked it to do. */
+/** The stand-in herdr: answers the two lists and `pane process-info` from its fixture
+ * files, refusing process-info for a pane given none, and writes down every call, `workspace close` included, so a test reads what the command asked it to do. */
 const herdrStub = `#!/bin/sh
 printf '%s\\n' "$*" >> "$SPACES_HERDR_LOG"
 case "$1 $2" in
 	"workspace list") cat "$SPACES_HERDR_DIR/workspaces.json" ;;
 	"pane list") cat "$SPACES_HERDR_DIR/panes.json" ;;
+	"pane process-info")
+		pane=""
+		prev=""
+		for arg in "$@"; do
+			if [ "$prev" = "--pane" ]; then pane="$arg"; fi
+			prev="$arg"
+		done
+		file=$(printf '%s' "$pane" | tr ':' '_')
+		if [ -f "$SPACES_HERDR_DIR/process-info/$file.json" ]; then cat "$SPACES_HERDR_DIR/process-info/$file.json"; exit 0; fi
+		echo "herdr: process-info could not be read" >&2; exit 1 ;;
 	"workspace close") printf '{\\"result\\":{}}\\n' ;;
 	*) echo "herdr: unexpected call" >&2; exit 1 ;;
 esac
@@ -290,9 +301,18 @@ const makeMachine = (): Machine => {
 			if (state.fail) {writeFileSync(join(archonDir, "fail"), "fail\n");}
 			else {rmSync(join(archonDir, "fail"), { force: true });}
 		},
-		herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => {
+		herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane>; foreground?: Record<string, string> }) => {
 			writeFileSync(join(herdrDir, "workspaces.json"), `${JSON.stringify({ result: { workspaces: state.workspaces } })}\n`);
 			writeFileSync(join(herdrDir, "panes.json"), `${JSON.stringify({ result: { panes: state.panes } })}\n`);
+
+			const processInfoDir = join(herdrDir, "process-info");
+			rmSync(processInfoDir, { recursive: true, force: true });
+			mkdirSync(processInfoDir, { recursive: true });
+
+			for (const [paneId, foreground] of Object.entries(state.foreground ?? {})) {
+				const file = paneId.split(":").join("_");
+				writeFileSync(join(processInfoDir, `${file}.json`), `${JSON.stringify({ result: { process_info: { foreground_processes: [{ argv0: foreground, pid: 4242 }] } } })}\n`);
+			}
 		},
 		run: (args: Array<string> = ["spaces"]) =>
 			spawnSync(factoryCommand, args, { cwd: home, encoding: "utf8", env }),
@@ -345,14 +365,46 @@ const eoPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
 	});
 
 /** Herdr's sidebar plugin pane: no agent, no label a Manager would carry. */
-const sidebarPane = (machine: Machine): Pane => ({
+const sidebarPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane => ({
 	pane_id: "w1:p9",
 	workspace_id: "w1",
 	tab_id: "w1:t1",
 	label: "Sidebar",
 	agent_status: "unknown",
 	cwd: machine.repo,
+	...overrides,
 });
+
+/** A dead copy of a Project Manager (fac-as77.139.4): herdr names no agent in it, its
+ * agent status is unknown and it holds no session, as the shell-only pm-archon-bar pane
+ * in w4G stood while the live Manager ran pi in w52. */
+const deadPmPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
+	pmPane(machine, {
+		pane_id: "w4G:p1",
+		workspace_id: "w4G",
+		tab_id: "w4G:t1",
+		label: "pm-archon-bar",
+		agent: undefined,
+		agent_status: "unknown",
+		agent_session: undefined,
+		...overrides,
+	});
+
+/** The live Project Manager with the same label in the other space, running pi. */
+const livePmPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
+	pmPane(machine, {
+		pane_id: "w52:p1",
+		workspace_id: "w52",
+		tab_id: "w52:t1",
+		label: "pm-archon-bar",
+		...overrides,
+	});
+
+/** The two archon-bar spaces, w4G holding the dead copy and w52 the live Manager. */
+const archonBarSpaces = (deadFocused = false): Array<Workspace> => [
+	{ workspace_id: "w4G", label: "archon-bar", focused: deadFocused },
+	{ workspace_id: "w52", label: "archon-bar", focused: false },
+];
 
 /** The one unfocused space of the scratch project, holding the panes it is given. */
 const oneSpace = (panes: Array<Pane>) => ({
@@ -787,4 +839,296 @@ void test("a space holding only a sidebar pane is KEEP, with no Manager to close
 
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /KEEP {2}repo \(w1\).*no Factory Manager pane/i, "the reason says no Factory Manager pane is in this space");
+});
+
+// A dead copy (fac-as77.139.4): herdr names no agent in the pane, process-info shows
+// only a shell in its foreground, and the same label runs live in another space. It
+// does not keep its space, because the live Manager holds its work.
+
+void test("a space holding only a dead copy of a Manager running live in another space is CLOSE naming the live Manager's space, and the live space is judged as before", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			sidebarPane(machine, { pane_id: "w4G:p9", workspace_id: "w4G", tab_id: "w4G:t1" }),
+			livePmPane(machine),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w4G\).*\(w52\)/, "the shell-only space is CLOSE and its reason names the live Manager's space");
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w52\)/, "the live idle space is judged as before");
+	assert.equal(machine.herdrCalls().some((call) => call.startsWith("workspace close")), false, "listing spaces closes nothing");
+});
+
+void test("a dead copy's space is CLOSE even when its project has an open Ask and an answered Ask, while the live space is still kept for them", () => {
+	const machine = makeMachine();
+	machine.beads({ openAsks: [{ id: "ask-1" }], answeredAsks: [{ id: "ask-2" }] });
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [deadPmPane(machine), livePmPane(machine)],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w4G\).*\(w52\)/, "the dead copy's open and answered Asks do not keep its space");
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w52\).*open Ask/i, "the live Manager's space is still kept for the open Ask");
+});
+
+void test("a dead copy's space is CLOSE even when its project has a running Run, while the live space is still kept for it", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({ running: [{ id: "run-1" }] });
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [deadPmPane(machine), livePmPane(machine)],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w4G\).*\(w52\)/, "the dead copy's running Run does not keep its space");
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w52\).*running/i, "the live Manager's space is still kept for the running Run");
+});
+
+void test("a dead copy of an Epic Manager is CLOSE even while its Epic is still open, while the live Epic Manager's space is still kept for the open Epic", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "open" } } });
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			emPane(machine, { pane_id: "w4G:p1", workspace_id: "w4G", tab_id: "w4G:t1", agent: undefined, agent_status: "unknown", agent_session: undefined }),
+			emPane(machine, { pane_id: "w52:p1", workspace_id: "w52", tab_id: "w52:t1" }),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w4G\).*\(w52\)/, "the dead Epic Manager's open Epic does not keep its space");
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w52\).*still open/i, "the live Epic Manager's space is still kept for the open Epic");
+});
+
+void test("a dead copy of an Epic Owner is CLOSE even while its Epic is still open", () => {
+	const machine = makeMachine();
+	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "open" } } });
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			eoPane(machine, { pane_id: "w4G:p1", workspace_id: "w4G", tab_id: "w4G:t1", agent: undefined, agent_status: "unknown", agent_session: undefined }),
+			eoPane(machine, { pane_id: "w52:p1", workspace_id: "w52", tab_id: "w52:t1" }),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /CLOSE {2}archon-bar \(w4G\).*\(w52\)/, "the dead Epic Owner's open Epic does not keep its space");
+});
+
+void test("a Manager pane at a shell prompt with no live pane carrying its label anywhere is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: [{ workspace_id: "w4G", label: "archon-bar", focused: false }],
+		panes: [deadPmPane(machine)],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\)/, "with no live Manager elsewhere the shell prompt may be a crashed Manager, so its space stays");
+});
+
+void test("two dead panes with one label keep both their spaces", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			deadPmPane(machine, { pane_id: "w52:p1", workspace_id: "w52", tab_id: "w52:t1" }),
+		],
+		foreground: { "w4G:p1": "zsh", "w52:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\)/, "the first dead copy's space stays");
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w52\)/, "the second dead copy's space stays");
+	assert.doesNotMatch(result.stdout, /CLOSE/, "neither space is CLOSE when no pane with the label is live");
+});
+
+void test("a pane with no agent whose foreground is not a shell is KEEP even with a live pane carrying its label elsewhere", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [deadPmPane(machine), livePmPane(machine)],
+		foreground: { "w4G:p1": "vim" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\)/, "a foreground that is not a shell is no dead copy, so its space stays");
+});
+
+void test("a pane with no agent whose foreground cannot be read is KEEP even with a live pane carrying its label elsewhere", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [deadPmPane(machine), livePmPane(machine)],
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\)/, "a foreground that cannot be read stays KEEP");
+});
+
+void test("the focused space is KEEP even when it holds only a dead copy", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(true),
+		panes: [deadPmPane(machine), livePmPane(machine)],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\).*focused/i, "the reason is that the space is focused");
+});
+
+void test("a space holding a dead copy beside another Manager still working is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			pmPane(machine, { pane_id: "w4G:p2", workspace_id: "w4G", tab_id: "w4G:t1", label: "pm-repo", agent_status: "working" }),
+			livePmPane(machine),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\).*working/i, "the working Manager still keeps the space");
+});
+
+void test("factory spaces --close closes a dead copy's space only, leaves the live Manager's space open, and prints where the live Manager runs with no bring-back command for the dead copy", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [deadPmPane(machine), livePmPane(machine, { agent_status: "working" })],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(machine.herdrCalls().filter((call) => call.startsWith("workspace close")), ["workspace close w4G"], "only the dead copy's space is closed");
+	const closedLine = result.stdout.split("\n").find((line) => line.includes("(w4G)"));
+	assert.ok(closedLine, "the closed space is printed");
+	assert.match(closedLine, /CLOSED {2}archon-bar \(w4G\).*\(w52\)/, "the closed line names the space where the live Manager runs");
+	assert.doesNotMatch(closedLine, /back with:/, "no bring-back command is printed for the dead copy");
+	assert.doesNotMatch(closedLine, /pm --session/, "no session resume is printed for the dead copy");
+	assert.doesNotMatch(result.stdout, /back with:/, "no bring-back command is printed at all, since only the dead copy's space closed");
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w52\).*working/i, "the live Manager's space stays open, kept by its working Manager");
+});
+
+void test("a space holding the gm pane beside a dead copy is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			pmPane(machine, { pane_id: "w4G:p7", workspace_id: "w4G", tab_id: "w4G:t1", label: "gm", agent_session: undefined }),
+			livePmPane(machine),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\).*\bgm\b/i, "the gm pane still keeps the space");
+});
+
+void test("a space holding a pane that is not a Factory Manager beside a dead copy is KEEP", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			{ pane_id: "w4G:p5", workspace_id: "w4G", tab_id: "w4G:t1", label: "shell", cwd: machine.repo },
+			livePmPane(machine),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run();
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /KEEP {2}archon-bar \(w4G\).*not a Factory Manager/i, "the non-Manager pane still keeps the space");
+});
+
+void test("factory spaces --close on a space holding a dead copy beside an idle Manager brings back only that Manager and names where the live Manager runs", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr({
+		workspaces: archonBarSpaces(),
+		panes: [
+			deadPmPane(machine),
+			pmPane(machine, { pane_id: "w4G:p2", workspace_id: "w4G", tab_id: "w4G:t1", label: "pm-repo" }),
+			livePmPane(machine, { agent_status: "working" }),
+		],
+		foreground: { "w4G:p1": "zsh" },
+	});
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(machine.herdrCalls().filter((call) => call.startsWith("workspace close")), ["workspace close w4G"], "only the space holding the dead copy closes");
+	const lines = result.stdout.split("\n");
+	const deadLine = lines.find((line) => line.includes("pm-archon-bar"));
+	assert.ok(deadLine, "the dead copy is named");
+	assert.match(deadLine, /CLOSED {2}archon-bar \(w4G\).*\(w52\)/, "its line names the space where the live Manager runs");
+	assert.doesNotMatch(deadLine, /back with:/, "no bring-back command is printed for the dead copy");
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm --session ${machine.pmSession}`), "the idle Manager beside it still comes back on its own session");
 });

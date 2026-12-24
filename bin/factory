@@ -299,15 +299,22 @@ the GM can tidy the person's spaces (fac-mre8.32). A space is CLOSE only when it
 focused, every pane in it that is not one of herdr's plugin panes is a Factory Manager
 pane (`pm-`, `em-`, `eo-`) whose agent is idle or done, its project has no open Ask and no
 answered Ask not yet acted on, no Run of its project is running or paused, and an Epic
-Manager's or Epic Owner's Epic is closed (fac-as77.81.6). The gm pane, any pane that is
-not a Factory Manager, and any space a check cannot read are KEEP. `--close` closes
+Manager's or Epic Owner's Epic is closed (fac-as77.81.6). A dead copy of a Manager
+running live in another space does not keep its space: its project's open or answered
+Ask, running or paused Run and still open Epic are passed over, because the live Manager
+holds that work, and a space holding only dead copies is CLOSE (fac-as77.139.4). A dead
+copy is a Manager pane herdr names no agent in, herdr's process-info shows only a shell
+in its foreground, and a pane with the same label in another space has a live agent.
+The gm pane, any pane that is not a Factory Manager, and any space a check cannot read
+are KEEP, as is a shell prompt with no live Manager elsewhere. `--close` closes
 exactly the CLOSE spaces with `herdr workspace close` and prints, for each Manager in
 a space it closed, the command that brings that Manager back (`pm --session <session
 file's full path>` in its project where herdr named its session, `pm` in its project
-otherwise). An Epic
-Manager or Epic Owner with a session comes back the same way: a space closes an EM or
-an Owner only once its Epic is closed, so `em <epic id>` would start fresh work on a
-finished Epic instead of resuming its conversation.
+otherwise) — except a dead copy, for which it prints the space where the live Manager
+runs and no bring-back command, since bringing it back would open a second Manager.
+An Epic Manager or Epic Owner with a session comes back the same way: a space closes an
+EM or an Owner that is no dead copy only once its Epic is closed, so `em <epic id>`
+would start fresh work on a finished Epic instead of resuming its conversation.
 
 `factory quiet --project <repo>` answers by exit status the one question a Manager's
 pi-herdr-ding hold check asks at a turn's end: has this Manager's own pane a new Ask waiting
@@ -5830,13 +5837,102 @@ def epic_bead(repo, pane):
     return None
 
 
-def space_verdict(workspace, panes, reason_by_project):
+def foreground_only_shell(herdr, pane):
+    """Whether herdr's process-info shows only a shell in a pane's foreground.
+
+    False when any other program stands there, and also when process-info cannot
+    be read, so a pane nobody could look into is never read as a shell. The shape
+    is the one bin/restart-stale-managers reads:
+    result.process_info.foreground_processes, each entry naming its argv0.
+    """
+    pane_id = pane.get("pane_id")
+    if not pane_id:
+        return False
+    try:
+        info = subprocess.run(
+            [herdr, "pane", "process-info", "--pane", str(pane_id)], capture_output=True, text=True
+        )
+    except OSError:
+        return False
+    if info.returncode != 0:
+        return False
+    try:
+        answer = json.loads(info.stdout)
+    except ValueError:
+        return False
+    result = answer.get("result") if isinstance(answer, dict) else None
+    process_info = result.get("process_info") if isinstance(result, dict) else None
+    processes = process_info.get("foreground_processes") if isinstance(process_info, dict) else None
+    if not isinstance(processes, list) or not processes:
+        return False
+    shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"}
+    for process in processes:
+        argv0 = process.get("argv0") if isinstance(process, dict) else None
+        if not isinstance(argv0, str) or os.path.basename(argv0).lstrip("-") not in shells:
+            return False
+    return True
+
+
+def space_heading(workspace):
+    """How factory spaces names a space: its label and its id."""
+    wid = str(workspace.get("workspace_id") or "")
+    label = str(workspace.get("label") or wid or "unnamed space")
+    return f"{label} ({wid})" if wid else label
+
+
+def live_pane_spaces(workspaces, panes):
+    """Where each label's live panes run: {label: [(workspace id, space heading)]}.
+
+    Live is herdr naming an agent in the pane, the reading bin/pm-find-manager
+    makes.
+    """
+    headings = {
+        str(workspace.get("workspace_id") or ""): space_heading(workspace)
+        for workspace in workspaces
+        if isinstance(workspace, dict)
+    }
+    live_spaces = {}
+    for pane in panes:
+        if isinstance(pane, dict) and pane.get("agent") and pane.get("workspace_id"):
+            wid = str(pane["workspace_id"])
+            live_spaces.setdefault(str(pane.get("label") or ""), []).append((wid, headings.get(wid, wid)))
+    return live_spaces
+
+
+def dead_copy_live_space(herdr, pane, live_spaces):
+    """The live Manager's space when a pane is a dead copy of it, or None (fac-as77.139.4).
+
+    All three hold at once: herdr names no agent in the pane, herdr's
+    process-info shows only a shell in its foreground, and a pane with the same
+    label in another space has a live agent. A second dead pane is no live
+    Manager, and a live pane in the dead one's own space is no Manager elsewhere.
+    The process-info is read only once a live Manager elsewhere is known, so a
+    shell prompt nobody else carries stays KEEP without that read.
+    """
+    if pane.get("agent"):
+        return None
+    own_workspace_id = str(pane.get("workspace_id") or "")
+    elsewhere = [
+        heading
+        for wid, heading in live_spaces.get(str(pane.get("label") or ""), [])
+        if wid != own_workspace_id
+    ]
+    if not elsewhere or not foreground_only_shell(herdr, pane):
+        return None
+    return elsewhere[0]
+
+
+def space_verdict(workspace, panes, reason_by_project, herdr, live_spaces):
     """One space's verdict: (KEEP or CLOSE, its plain reason, its Managers).
 
     CLOSE needs every condition at once, so the checks run in the order a person
     would ask them -- is this the space on screen, is anyone here not a Manager,
     is a Manager mid-work, does anything wait in its project, does its Epic still
     stand open -- and the first reason that keeps the space is the one printed.
+    A dead copy of a Manager running live in another space (fac-as77.139.4) is the
+    one pane no check reads: it is not mid-work, and its project's Asks and Runs
+    and its open Epic do not keep the space, because the live Manager holds that
+    work. Every other pane in the space is judged exactly as before.
     """
     label = str(workspace.get("label") or workspace.get("workspace_id") or "unnamed space")
     if "focused" not in workspace:
@@ -5857,7 +5953,15 @@ def space_verdict(workspace, panes, reason_by_project):
         managers.append((pane, kind, pane_label))
     if not managers:
         return "KEEP", "no Factory Manager pane is in this space", []
-    for pane, _kind, pane_label in managers:
+    dead_copies = []
+    others = []
+    for pane, kind, pane_label in managers:
+        live_space = dead_copy_live_space(herdr, pane, live_spaces)
+        if live_space:
+            dead_copies.append({"label": pane_label, "live_space": live_space})
+        else:
+            others.append((pane, kind, pane_label))
+    for pane, _kind, pane_label in others:
         status = pane.get("agent_status")
         if status not in ("idle", "done"):
             if status:
@@ -5865,7 +5969,7 @@ def space_verdict(workspace, panes, reason_by_project):
             return "KEEP", f"could not read {pane_label}'s agent status", []
     manager_records = []
     has_epic = False
-    for pane, kind, pane_label in managers:
+    for pane, kind, pane_label in others:
         repo = pane_project(pane)
         if not repo:
             return "KEEP", f"could not read {pane_label}'s project", []
@@ -5886,10 +5990,16 @@ def space_verdict(workspace, panes, reason_by_project):
                 "session_path": pane_session_path(pane),
             }
         )
+    dead_reasons = [
+        f"{copy['label']} is a dead copy of the live Manager in {copy['live_space']}"
+        for copy in dead_copies
+    ]
+    if dead_copies and not others:
+        return "CLOSE", "; ".join(dead_reasons), dead_copies
     reason = "its Managers are idle or done, nothing waits on the person, and no Run is running or paused"
     if has_epic:
         reason += ", and its Epic is closed"
-    return "CLOSE", reason, manager_records
+    return "CLOSE", "; ".join([*dead_reasons, reason]), dead_copies + manager_records
 
 
 def resume_command(manager):
@@ -5903,6 +6013,9 @@ def resume_command(manager):
     so `em <epic id>` would start a new EM doing fresh work on a finished Epic
     (re-cutting its branch when `land` had removed the worktree) and would never
     resume the Manager's own conversation (fac-as77.81.6).
+    A dead copy never comes back this way (fac-as77.139.4): its record carries
+    the live Manager's space instead, and spaces() prints that, since a
+    bring-back command would open a second Manager beside the live one.
     """
     project = shlex.quote(manager["project"])
     if manager["session_path"]:
@@ -5932,19 +6045,19 @@ def spaces(argv):
         sys.exit("factory: could not read herdr spaces, so nothing was listed or closed")
     reason_by_project = {}
     failed = False
+    live_spaces = live_pane_spaces(workspaces, panes)
     for workspace in workspaces:
         if not isinstance(workspace, dict):
             print("KEEP  unnamed space — could not read this space")
             continue
         wid = str(workspace.get("workspace_id") or "")
-        label = str(workspace.get("label") or wid or "unnamed space")
         mine = [
             pane
             for pane in panes
             if isinstance(pane, dict) and str(pane.get("workspace_id") or "") == wid
         ]
-        verdict, reason, managers = space_verdict(workspace, mine, reason_by_project)
-        heading = f"{label} ({wid})" if wid else label
+        verdict, reason, managers = space_verdict(workspace, mine, reason_by_project, herdr, live_spaces)
+        heading = space_heading(workspace)
         if verdict == "CLOSE" and close:
             try:
                 closed = subprocess.run(
@@ -5955,8 +6068,14 @@ def spaces(argv):
                 closed, error = None, str(failure)
             if closed is not None and closed.returncode == 0:
                 for manager in managers:
-                    bring_back = resume_command(manager)
-                    print(f"CLOSED  {heading} — bring {manager['label']} back with: {bring_back}")
+                    if manager.get("live_space"):
+                        # A dead copy is never brought back: running its bring-back
+                        # command would open a second Manager beside the live one
+                        # (fac-as77.139.4). The line names the live one's space.
+                        print(f"CLOSED  {heading} — {manager['label']} is a dead copy; the live {manager['label']} runs in {manager['live_space']}")
+                    else:
+                        bring_back = resume_command(manager)
+                        print(f"CLOSED  {heading} — bring {manager['label']} back with: {bring_back}")
             else:
                 failed = True
                 print(f"KEEP  {heading} — could not close this space: {error or 'herdr refused'}")
