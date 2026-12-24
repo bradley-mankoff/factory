@@ -348,6 +348,31 @@ void test("the one shipped Profile documents GM_PEER with no value, and install 
 	}
 });
 
+void test("the one shipped Profile names the four GM news settings with their shipped values, their defaults and how to change them, and records Q7 deferred where the on route is described (fac-as77.125.6)", () => {
+	const profile = shippedProfile();
+	assert.match(profile, /^GM_NEW_QUESTION=no$/m, "the example ships new questions off, so a stranger's GM is not woken for every new question");
+	assert.match(profile, /^GM_STUCK=no$/m, "the example ships a stuck project's news off");
+	assert.match(profile, /^GM_REACHING_MAIN=no$/m, "the example ships work reaching main off");
+	assert.match(profile, /^GM_PM_REQUEST=yes$/m, "the example ships requests between Project Managers on");
+
+	// The Profile's other blocks say "Hand-edited" too, so the wording is read from this block alone.
+	const block = profile.slice(profile.indexOf("# Which kinds of project news"), profile.indexOf("\nGM_PM_REQUEST="));
+
+	for (const key of ["GM_NEW_QUESTION", "GM_STUCK", "GM_REACHING_MAIN", "GM_PM_REQUEST"]) {
+		assert.match(block, new RegExp(`^#.*${key}`, "m"), `a comment names ${key} beside its default, not only its assignment`);
+	}
+
+	assert.match(block, /kept-for-catch-up store/, "a comment says news whose kind is off waits in the kept-for-catch-up store");
+	assert.match(block, /gm\.kept/, "a comment names the kept store's file beside the GM's Notice file");
+	assert.match(block, /empties that store only|emptied only.*catch-up|only.*catch-up report/, "a comment says the kept store is emptied only by the catch-up report");
+	assert.match(block, /set the key to yes/, "a comment says how to change a kind: set its key to yes");
+	assert.match(block, /Hand-edited; no setup step writes it/, "a comment says the change is a hand edit and no setup step writes it");
+	assert.match(block, /naming none of these keys/, "a comment says a Profile naming none of the keys gets the shipped defaults");
+	assert.match(block, /Q7/, "the on route is described with Q7 named");
+	assert.match(block, /deferred/, "Q7 is recorded as deferred where the on values are described");
+	assert.match(block, /not promised/, "no document promises exactly-as-today for an on value: Q7's deferral says so");
+});
+
 void test("the one shipped Profile explains SPEC_REVIEW beside the other choices", () => {
 	const profile = shippedProfile();
 	assert.match(profile, /^SPEC_REVIEW=ask$/m, "the example sets ask, the default");
