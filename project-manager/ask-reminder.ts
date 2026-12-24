@@ -38,7 +38,9 @@
  * is refused, blocked or cleared for it, and nothing infers that an answer was acted
  * on: only `factory acted` marks that. An ordinary close of a Bead with no answered
  * Ask stays quiet, and when the answered list cannot be read or fails, the command's
- * output is unchanged.
+ * output is unchanged. The list lookup keeps its 5-second limit and shares a lookup
+ * already running for the same folder, so closes finishing together start one
+ * (fac-as77.141).
  *
  * Only a Manager's session is read, the way the other Manager extensions tell one apart:
  * a Run's agent inherits the Manager's name but carries `WORKFLOW_ID`, and a plain pi
@@ -246,13 +248,23 @@ function isListedAsks(value: unknown): value is Array<ListedAsk> {
 	return Array.isArray(value) && value.every(isListedAsk);
 }
 
+/** The lookup running for each folder, so closes finishing together share one `factory
+ * asks` lookup instead of starting one each; each caller still reads the one answer
+ * for its own notice line. An entry stands only while its lookup runs. */
+const runningAsksLookups = new Map<string, Promise<Array<ListedAsk> | undefined>>();
+
 /**
  * The project's Asks, or undefined when `factory` could not answer in time: a `factory`
  * that fails, is missing or answers with something other than the Asks list leaves the
- * command's output unchanged, so the close goes through exactly as it did before.
+ * command's output unchanged, so the close goes through exactly as it did before. A
+ * lookup already running for the same folder is shared, never started twice.
  */
 function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
-	return new Promise((resolve) => {
+	const running = runningAsksLookups.get(repo);
+
+	if (running) {return running;}
+
+	const lookup = new Promise<Array<ListedAsk> | undefined>((resolve) => {
 		execFile("factory", ["asks", "--project", repo, "--json"], { encoding: "utf8", timeout: 5000 }, (error, stdout) => {
 			if (error) {return resolve(undefined);}
 
@@ -268,7 +280,13 @@ function listedAsks(repo: string): Promise<Array<ListedAsk> | undefined> {
 
 			resolve(asks);
 		});
+	}).finally(() => {
+		runningAsksLookups.delete(repo);
 	});
+
+	runningAsksLookups.set(repo, lookup);
+
+	return lookup;
 }
 
 /** The one line a close of a Bead still carrying an answered Ask adds to the command's output. */
