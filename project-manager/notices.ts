@@ -63,9 +63,11 @@
  *
  * The GM's accumulated events lie in a second file, `FACTORY_ACCUMULATED_FILE` names it
  * (`~/.local/share/factory/notices/gm.accumulated`, exported only by `project-manager/gm`):
- * work reaching main and requests between Project Managers, kept by bin/factory and
- * bin/report-pm through bin/tell-pm --accumulated (fac-as77.31.5). No timer here delivers
- * them as Notices and they start no turn: when a run starts from the person's own message,
+ * work reaching main while GM_REACHING_MAIN is on and requests between Project Managers
+ * while GM_PM_REQUEST is on, kept by bin/factory and bin/report-pm through
+ * bin/tell-pm --accumulated. While a kind's setting is off its line waits in `gm.kept` for
+ * the catch-up instead (fac-as77.31.5, fac-as77.125.2, fac-as77.125.3). No timer here
+ * delivers them as Notices and they start no turn: when a run starts from the person's own message,
  * the handler below hands their lines to that run as one message of its own and empties the
  * file as it does so, claiming it by renaming it to `<file>.<pid>` first so a line written
  * while the claim is read lands in a fresh file for the next message from the person. A run
