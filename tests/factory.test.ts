@@ -160,6 +160,8 @@ type ArchonProject = {
 	runs?: Record<string, ArchonRun>;
 	/** Refuse the attention queue read, as an Archon that cannot answer does. */
 	queueRefused?: boolean;
+	/** Refuse `workflow get` for these Runs, each with the error named for it, as an Archon that cannot answer for a Run does under `--json`. */
+	getRefused?: Record<string, string>;
 };
 
 type Mac = {
@@ -463,9 +465,12 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 	}
 	process.stdout.write(JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: project.items || [] }) + "\\n");
 } else if (sub === "get") {
+	const refused = (project.getRefused || {})[rest[0]];
 	const run = (project.runs || {})[rest[0]];
-	if (!run) {
-		process.stderr.write("Workflow run not found\\n");
+	if (refused !== undefined || !run) {
+		// As the real Archon answers under --json when it cannot answer for a Run: the
+		// refusal envelope on standard output and exit 1, with no text on standard error.
+		process.stdout.write(JSON.stringify({ ok: false, runId: rest[0], error: refused || "not_found" }) + "\\n");
 		process.exit(1);
 	}
 	process.stdout.write(JSON.stringify(run) + "\\n");
@@ -2746,6 +2751,36 @@ void test("factory asks --project prints the Ask it did read and exits nonzero w
 		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
 
 		assert.notEqual(result.status, 0, "naming one project whose gate's Run could not be read is a failure");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /gate f0a1/, "the gate whose Run could not be read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project prints the Ask it did read and exits nonzero when Archon cannot answer for the Run behind a gate because its database is locked", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: {
+				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				getRefused: { f0a1: "database is locked" },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "naming one project whose gate's Run could not be read is a failure, whatever Archon's error says");
 		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
 		assert.match(result.stderr, /gate f0a1/, "the gate whose Run could not be read is named on standard error");
 	} finally {
