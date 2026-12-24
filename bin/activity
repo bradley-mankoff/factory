@@ -15,9 +15,27 @@ never changes what it is looking at. `factory sessions` is the command a person 
 passes its arguments here; the writers are for the extension and take positional fields,
 the Run writer's fifth being the message Archon recorded for the Run.
 
+Beside those two tables stand the session record's two (fac-as77.144): `sessions` holds
+one row per Factory session, updated in place with what it is running on now, and
+`calls` holds one row per model call pi reports, never changed, with its separate token
+counts. A field that does not apply to a session is empty, and a token count pi did not
+report is empty (a NULL) rather than zero, so a missing number is never read as none.
+A session is running while its process lives: the row carries the process number and
+the moment that process started, and a reader counts it running only while a process
+with that number and that same start moment is alive, so a reused number left by a dead
+session counts as nothing. `activity sessions` prints the session rows as JSON, running
+ones by default, every one with `--all`, and every step of the Runs named with `--run`
+(running and ended, as a screen that asks often needs only its own Runs); `activity
+calls` prints the call rows as JSON, narrowed with `--session` or `--run`. Both open a
+store that exists read-only and create nothing.
+
     activity manager-turn <at> <pane> <project> <turn> <model> <tokens> <cost>
     activity run <at> <run> <node> <workflow> <message> <model> <outcome> <cost>
     activity timeline [--source manager|run] [--json]
+    activity session <one field for each of SESSION_COLUMNS>
+    activity call <one field for each of CALL_COLUMNS>
+    activity sessions [--all] [--run <run id>]...
+    activity calls [--session <session id>] [--run <run id>]...
 """
 import json
 import os
@@ -28,7 +46,11 @@ import sys
 USAGE = (
     "usage: activity manager-turn <at> <pane> <project> <turn> <model> <tokens> <cost> "
     "| activity run <at> <run> <node> <workflow> <message> <model> <outcome> <cost> "
-    "| activity timeline [--source manager|run] [--json]"
+    "| activity timeline [--source manager|run] [--json] "
+    "| activity session <a field per session column> "
+    "| activity call <a field per call column> "
+    "| activity sessions [--all] [--run <run id>]... "
+    "| activity calls [--session <session id>] [--run <run id>]..."
 )
 
 # The Factory's one root holds the store, beside the Notices and the demo videos, so an
@@ -39,10 +61,16 @@ DB = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "activi
 # reading for every Run. install copies the two together, so a Mac with the store has it.
 BEAD = os.path.join(os.path.dirname(os.path.realpath(__file__)), "bead")
 
-# Nothing here is nullable on purpose: a writer that cannot name a field leaves it empty
-# rather than making every reader for it ask first.
+# A field that does not apply is empty text rather than NULL, so a reader need not ask
+# first for it. The one exception is a call's counts and cost: a count pi did not
+# report is stored empty (a NULL), never as zero, so a missing number is never read
+# as none.
 SCHEMA = """CREATE TABLE IF NOT EXISTS manager_sessions (id INTEGER PRIMARY KEY, at TEXT NOT NULL, pane TEXT NOT NULL, project TEXT NOT NULL, turn INTEGER NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL, cost_usd REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, run TEXT NOT NULL, node TEXT NOT NULL, workflow TEXT NOT NULL, bead TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL, cost_usd REAL NOT NULL);"""
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, run TEXT NOT NULL, node TEXT NOT NULL, workflow TEXT NOT NULL, bead TEXT NOT NULL, model TEXT NOT NULL, outcome TEXT NOT NULL, cost_usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, pane TEXT NOT NULL, project TEXT NOT NULL, role TEXT NOT NULL, epic TEXT NOT NULL, bead TEXT NOT NULL, run TEXT NOT NULL, workflow TEXT NOT NULL, node TEXT NOT NULL, login TEXT NOT NULL, model TEXT NOT NULL, thinking_level TEXT NOT NULL, pid INTEGER NOT NULL, pid_started TEXT NOT NULL, started_at TEXT NOT NULL, changed_at TEXT NOT NULL, last_answer_at TEXT NOT NULL, ended_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_run ON sessions (run);
+CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, entry_id TEXT NOT NULL, login TEXT NOT NULL, model TEXT NOT NULL, thinking_level TEXT NOT NULL, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, cache_write_1h INTEGER, reasoning INTEGER, total INTEGER, cost_usd REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS calls_entry ON calls (session_id, entry_id);"""
 
 # Each table's name and its writer's columns, in the order that writer's command passes
 # them. A column added to a table goes here and in SCHEMA, and the timeline picks it up
@@ -64,6 +92,27 @@ LINES = {
 }
 
 
+# The session record's columns, in the order its writers pass them. A session writer
+# passes every column on every write, so a row is one upsert by session id; the start
+# moment it passes on later writes is the store's to keep (see write_session). A call
+# writer passes every column too, an empty field for a count pi did not report.
+SESSION_COLUMNS = (
+    "session_id", "kind", "pane", "project", "role", "epic", "bead", "run", "workflow", "node",
+    "login", "model", "thinking_level", "pid", "pid_started", "started_at", "changed_at",
+    "last_answer_at", "ended_at",
+)
+CALL_COLUMNS = (
+    "session_id", "kind", "at", "entry_id", "login", "model", "thinking_level", "input", "output",
+    "cache_read", "cache_write", "cache_write_1h", "reasoning", "total", "cost_usd",
+)
+# What a call's counts and cost become once stored: numbers, or empty (a NULL), so an
+# unreported count is never stored as zero.
+CALL_CONVERT = {
+    "input": int, "output": int, "cache_read": int, "cache_write": int, "cache_write_1h": int,
+    "reasoning": int, "total": int, "cost_usd": float,
+}
+
+
 def bead_of(message):
     """The Bead id a Run's message names, which bin/bead reads the same way for every Run."""
     return subprocess.run([BEAD, "--id", message], capture_output=True, text=True).stdout.strip()
@@ -82,11 +131,25 @@ def projection(source):
     return ", ".join([KEYS[0], f"'{source}'", *(column if column in columns else "NULL" for column in KEYS[2:])])
 
 
-def append(source, fields):
-    """Appends one row, making the store on the first write.
+def store(sql, values):
+    """Runs one write, making the store on the first one.
 
     Several panes and Run nodes write into the one file, so a writer waits up to five
     seconds for another's short transaction rather than dropping what it came to record.
+    """
+    os.makedirs(os.path.dirname(DB), exist_ok=True)
+    db = sqlite3.connect(DB, timeout=5)
+    try:
+        db.executescript(SCHEMA)
+        db.execute(sql, values)
+        db.commit()
+    finally:
+        db.close()
+
+
+def append(source, fields):
+    """Appends one row.
+
     Every field takes the shape its column stores, by CONVERT: a number stops being the
     text a command line carried, and a Run's message becomes the Bead it names.
     """
@@ -94,14 +157,148 @@ def append(source, fields):
     if len(fields) != len(columns):
         sys.exit(f"activity: {source} takes {len(columns)} fields: {', '.join(columns)}\n{USAGE}")
     values = [CONVERT[column](field) if column in CONVERT else field for column, field in zip(columns, fields)]
-    os.makedirs(os.path.dirname(DB), exist_ok=True)
-    db = sqlite3.connect(DB, timeout=5)
+    store(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", values)
+
+
+def write_session(fields):
+    """Upserts one session's row.
+
+    The row is keyed by the full pi session id and carries what the session is running
+    on now, so every later write replaces it in place; two fields a later write never
+    replaces are the start moment, which stays the moment the row first appeared even
+    when the same session resumes in a new process, and the time of last answer, which
+    a write carrying none (a resumed session that has not answered yet) leaves standing
+    rather than clearing.
+    """
+    if len(fields) != len(SESSION_COLUMNS):
+        sys.exit(f"activity: session takes {len(SESSION_COLUMNS)} fields: {', '.join(SESSION_COLUMNS)}\n{USAGE}")
+    values = [int(field) if column == "pid" else field for column, field in zip(SESSION_COLUMNS, fields)]
+    kept = [column for column in SESSION_COLUMNS if column not in ("started_at", "last_answer_at")]
+    store(
+        f"INSERT INTO sessions ({', '.join(SESSION_COLUMNS)}) VALUES ({', '.join('?' * len(SESSION_COLUMNS))}) "
+        f"ON CONFLICT(session_id) DO UPDATE SET {', '.join(f'{column} = excluded.{column}' for column in kept)}, "
+        "last_answer_at = CASE WHEN excluded.last_answer_at <> '' THEN excluded.last_answer_at ELSE sessions.last_answer_at END",
+        values,
+    )
+
+
+def write_call(fields):
+    """Inserts one model call's row.
+
+    A call row is history and is never changed, so the insert ignores a row whose
+    session and entry it already holds: a recorder that scans a session's entries
+    again after a reload must not count the same call twice. An empty count is stored
+    as a NULL, never as zero.
+    """
+    if len(fields) != len(CALL_COLUMNS):
+        sys.exit(f"activity: call takes {len(CALL_COLUMNS)} fields: {', '.join(CALL_COLUMNS)}\n{USAGE}")
+    values = [(CALL_CONVERT[column](field) if field else None) if column in CALL_CONVERT else field for column, field in zip(CALL_COLUMNS, fields)]
+    store(f"INSERT OR IGNORE INTO calls ({', '.join(CALL_COLUMNS)}) VALUES ({', '.join('?' * len(CALL_COLUMNS))})", values)
+
+
+def process_started(pid):
+    """The moment a process's number was started, as `ps` words it, whitespace flattened
+    so a stored moment and a live one compare equal however each was spaced. The wording
+    is pinned to UTC in the C locale, the same pin the writer in project-manager/
+    activity.ts uses: `lstart` otherwise speaks local time in the locale's words, so a
+    reader in another time zone (or after this Mac changed its own) would word a live
+    process's start differently from the stored row and read its session as gone."""
+    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env={**os.environ, "TZ": "UTC", "LC_ALL": "C"})
+    if result.returncode != 0:
+        return None
+    return " ".join(result.stdout.split())
+
+
+def is_running(row):
+    """Whether a session row's process is the process that started the session.
+
+    A goodbye message is no evidence either way, because a killed session sends none,
+    so the row is running only while its process number is alive and the live process
+    with that number started at the moment the row holds for it. A number the operating
+    system has since handed to another process therefore does not count as this session.
+    """
+    if row["ended_at"] or not row["pid"]:
+        return False
     try:
-        db.executescript(SCHEMA)
-        db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", values)
-        db.commit()
+        os.kill(row["pid"], 0)
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+    live = process_started(row["pid"])
+    return live is not None and live == " ".join(row["pid_started"].split())
+
+
+def read_filters(argv, verb):
+    """The filters the reading views share: `--all` (sessions only), one `--session`
+    (calls only) and any number of `--run`, each naming a Run whose rows are wanted."""
+    include_all, only_session, runs = False, None, []
+    argv = list(argv)
+    while argv:
+        flag, argv = argv[0], argv[1:]
+        if flag == "--all" and verb == "sessions":
+            include_all = True
+        elif flag == "--session" and verb == "calls" and argv:
+            only_session, argv = argv[0], argv[1:]
+        elif flag == "--run" and argv:
+            runs.append(argv[0])
+            argv = argv[1:]
+        else:
+            sys.exit(f"activity {verb}: bad argument '{flag}'\n{USAGE}")
+    return include_all, only_session, runs
+
+
+def read_rows(table, sql, values=()):
+    """The rows one read of a session record table returns, each as a dict. A store that
+    exists is opened read-only; a Mac with no store, or with a store that predates the
+    session record and so lacks the table, answers an empty list and gains nothing."""
+    if not os.path.exists(DB):
+        return []
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is None:
+            return []
+        return [dict(row) for row in db.execute(sql, values)]
     finally:
         db.close()
+
+
+def read_sessions(argv):
+    """Prints the session rows as JSON: running sessions by default, every session with
+    `--all`, and every step of the Runs named with `--run` running and ended."""
+    include_all, _, runs = read_filters(argv, "sessions")
+    # Narrow in the store first, where it can: to the named Runs, or to rows no
+    # session-end write has closed. The running check itself reads each candidate's
+    # process, so no reader pays it for rows it will not print.
+    if runs:
+        where = f"WHERE run IN ({', '.join('?' * len(runs))})"
+    elif include_all:
+        where = ""
+    else:
+        where = "WHERE ended_at = ''"
+    rows = read_rows("sessions", f"SELECT {', '.join(SESSION_COLUMNS)} FROM sessions {where} ORDER BY started_at, session_id", runs)
+    for row in rows:
+        row["running"] = is_running(row)
+    print(json.dumps([row for row in rows if runs or include_all or row["running"]], indent=2))
+
+
+def read_calls(argv):
+    """Prints the call rows as JSON in call order, narrowed to one session with
+    `--session` or to the steps of the Runs named with `--run`."""
+    _, only_session, runs = read_filters(argv, "calls")
+    sql = f"SELECT {', '.join('calls.' + column for column in CALL_COLUMNS)} FROM calls"
+    where, values = [], []
+    if runs:
+        sql += " JOIN sessions ON sessions.session_id = calls.session_id"
+        where.append(f"sessions.run IN ({', '.join('?' * len(runs))})")
+        values.extend(runs)
+    if only_session is not None:
+        where.append("calls.session_id = ?")
+        values.append(only_session)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    print(json.dumps(read_rows("calls", sql + " ORDER BY calls.at, calls.id", values), indent=2))
 
 
 def timeline(argv):
@@ -146,6 +343,14 @@ def main(argv):
         append("run", rest)
     elif verb == "timeline":
         timeline(rest)
+    elif verb == "session":
+        write_session(rest)
+    elif verb == "call":
+        write_call(rest)
+    elif verb == "sessions":
+        read_sessions(rest)
+    elif verb == "calls":
+        read_calls(rest)
     else:
         sys.exit(f"activity: no verb '{verb}'\n{USAGE}")
 
