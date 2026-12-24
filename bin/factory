@@ -53,13 +53,20 @@ off starts no remaining reads. Its list is then incomplete: the Asks read are st
 printed, the project is named on standard error, and the command exits nonzero, so no
 caller reads it as nothing waiting. `factory asks --project <folder>` naming a project
 whose Beads bd cannot read at all likewise exits nonzero, while such a project in a
-Mac-wide list is only reported and skipped, as before. `--open` reads only open
+Mac-wide list is only reported and skipped, as before. With `--project`, a failed read
+an open question depends on likewise exits nonzero after printing the Asks that were
+read, with each failed read named on standard error: an open question's comments,
+Archon's queue of gates, or the Run behind a gate when Archon could not answer for it.
+A paused Run whose message was read and names no Bead is not a failed read: it keeps its
+skipped line on standard error and changes no exit code, because failing every lookup
+while that Run waits would hide every other question behind it. A failed comments read
+of an answered question likewise keeps exit 0. `--open` reads only open
 questions: it never asks for the answered label or an answered Ask's comments. The
 seconds can be shortened for tests through FACTORY_ASKS_READ_TIMEOUT_SECONDS,
 FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS and FACTORY_ASKS_TIMEOUT_SECONDS (fac-as77.141).
 A listed folder that is gone, or a project with no Asks, contributes nothing and does
 not fail the command; a project whose Beads or Archon cannot be read is reported and
-skipped, so one broken project never hides the rest. A listed folder with no Beads is
+skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder with no Beads is
 named in one plain sentence, `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's
 error, and `factory asks --project <folder>` pointed at such a folder prints nothing
 and ends well, because a folder outside any project has no Asks (fac-as77.78).
@@ -1111,29 +1118,34 @@ def archon_list(repo, key, *args, hard_deadline=None, limits=None):
 
 
 def run_details(repo, run, hard_deadline=None, limits=None):
-    """The Bead a Run's message names and the pane that started it, or (None, None).
+    """The Bead a Run's message names, the pane that started it, and whether Archon answered.
 
     A Project Manager starts a Run with "<pane> · <bead id>", and bin/bead owns reading
     the Bead from that message, so this asks it for the Bead and reads the pane heading
-    the message itself, in the one Archon read both come from.
+    the message itself, in the one Archon read both come from. The third answer is False
+    only when Archon could not answer for the Run at all: a Run Archon answered for whose
+    message names no Bead answers (None, None, True), so a caller listing open questions
+    can tell a failed read from a gate with no Bead to name.
     """
     run_row = archon_json(repo, "workflow", "get", run, "--json", hard_deadline=hard_deadline, limits=limits)
-    message = run_row.get("user_message", "") if isinstance(run_row, dict) else ""
+    if not isinstance(run_row, dict):
+        return None, None, False
+    message = run_row.get("user_message", "")
     if not message:
-        return None, None
+        return None, None, True
     try:
         result = run_bounded(
             [os.path.join(BIN, "bead"), "--id", message], hard_deadline=hard_deadline, limits=limits
         )
     except OSError:
-        return None, None
+        return None, None, True
     if result is None:
-        return None, None
+        return None, None, True
     bead = result.stdout.strip()
     if result.returncode != 0 or not bead:
-        return None, None
+        return None, None, True
     pane = message.split(" · ", 1)[0].strip() if " · " in message else ""
-    return bead, (pane if pane and pane != bead else None)
+    return bead, (pane if pane and pane != bead else None), True
 
 
 def local_date(stamp):
@@ -1680,8 +1692,10 @@ def project_asks(repo, open_only=False, limits=None):
     label to answered in the same step, so an Ask still carrying the open label never
     carries one to show. Under `limits`, every read runs under them and no further
     read starts once one is cut off, so the Asks read so far are the whole answer
-    this project gives. Answers the Asks and whether the waiting label could not be
-    read at all, which a caller naming this one project reports as a failure.
+    this project gives. Answers the Asks and whether a read an open question depends
+    on could not be read — the waiting label, or one open question's comments — which a
+    caller naming this one project reports as a failure. A failed comments read of an
+    answered question is reported but answers False: no open question depends on it.
     """
     if not os.path.isdir(repo):
         return [], False
@@ -1692,7 +1706,7 @@ def project_asks(repo, open_only=False, limits=None):
     found = []
     seen = set()
     skipped = False
-    beads_unreadable = False
+    open_read_unreadable = False
     labels = [("open", LABEL)]
     if not open_only:
         labels.append(("answered", ANSWERED))
@@ -1703,7 +1717,7 @@ def project_asks(repo, open_only=False, limits=None):
         if listed is None:
             # Both label queries read the same database, so they fail together: report once.
             if label == LABEL:
-                beads_unreadable = True
+                open_read_unreadable = True
             if not skipped:
                 print(f"factory: skipped {project}: bd could not read its Beads", file=sys.stderr)
                 skipped = True
@@ -1717,6 +1731,8 @@ def project_asks(repo, open_only=False, limits=None):
             fields, readable, index = latest_ask_fields(repo, bead["id"], limits=limits)
             if not readable:
                 print(f"factory: skipped {project} {bead['id']}: bd could not read its comments", file=sys.stderr)
+                if status == "open":
+                    open_read_unreadable = True
                 continue
             if fields:
                 entry = {
@@ -1741,7 +1757,7 @@ def project_asks(repo, open_only=False, limits=None):
                             entry["answered_by"] = "gm"
                             entry["grant"] = grant
                 found.append(entry)
-    return found, beads_unreadable
+    return found, open_read_unreadable
 
 
 def is_human_gate(item):
@@ -1794,25 +1810,35 @@ def project_gates(repo, limits=None):
     gone once the Run is answered; the Bead's dated comment is only the record. The Run's id
     is how `factory answer` names the gate, and its Bead is the one the Run's message names.
     A queue or a Run Archon cannot answer for is reported and skipped, so one broken project
-    never hides the rest.
+    never hides the rest. Answers the gates and whether Archon's queue could not be read
+    or Archon could not answer for a gate's Run, which a caller naming this one project
+    reports as a failure beside the Asks it did read. A paused Run Archon answered for
+    whose message names no Bead is not a failed read and answers False here: it keeps its
+    skipped line, because failing every lookup while such a Run waits would hide every
+    other question behind it (fac-as77.141.6).
     """
     if not os.path.isdir(repo):
-        return []
+        return [], False
     project = project_name(repo)
     # The project's Project Manager, read once for the gates naming no pane of their own.
     manager_pane = file_value(os.path.join(repo, ".archon", ".env"), "FACTORY_PM_AGENT") or None
     queue = archon_list(repo, "items", "workflow", "attention", "--json", limits=limits)
     if queue is None:
         print(f"factory: skipped {project} gates: archon could not read its attention queue", file=sys.stderr)
-        return []
+        return [], True
     found = []
+    gates_unreadable = False
     for item in queue:
         if limits is not None and limits.cut_off:
             break
         if not is_human_gate(item):
             continue
         run = attention_run(item)
-        bead, started_pane = run_details(repo, run, limits=limits) if run else (None, None)
+        bead, started_pane, archon_answered = (
+            run_details(repo, run, limits=limits) if run else (None, None, True)
+        )
+        if not archon_answered:
+            gates_unreadable = True
         if not bead:
             print(f"factory: skipped {project} gate {run}: its Bead could not be read", file=sys.stderr)
             continue
@@ -1835,7 +1861,7 @@ def project_gates(repo, limits=None):
         if video:
             ask["video"] = video
         found.append(ask)
-    return found
+    return found, gates_unreadable
 
 
 def asks(argv):
@@ -1886,9 +1912,11 @@ def asks(argv):
     # The projects a read was cut off for, named again at the end: their lists are
     # incomplete, so the command exits nonzero after printing what it did read.
     cut_off_projects = []
-    # Whether a project's Beads could not be read at all, which fails a command
-    # naming that one project, where a Mac-wide list only skips it, as it always did.
-    some_beads_unreadable = False
+    # Whether a read an open question depends on could not be read — a project's
+    # Beads, one open question's comments, Archon's queue of gates, or the Run behind
+    # a gate — which fails a command naming that one project, where a Mac-wide list
+    # only skips it, as it always did (fac-as77.141.6).
+    some_open_read_unreadable = False
     for reader, group in repo_groups(repos):
         if not_a_project(reader):
             # One plain sentence instead of bd's error; the other projects still list.
@@ -1902,10 +1930,10 @@ def asks(argv):
         limits.begin_project()
         # A paused Run comes first: a gate holds work that is ready to land, where a
         # Bead's Ask waits on a question the Project Manager can carry on around.
-        gates = project_gates(reader, limits=limits)
+        gates, gates_unreadable = project_gates(reader, limits=limits)
         # After a cut-off gate read, project_asks starts no read: it checks the limits first.
-        bead_asks, beads_unreadable = project_asks(reader, open_only=open_only, limits=limits)
-        some_beads_unreadable = some_beads_unreadable or beads_unreadable
+        bead_asks, asks_unreadable = project_asks(reader, open_only=open_only, limits=limits)
+        some_open_read_unreadable = some_open_read_unreadable or gates_unreadable or asks_unreadable
         if limits.cut_off:
             cut_off_projects.append(project_name(reader))
         for ask in gates + bead_asks:
@@ -1931,12 +1959,12 @@ def asks(argv):
                 print(f"  Video: {ask['video']}")
             print(f"  How to answer: {ask['how_to_answer']}")
     # An incomplete list is a failure, never read as nothing waiting: a project cut
-    # off at a limit is named here, and a named project whose Beads could not be
-    # read at all was already named where its read was skipped. The Asks read are
-    # printed above either way, so a Mac-wide list still shows the rest.
+    # off at a limit is named here, and a named project whose failed read an open
+    # question depends on was already named where its read was skipped. The Asks read
+    # are printed above either way, so a Mac-wide list still shows the rest.
     for project in cut_off_projects:
         print(f"factory: skipped {project}: its Asks could not be read within the time limit", file=sys.stderr)
-    if cut_off_projects or (wanted is not None and some_beads_unreadable):
+    if cut_off_projects or (wanted is not None and some_open_read_unreadable):
         sys.exit(1)
 
 
@@ -2138,10 +2166,13 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
     complete = True
 
     def read_run(waiting, read_deadline):
-        # run_details already turns every failure it meets into (None, None), so a Run
-        # that cannot be read needs no second guard here.
+        # run_details already turns every failure it meets into a Bead of None, so a Run
+        # that cannot be read needs no second guard here, whether Archon answered for it
+        # or not: either way the gate stays unread this turn and the read is incomplete.
         key, run = waiting
-        bead, started_pane = run_details(repo, run, hard_deadline=read_deadline) if run else (None, None)
+        bead, started_pane, _answered = (
+            run_details(repo, run, hard_deadline=read_deadline) if run else (None, None, True)
+        )
         return key, bead, started_pane
 
     pending_at = 0
@@ -3501,7 +3532,7 @@ def answer_gate(run, words):
         command = ["workflow", REJECT, run, "--reason", reason, "--detach"]
         answer = f"rejected gate Run {run}: {reason}"
     repo = os.getcwd()
-    bead, asking_pane = run_details(repo, run)
+    bead, asking_pane, _answered = run_details(repo, run)
     if not bead:
         sys.exit(f"factory: could not read the Bead Run {run} names, so nothing was recorded")
     result = subprocess.run(["archon", *command], cwd=repo, capture_output=True, text=True)

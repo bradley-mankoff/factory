@@ -87,6 +87,8 @@ type Machine = {
 	asksFile: string;
 	/** One marker per `factory` call that has taken the Asks, before a hold or an answer. */
 	factoryRead: string;
+	/** The file holding the status the stand-in for `factory` exits with after printing, when a test writes one. */
+	factoryStatusFile: string;
 	/** The file whose removal lets a held `factory` answer. */
 	factoryHold: string;
 	/** The file whose removal lets a held model reply. */
@@ -130,6 +132,7 @@ function makeMachine(fixtures: Fixtures): Machine {
 	const factoryLog = path.join(root, "factory.log");
 	const factoryRead = path.join(root, "factory.read");
 	const factoryCalls = path.join(root, "factory.calls");
+	const factoryStatusFile = path.join(root, "factory.status");
 	const herdrLog = path.join(root, "herdr.log");
 	const blockedLog = path.join(root, "blocked.jsonl");
 	const factoryHold = path.join(root, "factory.hold");
@@ -139,22 +142,24 @@ function makeMachine(fixtures: Fixtures): Machine {
 	if (fixtures.prints !== undefined) {fs.writeFileSync(asksFile, fixtures.prints);}
 	else {writeAsks(asksFile, fixtures.asks);}
 
-	if (fixtures.factoryStatus) {fs.writeFileSync(path.join(root, "factory.status"), `${fixtures.factoryStatus}\n`);}
+	if (fixtures.factoryStatus) {fs.writeFileSync(factoryStatusFile, `${fixtures.factoryStatus}\n`);}
 
 	if (fixtures.factoryHolds) {fs.writeFileSync(factoryHold, fixtures.factoryHolds === "first" ? "1\n" : "every\n");}
 
 	if (!fixtures.withoutFactory) {
 		const factory = path.join(bin, "factory");
 		// The stand-in takes the Asks file, writes down that it has them, and answers after a
-		// hold the test may put in its way: every call, or only the first. It exits with the
-		// status the test asked for, so a test reads every call it made.
+		// hold the test may put in its way: every call, or only the first. After printing, it
+		// exits with the status the test asked for, so a test reads every call it made and a
+		// lookup that printed [] and then failed reads the way `factory asks` now answers.
 		fs.writeFileSync(
 			factory,
 			`#!/bin/sh
 printf '%s\\n' "$*" >> "$FACTORY_LOG"
 n=$(( $(cat "$FACTORY_CALLS" 2>/dev/null || echo 0) + 1 ))
 printf '%s\\n' "$n" > "$FACTORY_CALLS"
-[ -s "$FACTORY_STATUS" ] && exit "$(cat "$FACTORY_STATUS")"
+status=0
+[ -s "$FACTORY_STATUS" ] && status=$(cat "$FACTORY_STATUS")
 out=$(cat "$FACTORY_ASKS")
 printf 'read\n' >> "$FACTORY_READ"
 if [ -e "$FACTORY_HOLD" ]; then
@@ -164,6 +169,7 @@ if [ -e "$FACTORY_HOLD" ]; then
   fi
 fi
 printf '%s\\n' "$out"
+exit "$status"
 `,
 		);
 		fs.chmodSync(factory, 0o755);
@@ -205,6 +211,7 @@ exit 0
 		agentDir: path.join(root, "pi-agent"),
 		factoryLog,
 		factoryRead,
+		factoryStatusFile,
 		factoryCalls,
 		herdrLog,
 		blockedLog,
@@ -271,7 +278,7 @@ function childEnv(machine: Machine): NodeJS.ProcessEnv {
 		FACTORY_READ: machine.factoryRead,
 		FACTORY_CALLS: machine.factoryCalls,
 		FACTORY_ASKS: machine.asksFile,
-		FACTORY_STATUS: path.join(machine.root, "factory.status"),
+		FACTORY_STATUS: machine.factoryStatusFile,
 		FACTORY_HOLD: machine.factoryHold,
 		HERDR_LOG: machine.herdrLog,
 		HERDR_TAB_LABEL: machine.tabLabelFile,
@@ -865,6 +872,29 @@ void test("a factory that cannot answer leaves a standing mark alone", async () 
 		await firstTurnMarked(machine, pi);
 
 		fs.writeFileSync(machine.asksFile, "bd: could not read the Beads database\n");
+		await pi.turn("read the Run's report");
+		await waitForChecksDrained(machine);
+
+		assert.deepEqual(await quietEvents(machine), [
+			{ active: true, label: "fac-1 decision: Ship the smaller screen first?" },
+		]);
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a lookup that exits nonzero after printing an empty list leaves a standing mark up", async () => {
+	// `factory asks --project` prints the Asks it did read and then exits nonzero when a
+	// read an open question depends on failed, which can be an empty list: that empty list
+	// is not nothing waiting, so the standing mark stays up.
+	const machine = makeMachine({ asks: OPEN_ASK });
+	const pi = startPi(machine);
+
+	try {
+		await firstTurnMarked(machine, pi);
+
+		setAsks(machine, []);
+		fs.writeFileSync(machine.factoryStatusFile, "1\n");
 		await pi.turn("read the Run's report");
 		await waitForChecksDrained(machine);
 

@@ -130,6 +130,8 @@ type Project = {
 	building?: Array<{ id: string }>;
 	/** What `bd show --json` answers for a Bead id, as the rows it prints. */
 	show?: Record<string, Array<JsonRecord>>;
+	/** The Beads whose comments bd refuses, as when the database is locked. */
+	commentsRefused?: Array<string>;
 };
 
 /** The text of one Ask's comment, as `factory ask` writes it and `factory asks` reads it. An Ask a pane put in carries the pane that asked it; one made before panes were recorded, or by a caller naming none, has no such line. */
@@ -153,7 +155,12 @@ type OldGate = { runId: string; message: string; pausedAt: string; kind: string;
 
 type ArchonRun = { user_message: string };
 
-type ArchonProject = { items: Array<Gate | OldGate>; runs?: Record<string, ArchonRun> };
+type ArchonProject = {
+	items: Array<Gate | OldGate>;
+	runs?: Record<string, ArchonRun>;
+	/** Refuse the attention queue read, as an Archon that cannot answer does. */
+	queueRefused?: boolean;
+};
 
 type Mac = {
 	dir: string;
@@ -385,6 +392,10 @@ if (project.warning) {
 	});
 	process.stdout.write(JSON.stringify(listed) + "\\n");
 } else if (verb === "comments") {
+	if ((project.commentsRefused || []).includes(rest[1])) {
+		process.stderr.write("bd: error: database is locked\\n");
+		process.exit(1);
+	}
 	process.stdout.write(JSON.stringify(project.comments[rest[1]] || []) + "\\n");
 } else if (verb === "label") {
 	process.stdout.write(JSON.stringify((project.labels || {})[rest[2]] || []) + "\\n");
@@ -446,6 +457,10 @@ if (sub === "attention" && rest[0] && !rest[0].startsWith("--")) {
 		process.exit(1);
 	}
 } else if (sub === "attention") {
+	if (project.queueRefused) {
+		process.stderr.write("archon: could not read its attention queue\\n");
+		process.exit(1);
+	}
 	process.stdout.write(JSON.stringify({ ok: true, action: "attention", scope: { kind: "project" }, items: project.items || [] }) + "\\n");
 } else if (sub === "get") {
 	const run = (project.runs || {})[rest[0]];
@@ -2392,6 +2407,91 @@ void test("factory asks --project whose Beads bd cannot read at all exits nonzer
 	}
 });
 
+void test("factory asks --project prints the open Ask it did read and exits nonzero when bd refuses one open question's comments", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }, { id: "fac-2" }],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["waiting-on-human"] },
+				commentsRefused: ["fac-2"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "naming one project with an open question whose comments could not be read is a failure");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
+		assert.match(result.stderr, /fac-2/, "the Bead whose comments were refused is named on standard error");
+		assert.match(result.stderr, /could not read its comments/, "the failed comments read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks over every project exits 0 when bd refuses one open question's comments", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }, { id: "fac-2" }],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["waiting-on-human"] },
+				commentsRefused: ["fac-2"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
+		assert.match(result.stderr, /fac-2/, "the Bead whose comments were refused is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project exits 0 when bd refuses an answered question's comments", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }, { id: "fac-2" }],
+				comments: {
+					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
+				},
+				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["answered"] },
+				commentsRefused: ["fac-2"],
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--project", calc]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the open Ask that was read is still printed");
+		assert.match(result.stderr, /fac-2/, "the answered Bead whose comments were refused is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("SIGTERM to factory asks during a bd read exits 143 and leaves no bd process running", async () => {
 	const mac = makeMac();
 
@@ -2562,6 +2662,156 @@ const projectWithPausedGate = (mac: Mac): string => {
 
 	return demos;
 };
+
+void test("factory asks --project prints the Ask it did read and exits nonzero when Archon's queue of gates is refused", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: {
+				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
+				queueRefused: true,
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "naming one project whose gates queue could not be read is a failure");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /gates/, "the failed gates read is named on standard error");
+		assert.match(result.stderr, /attention queue/, "the queue Archon could not read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks over every project exits 0 when Archon's queue of gates is refused", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: {
+				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
+				queueRefused: true,
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /attention queue/, "the queue Archon could not read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project prints the Ask it did read and exits nonzero when Archon cannot answer for the Run behind a gate", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: { items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")] },
+		});
+
+		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+
+		assert.notEqual(result.status, 0, "naming one project whose gate's Run could not be read is a failure");
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /gate f0a1/, "the gate whose Run could not be read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks over every project exits 0 when Archon cannot answer for the Run behind a gate", () => {
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: { items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")] },
+		});
+
+		const result = mac.run(["asks", "--json", "--open"]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /gate f0a1/, "the gate whose Run could not be read is named on standard error");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory asks --project exits 0 for a paused Run whose message names no Bead", () => {
+	// Archon answered for the Run, so the read did not fail: its message names no Bead, the
+	// gate is skipped with today's line, and failing every lookup while that Run waits
+	// would hide every other question behind it.
+	const mac = makeMac();
+
+	try {
+		const calc = mac.project("calc");
+		mac.projects([calc]);
+		mac.beads({
+			[calc]: {
+				list: [{ id: "fac-1" }],
+				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+				labels: { "fac-1": ["waiting-on-human"] },
+			},
+		});
+		mac.archon({
+			[calc]: {
+				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				runs: { f0a1: { user_message: "" } },
+			},
+		});
+
+		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
+
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(askBeads(result.stdout), ["fac-1"], "the Ask that was read is still printed");
+		assert.match(result.stderr, /gate f0a1: its Bead could not be read/, "the skipped gate is named on standard error as today");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
 
 void test("factory asks --json lists a paused Human gate in every project with its Bead from the Run's message", () => {
 	const mac = makeMac();
