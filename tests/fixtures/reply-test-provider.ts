@@ -21,7 +21,9 @@
  * REPLY_TEST_SCRIPT: a file holding a JSON array of the replies to make, one per request,
  * in order: {"text": "..."} answers with that text, and {"bash": "..."} calls the bash
  * tool with that command, so a test can drive a turn that ran a shell command and then
- * answered. Once the array is spent the reply is "answered" again, as before. Unset
+ * answered; {"bashes": ["...", "..."]} calls the bash tool with several commands as
+ * parallel tool calls in one reply. Once the array is spent the reply is "answered"
+ * again, as before. Unset
  * plans no replies, so every reply is "answered".
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -80,8 +82,9 @@ function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** One planned reply: text to answer with, or a bash command to run. */
-type Planned = { text: string } | { bash: string };
+/** One planned reply: text to answer with, a bash command to run, or several bash
+ * commands run as parallel tool calls in one reply. */
+type Planned = { text: string } | { bash: string } | { bashes: Array<string> };
 
 /** The planned replies REPLY_TEST_SCRIPT names, or none when it names no readable array. */
 const planned = (): Array<Planned> => {
@@ -102,10 +105,13 @@ const planned = (): Array<Planned> => {
 
 		const text: unknown = step.text;
 		const bash: unknown = step.bash;
+		const bashes: unknown = step.bashes;
 
 		if (isString(text)) {return [{ text }];}
 
 		if (isString(bash)) {return [{ bash }];}
+
+		if (Array.isArray(bashes) && bashes.every(isString)) {return [{ bashes }];}
 
 		return [];
 	});
@@ -175,19 +181,22 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 
 		if (step) {plannedUsed += 1;}
 
-		if (step && "bash" in step) {
-			const toolCall = { type: "toolCall" as const, id: `call-${plannedUsed}`, name: "bash", arguments: { command: step.bash } };
+		if (step && !("text" in step)) {
+			const commands = "bashes" in step ? step.bashes : [step.bash];
+			const toolCalls = commands.map((command, index) => ({ type: "toolCall" as const, id: `call-${plannedUsed}-${index}`, name: "bash", arguments: { command } }));
 
 			const toolReply: AssistantMessage = {
 				...reply,
-				content: [toolCall],
+				content: toolCalls,
 				stopReason: "toolUse",
 			};
 
 			stream.push({ type: "start", partial: toolReply });
-			stream.push({ type: "toolcall_start", contentIndex: 0, partial: toolReply });
-			stream.push({ type: "toolcall_delta", contentIndex: 0, delta: JSON.stringify({ command: step.bash }), partial: toolReply });
-			stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: toolReply });
+			toolCalls.forEach((toolCall, contentIndex) => {
+				stream.push({ type: "toolcall_start", contentIndex, partial: toolReply });
+				stream.push({ type: "toolcall_delta", contentIndex, partial: toolReply, delta: JSON.stringify(toolCall.arguments) });
+				stream.push({ type: "toolcall_end", contentIndex, toolCall, partial: toolReply });
+			});
 			stream.push({ type: "done", reason: "toolUse", message: toolReply });
 
 			return;
