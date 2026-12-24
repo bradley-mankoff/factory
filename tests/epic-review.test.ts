@@ -218,7 +218,7 @@ const makeRun = (labelledBranch: string = epicBranch, options: { noOrigin?: bool
 	mkdirSync(stubBin, { recursive: true });
 	mkdirSync(artifacts, { recursive: true });
 
-	for (const name of ["bead", "epic-branch-fetch", "epic-branch-move", "git-config-guard", "epic-review-artifact", "epic-review-save-fix", "epic-review-moved-head", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
+	for (const name of ["bead", "epic-branch-fetch", "epic-branch-move", "git-config-guard", "epic-review-artifact", "epic-review-save-fix", "epic-review-worktree-state", "epic-review-moved-head", "epic-review-verdict-prefix", "protected-target", "full-check", "full-check-record"]) {
 		symlinkSync(join(root, "bin", name), join(factoryBin, name));
 	}
 
@@ -426,13 +426,20 @@ const addEpicManagerWorktree = (run: Run): string => {
 
 /**
  * One commit by the standards review on the joined commit this Run stands on, the
- * way its prompt tells it to commit all its fixes as one. Returns the fix commit's
- * hash, read back through git.
+ * way its prompt tells it to commit all its fixes as one. A test may give the commit
+ * a whole message, body included, the way the standards prompt's generic subject
+ * leaves the explanation in the body. Returns the fix commit's hash, read back
+ * through git.
  */
-const commitStandardsFix = (run: Run, file = "standards-fix.txt", content = "a standards fix\n"): string => {
+const commitStandardsFix = (
+	run: Run,
+	file = "standards-fix.txt",
+	content = "a standards fix\n",
+	message = "standards review fixes for fac-9",
+): string => {
 	writeFileSync(join(run.repo, file), content);
 	git(run.repo, ["add", file]);
-	git(run.repo, ["commit", "-qm", "standards review fixes for fac-9"]);
+	git(run.repo, ["commit", "-qm", message]);
 
 	return git(run.repo, ["rev-parse", "HEAD"]).trim();
 };
@@ -452,6 +459,42 @@ const runFixThroughRecheck = (run: Run, env: Record<string, string>, file?: stri
 
 	return fix;
 };
+
+/**
+ * The nodes before the standards review, run for real: bead, epic-target and the
+ * checks node with `env`, then the node that saves the worktree's differences from
+ * HEAD before the standards review starts. The spec review between the checks and
+ * that saving node is an agent, so a test that needs its leftovers saves after
+ * leaving them itself; one that needs none saves straight after the checks.
+ */
+const runChecksAndSaveWorktree = (run: Run, env: Record<string, string>): void => {
+	assert.equal(run.node("bead").status, 0);
+	assert.equal(run.node("epic-target").status, 0);
+	assert.equal(run.node("checks", env).status, 0);
+	assert.equal(run.node("save-worktree-before-standards").status, 0);
+};
+
+/** Both approval labels `approve-epic` writes for `expected`, read back through the bd edge. */
+const assertApprovedLabels = (run: Run, expected: string): void => {
+	assert.ok(run.labels().includes(`epic-review-approved:${expected}`), "the approval label names the approved commit");
+	assert.ok(run.labels().includes(`epic-review-approved-on:main:${expected}`), "the approval-on label names the approved commit and its base");
+};
+
+/** That a refused or stopped Run left origin at `reviewed` and wrote no approval label. */
+const assertNothingApproved = (run: Run, reviewed: string, label: string): void => {
+	assert.equal(remoteHead(run), reviewed, `${label}: nothing was pushed`);
+	assert.equal(run.labels().some((entry) => entry.startsWith("epic-review-approved")), false, `${label}: nothing was labelled`);
+};
+
+/** That `restore-worktree` passed, saying it left the worktree where it stood. */
+const assertStayedPut = (restored: { status: number | null; stdout: string; stderr: string }, label: string): void => {
+	assert.equal(restored.status, 0, `${label}: restore-worktree runs: ${restored.stderr}`);
+	assert.match(restored.stdout, /stays on the commit it stands on/, `${label}: restore-worktree says the worktree stays where it stood`);
+	assert.match(restored.stdout, /nothing was deleted or reset/, `${label}: restore-worktree says nothing was deleted or reset`);
+};
+
+/** A standards review that commits nothing: the reviewed head, the Epic branch's own, is the one to approve. */
+const noStandardsFix = (run: Run): string => run.head();
 
 /** The Epic branch's head on the bare remote, read back through git there. */
 const remoteHead = (run: Run): string => git(run.remote, ["rev-parse", `refs/heads/${epicBranch}`]).trim();
@@ -490,6 +533,7 @@ const modelledNodes: ReadonlySet<string> = new Set([
 	"checks",
 	"code-map",
 	"spec",
+	"save-worktree-before-standards",
 	"standards",
 	"git-config",
 	"recheck",
@@ -1653,6 +1697,8 @@ void test("a standards fix is checked again, moved to the Epic branch on the bar
 			standardsVerdict: "approved",
 		});
 		assert.match(comment, new RegExp(fix), "the approval verdict names the fix commit that was approved");
+		assert.match(comment, /standards review fixes for fac-9/, "the approval verdict names the fix commit's message");
+		assert.match(comment, /standards-fix\.txt/, "the approval verdict names the files the fix changed");
 
 		const landed = run.node("land-epic", env);
 		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
@@ -1668,6 +1714,7 @@ void test("a standards review that commits nothing sees no second check, no push
 	const run = makeRun();
 
 	try {
+		symlinkSync(join(root, "bin", "factory"), join(run.factoryBin, "factory"));
 		const managerWorktree = addEpicManagerWorktree(run);
 		const reviewed = run.head();
 		assert.equal(run.node("bead").status, 0);
@@ -1683,8 +1730,14 @@ void test("a standards review that commits nothing sees no second check, no push
 		assert.equal(remoteHead(run), reviewed, "nothing was pushed: the Epic branch on the bare remote still stands at the reviewed head");
 		assert.equal(git(managerWorktree, ["rev-parse", "HEAD"]).trim(), reviewed, "the Epic Manager's worktree did not move");
 		assert.ok(run.labels().includes(`epic-review-approved:${reviewed}`), "the reviewed head is approved as today");
+		assert.equal(run.node("restore-worktree").status, 0);
 		assert.equal(run.node("record-verdict").status, 0);
 		assert.doesNotMatch(run.comments()[0], /fix commit/, "the approval verdict names no fix commit");
+
+		const landed = run.node("land-epic", env);
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(checkLog(log), "c", "the landing ran no further full check: it reused the checks node's pass on the joined tree");
+		assert.equal(run.status(), "closed", "the real landing closed the Epic");
 	} finally {
 		run.remove();
 	}
@@ -1808,6 +1861,485 @@ void test("a standards review that left uncommitted changes stops before the rec
 
 		assert.equal(run.node("record-verdict").status, 0);
 		assert.match(run.comments()[0], /left uncommitted changes/, "the verdict comment names the uncommitted changes");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("with a check that leaves a file behind, the reviewed head or the standards fix is approved, and no verdict blames the standards review", () => {
+	const cases: Array<{ label: string; check: string; standardsReview: (run: Run) => string; leftover: string; leftoverContent: string }> = [
+		{
+			label: "an untracked file and no fix",
+			check: String.raw`printf 'coverage\n' > coverage-report.txt`,
+			standardsReview: noStandardsFix,
+			leftover: "coverage-report.txt",
+			leftoverContent: "coverage\n",
+		},
+		{
+			label: "an untracked file and a standards fix",
+			check: String.raw`printf 'coverage\n' > coverage-report.txt`,
+			standardsReview: (run) => commitStandardsFix(run),
+			leftover: "coverage-report.txt",
+			leftoverContent: "coverage\n",
+		},
+		{
+			label: "a modified tracked file and no fix",
+			check: String.raw`printf 'one\nleft by the check\n' > one.txt`,
+			standardsReview: noStandardsFix,
+			leftover: "one.txt",
+			leftoverContent: "one\nleft by the check\n",
+		},
+		{
+			label: "a modified tracked file and a standards fix",
+			check: String.raw`printf 'one\nleft by the check\n' > one.txt`,
+			standardsReview: (run) => commitStandardsFix(run),
+			leftover: "one.txt",
+			leftoverContent: "one\nleft by the check\n",
+		},
+	];
+
+	for (const current of cases) {
+		const run = makeRun();
+
+		try {
+			const managerWorktree = addEpicManagerWorktree(run);
+			const env = { FACTORY_CHECK: current.check };
+			runChecksAndSaveWorktree(run, env);
+			const expected = current.standardsReview(run);
+
+			assert.equal(run.node("git-config").status, 0, `${current.label}: git-config allows the files the check left`);
+			const rechecked = run.node("recheck", env);
+			assert.equal(rechecked.status, 0, `${current.label}: the recheck runs and passes on the committed version: ${rechecked.stderr}`);
+			const approved = run.node("approve-epic");
+			assert.equal(approved.status, 0, `${current.label}: approve-epic approves: ${approved.stderr}`);
+			assertApprovedLabels(run, expected);
+			assert.equal(remoteHead(run), expected, `${current.label}: the Epic branch on the bare remote stands at the approved commit`);
+			assert.equal(git(managerWorktree, ["rev-parse", "HEAD"]).trim(), expected, `${current.label}: the Epic Manager's worktree stands at the approved commit`);
+
+			assert.equal(run.node("restore-worktree").status, 0, `${current.label}: restore-worktree runs`);
+			assert.equal(readFileSync(join(run.repo, current.leftover), "utf8"), current.leftoverContent, `${current.label}: nothing deleted or reset the file the check left`);
+			assert.equal(run.node("record-verdict").status, 0, `${current.label}: record-verdict runs`);
+			const comment = run.comments()[0];
+			assert.match(comment, /Epic is approved at/, `${current.label}: the verdict approves a commit`);
+			assert.doesNotMatch(comment, /left uncommitted changes/, `${current.label}: no comment blames the standards review for the check's files`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a check that rewrites a file the Epic changed lands through restore-worktree and land-epic, with and without a standards fix, leaving the check's rewrite standing", () => {
+	const cases: Array<{ label: string; standardsReview: (run: Run) => string }> = [
+		{ label: "with no standards fix", standardsReview: noStandardsFix },
+		{ label: "with a standards fix", standardsReview: (run) => commitStandardsFix(run) },
+	];
+
+	for (const { label, standardsReview } of cases) {
+		const run = makeRun();
+
+		try {
+			symlinkSync(join(root, "bin", "factory"), join(run.factoryBin, "factory"));
+			const managerWorktree = addEpicManagerWorktree(run);
+			const env = { FACTORY_CHECK: String.raw`printf 'rewritten by the check\n' > epic.txt` };
+			runChecksAndSaveWorktree(run, env);
+			const expected = standardsReview(run);
+
+			assert.equal(run.node("git-config").status, 0, `${label}: git-config allows the file the check rewrote`);
+			assert.equal(run.node("recheck", env).status, 0, `${label}: the recheck passes on the committed version`);
+			assert.equal(run.node("approve-epic").status, 0, `${label}: approve-epic approves`);
+			assertApprovedLabels(run, expected);
+			const stoodOn = git(run.repo, ["rev-parse", "HEAD"]).trim();
+
+			const restored = run.node("restore-worktree");
+			assertStayedPut(restored, label);
+			assert.match(restored.stdout, /would be overwritten by checkout/, `${label}: restore-worktree shows git's own reason for refusing the checkout`);
+			assert.match(restored.stdout, /epic\.txt/, `${label}: git's own output names the file that blocks its checkout`);
+			assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), stoodOn, `${label}: restore-worktree stays on the commit it stood on`);
+			assert.equal(readFileSync(join(run.repo, "epic.txt"), "utf8"), "rewritten by the check\n", `${label}: nothing deleted or reset the check's rewrite`);
+
+			assert.equal(run.node("record-verdict").status, 0, `${label}: record-verdict runs from the commit restore-worktree stayed on`);
+			assert.match(run.comments()[0], /Epic is approved at/, `${label}: the verdict approves a commit`);
+			assert.doesNotMatch(run.comments()[0], /left uncommitted changes/, `${label}: no comment blames the standards review for the check's files`);
+
+			const landed = run.node("land-epic", env);
+			assert.equal(landed.status, 0, `${label}: land-epic lands: ${landed.stderr} ${landed.stdout}`);
+			assert.equal(git(run.remote, ["show", "main:epic.txt"]), "the Epic's work\n", `${label}: the Epic landed with its own epic.txt, not the check's rewrite`);
+			assert.equal(git(run.remote, ["rev-parse", "main^{tree}"]), git(run.repo, ["rev-parse", `${expected}^{tree}`]), `${label}: what landed is the approved version's tree`);
+			assert.equal(run.status(), "closed", `${label}: the real landing closed the Epic`);
+			assert.equal(readFileSync(join(run.repo, "epic.txt"), "utf8"), "rewritten by the check\n", `${label}: the check's rewrite still stands in this worktree after the landing`);
+			assert.equal(existsSync(managerWorktree), false, `${label}: the landing removed the Epic Manager's worktree`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("after a recheck fails on a check that rewrites a file the Epic changed, a resumed Run whose recheck passes approves from the commit restore-worktree stayed on", () => {
+	const run = makeRun();
+
+	try {
+		addEpicManagerWorktree(run);
+		const log = join(run.dir, "check.log");
+		const failFlag = join(run.dir, "check.fail");
+
+		const env = {
+			FACTORY_CHECK: String.raw`printf 'rewritten by the check\n' > epic.txt; printf "%s\n" "$(git rev-parse HEAD)" >> "$CHECK_LOG"; test ! -f "$CHECK_FAIL"`,
+			CHECK_LOG: log,
+			CHECK_FAIL: failFlag,
+		};
+
+		runChecksAndSaveWorktree(run, env);
+		const fix = commitStandardsFix(run);
+		assert.equal(run.node("git-config").status, 0, "git-config allows the file the check rewrote");
+
+		writeFileSync(failFlag, "fail\n");
+		assert.notEqual(run.node("recheck", env).status, 0, "the recheck fails on the fixed version");
+		const restored = run.node("restore-worktree");
+		assert.equal(restored.status, 0, `restore-worktree runs after the failed recheck: ${restored.stderr}`);
+		assert.match(restored.stdout, /epic\.txt/, "restore-worktree names the file that blocks its checkout");
+		assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), fix, "restore-worktree stays on the fix commit");
+		assert.equal(readFileSync(join(run.repo, "epic.txt"), "utf8"), "rewritten by the check\n", "nothing deleted or reset the check's rewrite");
+		assert.equal(run.node("record-verdict").status, 0, "record-verdict comments the failed recheck");
+		assert.equal(run.comments().length, 1, "the failed recheck leaves one comment");
+		assert.match(run.comments()[0], /check after the reviews failed/, "the comment names the failed recheck");
+
+		// The resumed pass: stand-on-joined and the always_run nodes rerun, the
+		// completed git-config does not, and the recheck now passes.
+		rmSync(failFlag);
+		assert.equal(run.node("stand-on-joined").status, 0, "stand-on-joined reruns on the resume");
+		assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), fix, "the resumed pass still stands on the commit restore-worktree stayed on");
+		assert.equal(run.node("recheck", env).status, 0, "the resumed recheck passes on the fix commit");
+		assert.equal(run.node("approve-epic").status, 0, "approve-epic approves the fix commit");
+		assertApprovedLabels(run, fix);
+		assert.equal(remoteHead(run), fix, "the Epic branch on the bare remote stands at the fix commit");
+		assert.equal(run.node("restore-worktree").status, 0, "restore-worktree runs again on the resumed pass");
+		assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), fix, "restore-worktree still stays on the fix commit");
+		assert.equal(run.node("record-verdict").status, 0, "record-verdict reports the resumed approval");
+		assert.equal(run.comments().length, 2, "the resumed approval leaves its own comment");
+		assert.match(run.comments()[1], /Epic is approved at fix commit/, "the resumed verdict approves the fix commit");
+		assert.doesNotMatch(run.comments()[1], /left uncommitted changes/, "no comment blames the standards review for the check's files");
+		assert.equal(readFileSync(join(run.repo, "epic.txt"), "utf8"), "rewritten by the check\n", "the check's rewrite still stands after the resumed approval");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("restore-worktree stays where it stood and shows git's reason when its checkout fails with nothing uncommitted standing here", () => {
+	const run = makeRun();
+
+	try {
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		const joined = git(run.repo, ["rev-parse", "HEAD"]).trim();
+		writeFileSync(join(run.artifacts, "run-branch"), "branch-that-does-not-exist\n");
+
+		const result = run.node("restore-worktree");
+
+		assertStayedPut(result, "a failed checkout never fails this node");
+		assert.match(result.stdout, /pathspec 'branch-that-does-not-exist' did not match/, "restore-worktree shows git's own reason for refusing the checkout");
+		assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), joined, "the worktree still stands on the joined commit");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("restore-worktree stays where it stood when leftover files inside a directory block its checkout, whether the Epic removed the file there or replaced it with a directory", () => {
+	const variants = [
+		{
+			label: "the Epic removed gone and the check wrote gone/x",
+			takeGone: (_repo: string): void => {},
+			check: String.raw`mkdir -p gone; printf 'left by the check\n' > gone/x`,
+			leftover: "gone/x",
+		},
+		{
+			label: "the Epic replaced gone with a directory and the check wrote gone/report",
+			takeGone: (repo: string): void => {
+				mkdirSync(join(repo, "gone"));
+				writeFileSync(join(repo, "gone", "keep"), "the Epic's directory\n");
+				git(repo, ["add", "gone/keep"]);
+			},
+			check: String.raw`printf 'left by the check\n' > gone/report`,
+			leftover: "gone/report",
+		},
+	];
+
+	for (const variant of variants) {
+		const run = makeRun();
+
+		try {
+			// The base branch carries the tracked file gone, and the Epic branch,
+			// joined with that base, removes it or replaces it with a directory:
+			// the joined tree restore-worktree stands on holds no file gone.
+			writeFileSync(join(run.repo, "gone"), "gone\n");
+			git(run.repo, ["add", "gone"]);
+			git(run.repo, ["commit", "-q", "-m", "gone work"]);
+			git(run.repo, ["push", "-q", "origin", "main"]);
+			git(run.repo, ["checkout", "-q", epicBranch]);
+			git(run.repo, ["merge", "-q", "--no-edit", "main"]);
+			git(run.repo, ["rm", "-q", "gone"]);
+			variant.takeGone(run.repo);
+			git(run.repo, ["commit", "-q", "-m", "the Epic takes gone"]);
+			git(run.repo, ["push", "-q", "origin", epicBranch]);
+			git(run.repo, ["checkout", "-q", "main"]);
+
+			assert.equal(run.node("bead").status, 0, `${variant.label}: bead runs`);
+			assert.equal(run.node("epic-target").status, 0, `${variant.label}: epic-target runs`);
+			assert.equal(run.node("checks", { FACTORY_CHECK: variant.check }).status, 0, `${variant.label}: the check that leaves its file passes`);
+			const stoodOn = git(run.repo, ["rev-parse", "HEAD"]).trim();
+
+			const restored = run.node("restore-worktree");
+
+			assertStayedPut(restored, variant.label);
+			assert.match(restored.stdout, /would lose untracked files in them:\s+gone/, `${variant.label}: restore-worktree shows git's own reason naming the directory`);
+			assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), stoodOn, `${variant.label}: restore-worktree stays on the commit it stood on`);
+			assert.equal(readFileSync(join(run.repo, variant.leftover), "utf8"), "left by the check\n", `${variant.label}: nothing deleted the file the check left`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("restore-worktree still fails when bin/epic-review-save-fix fails, because that one can lose a fix", () => {
+	const run = makeRun();
+
+	try {
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		const fix = commitStandardsFix(run);
+		// The saver writes the fix commit to this artifact; standing a directory
+		// there makes the real saver's write fail, as a full or unwritable
+		// artifacts folder would.
+		mkdirSync(join(run.artifacts, "fix-commit"));
+
+		const result = run.node("restore-worktree");
+
+		assert.notEqual(result.status, 0, "a failing epic-review-save-fix still fails the node");
+		assert.equal(git(run.repo, ["rev-parse", "HEAD"]).trim(), fix, "the worktree still stands on the fix commit");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a spec review that leaves an untracked file approves the standards fix the same way", () => {
+	const run = makeRun();
+
+	try {
+		const managerWorktree = addEpicManagerWorktree(run);
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+		writeFileSync(join(run.repo, "spec-leftover.txt"), "left by the spec review\n");
+		assert.equal(run.node("save-worktree-before-standards").status, 0, "the saved list is taken after the spec review, so it holds the spec review's file");
+
+		const fix = commitStandardsFix(run);
+		assert.equal(run.node("git-config").status, 0);
+		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("approve-epic").status, 0);
+		assertApprovedLabels(run, fix);
+		assert.equal(remoteHead(run), fix, "the Epic branch on the bare remote stands at the fix commit");
+		assert.equal(git(managerWorktree, ["rev-parse", "HEAD"]).trim(), fix, "the Epic Manager's worktree stands at the fix commit");
+
+		assert.equal(run.node("restore-worktree").status, 0);
+		assert.equal(run.node("record-verdict").status, 0);
+		const comment = run.comments()[0];
+		assert.match(comment, /Epic is approved at fix commit/, "the verdict approves the fix commit");
+		assert.doesNotMatch(comment, /left uncommitted changes/, "no comment blames the standards review for the spec review's file");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a standards review that leaves changes of its own stops the Run with nothing pushed or labelled", () => {
+	const cases: Array<{ label: string; checkAhead: boolean; standardsFile: string; standardsContent: string }> = [
+		{
+			label: "leaves a new file",
+			checkAhead: false,
+			standardsFile: "standards-leftover.txt",
+			standardsContent: "a fix nobody committed\n",
+		},
+		{
+			label: "edits again a file the check had already modified",
+			checkAhead: true,
+			standardsFile: "one.txt",
+			standardsContent: "one\nedited again by the standards review\n",
+		},
+	];
+
+	for (const current of cases) {
+		const run = makeRun();
+
+		try {
+			const reviewed = run.head();
+			const log = join(run.dir, "check.log");
+
+			const env = {
+				FACTORY_CHECK: current.checkAhead ? String.raw`printf c >> "$CHECK_LOG"; printf 'one\nleft by the check\n' > one.txt` : 'printf c >> "$CHECK_LOG"',
+				CHECK_LOG: log,
+			};
+
+			runChecksAndSaveWorktree(run, env);
+			writeFileSync(join(run.repo, current.standardsFile), current.standardsContent);
+			assert.equal(run.node("git-config").status, 0, `${current.label}: git-config notes the standards review's own changes`);
+
+			const stopped = run.node("recheck", env);
+			assert.notEqual(stopped.status, 0, `${current.label}: the recheck stops before running`);
+			assert.equal(checkLog(log), "c", `${current.label}: the check after the reviews ran nothing`);
+			assertNothingApproved(run, reviewed, current.label);
+
+			assert.equal(run.node("record-verdict").status, 0);
+			assert.match(run.comments()[0], /left uncommitted changes/, `${current.label}: the verdict names the standards review's changes`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+/**
+ * A first standards review that failed with an edit uncommitted, and the resume
+ * after it: restore-worktree and stand-on-joined carry the Run into its second
+ * pass, which does not save the worktree list again. Returns the edit's path.
+ */
+const failStandardsReviewAndResume = (run: Run, env: Record<string, string>): string => {
+	runChecksAndSaveWorktree(run, env);
+	const leftover = join(run.repo, "standards-leftover.txt");
+	writeFileSync(leftover, "a fix nobody committed\n");
+	assert.equal(run.node("restore-worktree").status, 0, "restore-worktree runs after the failed review");
+	assert.equal(run.node("stand-on-joined").status, 0, "the resumed pass stands on the joined commit again");
+
+	return leftover;
+};
+
+void test("a resumed standards review that leaves a failed review's uncommitted edits standing still stops the Run", () => {
+	const run = makeRun();
+
+	try {
+		addEpicManagerWorktree(run);
+		const reviewed = run.head();
+		const log = join(run.dir, "check.log");
+		const env = { FACTORY_CHECK: 'printf c >> "$CHECK_LOG"', CHECK_LOG: log };
+		failStandardsReviewAndResume(run, env);
+
+		assert.equal(run.node("git-config").status, 0, "git-config judges the edits against the list saved before the first standards review");
+		assert.notEqual(run.node("recheck", env).status, 0, "the recheck stops on the failed review's edits");
+		assert.equal(checkLog(log), "c", "the check after the reviews ran nothing");
+		assertNothingApproved(run, reviewed, "the stopped Run");
+		assert.equal(run.node("record-verdict").status, 0);
+		assert.match(run.comments()[0], /left uncommitted changes/, "the verdict names the uncommitted changes");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a resumed standards review that removes or commits a failed review's uncommitted edits is approved", () => {
+	const cases: Array<{ label: string; settle: (run: Run, leftover: string) => string }> = [
+		{
+			label: "the resumed review removes them",
+			settle: (run, leftover) => {
+				rmSync(leftover);
+
+				return run.head();
+			},
+		},
+		{
+			label: "the resumed review commits them",
+			settle: (run) => commitStandardsFix(run, "standards-leftover.txt", "a fix nobody committed\n"),
+		},
+	];
+
+	for (const { label, settle } of cases) {
+		const run = makeRun();
+
+		try {
+			addEpicManagerWorktree(run);
+			const env = { FACTORY_CHECK: "true" };
+			const expected = settle(run, failStandardsReviewAndResume(run, env));
+
+			assert.equal(run.node("git-config").status, 0, `${label}: git-config judges the edits against the list saved before the first standards review`);
+			assert.equal(run.node("recheck", env).status, 0, `${label}: the recheck runs on the committed version`);
+			assert.equal(run.node("approve-epic").status, 0, `${label}: approve-epic approves`);
+			assertApprovedLabels(run, expected);
+			assert.equal(remoteHead(run), expected, `${label}: the Epic branch on the bare remote stands at the approved commit`);
+			assert.equal(run.node("record-verdict").status, 0);
+			assert.match(run.comments()[0], /Epic is approved at/, `${label}: the verdict approves`);
+			assert.doesNotMatch(run.comments()[0], /left uncommitted changes/, `${label}: no comment blames the standards review`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+/** The nodes run through a passing recheck with no standards fix. */
+const passRecheckUnfixed = (run: Run): void => {
+	assert.equal(run.node("bead").status, 0);
+	assert.equal(run.node("epic-target").status, 0);
+	assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+	assert.equal(run.node("git-config").status, 0);
+	assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+};
+
+/** The nodes run through a passing recheck of a standards fix. */
+const passRecheckWithFix = (run: Run): void => {
+	runFixThroughRecheck(run, { FACTORY_CHECK: "true" });
+};
+
+const removeNote = (_run: Run, notePath: string): void => {
+	rmSync(notePath);
+};
+
+const nameJoinedCommit = (run: Run, notePath: string): void => {
+	writeFileSync(notePath, readFileSync(join(run.artifacts, "epic-joined-commit"), "utf8"));
+};
+
+void test("approve-epic refuses when the recheck's passed-commit note is missing or names another commit", () => {
+	const cases: Array<{ label: string; makeVersion: (run: Run) => void; tamper: (run: Run, notePath: string) => void }> = [
+		{ label: "a fix commit and a missing note", makeVersion: passRecheckWithFix, tamper: removeNote },
+		{ label: "a fix commit and a note naming the joined commit", makeVersion: passRecheckWithFix, tamper: nameJoinedCommit },
+		{ label: "no fix and a missing note", makeVersion: passRecheckUnfixed, tamper: removeNote },
+	];
+
+	for (const current of cases) {
+		const run = makeRun();
+
+		try {
+			addEpicManagerWorktree(run);
+			const reviewed = run.head();
+			current.makeVersion(run);
+
+			const notePath = join(run.artifacts, "recheck-passed-commit");
+			assert.equal(readFileSync(notePath, "utf8").trim(), git(run.repo, ["rev-parse", "HEAD"]).trim(), `${current.label}: the recheck saved the commit it stood on`);
+			current.tamper(run, notePath);
+
+			const refused = run.node("approve-epic");
+			assert.notEqual(refused.status, 0, `${current.label}: approve-epic refuses`);
+			assert.match(refused.stderr, /has not passed on/, `${current.label}: the refusal says the check has not passed in this Run`);
+			assertNothingApproved(run, reviewed, current.label);
+
+			assert.equal(run.node("record-verdict").status, 0, `${current.label}: record-verdict runs`);
+			assert.match(run.comments()[0], /has not passed on/, `${current.label}: the verdict carries the refusal`);
+		} finally {
+			run.remove();
+		}
+	}
+});
+
+void test("a fixed version's approval comment holds the fix commit's short id, whole message and changed files, and a resume adds no second comment", () => {
+	const run = makeRun();
+
+	try {
+		addEpicManagerWorktree(run);
+		assert.equal(run.node("bead").status, 0);
+		assert.equal(run.node("epic-target").status, 0);
+		assert.equal(run.node("checks", { FACTORY_CHECK: "true" }).status, 0);
+		const fix = commitStandardsFix(run, "standards-fix.txt", "a standards fix\n", "standards review fixes for fac-9\n\nREADME now says two labels, not one.");
+		assert.equal(run.node("git-config").status, 0);
+		assert.equal(run.node("recheck", { FACTORY_CHECK: "true" }).status, 0);
+		assert.equal(run.node("approve-epic").status, 0);
+		assert.equal(run.node("record-verdict").status, 0);
+		const short = git(run.repo, ["rev-parse", "--short", fix]).trim();
+		assert.ok(run.comments()[0].includes(`- ${short}: standards review fixes for fac-9\n\nREADME now says two labels, not one.\n  Changed files: standards-fix.txt`), "the comment holds the fix commit's short id, whole message and changed files");
+
+		assert.equal(run.node("record-verdict").status, 0, "a resumed record-verdict runs");
+		assert.equal(run.comments().length, 1, "the resumed record-verdict adds no second comment");
 	} finally {
 		run.remove();
 	}
@@ -2213,6 +2745,10 @@ void test("a resumed Run ends approved on a commit containing the joined commit 
 						return nodeOutcomeOf(run.node("stand-on-joined"));
 					}
 
+					case "save-worktree-before-standards": {
+						return nodeOutcomeOf(run.node("save-worktree-before-standards"));
+					}
+
 					case "checks": {
 						return nodeOutcomeOf(run.node("checks", checksEnv));
 					}
@@ -2229,12 +2765,12 @@ void test("a resumed Run ends approved on a commit containing the joined commit 
 
 					case "standards": {
 						if (phase === "resume") {
-							resumedFix = commitStandardsFix(run, "standards-fix-resumed.txt", "more fixes after the resume\n");
+							resumedFix = commitStandardsFix(run, "standards-fix-resumed.txt", "more fixes after the resume\n", "standards review fixes for fac-9\n\nThe resumed fixes move the example.");
 
 							return "success";
 						}
 
-						if (current.fixBefore) {fixBefore = commitStandardsFix(run);}
+						if (current.fixBefore) {fixBefore = commitStandardsFix(run, "standards-fix.txt", "a standards fix\n", "standards review fixes for fac-9\n\nThe first fixes rename the heading.");}
 
 						return current.stopAt === "standards"
 							? current.way === "fails" ? "failure" : "stopped"
@@ -2387,7 +2923,18 @@ void test("a resumed Run ends approved on a commit containing the joined commit 
 			}
 
 			const verdict = run.comments().at(-1) ?? "";
-			assertConclusion(verdict, expectedApproved === reviewed ? "Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base." : `Both reviews approved the joined tree and the check passed, so the Epic is approved at fix commit ${expectedApproved} against this base; the reviewed head was ${reviewed}.`, "the last comment reports the approval");
+
+			const fixDetail = [
+				...(fixBefore ? [{ commit: fixBefore, file: "standards-fix.txt", message: "standards review fixes for fac-9\n\nThe first fixes rename the heading." }] : []),
+				...(resumedFix ? [{ commit: resumedFix, file: "standards-fix-resumed.txt", message: "standards review fixes for fac-9\n\nThe resumed fixes move the example." }] : []),
+			].map((part) => `- ${git(run.repo, ["rev-parse", "--short", part.commit]).trim()}: ${part.message}\n  Changed files: ${part.file}`).join("\n");
+
+			assertConclusion(verdict, expectedApproved === reviewed ? "Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base." : `Both reviews approved the joined tree and the check passed, so the Epic is approved at fix commit ${expectedApproved} against this base; the reviewed head was ${reviewed}. The standards review's fixes were:\n${fixDetail}`, "the last comment reports the approval, naming each fix commit's whole message and changed files");
+
+			if (fixBefore && resumedFix) {
+				assert.ok(verdict.indexOf("The first fixes rename the heading.") < verdict.indexOf("The resumed fixes move the example."), `${label}: the approval verdict names the fixes oldest first, every commit's body included`);
+			}
+
 			assert.ok(verdict.includes(expectedApproved), `${label}: the last comment names the approved commit`);
 			assert.ok(verdict.includes(reviewed), `${label}: the last comment names the reviewed head`);
 		} finally {
@@ -2479,6 +3026,16 @@ void test("the checks and both reviews wait for stand-on-joined", () => {
 	for (const id of ["checks", "spec", "standards"]) {
 		assert.ok(declaredNode(id).dependsOn.includes("stand-on-joined"), `${id} waits for stand-on-joined`);
 	}
+});
+
+void test("the standards review waits for the worktree saved after the spec review, and a resumed Run keeps that saved list", () => {
+	const saved = declaredNode("save-worktree-before-standards");
+
+	assert.deepEqual(saved.dependsOn, ["spec"], "the worktree is saved after the spec review, whose own tests can leave files");
+	assert.equal(saved.alwaysRun, false, "a resumed Run keeps the list saved before its first standards review, instead of saving the failed review's edits as already standing");
+	assert.ok(declaredNode("standards").dependsOn.includes("save-worktree-before-standards"), "the standards review waits for the saved list");
+	assert.match(yamlBlock("save-worktree-before-standards", "bash"), /epic-review-worktree-state/, "the saving node makes its list through the one helper");
+	assert.match(yamlBlock("git-config", "bash"), /epic-review-worktree-state/, "git-config makes the same list through the same helper");
 });
 
 void test("standards-withheld waits for git-config and still runs when it fails", () => {
@@ -3025,13 +3582,14 @@ void test("after a failed recheck, an Epic Manager who brings the fix commit ont
 				assert.equal(remoteHead(run), reviewed, `${label}: origin still stands at the reviewed head`);
 			}
 
-			const completed = new Set(["bead", "epic-target", "stand-on-joined", "checks", "code-map", "spec", "standards", "git-config", "restore-worktree", "record-verdict"]);
+			const completed = new Set(["bead", "epic-target", "stand-on-joined", "checks", "code-map", "spec", "save-worktree-before-standards", "standards", "git-config", "restore-worktree", "record-verdict"]);
 
 			const execute = (id: string): NodeOutcome => {
 				switch (id) {
 					case "bead":
 					case "epic-target":
 					case "stand-on-joined":
+					case "save-worktree-before-standards":
 					case "restore-worktree":
 					case "record-verdict": {
 						return nodeOutcomeOf(run.node(id));

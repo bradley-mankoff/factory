@@ -5,6 +5,7 @@ stand-on-joined: ""
 checks: "CHECKS PASSED"
 code-map: "Analyzed 2 changed file(s):\n  - Overall risk score: 0.10"
 spec: {approved: true, feedback: "Does what the Epic's Spec and every Bead under it asked."}
+save-worktree-before-standards: ""
 standards: {approved: true, feedback: "Follows the repo's standards; nothing to rework."}
 git-config: "git-config-guard: no guarded shared git config key changed."
 recheck: "check passed"
