@@ -265,7 +265,11 @@ refresh either way because that rewrite interrupts no session. Pinned versions m
 Then it restarts stale Managers the same way a release update does, and says which
 it restarted and which it left alone and why, instead of telling the person to
 restart each pane by hand. With no arguments `factory update` still brings the Mac
-to the newest release and nothing else.
+to the newest release and refreshes no extensions.
+
+Either spelling, once it has succeeded, ends by naming each Factory role with no model
+in the Chains file the Profile names and the command that sets it, through
+bin/missing-model-roles (fac-as77.139.5).
 
 `factory roadmap` reads every project on the Mac's project list from its root Bead: the
 active ones in priority order and then by due date, with overdue ones marked OVERDUE,
@@ -605,6 +609,10 @@ FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.
 SETUP_COMMAND = os.path.join(FACTORY_ROOT, "release", "scripts", "setup")
+# The guided setup's model step, as the person types it: the command a Manager's warning
+# and a finished update name when a Factory role has no model on this Mac, so the next
+# step is words for the person, never a file written for Managers (fac-as77.139.5).
+SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --yes"
 # The mark that a project already sent the GM its out-of-work line for the run-out it is
 # in, beside the GM's Notice file: one project folder a line, so the end-of-turn check
 # sends once per run-out and a check that finds work again clears the project's line
@@ -4176,6 +4184,48 @@ def restart_stale_managers(cutoff):
             print("factory: no Manager was restarted because herdr could not be read.", flush=True)
 
 
+def chains_file():
+    """The Chains file this Mac's Profile names, or the default under ~/.config/factory.
+
+    The Profile writes the path with $HOME unexpanded, the way install sources it, so the
+    value is expanded the way a shell sourcing the Profile expands it.
+    """
+    value = file_value(PROFILE, "CHAINS")
+    if value and value.strip():
+        return os.path.expandvars(os.path.expanduser(value.strip()))
+    return os.path.join(os.path.expanduser("~"), ".config", "factory", "chains.json")
+
+
+def report_missing_model_roles():
+    """Names each Factory role with no model in this Mac's Chains file, as the update's last output.
+
+    bin/missing-model-roles is the one check of which roles are missing, read against the
+    Chains file the Profile names. It runs from BIN, beside this command: after a release
+    update installs, that folder holds the new release's copies, so only that copy can
+    know a role the new release added. With every role set it prints nothing. A missing
+    role, and a check that cannot run or cannot answer, never fail the update: the check
+    says so in one line instead (fac-as77.139.5).
+    """
+    chains = chains_file()
+    helper = os.path.join(BIN, "missing-model-roles")
+    try:
+        done = subprocess.run([helper, chains], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        done = None
+    if done is not None:
+        missing = done.stdout.split()
+        if done.returncode == 0 and not missing:
+            return
+        if done.returncode == 1 and missing:
+            print(
+                f"factory: these Factory roles have no model in {chains}: {', '.join(missing)}. "
+                f"Run {SETUP_MODELS_COMMAND} in a terminal, press Enter at a role to keep the models it already has.",
+                flush=True,
+            )
+            return
+    print("factory: the missing model roles could not be checked, so this update does not say whether every role has a model.", flush=True)
+
+
 def update_extensions(started_at):
     """Refreshes the extensions every Manager and every Run uses, once, from here.
 
@@ -4192,7 +4242,9 @@ def update_extensions(started_at):
     restarts the Managers stale at the moment the update began, through
     bin/restart-stale-managers, naming each restart and each pane left alone, so
     no Manager keeps running the extensions it loaded at its start and nobody
-    restarts panes by hand (fac-as77.127.1). The alternative, keeping the refresh in the Project Manager's
+    restarts panes by hand (fac-as77.127.1), and ends by naming each Factory role
+    with no model in the Chains file the Profile names, with the command that sets
+    them (fac-as77.139.5). The alternative, keeping the refresh in the Project Manager's
     launcher ahead of its repo check, named a shared refresh after one kind of
     Manager; the person typed the factory spelling about as often as the old one, so
     the factory command owns it outright now (fac-as77.1.8, fac-as77.66.1).
@@ -4234,6 +4286,7 @@ def update_extensions(started_at):
     if done.returncode != 0:
         sys.exit(done.returncode if done.returncode > 0 else 1)
     restart_stale_managers(started_at)
+    report_missing_model_roles()
 
 
 def update(argv):
@@ -4249,7 +4302,10 @@ def update(argv):
     extensions instead and installs no release (fac-as77.1.8). Either way, once the
     update itself has succeeded it restarts the Managers stale at the moment the
     update began through bin/restart-stale-managers and names each outcome; a
-    Manager restart problem never fails the update (fac-as77.127.1).
+    Manager restart problem never fails the update (fac-as77.127.1). Either way
+    it then ends by naming each Factory role with no model in the Chains file the
+    Profile names, with the command that sets them, so a new release's new role is
+    learned at once; a missing role never fails the update (fac-as77.139.5).
     """
     # The stale cutoff is the moment this update began, before any check or
     # refresh: a Manager starting after it already runs the new code.
@@ -4313,6 +4369,7 @@ def update(argv):
             shutil.rmtree(unpacked_folder, ignore_errors=True)
     print(f"factory: updated from {current} to {newest} from {new_source}.", flush=True)
     restart_stale_managers(started_at)
+    report_missing_model_roles()
 
 
 def landing_answer_truthiness(answer):

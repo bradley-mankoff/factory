@@ -81,6 +81,29 @@ const releaseTree = (releases: string, version: string, marker: string): void =>
 	execFileSync("mv", [copy, join(releases, version)]);
 };
 
+/** The command an update names when a Factory role has no model on this Mac. */
+const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
+
+/** Every role the Factory uses, written out as a literal, so a test does not agree with the code by construction. */
+const allFactoryRoles = ["pm", "em", "eo", "gm", "work", "spec-review", "standards-review", "demo", "scout", "watchdog"];
+
+/** Writes the stand-in Mac's Chains file — the file its Profile names — holding one model for every role but the ones given. */
+const writeMacChains = (mac: Mac, missing: Array<string>): void => {
+	const setRoles = allFactoryRoles.filter((role) => !missing.includes(role));
+	const chains = Object.fromEntries(setRoles.map((role) => [role, [{ model: "reply-test/reply", thinking: "medium" }]]));
+
+	const file = join(mac.home, ".config", "factory", "chains.json");
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, `${JSON.stringify(chains, null, 2)}\n`);
+};
+
+/** The last non-empty line a command printed. */
+const lastPrintedLine = (stdout: string): string => {
+	const lines = stdout.split("\n").filter(Boolean);
+
+	return lines.at(-1) ?? "";
+};
+
 /** Adds a version to the local source as an empty folder, for a test that never installs it. */
 const emptyRelease = (releases: string, version: string): void => {
 	mkdirSync(join(releases, version), { recursive: true });
@@ -1063,6 +1086,102 @@ void test("a wrong argument to factory update prints usage: factory update [--ex
 		assert.notEqual(result.status, 0, "a wrong argument refuses");
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory command's own usage line");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed on a wrong argument");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update names a role the new release adds with no model as its last output, and still succeeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		releaseTree(releases, "1.1", "release 1.1\n");
+
+		// The new release adds a role only its own helper knows: every role this
+		// release knows has a model in the Mac's Chains file, the new one has none,
+		// so only the installed copy of the helper can name it.
+		const newRolesFile = join(releases, "1.1", "bin", "archon-roles");
+		const knownRoles = allFactoryRoles.join(" ");
+		const newRoles = readFileSync(newRolesFile, "utf8");
+		assert.ok(newRoles.includes(`all_roles="${knownRoles}"`), "the new release's helper starts from the roles this release knows");
+		writeFileSync(newRolesFile, newRoles.replace(`all_roles="${knownRoles}"`, `all_roles="${knownRoles} newrole"`));
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed the new release");
+		const last = lastPrintedLine(result.stdout);
+		assert.ok(last.includes("newrole"), `the last output names the role only the new release's helper knows: ${result.stdout}`);
+		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing role");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions names each role with no model as its last output, and still succeeds", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		writeMacChains(mac, ["demo", "scout"]);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		const last = lastPrintedLine(result.stdout);
+		assert.ok(last.includes("demo"), `the last output names the demo role: ${result.stdout}`);
+		assert.ok(last.includes("scout"), "the last output names the scout role");
+		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing roles");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("factory update --extensions with every role set prints nothing about roles", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }), ["update", "--extensions"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.doesNotMatch(result.stdout, /model roles|roles have no model|could not be checked/, `no line about model roles at all, the could-not-be-checked line included: ${result.stdout}`);
+		assert.ok(!result.stdout.includes(setupModelsCommand), "no line gives the command that sets the model roles");
+	} finally {
+		cleanUp(mac, releases);
+	}
+});
+
+void test("when the missing-roles check cannot run, factory update still succeeds and says so in one line", () => {
+	const mac = makeMac({});
+	const releases = releasesRoot();
+
+	try {
+		projectRepo(mac);
+		installRelease(mac, "1.0", releases);
+		releaseTree(releases, "1.1", "release 1.1\n");
+		// The new release installs no copy of the check, so the check cannot run
+		// against the release the update just installed.
+		rmSync(join(releases, "1.1", "bin", "missing-model-roles"));
+		writeMacChains(mac, []);
+
+		const result = runUpdate(mac, JSON.stringify({ runs: [] }));
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases }, "the update installed despite the check that cannot run");
+		const saying = result.stdout.split("\n").filter((line) => line.includes("could not be checked"));
+		assert.equal(saying.length, 1, `one line says the missing model roles could not be checked: ${result.stdout}`);
+		assert.equal(lastPrintedLine(result.stdout), saying[0], "that line is the last thing the update prints");
 	} finally {
 		cleanUp(mac, releases);
 	}

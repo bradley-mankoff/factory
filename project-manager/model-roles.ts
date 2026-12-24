@@ -4,8 +4,9 @@
  *
  * A GM, Project Manager, Epic Manager or Epic Owner still opens while a role is missing, so
  * the person can set the models from the same pane's Mac. At session start this extension
- * shows one warning naming each missing role and the "Setting the model roles" section of the
- * Managers' instructions. The warning is a UI notice only (`ctx.ui.notify`): it is never
+ * shows one warning naming each missing role and what sets them — the setup command, or,
+ * when this pane reads its own Chains file, how to add the roles to that file — in words
+ * meant for the person. The warning is a UI notice only (`ctx.ui.notify`): it is never
  * recorded as a session message, so it never enters the model's context and no stale
  * claim that roles are missing reaches the model once the roles are set. (A recorded
  * custom message would do both -- shown a second time in the pane and sent to the model
@@ -82,7 +83,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { publishMissingRolesQuery } from "./missing-roles-query.ts";
 
 /** The Factory root this file lives in, through its install link: `project-manager/` sits
- * in it, so the script and the instructions are beside this file by their real paths. */
+ * in it, so the script is beside this file by its real path. */
 const factoryRoot = dirname(dirname(realpathSync(import.meta.filename)));
 
 /** A guard that checks a spawned command's stdout before the warning reads it as lines. */
@@ -90,16 +91,19 @@ function isString(value: unknown): value is string {
 	return typeof value === "string";
 }
 
-/** The Chains file: `PI_CHAINS_FILE` when it names an existing file, else `chains.json` in
- * the agent folder (`PI_CODING_AGENT_DIR` when set, the person's pi folder otherwise),
- * the rule pi-chains routes by. */
-const chainsPath = (): string => {
+/** This pane's own Chains file, when `PI_CHAINS_FILE` names an existing one: the file a
+ * scoped `/chains` save in this pane left behind, which pi-chains routes this pane on
+ * instead of the Mac-wide file. */
+const paneChainsPath = (): string | undefined => {
 	const override = process.env.PI_CHAINS_FILE;
 
-	if (override && existsSync(override)) {return override;}
-
-	return join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "chains.json");
+	return override && existsSync(override) ? override : undefined;
 };
+
+/** The Chains file: this pane's own file when it has one, else `chains.json` in the agent
+ * folder (`PI_CODING_AGENT_DIR` when set, the person's pi folder otherwise), the rule
+ * pi-chains routes by. */
+const chainsPath = (): string => paneChainsPath() ?? join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "chains.json");
 
 /** The roles with no model in the Chains file just now, or undefined when the check could
  * not run. The script exits 1 exactly while a role is missing, printing each one, and 0
@@ -117,14 +121,31 @@ const missingRoles = (): Array<string> | undefined => {
 	return lines;
 };
 
-/** The Managers' instructions file, which the warning and a placeholder's error both
- * name as the place that says how to set each missing role. */
-const instructionsPath = join(factoryRoot, "project-manager", "instructions.md");
+/** The command that sets every role's models in this Mac's Mac-wide Chains file, in a
+ * terminal: the line the warning and a placeholder's error give the person while the file
+ * read is that Mac-wide file, so neither sends them to a file written for Managers. */
+const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
+
+/** What sets the missing roles, in words meant for the person: the one set of steps the
+ * warning and a placeholder's error both give, so neither ever states a step that cannot
+ * clear the block it reads. On the Mac-wide file that is the setup command. When the file
+ * read is this pane's own, that command sets a different file, so the steps leave it out
+ * and say how that named file gains each missing role instead: in a terminal or an editor,
+ * copy another role's entry there under the missing role's name, naming a model the person
+ * has — the example shape given works on a file with no entry to copy either. */
+const fixForMissing = (missing: Array<string>): string => {
+	const paneFile = paneChainsPath();
+
+	if (!paneFile) {return `Run ${setupModelsCommand} in a terminal, press Enter at a role to keep the models it already has, then send the prompt again.`;}
+
+	const exampleRole = missing[0] ?? "role";
+
+	return `Add each missing role to ${paneFile} in a terminal or an editor, each as a list with at least one model you have. Copy another role's entry in that file and change its key to the missing role's name — for example "${exampleRole}": [{"model": "provider/model", "thinking": "medium"}] — then send the prompt again.`;
+};
 
 /** The one warning a missing role earns, at start and at each refused prompt: the roles
- * missing, and where the instructions for setting them are. */
-const warningFor = (missing: Array<string>): string =>
-	`Every Factory role needs at least one model before a Manager can work. Missing: ${missing.join(", ")}. Set each one as "Setting the model roles" in ${instructionsPath} says, then send the prompt again.`;
+ * missing, then what sets them. */
+const warningFor = (missing: Array<string>): string => `Every Factory role needs at least one model before a Manager can work. Missing: ${missing.join(", ")}. ${fixForMissing(missing)}`;
 
 /** Whether this session is a Manager's: a Run node inherits the Manager's name but carries
  * `WORKFLOW_ID`, and a plain pi session has no Manager name at all. */
@@ -164,7 +185,7 @@ export default function modelRoles(pi: ExtensionAPI): void {
 				name: `Chain: ${role}`,
 				thinkingLevels: ["off"],
 				route: () => {
-					throw new Error(`chain/${role} has no model in the Chains file, so this Manager cannot work on it yet. Set each missing role as "Setting the model roles" in ${instructionsPath} says.`);
+					throw new Error(`chain/${role} has no model in the Chains file, so this Manager cannot work on it yet. ${fixForMissing([role])}`);
 				},
 			});
 		}
