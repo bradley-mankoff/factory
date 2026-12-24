@@ -401,7 +401,9 @@ void test("a GM Notice written while the person is talking to the GM waits for t
 /** A real GM session started through project-manager/gm, with the two accumulated lines
  * already waiting in the GM's second file (gm.accumulated, the file project-manager/gm
  * exports as FACTORY_ACCUMULATED_FILE): work reaching main and a request one Project
- * Manager sent another (fac-as77.31.5). */
+ * Manager sent another (fac-as77.31.5), and one line kept for the catch-up waiting in
+ * gm.kept beside it, the store only the explicit catch-up take empties
+ * (fac-as77.125.4). */
 function startGmWithAccumulated(t: TestContext) {
 	const machine = makeMachine();
 	machine.noticeFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.md");
@@ -409,11 +411,14 @@ function startGmWithAccumulated(t: TestContext) {
 	const accumulatedFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.accumulated");
 	const workLine = "2026-12-14 09:00 Work reached main in calc: fac-9 landed on main (squashed onto main and pushed it).";
 	const requestLine = "2026-12-14 09:05 pm-calc asked radio-silence: The board export is broken in radio-silence.";
+	const keptFile = path.join(machine.home, ".local", "share", "factory", "notices", "gm.kept");
+	const keptLine = "2026-12-14 09:02 New question waiting on the person in calc was kept for the catch-up: Should the total round up?";
 	fs.mkdirSync(path.dirname(accumulatedFile), { recursive: true });
 	fs.writeFileSync(accumulatedFile, `${workLine}\n${requestLine}\n`);
+	fs.writeFileSync(keptFile, `${keptLine}\n`);
 	const pi = startPi(machine, { gmFactory: factory, pathPrefix: stubBin }, t);
 
-	return { machine, pi, accumulatedFile, workLine, requestLine };
+	return { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine };
 }
 
 void test("accumulated GM events alone start no turn", async (t) => {
@@ -467,6 +472,50 @@ void test("the person's next message hands the GM the accumulated events and emp
 
 		// The person's turn reaching the provider proves the handler ran, so the file it emptied while handing its lines over is already gone or empty.
 		assert.ok(!fs.existsSync(accumulatedFile) || fs.readFileSync(accumulatedFile, "utf8").trim() === "", "the accumulated file was emptied as its lines were handed over");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the person's next message never drains the kept-for-catch-up store", async (t) => {
+	// Kept news waits for the explicit catch-up take and for nothing else: the turn
+	// the person's ordinary message starts is handed the handed file's lines exactly
+	// as today, and the kept store beside it is neither surfaced in that turn nor
+	// emptied by it (fac-as77.125.4).
+	const { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine } = startGmWithAccumulated(t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "what needs me?" });
+		const [personTurn] = await waitForRequests(machine.log, 1);
+		assert.ok(conversation(personTurn).includes(workLine), `the person's turn was handed the work line: ${conversation(personTurn)}`);
+		assert.ok(conversation(personTurn).includes(requestLine), `the person's turn was handed the request line: ${conversation(personTurn)}`);
+		assert.ok(!conversation(personTurn).includes(keptLine), "the person's turn was not handed the line kept for the catch-up");
+		assert.ok(!fs.existsSync(accumulatedFile) || fs.readFileSync(accumulatedFile, "utf8").trim() === "", "the handed file was emptied as its lines were handed over");
+		assert.equal(fs.readFileSync(keptFile, "utf8"), `${keptLine}\n`, "the kept store still waits, untouched, after an ordinary message");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a GM Notice turn receives neither the handed file's lines nor the kept store's", async (t) => {
+	// A run a Notice starts is no message from the person, so it is handed neither
+	// file's lines: the handed file keeps waiting for the person's next message and
+	// the kept store keeps waiting for the explicit catch-up take (fac-as77.125.4).
+	const { machine, pi, accumulatedFile, workLine, requestLine, keptFile, keptLine } = startGmWithAccumulated(t);
+
+	try {
+		await pi.ready();
+		const noticeLine = "2026-12-14 09:10 New question waiting on the person in calc (fac-10, decision): Should the total round up?";
+		writeNotice(machine, noticeLine);
+		const [noticeTurn] = await waitForRequests(machine.log, 1);
+		assert.ok(conversation(noticeTurn).includes(noticeLine), `the Notice turn was sent the Notice: ${conversation(noticeTurn)}`);
+		assert.ok(!conversation(noticeTurn).includes(workLine), "the Notice turn was not handed the accumulated work line");
+		assert.ok(!conversation(noticeTurn).includes(requestLine), "the Notice turn was not handed the accumulated request line");
+		assert.ok(!conversation(noticeTurn).includes(keptLine), "the Notice turn was not handed the line kept for the catch-up");
+		assert.equal(fs.readFileSync(accumulatedFile, "utf8"), `${workLine}\n${requestLine}\n`, "the handed file still waits after a Notice turn");
+		assert.equal(fs.readFileSync(keptFile, "utf8"), `${keptLine}\n`, "the kept store still waits after a Notice turn");
+		await pi.idle();
 	} finally {
 		await pi.stop();
 	}

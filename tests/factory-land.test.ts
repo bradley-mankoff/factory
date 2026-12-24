@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -100,6 +100,10 @@ type Mac = {
 	ghCalls: () => string;
 	notice: (pane: string) => string;
 	accumulated: () => string;
+	/** The GM's kept-for-catch-up store (gm.kept, beside its Notice file), or "" while nothing is kept there. */
+	kept: () => string;
+	/** Adds one line to the Profile makeMac wrote, so a test names only the key it changes. */
+	addProfileLine: (line: string) => void;
 };
 
 const git = (repo: string, ...args: Array<string>): string =>
@@ -585,8 +589,14 @@ if (args[1] === "create") {
 
 	const notice = (pane: string): string => noticesFileText(`${pane}.md`);
 	const accumulated = (): string => noticesFileText("gm.accumulated");
+	const kept = (): string => noticesFileText("gm.kept");
 
-	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, archonCalls, bead, ghCalls, notice, accumulated, comments, closeBead, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, };
+	const addProfileLine = (line: string): void => {
+		appendFileSync(join(home, ".config", "factory", "profile"), `${line}\n`);
+	};
+
+	return { dir, home, repo, remote, epicWorktree, herdrLog, run, approveEpicReview, herdrCalls, archonCalls, bead, ghCalls, notice, accumulated, kept, addProfileLine, comments, closeBead, addBead, makeBeadUnreadable, makeBeadReadable, addWaitingExtra, clearWaitingExtras, };
+
 };
 
 /** Puts the landing Ask and takes the Human's answer, the way a PM and the Human do. */
@@ -1739,9 +1749,10 @@ void test("factory land names an unreadable herdr pane list in its last line as 
 	}
 });
 
-void test("factory land onto main still tells the GM when it keeps the EM worktree for unsaved work, and its last line names the kept worktree and what it holds", () => {
+void test("factory land onto main still leaves its work-reached-main line when it keeps the EM worktree for unsaved work, and its last line names the kept worktree and what it holds", () => {
 	// The work reached main even though the EM's worktree is kept for its untracked file:
-	// the GM is told either way, and the last line names the kept worktree with what it holds.
+	// its line is left either way (kept for the catch-up while the reaching-main
+	// setting is off), and the last line names the kept worktree with what it holds.
 	const mac = makeMac({ develop: false });
 
 	try {
@@ -1755,7 +1766,8 @@ void test("factory land onto main still tells the GM when it keeps the EM worktr
 		assert.notEqual(ref(mac, "main"), before, "main moved: the Epic branch landed");
 		assert.equal(mac.bead(epic).status, "closed", "the Epic Bead is closed by the landing");
 		assert.ok(existsSync(join(mac.epicWorktree, "notes.txt")), "the untracked file still stands in the kept worktree");
-		assert.match(mac.accumulated(), /Work reached main in repo: fac-9 landed on main/, "the GM is told the work reached main even though the worktree stands");
+		assert.match(mac.kept(), /Work reached main in repo: fac-9 landed on main/, "the work-reached-main line is left even though the worktree stands");
+		assert.equal(mac.accumulated(), "", "nothing waits in the handed file while the reaching-main setting is off");
 		const lastLine = lastLandingLine(result.stdout);
 		assert.match(lastLine, /squashed onto main and pushed it/, "the last line names the landing's reason");
 		assert.match(lastLine, /closed the Epic Bead/, "the last line names the outcome");
@@ -2385,7 +2397,32 @@ void test("factory land --promote takes its approval from the root Bead when a c
 	}
 });
 
-void test("factory land onto main writes one dated work-reached-main line to the GM's accumulated file, and no Notice", () => {
+void test("factory land onto main with the reaching-main setting on writes one dated work-reached-main line to the GM's accumulated file, and no Notice", () => {
+	// While GM_REACHING_MAIN is on, work reaching main takes today's route unchanged
+	// (fac-as77.31.5): the dated line waits in the handed-with-next-message file
+	// (gm.accumulated), never as a Notice, and nothing waits in the kept store.
+	const mac = makeMac({ develop: false });
+
+	try {
+		mac.addProfileLine("GM_REACHING_MAIN=yes");
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: fac-9 landed on main \(squashed onto main and pushed it\)\n$/, "one accumulated line names the project, the Epic and the landing");
+		assert.equal(mac.kept(), "", "nothing is kept for the catch-up while the setting is on");
+		assert.doesNotMatch(mac.notice("gm"), /Work reached main/, "the event is not left as a Notice for the GM");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto main keeps the work-reached-main line for the catch-up while the reaching-main setting is absent", () => {
+	// The setting ships off: a Profile naming no GM_REACHING_MAIN keeps the one dated
+	// line in the kept-for-catch-up store (gm.kept, beside the GM's Notice file) and
+	// leaves nothing in the handed-with-next-message file, so the GM is handed
+	// nothing with the person's next message and wakes nothing (fac-as77.125.2).
 	const mac = makeMac({ develop: false });
 
 	try {
@@ -2394,14 +2431,58 @@ void test("factory land onto main writes one dated work-reached-main line to the
 		const result = mac.run(["land", epic]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: fac-9 landed on main \(squashed onto main and pushed it\)\n$/, "one accumulated line names the project, the Epic and the landing");
+		assert.match(mac.kept(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: fac-9 landed on main \(squashed onto main and pushed it\)\n$/, "one kept line names the project, the Epic and the landing");
+		assert.equal(mac.accumulated(), "", "nothing waits in the handed file while the setting is off");
 		assert.doesNotMatch(mac.notice("gm"), /Work reached main/, "the event is not left as a Notice for the GM");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory land onto develop writes nothing to the GM's accumulated file, because the work has not reached main", () => {
+void test("factory land onto main keeps the work-reached-main line for the catch-up while the reaching-main setting is no", () => {
+	// The shipped off value keeps the same way the absent key does: one dated line
+	// in the kept store and nothing in the handed file (fac-as77.125.2).
+	const mac = makeMac({ develop: false });
+
+	try {
+		mac.addProfileLine("GM_REACHING_MAIN=no");
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.kept(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: fac-9 landed on main \(squashed onto main and pushed it\)\n$/, "one kept line names the project, the Epic and the landing");
+		assert.equal(mac.accumulated(), "", "nothing waits in the handed file while the setting is off");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto main warns and still lands when the kept work-reached-main line cannot be kept", () => {
+	// A failure to keep the line warns and never fails a landing that already
+	// happened, matching today's telling failure: main moved, the command ends
+	// well, and the last line names telling the GM among the steps left
+	// (fac-as77.125.2). The kept store standing as a folder is where the real
+	// bin/tell-pm cannot write its line.
+	const mac = makeMac({ develop: false });
+
+	try {
+		mkdirSync(join(mac.home, ".local", "share", "factory", "notices", "gm.kept"), { recursive: true });
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "the work reached main though its line was not kept");
+		assert.match(result.stderr, /could not keep the line for the catch-up/, "the command warns that the line was not kept");
+		assert.equal(mac.accumulated(), "", "nothing waits in the handed file when keeping fails");
+		assert.match(lastLandingLine(result.stdout), /telling the GM the work reached main failed/, "the last line names telling the GM as a step left");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land onto develop leaves neither GM line, because the work has not reached main", () => {
 	const mac = makeMac();
 
 	try {
@@ -2411,24 +2492,56 @@ void test("factory land onto develop writes nothing to the GM's accumulated file
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the work reached develop");
-		assert.equal(mac.accumulated(), "", "no event waits for the GM until the work reaches main");
+		assert.equal(mac.accumulated(), "", "no event waits in the handed file until the work reaches main");
+		assert.equal(mac.kept(), "", "no line waits in the kept store until the work reaches main");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("factory land --promote writes one dated work-reached-main line to the GM's accumulated file", () => {
+void test("factory land --promote with the reaching-main setting on writes one dated work-reached-main line to the GM's accumulated file", () => {
+	// While GM_REACHING_MAIN is on, a promotion takes today's handed route like an
+	// Epic landing on main does: one dated accumulated line, and the promotion
+	// keeps nothing aside. The landing Ask already kept its own new-question
+	// line, so the kept store is read against what it held before the promotion.
+	const mac = makeMac();
+
+	try {
+		mac.addProfileLine("GM_REACHING_MAIN=yes");
+		mac.approveEpicReview();
+		assert.equal(mac.run(["land", epic]).status, 0);
+		askLanding(mac, rootBead, "approve");
+		const keptBefore = mac.kept();
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*\n$/, "one accumulated line names the project, the promotion and the Epic it carried");
+		assert.equal(mac.kept(), keptBefore, "the promotion keeps nothing in the kept store while the setting is on");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land --promote keeps the work-reached-main line for the catch-up while the reaching-main setting is absent", () => {
+	// The setting ships off: a promotion's one dated line waits in the kept store
+	// with the landing Ask's own line, and nothing reaches the handed file
+	// (fac-as77.125.2).
 	const mac = makeMac();
 
 	try {
 		mac.approveEpicReview();
 		assert.equal(mac.run(["land", epic]).status, 0);
 		askLanding(mac, rootBead, "approve");
+		const keptBefore = mac.kept().split("\n").filter(Boolean);
 
 		const result = mac.run(["land", "--promote"]);
 
 		assert.equal(result.status, 0, result.stderr || result.stdout);
-		assert.match(mac.accumulated(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*\n$/, "one accumulated line names the project, the promotion and the Epic it carried");
+		const keptLines = mac.kept().split("\n").filter(Boolean);
+		assert.equal(keptLines.length, keptBefore.length + 1, "the promotion keeps one line beside the landing Ask's");
+		assert.match(keptLines.at(-1) ?? "", /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Work reached main in repo: develop promoted onto main.*fac-9.*$/, "the kept line names the project, the promotion and the Epic it carried");
+		assert.equal(mac.accumulated(), "", "nothing waits in the handed file while the setting is off");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2460,14 +2573,15 @@ void test("factory land --promote ends with one last line naming the promotion's
 	}
 });
 
-void test("a refused factory land writes nothing to the GM's accumulated file", () => {
+void test("a refused factory land leaves neither GM line", () => {
 	const mac = makeMac({ develop: false });
 
 	try {
 		const result = mac.run(["land", epic]);
 
 		assert.notEqual(result.status, 0, "an Epic with no epic-review approval is refused");
-		assert.equal(mac.accumulated(), "", "no work reached main, so no event waits for the GM");
+		assert.equal(mac.accumulated(), "", "no work reached main, so no event waits in the handed file");
+		assert.equal(mac.kept(), "", "no work reached main, so no line waits in the kept store");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

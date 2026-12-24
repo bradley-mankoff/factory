@@ -13,7 +13,12 @@
  *
  * Blocked always means the Human owes an answer, so only an open Ask marks the pane: the
  * check asks `factory asks` for the open ones, and an answered Ask is left out by the
- * command itself. With no open Ask left the extension emits `active: false`.
+ * command itself. With no open Ask left the extension emits `active: false`. One lookup
+ * runs at a time in a session: a check asked for while one runs starts nothing and is
+ * answered by exactly one follow-up lookup when it ends, each lookup stops at 150 seconds,
+ * each `herdr` call that updates the tab stops at 5 seconds so one that hangs cannot hold
+ * back later lookups, and a failed or stopped lookup leaves the mark as it stood
+ * (fac-as77.141).
  *
  * The tab gets a mark of its own beside the pane mark (fac-as77.20.1): herdr 0.9.5 draws no
  * state on a tab and has no setting for it, so while the pane is blocked this extension
@@ -85,10 +90,31 @@ function isAskList(value: unknown): value is Array<Ask> {
 	return Array.isArray(value) && value.every(isAsk);
 }
 
+/** The milliseconds the environment names under `name`, or `fallback` when it names no
+ * positive number. Read at each call, so a test can shorten one session, the way
+ * pane-name's interval is named. */
+function millisecondsFromEnv(name: string, fallback: number): number {
+	const raw = Number(process.env[name]);
+
+	return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
+/** How long one lookup may run before it is stopped, in milliseconds: 150 seconds, longer
+ * than `factory asks`' own whole-command limit for one project, so the command's limit
+ * ends a slow lookup first and this one only stops a command that never answers at all. */
+const lookupTimeoutMs = (): number => millisecondsFromEnv("FACTORY_BLOCKED_MARK_TIMEOUT_MS", 150_000);
+
+/** How long one `herdr` call for the tab may run before it is stopped, in milliseconds:
+ * 5 seconds. The tab update runs inside the one-lookup-at-a-time loop, so a herdr call
+ * that never answers would otherwise hold that loop — and every later check for an
+ * answer given meanwhile — for the rest of the session. */
+const herdrTimeoutMs = (): number => millisecondsFromEnv("FACTORY_BLOCKED_MARK_HERDR_TIMEOUT_MS", 5000);
+
 /**
- * The project's open Asks, or undefined when `factory` could not answer. A `factory` that
- * fails, is missing or answers with something other than the Asks list leaves the mark
- * alone, so a turn ends as it did before and a standing mark is never cleared on a guess.
+ * The project's open Asks, or undefined when `factory` could not answer in time. A `factory`
+ * that fails, is missing, is stopped at the lookup limit or answers with something other
+ * than the Asks list leaves the mark alone, so a turn ends as it did before and a standing
+ * mark is never cleared on a guess.
  *
  * The command runs without a shell and its answer comes back to a callback, never by
  * waiting on it, so pi's own turn is not held up for the length of the call.
@@ -98,7 +124,7 @@ function openAsks(repo: string): Promise<Array<Ask> | undefined> {
 		execFile(
 			"factory",
 			["asks", "--project", repo, "--open", "--json"],
-			{ encoding: "utf8" },
+			{ encoding: "utf8", timeout: lookupTimeoutMs() },
 			(error, stdout) => {
 				if (error) {return resolve(undefined);}
 
@@ -122,10 +148,14 @@ function openAsks(repo: string): Promise<Array<Ask> | undefined> {
  * question. With several open, the first listed is the one named, as a gate comes first. */
 const askLabel = (ask: Ask): string => `${ask.bead} ${ask.kind}: ${ask.question}`;
 
-/** One `herdr` call's stdout, or undefined when herdr is missing or the call fails. */
+/**
+ * One `herdr` call's stdout, or undefined when herdr is missing, the call fails, or it
+ * runs past its limit (`herdrTimeoutMs`) and is stopped: a stopped call reads exactly
+ * like a failed one, and the tab is simply read again at the next check.
+ */
 function herdr(args: Array<string>): Promise<string | undefined> {
 	return new Promise((resolve) => {
-		execFile("herdr", args, { encoding: "utf8" }, (error, stdout) => {
+		execFile("herdr", args, { encoding: "utf8", timeout: herdrTimeoutMs() }, (error, stdout) => {
 			if (error) {return resolve(undefined);}
 
 			resolve(stdout);
@@ -175,6 +205,35 @@ function markedTabLabel(label: string): string {
 	return own ? `${WAITING_MARK} ${own}` : WAITING_MARK;
 }
 
+/**
+ * Puts the waiting mark on this session's tab label while the pane is blocked, and takes
+ * it off when it is not, keeping the rest of the label as it was. The label is read from
+ * herdr each time, so a name the Human gave the tab by hand is the name kept beside the
+ * mark. A session naming no tab and a herdr that cannot be reached leave the tab
+ * alone, so the pane mark is never held up by the tab.
+ */
+async function syncTabMark(blocked: boolean): Promise<void> {
+	const tabId = process.env.HERDR_TAB_ID;
+
+	if (!tabId) {return;}
+
+	const label = await tabLabel(tabId);
+
+	if (label === undefined) {return;}
+
+	const wanted = blocked ? markedTabLabel(label) : ownTabLabel(label);
+
+	if (wanted === label) {return;}
+
+	// No own name is left to restore: renaming to an empty label would leave herdr
+	// naming the tab, so the mark alone is left standing rather than guessed at.
+	if (!wanted) {return;}
+
+	// A rename herdr refused is simply read again at the next check, which re-reads
+	// the label and so tries the wanted one again rather than forgetting it.
+	await renameTab(tabId, wanted);
+}
+
 export default function blockedMark(pi: ExtensionAPI): void {
 	// A session outside herdr has no pane to mark, and herdr's integration is not loaded.
 	if (!process.env.HERDR_PANE_ID) {return;}
@@ -182,46 +241,15 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	/** Whether the extension has told herdr's integration the pane is blocked, so the
 	 * integration's count is raised once and lowered once. */
 	let marked = false;
-	/** The number of the newest check, so an answer overtaken by a later one is dropped. */
-	let newestCheck = 0;
+	/** Whether a lookup loop is running, so checks never stack lookups on each other. */
+	let checking = false;
+	/** The repo a check asked for while a lookup ran, or null when none did: however many
+	 * checks ask while one lookup runs, exactly one follow-up lookup runs when it ends. */
+	let pendingRepo: string | null = null;
 
-	/**
-	 * Puts the waiting mark on this session's tab label while the pane is blocked, and takes
-	 * it off when it is not, keeping the rest of the label as it was. The label is read from
-	 * herdr each time, so a name the Human gave the tab by hand is the name kept beside the
-	 * mark. A session naming no tab, a herdr that cannot be reached and a stale check all
-	 * leave the tab alone, so the pane mark is never held up by the tab.
-	 */
-	async function syncTabMark(thisCheck: number, blocked: boolean): Promise<void> {
-		const tabId = process.env.HERDR_TAB_ID;
-
-		if (!tabId) {return;}
-
-		const label = await tabLabel(tabId);
-
-		if (label === undefined || thisCheck !== newestCheck) {return;}
-
-		const wanted = blocked ? markedTabLabel(label) : ownTabLabel(label);
-
-		if (wanted === label) {return;}
-
-		// No own name is left to restore: renaming to an empty label would leave herdr
-		// naming the tab, so the mark alone is left standing rather than guessed at.
-		if (!wanted) {return;}
-
-		// A rename herdr refused is simply read again at the next check, which re-reads
-		// the label and so tries the wanted one again rather than forgetting it.
-		await renameTab(tabId, wanted);
-	}
-
-	async function check(repo: string): Promise<void> {
-		const thisCheck = ++newestCheck;
-		const asks = await openAsks(repo);
-
-		// A later check has begun: its read is the later truth about the project, so this
-		// one's answer, which may already be stale, must not move the mark.
-		if (thisCheck !== newestCheck) {return;}
-
+	/** Moves the pane and tab marks to what one answered lookup read. An undefined answer
+	 * — a lookup that failed or was stopped at its limit — moves nothing. */
+	async function applyAsks(asks: Array<Ask> | undefined): Promise<void> {
 		if (asks === undefined) {return;}
 
 		// This pane's own Asks: the ones it asked, read against the pane name its session
@@ -242,27 +270,65 @@ export default function blockedMark(pi: ExtensionAPI): void {
 
 			// The tab mark follows the pane mark, but never holds it up: it is placed after
 			// the event above, and a tab herdr cannot reach leaves the pane mark standing.
-			await syncTabMark(thisCheck, true);
+			await syncTabMark(true);
 		} else {
 			if (marked) {
 				marked = false;
 				pi.events.emit("herdr:blocked", { active: false });
 			}
 
-			await syncTabMark(thisCheck, false);
+			await syncTabMark(false);
 		}
+	}
+
+	/** Runs lookups one at a time until no check was asked for meanwhile. A check asked
+	 * for while a lookup runs is remembered in `pendingRepo`, and exactly one follow-up
+	 * lookup runs when the current one ends, however many were asked for: that later
+	 * check is the later truth about the project, so an answer a follow-up has overtaken
+	 * is dropped rather than moving the mark on a stale read (fac-as77.141). */
+	async function runChecks(firstRepo: string): Promise<void> {
+		let repo = firstRepo;
+
+		try {
+			for (;;) {
+				const asks = await openAsks(repo);
+
+				// An answer a follow-up has already overtaken moves no mark.
+				if (pendingRepo === null) {await applyAsks(asks);}
+
+				if (pendingRepo === null) {break;}
+
+				repo = pendingRepo;
+				pendingRepo = null;
+			}
+		} finally {
+			checking = false;
+		}
+	}
+
+	/** Starts a lookup unless one is running, when the check is remembered for the one
+	 * follow-up lookup instead of starting another beside it. */
+	function check(repo: string): void {
+		if (checking) {
+			pendingRepo = repo;
+
+			return;
+		}
+
+		checking = true;
+		void runChecks(repo);
 	}
 
 	// All three handlers start the check and return at once: pi waits for every handler
 	// before a turn starts or ends, so awaiting the command here would hold up the turn and
 	// pi's own reports to herdr.
 	pi.on("agent_start", (_event, ctx) => {
-		void check(ctx.cwd);
+		check(ctx.cwd);
 	});
 	pi.on("turn_end", (_event, ctx) => {
-		void check(ctx.cwd);
+		check(ctx.cwd);
 	});
 	pi.on("agent_settled", (_event, ctx) => {
-		void check(ctx.cwd);
+		check(ctx.cwd);
 	});
 }

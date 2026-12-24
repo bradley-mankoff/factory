@@ -123,6 +123,8 @@ void test("the Project Manager file sends the GM a stuck event by factory stuck,
 	assert.match(text, /the other Mac/, "the examples name the other Mac");
 	assert.match(text, /another project's release/, "the examples name another project's release");
 	assert.match(text, /`factory stuck "<what the project waits on>"`/, "the one named command that sends it is factory stuck");
+	assert.match(text, /kept for the catch-up/, "while GM_STUCK is off the stuck line is kept for the catch-up, so the PM file does not tell the GM at once unconditionally");
+	assert.doesNotMatch(text, /tell the GM at once with `factory stuck`/, "the PM file no longer tells the GM at once with factory stuck, whatever the stuck setting says");
 	assert.match(text, /check at the end of each of your turns/, "the out-of-work event is sent by the check at the end of each turn, not by the Manager's judgment");
 	assert.match(text, /out of work/, "the automatic event is named out of work");
 });
@@ -250,14 +252,15 @@ void test("the Epic Manager file leaves a stale main checkout alone but settles 
 	assert.doesNotMatch(text, /so you never `git pull` after a landing yourself/, "no sentence forbids the pull its own worktree needs");
 });
 
-void test("the GM file holds only Mac-wide work and reads no Runs or pieces", () => {
+void test("the GM file holds only Mac-wide work and reads no Run's work or pieces beyond the status reads", () => {
 	const text = flat(gm());
 	assert.match(text, /What the person must see is what waits on them/, "the GM's own list of what the person must see, which the shared file does not give");
 	assert.match(text, /roadmap/, "the roadmap");
 	assert.match(text, /route an idea/i, "routing Ideas");
 	assert.match(text, /gm-council/, "councils");
 	assert.match(text, /each time you are prompted/, "a fresh read of the board on each prompt");
-	assert.doesNotMatch(text, /archon workflow runs/, "the GM reads no Runs");
+	assert.match(text, /`archon workflow runs --status running` and `archon workflow runs --status paused` run in that project's folder/, "the GM file names the two filtered status reads, archon workflow runs --status running and --status paused in a project's folder");
+	assert.doesNotMatch(text, /archon workflow get/, "the GM reads no Run's work");
 	assert.doesNotMatch(text, /Writing Workflows/, "the GM file carries no building guide");
 });
 
@@ -409,7 +412,7 @@ void test("the Spec states the who-speaks-about-what rule for the Project Manage
 	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
 	assert.match(spec, /Each Manager speaks to the Human only about what it owns/, "the Spec states that each Manager speaks to the Human only about what it owns");
 	assert.match(spec, /no Manager sends "still running" or "done" lines about work another agent owns/, "the Spec states the still-running and done line ban");
-	assert.match(spec, /the Project Manager sums up its project, and the GM every project, only when the Human asks for a status check/, "the Spec states the status-check limit on both summaries");
+	assert.match(spec, /the Project Manager sums up its project only when the Human asks for a status check, and the GM sums up every project only in the catch-up report it gives when the Human asks to be caught up or for a status check/, "the Spec states the status-check limit on both summaries, with the GM's catch-up report as its status check (fac-as77.125.6)");
 });
 
 void test("each rule that more than one role needs is stated once, in the shared file", () => {
@@ -561,6 +564,127 @@ void test("GLOSSARY.md describes the four roles and the spec describes them too,
 	assert.doesNotMatch(spec, /sends its Project Manager one Notice with the Run id/, "the spec no longer sends an unlanded Run's facts to the Project Manager unqualified");
 	assert.doesNotMatch(spec, /until the Project Manager's answer Notice arrives/, "the spec no longer waits on the Project Manager's answer unqualified");
 	assert.doesNotMatch(spec, /asking its Project Manager about a deferred/, "the spec no longer asks the Project Manager about a deferred child unqualified");
+});
+
+void test("GLOSSARY.md's GM entry describes the quiet GM: the kept store, the one catch-up report and dispatch as core duty (fac-as77.125.6)", () => {
+	const glossary = flat(readFileSync(join(root, "GLOSSARY.md"), "utf8"));
+	const gmStart = glossary.indexOf("- **GM**");
+	assert.ok(gmStart >= 0, "GLOSSARY.md has a GM entry");
+	const gmEnd = glossary.indexOf("- **Council**", gmStart);
+	const gmEntry = glossary.slice(gmStart, gmEnd < 0 ? undefined : gmEnd);
+
+	assert.match(gmEntry, /kept-for-catch-up store/, "the GM entry names the kept-for-catch-up store");
+	assert.match(gmEntry, /gm\.kept/, "the GM entry names the kept store beside the GM's Notice file");
+	assert.match(gmEntry, /one catch-up report/, "the GM entry gives one catch-up report when the person asks");
+	assert.match(gmEntry, /that report is the status check/, "the GM entry makes the catch-up report the status check");
+	assert.match(gmEntry, /dispatch.*core duty|core duty.*dispatch/, "the GM entry makes dispatch a core duty");
+	assert.match(gmEntry, /at or above the priority floor/, "the GM entry dispatches projects at or above the priority floor");
+	assert.match(gmEntry, /not already in motion/, "the GM entry dispatches only projects not already in motion");
+	assert.match(gmEntry, /without asking each time/, "the GM entry's dispatch asks nothing each time");
+	assert.match(gmEntry, /Q7.*deferred|deferred.*Q7/, "the GM entry records Q7 deferred where the on route is described");
+	assert.match(gmEntry, /not promised/, "the GM entry promises no exactly-as-today behaviour for an on value");
+	assert.doesNotMatch(gmEntry, /are handed to it with the Human's next message, emptied as they are handed over, never delivered as Notices and never waking it/, "the GM entry no longer hands work reaching main and requests over with the next message unconditionally");
+	assert.doesNotMatch(gmEntry, /sets Managers going in that order on the Human's word/, "the GM entry no longer waits for the Human's word for each dispatch");
+
+});
+
+void test("the Spec describes the quiet GM: the kept store, the one catch-up report and dispatch as core duty (fac-as77.125.6)", () => {
+	const spec = flat(readFileSync(join(root, "2026-10-16-factory-stack.md"), "utf8"));
+	assert.match(spec, /kept-for-catch-up store/, "the Spec names the kept-for-catch-up store");
+	assert.match(spec, /gm\.kept/, "the Spec names gm.kept beside the GM's Notice file");
+	assert.match(spec, /gm-catchup/, "the Spec names bin/gm-catchup, which empties the kept store on a catch-up");
+	assert.match(spec, /one catch-up report/, "the Spec gives one catch-up report when the person asks");
+	assert.match(spec, /dispatch is core|Dispatch is core|core duty with no setting/, "the Spec makes dispatch core duty with no setting");
+	assert.match(spec, /GM_NEW_QUESTION/, "the Spec names the shipped Profile's GM news keys");
+	assert.match(spec, /Q7.*deferred|deferred.*Q7/, "the Spec records Q7 deferred where the on values are described");
+	assert.match(spec, /not promised/, "the Spec promises no exactly-as-today behaviour for an on value");
+	assert.doesNotMatch(spec, /delivers each real-time project event between the person's messages to the GM/, "the Spec no longer delivers every real-time project event to the GM between messages");
+	assert.doesNotMatch(spec, /so the GM hears of a new question between the person's messages/, "the Spec no longer wakes the GM for every new question");
+	assert.doesNotMatch(spec, /handed to it with the person's next message and emptied as they are handed over, never as Notices/, "the Spec no longer hands landings and requests over with the next message unconditionally");
+});
+
+/** The lines under one of map/paths.txt's two-space section headers, up to the next one. */
+const mapSection = (name: string): Array<string> => {
+	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
+	const start = lines.findIndex((line) => line.startsWith(`  ${name} `));
+	assert.ok(start >= 0, `map/paths.txt has the ${name} section`);
+	const end = lines.findIndex((line, at) => at > start && /^ {2}\S/.test(line));
+
+	return lines.slice(start + 1, end < 0 ? undefined : end);
+};
+
+void test("map/paths.txt lists bin/gm-catchup in the source bin/ section and gm-catchup.test.ts in the tests/ section (fac-as77.125.6)", () => {
+	assert.ok(
+		mapSection("bin/").some((line) => /^ {4}gm-catchup\s+—/.test(line)),
+		"the source bin/ section lists gm-catchup, where report-pm and tell-pm stand",
+	);
+	assert.ok(
+		mapSection("tests/").some((line) => /^ {4}gm-catchup\.test\.ts\s+—/.test(line)),
+		"the tests/ section lists gm-catchup.test.ts",
+	);
+});
+
+void test("map/paths.txt's tell-pm entry names --kept and that it is refused with --accumulated (fac-as77.125.6)", () => {
+	const entry = mapSection("bin/").find((line) => /^ {4}tell-pm\s+—/.test(line));
+	assert.ok(entry, "the source bin/ section lists tell-pm");
+	assert.match(entry, /--kept/, "the tell-pm entry names --kept, which keeps a line in gm.kept for the catch-up");
+	assert.match(entry, /--kept.*refused with --accumulated/, "the tell-pm entry says --kept is refused with --accumulated");
+});
+
+void test("map/paths.txt's tell-pm.test.ts entry names --kept and its refusal with --accumulated (fac-as77.125.6)", () => {
+	const entry = mapSection("tests/").find((line) => /^ {4}tell-pm\.test\.ts\s+—/.test(line));
+	assert.ok(entry, "the tests/ section lists tell-pm.test.ts");
+	assert.match(entry, /--kept/, "the tell-pm.test.ts entry names --kept");
+	assert.match(entry, /refusing --kept with --accumulated/, "the tell-pm.test.ts entry says --kept is refused with --accumulated");
+});
+
+void test("map/paths.txt's factory.test.ts entry states both routes for a new question and for stuck (fac-as77.125.6)", () => {
+	const lines = readFileSync(join(root, "map", "paths.txt"), "utf8").split("\n");
+	const entry = lines.find((line) => /^ {4}factory\.test\.ts\s+—/.test(line));
+	assert.ok(entry, "the tests/ section lists factory.test.ts");
+	assert.match(entry, /factory ask[^;]*GM_NEW_QUESTION[^;]*gm\.kept/, "the factory.test.ts entry says where GM_NEW_QUESTION sends a new question's line while off");
+	assert.match(entry, /factory ask[^;]*GM's Notice file/, "the factory.test.ts entry says where GM_NEW_QUESTION sends a new question's line while on");
+	assert.match(entry, /factory stuck[^;]*GM_STUCK/, "the factory.test.ts entry says GM_STUCK sends a stuck line");
+	assert.doesNotMatch(entry, /writes one line naming the project and the new question to the GM's Notice file/, "the factory.test.ts entry no longer sends every new question's line to the GM's Notice file");
+});
+
+void test("the GM launcher's comments name the settings that send landings and requests to gm.accumulated (fac-as77.125.6)", () => {
+	const gmLauncher = readFileSync(join(root, "project-manager", "gm"), "utf8");
+	const opening = gmLauncher.slice(0, gmLauncher.indexOf("readlink -f"));
+	assert.match(opening, /GM_REACHING_MAIN/, "project-manager/gm's opening comment names GM_REACHING_MAIN for work reaching main");
+	assert.match(opening, /GM_PM_REQUEST/, "project-manager/gm's opening comment names GM_PM_REQUEST for requests between Project Managers");
+	const accumulatedExport = gmLauncher.indexOf("FACTORY_ACCUMULATED_FILE=$HOME");
+	assert.ok(accumulatedExport >= 0, "project-manager/gm exports FACTORY_ACCUMULATED_FILE");
+	const exportComment = gmLauncher.slice(Math.max(0, accumulatedExport - 600), accumulatedExport);
+	assert.match(exportComment, /GM_REACHING_MAIN/, "project-manager/gm's accumulated-file comment names GM_REACHING_MAIN");
+	assert.match(exportComment, /GM_PM_REQUEST/, "project-manager/gm's accumulated-file comment names GM_PM_REQUEST");
+	assert.doesNotMatch(opening, /Its accumulated events \(work reaching main, requests between Project Managers\) wait/, "project-manager/gm no longer waits every landing and request in gm.accumulated");
+
+});
+
+void test("the Notices extension's comment names the settings that send landings and requests to gm.accumulated (fac-as77.125.6)", () => {
+	const notices = readFileSync(join(root, "project-manager", "notices.ts"), "utf8");
+	const accumulatedStart = notices.indexOf("The GM's accumulated events lie");
+	assert.ok(accumulatedStart >= 0, "project-manager/notices.ts describes the GM's accumulated events");
+	const accumulatedComment = notices.slice(accumulatedStart, accumulatedStart + 1600);
+	assert.match(accumulatedComment, /GM_REACHING_MAIN/, "project-manager/notices.ts names GM_REACHING_MAIN for work reaching main in gm.accumulated");
+	assert.match(accumulatedComment, /GM_PM_REQUEST/, "project-manager/notices.ts names GM_PM_REQUEST for requests between Project Managers in gm.accumulated");
+	assert.doesNotMatch(accumulatedComment, /work reaching main and requests between Project Managers, kept by bin\/factory and\s+bin\/report-pm through bin\/tell-pm --accumulated \(fac-as77\.31\.5\)/, "project-manager/notices.ts no longer keeps every landing and request in gm.accumulated");
+
+});
+
+void test("bin/factory's comments name the settings that route a new question and a work-reached-main line (fac-as77.125.6)", () => {
+	const factory = readFileSync(join(root, "bin", "factory"), "utf8");
+	const askCall = factory.indexOf("\n    kept_for_catchup = tell_gm_of_new_ask(record)");
+	assert.ok(askCall >= 0, "bin/factory tells the GM of a new Ask at its call site");
+	const askComment = factory.slice(Math.max(0, askCall - 600), askCall);
+	assert.match(askComment, /GM_NEW_QUESTION/, "bin/factory's call-site comment names GM_NEW_QUESTION");
+	assert.match(askComment, /gm\.kept|kept-for-catch-up/, "bin/factory's call-site comment names the kept store the line waits in while the setting is off");
+	assert.doesNotMatch(factory, /The GM hears of the new question at once/, "bin/factory no longer hears of every new question at once");
+	const factoryFlat = factory.replaceAll(/\s+/g, " ");
+	assert.match(factoryFlat, /still leaves the GM its work-reached-main line where the landing is on main/, "bin/factory's module docstring leaves the GM its work-reached-main line where the landing is on main");
+	assert.match(factoryFlat, /goes in `gm\.accumulated` while `GM_REACHING_MAIN` is on and in the kept store while it is off/, "bin/factory's module docstring names both stores for the work-reached-main line");
+	assert.doesNotMatch(factory, /tells the GM the work reached main where the landing is on main/, "bin/factory's module docstring no longer tells the GM of every landing on main");
 });
 
 void test("the glossary's Ask entry says an Ask is done once its Manager runs factory acted, with the acted-on comment, --close and --all, and the close notice (fac-as77.126.3)", () => {
