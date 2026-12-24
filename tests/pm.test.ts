@@ -1623,7 +1623,7 @@ void test("an EM start in a second pane says where the running Epic Manager is b
 });
 
 void test("pm --session jumps to the running Manager too, instead of resuming beside it", () => {
-	// The same rule holds for pm --session <id> (fac-mfes.1 user story 4): resuming an old
+	// The same rule holds for pm --session (fac-mfes.1 user story 4): resuming an old
 	// session never puts a second Manager beside the live one.
 	const h = makeHarness();
 

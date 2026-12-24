@@ -6,15 +6,21 @@
  * with stand-ins at the system's edges only: a stand-in herdr first on PATH answering
  * `workspace list` and `pane list` from a fixture and writing down every call (never
  * the real herdr, which finds its socket outside HOME), a stand-in `bd` answering
- * from scratch Beads state, and a stand-in `archon` answering from scratch Archon
- * state. The project is a real git repo with a real linked Epic worktree, because
+ * from scratch Beads state, a stand-in `archon` answering from scratch Archon
+ * state, and a stand-in `pi` that resolves `--session` the way real pi does:
+ * a value with a slash is a session file path that must stand, and a bare value
+ * must be a session file's header id, the uuid alone its first line names. The
+ * panes' session files are real scratch files whose header id is that uuid, so a
+ * filename stem — neither a path nor a header id — is refused, as real pi refuses
+ * it. A printed bring-back command runs this repo's own `pm` and launcher down to
+ * that stand-in. The project is a real git repo with a real linked Epic worktree, because
  * only git can say which checkout an EM pane's folder belongs to. A test reads only
  * what the command printed and what it asked herdr to do.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
@@ -57,6 +63,12 @@ type ArchonState = {
 
 type Machine = {
 	repo: string;
+	/** The PM pane's session file, a real scratch file whose header id is its uuid. */
+	pmSession: string;
+	/** The EM pane's session file, as pmSession. */
+	emSession: string;
+	/** The EO pane's session file, as pmSession. */
+	eoSession: string;
 	/** A linked worktree of the project at the folder an EM for this Epic stands in. */
 	epicWorktree: (epic: string) => string;
 	/** A person's own linked worktree of the project, at the folder named, as pm in it would lead. */
@@ -67,7 +79,11 @@ type Machine = {
 	archon: (state: ArchonState) => void;
 	herdr: (state: { workspaces: Array<Workspace>; panes: Array<Pane> }) => void;
 	run: (args?: Array<string>) => { status: number | null; stdout: string; stderr: string };
+	/** Runs a printed command in a shell with the stand-ins first on PATH. */
+	runCommand: (command: string) => { status: number | null; stdout: string; stderr: string };
 	herdrCalls: () => Array<string>;
+	/** Every session file the stand-in pi resumed, in the order it resumed them. */
+	piResumedSessions: () => Array<string>;
 };
 
 /** The stand-in `bd`: answers `list` by the label it is asked for, `show` by id, and
@@ -117,6 +133,35 @@ case "$1 $2" in
 esac
 `;
 
+/** The stand-in `pi`: resolves `--session` as real pi does and writes down the
+ * session file it resumed. A value with a slash is a path, resumed only when that
+ * file stands; a bare value is a header id, resumed only when a scratch session
+ * file's first line names it as its `"id"`. Anything else — a filename stem
+ * without `.jsonl`, whose header id is the uuid alone — finds no session and pi
+ * exits before running, so a bring-back command naming one cannot resume. */
+const piStub = `#!/bin/sh
+session=""
+prev=""
+for arg in "$@"; do
+	if [ "$prev" = "--session" ]; then session="$arg"; fi
+	prev="$arg"
+done
+if [ -z "$session" ]; then printf '%s\\n' "(fresh)" >> "$SPACES_PI_LOG"; exit 0; fi
+case "$session" in
+*/*)
+	if [ -f "$session" ]; then printf '%s\\n' "$session" >> "$SPACES_PI_LOG"; exit 0; fi
+	echo "pi: no session found for $session" >&2; exit 1 ;;
+*)
+	for file in "$SPACES_PI_SESSIONS_DIR"/*.jsonl; do
+		[ -f "$file" ] || continue
+		if head -n 1 "$file" | grep -Fq '"id":"'"$session"'"'; then
+			printf '%s\\n' "$file" >> "$SPACES_PI_LOG"; exit 0
+		fi
+	done
+	echo "pi: no session found for $session" >&2; exit 1 ;;
+esac
+`;
+
 const makeMachine = (): Machine => {
 	const dir = scratchDir("factory-spaces-");
 	const home = join(dir, "home");
@@ -137,6 +182,25 @@ const makeMachine = (): Machine => {
 	const archonDir = join(dir, "archon-state");
 	const herdrDir = join(dir, "herdr-state");
 	const herdrLog = join(dir, "herdr.log");
+	const piSessionsDir = join(dir, "pi-sessions");
+	const piLog = join(dir, "pi.log");
+
+	// The panes' session files, real files under pi-sessions whose first line is a
+	// pi session header: its id is the uuid alone, and the filename is
+	// `<timestamp>_<uuid>.jsonl`, so the stem matches no header id — exactly the
+	// files herdr names for a real Manager pane.
+	mkdirSync(piSessionsDir, { recursive: true });
+
+	const sessionFile = (timestamp: string, uuid: string): string => {
+		const file = join(piSessionsDir, `${timestamp}_${uuid}.jsonl`);
+		writeFileSync(file, `${JSON.stringify({ type: "session", id: uuid, cwd: repo })}\n`);
+
+		return file;
+	};
+
+	const pmSession = sessionFile("2026-12-11T00-00-00-000Z", "11111111-2222-3333-4444-555555555555");
+	const emSession = sessionFile("2026-12-11T01-00-00-000Z", "22222222-3333-4444-5555-666666666666");
+	const eoSession = sessionFile("2026-12-11T02-00-00-000Z", "33333333-4444-5555-6666-777777777777");
 
 	for (const stateDir of [beadsDir, archonDir, herdrDir]) {
 		mkdirSync(join(stateDir, "shows"), { recursive: true });
@@ -152,6 +216,11 @@ const makeMachine = (): Machine => {
 	writeFileSync(join(bin, "bd"), bdStub, { mode: 0o755 });
 	writeFileSync(join(bin, "archon"), archonStub, { mode: 0o755 });
 	writeFileSync(join(bin, "herdr"), herdrStub, { mode: 0o755 });
+	writeFileSync(join(bin, "pi"), piStub, { mode: 0o755 });
+	symlinkSync(join(root, "project-manager", "pm"), join(bin, "pm"));
+	// The launcher reads this Mac's Profile; naming the models spares it asking the
+	// Workflow library for them.
+	writeFileSync(join(home, ".config", "factory", "profile"), "PM_MODEL=stand-in\nEM_MODEL=stand-in\nEO_MODEL=stand-in\n");
 
 	// No inherited HERDR_ variable reaches bin/factory: a Run inherits its Manager's
 	// pane id, and the stand-in herdr above must be the only herdr answered.
@@ -163,13 +232,26 @@ const makeMachine = (): Machine => {
 
 	delete env.BEADS_DIR;
 	delete env.FACTORY_PM_AGENT;
+	// Nor the Manager role a Run inherits, which would start the bring-back command's
+	// launcher as an Epic Manager instead of the Project Manager it names.
+	delete env.FACTORY_EM_EPIC;
+	delete env.FACTORY_EO_EPIC;
+	delete env.FACTORY_PM_BRANCH;
+	// The launcher refuses to start inside a Run; these name one.
+	delete env.ARTIFACTS_DIR;
+	delete env.WORKFLOW_ID;
 	env.SPACES_BEADS_DIR = beadsDir;
 	env.SPACES_ARCHON_DIR = archonDir;
 	env.SPACES_HERDR_DIR = herdrDir;
 	env.SPACES_HERDR_LOG = herdrLog;
+	env.SPACES_PI_SESSIONS_DIR = piSessionsDir;
+	env.SPACES_PI_LOG = piLog;
 
 	return {
 		repo,
+		pmSession,
+		emSession,
+		eoSession,
 		epicWorktree: (epic: string): string => {
 			const worktree = join(dir, "epics", "repo", epic);
 
@@ -214,8 +296,12 @@ const makeMachine = (): Machine => {
 		},
 		run: (args: Array<string> = ["spaces"]) =>
 			spawnSync(factoryCommand, args, { cwd: home, encoding: "utf8", env }),
+		runCommand: (command: string) =>
+			spawnSync("sh", ["-c", command], { cwd: home, encoding: "utf8", env }),
 		herdrCalls: () =>
 			(existsSync(herdrLog) ? readFileSync(herdrLog, "utf8") : "").split("\n").filter(Boolean),
+		piResumedSessions: () =>
+			(existsSync(piLog) ? readFileSync(piLog, "utf8") : "").split("\n").filter(Boolean),
 	};
 };
 
@@ -228,7 +314,7 @@ const pmPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane => ({
 	agent: "pi",
 	agent_status: "idle",
 	cwd: machine.repo,
-	agent_session: { value: "/sessions/--repo--/2026-12-11T00-00-00-000Z_sess-1.jsonl" },
+	agent_session: { value: machine.pmSession },
 	...overrides,
 });
 
@@ -241,7 +327,7 @@ const emPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
 		label: "em-repo-fac-123",
 		agent_status: "done",
 		cwd: machine.epicWorktree("fac-123"),
-		agent_session: { value: "/sessions/em.jsonl" },
+		agent_session: { value: machine.emSession },
 		...overrides,
 	});
 
@@ -254,7 +340,7 @@ const eoPane = (machine: Machine, overrides: Partial<Pane> = {}): Pane =>
 		tab_id: "w1:t3",
 		label: "eo-repo-fac-123",
 		cwd: machine.epicWorktree("fac-123"),
-		agent_session: { value: "/sessions/eo.jsonl" },
+		agent_session: { value: machine.eoSession },
 		...overrides,
 	});
 
@@ -529,11 +615,31 @@ void test("factory spaces --close closes exactly the CLOSE spaces and prints how
 	assert.match(result.stdout, /CLOSED {2}repo \(w1\)/, "the closed space is printed");
 	assert.match(
 		result.stdout,
-		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
-		"the line names the command that brings its Manager back, in the project with its session",
+		new RegExp(`cd ${realpathSync(machine.repo)} && pm --session ${machine.pmSession}`),
+		"the line names the command that brings its Manager back, in the project with its session file's full path",
 	);
 	assert.match(result.stdout, /KEEP {2}repo \(w2\)/, "the focused kept space is still printed as KEEP");
 	assert.match(result.stdout, /KEEP {2}repo \(w3\).*working/i, "a second kind of KEEP space -- its Manager still working -- is kept, not closed");
+});
+
+void test("the bring-back command factory spaces prints resumes the closed Manager's session under a pi that takes a path or a header id", () => {
+	const machine = makeMachine();
+	machine.beads({});
+	machine.archon({});
+	machine.herdr(oneSpace([pmPane(machine)]));
+
+	const result = machine.run(["spaces", "--close"]);
+
+	assert.equal(result.status, 0, result.stderr);
+	const bringBackLine = result.stdout.split("\n").find((line) => line.includes("back with:"));
+	assert.ok(bringBackLine, "the closed space prints how its Manager comes back");
+	const bringBack = bringBackLine.slice(bringBackLine.indexOf("back with: ") + "back with: ".length);
+	// Herdr lists a closed space no more; the launcher would otherwise jump to it.
+	machine.herdr({ workspaces: [], panes: [] });
+	const resumed = machine.runCommand(bringBack);
+
+	assert.equal(resumed.status, 0, resumed.stderr);
+	assert.deepEqual(machine.piResumedSessions(), [machine.pmSession], "pi resumes the closed Manager's own session file");
 });
 
 void test("a space whose Beads cannot be read is KEEP", () => {
@@ -566,7 +672,7 @@ void test("factory spaces --close prints plain pm in the project for a Manager h
 	assert.doesNotMatch(result.stdout, /pm --session/, "no session is named where herdr named none");
 });
 
-void test("factory spaces --close prints pm --session <id> in the project for a closed Epic Manager space", () => {
+void test("factory spaces --close prints pm --session <session file's full path> in the project for a closed Epic Manager space", () => {
 	const machine = makeMachine();
 	machine.beads({ beads: { "fac-123": { id: "fac-123", status: "closed" } } });
 	machine.archon({});
@@ -584,7 +690,7 @@ void test("factory spaces --close prints pm --session <id> in the project for a 
 		["workspace close w1"],
 		"the space with only the closed Epic's EM is closed",
 	);
-	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm --session em`), "the line names how its EM comes back: its own session resumed in the project, not a fresh em on the closed Epic");
+	assert.match(result.stdout, new RegExp(`cd ${realpathSync(machine.repo)} && pm --session ${machine.emSession}`), "the line names how its EM comes back: its own session file's full path resumed in the project, not a fresh em on the closed Epic");
 	assert.doesNotMatch(result.stdout, /&& em\b/, "no fresh em is started on the closed Epic");
 });
 
@@ -660,7 +766,7 @@ for (const listed of [true, false]) {
 		);
 		assert.match(
 			result.stdout,
-			new RegExp(`cd ${realpathSync(linked)} && pm --session 2026-12-11T00-00-00-000Z_sess-1`),
+			new RegExp(`cd ${realpathSync(linked)} && pm --session ${machine.pmSession}`),
 			"the line brings the Manager back in the linked checkout it leads",
 		);
 		assert.doesNotMatch(

@@ -292,8 +292,9 @@ answered Ask not yet acted on, no Run of its project is running or paused, and a
 Manager's or Epic Owner's Epic is closed (fac-as77.81.6). The gm pane, any pane that is
 not a Factory Manager, and any space a check cannot read are KEEP. `--close` closes
 exactly the CLOSE spaces with `herdr workspace close` and prints, for each Manager in
-a space it closed, the command that brings that Manager back (`pm --session <id>` in
-its project where herdr named its session, `pm` in its project otherwise). An Epic
+a space it closed, the command that brings that Manager back (`pm --session <session
+file's full path>` in its project where herdr named its session, `pm` in its project
+otherwise). An Epic
 Manager or Epic Owner with a session comes back the same way: a space closes an EM or
 an Owner only once its Epic is closed, so `em <epic id>` would start fresh work on a
 finished Epic instead of resuming its conversation.
@@ -5589,18 +5590,19 @@ def manager_kind(label):
     return (named.stdout.strip() or None) if named.returncode == 0 else None
 
 
-def pane_session_id(pane):
-    """The pi session a pane's agent is running, from the session file herdr names.
+def pane_session_path(pane):
+    """The full path of the pi session file a pane's agent is running, as herdr records it.
 
-    Herdr records the session file path; its stem is the id `pm --session <id>`
-    resumes, so a closed Manager can be brought back into the same conversation.
+    Herdr records the session file's full path, and that path is what
+    `pm --session <session file's full path>` resumes, so a closed Manager can be
+    brought back into the same conversation. The filename's stem would not resume:
+    pi reads a value with a slash as a path, but a bare value as a session header
+    id, which is the uuid alone, and no header id matches a stem, so pi would
+    find no session and exit before running.
     """
     session = pane.get("agent_session")
     value = session.get("value") if isinstance(session, dict) else None
-    if not value:
-        return None
-    name = os.path.basename(str(value))
-    return name[: -len(".jsonl")] if name.endswith(".jsonl") else name
+    return str(value) if value else None
 
 
 def pane_project(pane):
@@ -5771,7 +5773,7 @@ def space_verdict(workspace, panes, reason_by_project):
             {
                 "label": pane_label,
                 "project": repo,
-                "session": pane_session_id(pane),
+                "session_path": pane_session_path(pane),
             }
         )
     reason = "its Managers are idle or done, nothing waits on the person, and no Run is running or paused"
@@ -5783,17 +5785,19 @@ def space_verdict(workspace, panes, reason_by_project):
 def resume_command(manager):
     """The command that brings a closed space's Manager back.
 
-    A Manager resumes its own conversation with `pm --session <id>` where herdr
-    named its session, and starts fresh with `pm` in its project where it did not.
+    A Manager resumes its own conversation with `pm --session <session file's
+    full path>` where herdr named its session, and starts fresh with `pm` in its
+    project where it did not.
     An Epic Manager or Epic Owner comes back the same way, never through
     `em <epic id>`: a space closes an EM or an Owner only once its Epic is closed,
     so `em <epic id>` would start a new EM doing fresh work on a finished Epic
     (re-cutting its branch when `land` had removed the worktree) and would never
     resume the Manager's own conversation (fac-as77.81.6).
     """
-    if manager["session"]:
-        return f"cd {manager['project']} && pm --session {manager['session']}"
-    return f"cd {manager['project']} && pm"
+    project = shlex.quote(manager["project"])
+    if manager["session_path"]:
+        return f"cd {project} && pm --session {shlex.quote(manager['session_path'])}"
+    return f"cd {project} && pm"
 
 
 def spaces(argv):
