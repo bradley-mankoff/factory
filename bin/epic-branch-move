@@ -1,0 +1,175 @@
+#!/bin/sh
+# epic-branch-move <epic branch> <reviewed head> <fix commit>: moves an Epic branch
+# to a review's fix commit, on origin and in the worktree holding the branch.
+#
+# The one move factory-epic-review's approve-epic node makes when its standards
+# review committed fixes on the joined commit and the recheck passed on them.
+# After the Profile's protection and origin's head are checked, it fast-forwards
+# the worktree the Epic branch is checked out in (the Epic Manager's) to the fix
+# commit first, and only then pushes with a lease insisting origin still stands
+# at the reviewed head; with no worktree holding the branch it moves the local
+# branch in the same order, and with no origin it moves only that local branch
+# and its holding worktree. Git itself decides whether the fast-forward can
+# stand — its refusal (a rename over uncommitted edits, an unfinished merge, an
+# untracked file in the way) is the refusal, and origin is untouched by it, so
+# nothing in this helper predicts that refusal from file names. A Run stopped
+# between the fast-forward and the push resumes here: a holding worktree already
+# at the fix commit with origin at the reviewed head goes on to the push.
+#
+# When the push is refused, it fetches origin and reads its branch again: if
+# origin stands at the fix commit the push stood, so the move carries on and
+# succeeds. Otherwise it puts the holding worktree (or the local branch) back to
+# the head it stood at before the move, with `git reset --keep` in the holder,
+# only while that HEAD still stands at the fix commit, so uncommitted work
+# survives; and its one refusal sentence says exactly where the worktree and
+# origin then stand, or that the worktree could not be put back, or that origin
+# could not be read again. On every refusal it prints that one sentence and
+# exits 1, and approve-epic labels and lands nothing. It prints nothing and
+# exits 0 when the branch stands at the fix commit on origin, locally and in its
+# holding worktree. Uncommitted work in the holding worktree that the incoming
+# commit does not touch is no obstacle: the fast-forward merge itself leaves it
+# standing. It exits 2 when called with other than its three arguments. Run in
+# the repo the Epic branch stands in.
+set -eu
+
+if [ $# -ne 3 ]; then
+	echo "usage: epic-branch-move <epic branch> <reviewed head> <fix commit>" >&2
+	exit 2
+fi
+epic_branch=$1
+reviewed_head=$2
+fix_commit=$3
+here=$(cd "$(dirname "$0")" && pwd)
+
+refuse() {
+	printf '%s\n' "$1"
+	exit 1
+}
+
+git rev-parse --verify -q "$reviewed_head^{commit}" >/dev/null 2>&1 || refuse "Reviewed head $reviewed_head is not in this repo, so Epic branch $epic_branch was not moved to fix commit $fix_commit and nothing was labelled or landed."
+git rev-parse --verify -q "$fix_commit^{commit}" >/dev/null 2>&1 || refuse "Fix commit $fix_commit is not in this repo, so Epic branch $epic_branch was not moved and nothing was labelled or landed."
+git merge-base --is-ancestor "$reviewed_head" "$fix_commit" 2>/dev/null || refuse "Fix commit $fix_commit does not build on reviewed head $reviewed_head, so Epic branch $epic_branch was not moved and nothing was labelled or landed."
+
+# The Profile's protection, read through bin/protected-target as bin/land and
+# factory-epic-review's land-epic node read it, against this repo's name.
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+if [ -n "$common" ]; then
+	repo_name=$(basename "$(dirname "$common")")
+	protected_status=0
+	"$here/protected-target" "$repo_name" "$epic_branch" || protected_status=$?
+	if [ "$protected_status" -eq 0 ]; then
+		refuse "The Profile protects Epic branch $epic_branch for $repo_name in PROTECTED_TARGETS, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed."
+	elif [ "$protected_status" -ne 1 ]; then
+		refuse "Whether the Profile protects Epic branch $epic_branch could not be checked, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed."
+	fi
+fi
+
+# The worktree holding the Epic branch, if one is checked out anywhere: its
+# fast-forward is what moves the branch there, and only there can git update
+# the branch, its index and its files together.
+holder_path=$(git worktree list --porcelain | awk -v ref="refs/heads/$epic_branch" '/^worktree / { path = substr($0, 10) } /^branch / { if ($2 == ref) print path }')
+holder_head=
+if [ -n "$holder_path" ]; then
+	holder_head=$(git -C "$holder_path" rev-parse HEAD)
+fi
+local_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+standing_head=${holder_head:-$local_head}
+# The head to put the branch back to when a later push is refused: the head it
+# stood at before this move, or the reviewed head when a stopped pass already
+# fast-forwarded it to the fix commit.
+earlier_head=$standing_head
+if [ "$standing_head" = "$fix_commit" ]; then
+	earlier_head=$reviewed_head
+fi
+
+has_origin=
+origin_head=
+if git remote get-url origin >/dev/null 2>&1; then
+	has_origin=1
+	"$here/epic-branch-fetch" "$epic_branch" >/dev/null 2>&1 || refuse "Origin could not be fetched, so fix commit $fix_commit was not pushed to Epic branch $epic_branch and nothing was labelled or landed."
+	origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+	if [ -z "$origin_head" ]; then
+		refuse "Epic branch $epic_branch is no longer on origin, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; a fresh epic review must approve the new head."
+	fi
+	if [ "$origin_head" != "$reviewed_head" ] && [ "$origin_head" != "$fix_commit" ]; then
+		refuse "Epic branch $epic_branch moved on origin to $origin_head since the reviews approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; a fresh epic review must approve the new head."
+	fi
+fi
+
+# This side moves first, so git's refusal of the fast-forward leaves origin
+# untouched. A holder already at the fix commit (a resumed pass) stands as it is.
+if [ -n "$holder_path" ]; then
+	if [ "$holder_head" != "$fix_commit" ]; then
+		git -C "$holder_path" merge --ff-only "$fix_commit" >/dev/null 2>&1 || true
+		if [ "$(git -C "$holder_path" rev-parse HEAD)" != "$fix_commit" ]; then
+			if [ -n "$has_origin" ] && [ "$origin_head" = "$fix_commit" ]; then
+				refuse "The Epic Manager's worktree cannot take the fast-forward to fix commit $fix_commit and still stands at $standing_head, while origin's Epic branch $epic_branch already stands at $fix_commit, so nothing was labelled or landed."
+			elif [ -n "$has_origin" ]; then
+				refuse "The Epic Manager's worktree cannot take the fast-forward to fix commit $fix_commit and still stands at $standing_head, so nothing was pushed, labelled or landed; origin's Epic branch $epic_branch still stands at $origin_head."
+			else
+				refuse "The Epic Manager's worktree cannot take the fast-forward to fix commit $fix_commit and still stands at $standing_head, so Epic branch $epic_branch was not moved and nothing was labelled or landed."
+			fi
+		fi
+	fi
+else
+	if [ -n "$local_head" ] && [ "$local_head" != "$fix_commit" ] && ! git merge-base --is-ancestor "$local_head" "$fix_commit" 2>/dev/null; then
+		if [ -n "$has_origin" ]; then
+			refuse "Epic branch $epic_branch moved locally to $local_head since the reviews approved head $reviewed_head, so fix commit $fix_commit was not pushed to it and nothing was labelled or landed; origin's Epic branch still stands at $origin_head."
+		else
+			refuse "Epic branch $epic_branch moved locally to $local_head since the reviews approved head $reviewed_head, so it was not moved to fix commit $fix_commit and nothing was labelled or landed."
+		fi
+	fi
+	if [ "$local_head" != "$fix_commit" ]; then
+		if [ -n "$local_head" ]; then
+			git update-ref "refs/heads/$epic_branch" "$fix_commit" "$local_head" >/dev/null 2>&1 || refuse "Epic branch $epic_branch could not be moved locally to fix commit $fix_commit from $local_head, so nothing was labelled or landed."
+		else
+			git update-ref "refs/heads/$epic_branch" "$fix_commit" >/dev/null 2>&1 || refuse "Epic branch $epic_branch could not be moved to fix commit $fix_commit, so nothing was labelled or landed."
+		fi
+	fi
+fi
+
+if [ -n "$has_origin" ] && [ "$origin_head" != "$fix_commit" ]; then
+	if ! git push --force-with-lease="refs/heads/$epic_branch:$origin_head" origin "$fix_commit:refs/heads/$epic_branch" >/dev/null 2>&1; then
+		# The push was refused, or its answer was lost: read origin again before
+		# undoing this side's move, for a push that stood must not be undone.
+		if ! "$here/epic-branch-fetch" "$epic_branch" >/dev/null 2>&1; then
+			if [ -n "$holder_path" ]; then
+				refuse "Pushing fix commit $fix_commit to Epic branch $epic_branch failed and origin could not be read again, while the Epic Manager's worktree stands at $fix_commit, so nothing was labelled or landed."
+			else
+				refuse "Pushing fix commit $fix_commit to Epic branch $epic_branch failed and origin could not be read again, while Epic branch $epic_branch stands locally at $fix_commit, so nothing was labelled or landed."
+			fi
+		fi
+		new_origin_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+		if [ "$new_origin_head" != "$fix_commit" ]; then
+			origin_stands=${new_origin_head:-no commit}
+			push_refused="Pushing fix commit $fix_commit to Epic branch $epic_branch was refused and origin's branch stands at $origin_stands"
+			if [ -n "$holder_path" ]; then
+				current_head=$(git -C "$holder_path" rev-parse HEAD)
+				if [ "$current_head" = "$fix_commit" ]; then
+					if git -C "$holder_path" reset --keep "$earlier_head" >/dev/null 2>&1; then
+						refuse "$push_refused, so the Epic Manager's worktree was put back to $earlier_head and nothing was labelled or landed."
+					fi
+					refuse "$push_refused, and the Epic Manager's worktree could not be put back and still stands at $fix_commit, so nothing was labelled or landed."
+				fi
+				refuse "$push_refused, while the Epic Manager's worktree stands at $current_head and was not put back, so nothing was labelled or landed."
+			else
+				current_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+				if [ "$current_head" = "$fix_commit" ]; then
+					put_back=
+					if [ -n "$earlier_head" ]; then
+						if git update-ref "refs/heads/$epic_branch" "$earlier_head" "$fix_commit" >/dev/null 2>&1; then
+							put_back="Epic branch $epic_branch locally was put back to $earlier_head"
+						fi
+					elif git update-ref -d "refs/heads/$epic_branch" "$fix_commit" >/dev/null 2>&1; then
+						put_back="Epic branch $epic_branch locally was removed again"
+					fi
+					if [ -n "$put_back" ]; then
+						refuse "$push_refused, so $put_back and nothing was labelled or landed."
+					fi
+					refuse "$push_refused, and Epic branch $epic_branch locally could not be put back and still stands at $fix_commit, so nothing was labelled or landed."
+				fi
+				refuse "$push_refused, while Epic branch $epic_branch locally stands at ${current_head:-no commit} and was not put back, so nothing was labelled or landed."
+			fi
+		fi
+	fi
+fi

@@ -488,11 +488,12 @@ reason; any other squash tree is checked in full as before, refusing on failure,
 lands unchecked (fac-as77.44.3). A passed check records nothing while uncommitted or
 untracked work stands in the folder it ran in, since that work is not in the tree a record
 would name; such a Run's squash is therefore still checked in full. The epic review's
-recheck follows the same rule against its checks node's pass, its standards node changing
-nothing, and its landing node names that same pass record to `factory land`, which gives
+recheck follows the same rule against its checks node's pass, its standards node may commit fixes on the joined commit, and
+its landing node names that same pass record to `factory land`, which gives
 its `bin/land` call this Run's folder, so `bin/land` reads the record where it stands there
-and its squash check then skips on the same match — so the joined
-tree gets one full check and not two, not three. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
+and its squash check then skips on the same match — so an unfixed joined
+tree gets one full check and not two, not three, while a fixed one gets its
+second at the recheck and its landing skips on that pass. The base is `--base`, or, when the Run adopts an earlier one, the base the chain
 of adopted Runs started from, read with `bin/base`, and otherwise `$BASE_BRANCH`: Archon refuses
 `--base` with `--adopt`, so an adopting Run's own `$BASE_BRANCH` is the project's default branch
 (fac-02k).
@@ -513,7 +514,7 @@ what it holds, which the gate quotes.
     bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 ```
 
-### The Epic's target, approval, verdict, restore and landing (`epic-target`, `approve-epic`, `restore-worktree`, `record-verdict`, `land-epic`)
+### The Epic's target, approval, verdict, restore and landing (`epic-target`, `stand-on-joined`, `approve-epic`, `restore-worktree`, `record-verdict`, `land-epic`)
 
 `factory-epic-review` takes an Epic id, because the Run reviews a whole Epic branch, not one Bead's
 commits on a branch of its own. `epic-target` resolves the Epic branch from its `epic-branch:` label,
@@ -531,12 +532,52 @@ branch and the unpushed commits and saying to push, commented on the Epic in the
 plain sentence saying origin could not be fetched, commented on the Epic in the same words
 (fac-as77.75.2). The local branch is the head only where the repo has no origin remote at all:
 with an origin, an Epic branch origin does not hold fails the same way, naming the commits no
-remote holds. It writes the branch, base, base commit, Epic head
-and joined tree to the Run's artifacts for the verdict nodes and prints all of it for the
-reviews' prompts. A branch the repo cannot name fails the node, and a join that conflicts records
+remote holds. It writes the branch, base, base commit, Epic head,
+joined tree and joined commit to the Run's artifacts for the verdict nodes and prints all of it for the
+reviews' prompts. `stand-on-joined` then stands the worktree in the right place before
+both reviews, on every pass: it runs with `always_run: true`, so Archon reruns it on
+every resumed pass instead of counting it done from an earlier one, and the spec and
+standards reviews depend on it, so it finishes before a resumed review starts. The
+epic review's `checks` node depends on it too, so a resumed check never starts on
+the tree `restore-worktree` left while this node checks out the joined commit under it. It
+leaves HEAD alone when HEAD already descends from the joined commit and from any saved
+fix commit — a Run stopped dead after the standards review committed, before anything
+saved that commit, keeps it — and otherwise checks out the saved fix commit, or the
+joined commit when none is saved, failing with one plain sentence when it cannot, so a
+resumed review never judges the starting branch's tree `restore-worktree` left it on.
+The fix commit is saved in one place, `bin/epic-review-save-fix`, which the epic
+review's `git-config` node and `restore-worktree` both call: it saves HEAD only when
+HEAD differs from the joined commit, descends from it, and descends from any fix
+commit already saved, so a saved fix only ever moves forward to a commit containing
+it, and `restore-worktree` calls it before leaving the commit, so a standards review
+that committed a fix and then failed keeps it saved. The epic review's `git-config`
+node refuses with one plain sentence when HEAD is neither the joined commit nor a
+descendant of it — a resumed pass finds the worktree back on the starting branch, and
+must never overwrite a saved fix with that branch's head — and works out its
+`standards-left-changes` note afresh on each pass, clearing any old one first. A branch the repo cannot name fails the node, and a join that conflicts records
 the failure on the Epic naming the base commit, the Epic head and the conflicting paths, approves
-nothing and fails the node before any review. `approve-epic` runs only after both reviews approve
-and the check passes again: it labels the Epic `epic-review-approved:<head>` with the head
+nothing and fails the node before any review. Its recheck stands on the saved fix commit, or the
+saved joined commit when there is none, before it reads the tree, so a resumed pass — which finds
+the worktree restored to its starting branch — checks the version the reviews judged and never
+approves a fix from a check run on the restored HEAD, and clears any refused reason and any
+earlier `recheck-result` at its start, so no pass reports or reads the last pass's reason or
+result as its own. `approve-epic` runs only after both reviews approve
+and the check passes again: where the standards review committed fixes on the joined commit and
+the recheck passed on them, and this Run's pass record (`bin/full-check-record`) names the fix
+commit's own tree, it first moves the Epic branch to the fix commit through
+`bin/epic-branch-move` — fast-forwarding the worktree holding the branch (the Epic Manager's) with
+`git merge --ff-only` first, so git's own refusal of that fast-forward (a rename over uncommitted
+edits, an unfinished merge, an untracked file in the way) leaves origin untouched, or moving only the
+local branch in the same order where no worktree holds it and the repo has no origin moving only
+that branch — and then pushing with a lease insisting origin still stands at the reviewed head,
+putting the worktree back to its earlier head (`git reset --keep`) when that push is refused —
+and labels that fix commit; it moves and labels
+nothing, leaving one plain sentence in the `refused` artifact `record-verdict` reads, when
+origin moved, the Profile protects the Epic branch, that worktree cannot take the
+fast-forward, the push is refused, no pass in this Run names the fix commit's tree, or
+the fix commit does not descend from the joined commit. With no fix commit, as a
+backstop, it approves the reviewed head only when this Run's pass record names the
+joined tree and the recheck result is PASSED, and otherwise labels nothing. It labels the Epic `epic-review-approved:<head>` with the head
 `epic-target` saved for the reviews and `epic-review-approved-on:<base branch>:<head>` naming the
 head and its base together for `factory land --onto` to read back, and fails when the Epic branch
 head has moved since, reckoned by `bin/epic-review-moved-head`, the one reckoning `approve-epic`
@@ -546,27 +587,56 @@ moved (fac-as77.75, fac-as77.75.2) — so a commit made during the reviews is ne
 takes the `landing-used` mark of an earlier landing off as a fresh landing Ask does, so
 `factory land <epic id>` can prove the head it lands is the head that was reviewed, against the
 base it was reviewed against, and refuses any other; once both labels stand it also leaves an
-`approved` note, which only this Run could have written. `epic-target` saves the branch the
+`approved` note, which only this Run could have written; at a fix commit it names that commit, and `record-verdict`'s comment then names the reviewed head and the fix commit approved, or — at every ending that does not approve, a withheld review, a standards review that did not finish after committing a fix, a failed or stopped recheck, a refused move and uncommitted leftovers alike — whenever a fix commit exists and is not already on origin's Epic branch, the kept fix commit and the command that brings it onto the Epic branch in the Epic Manager's worktree, appended in that one place to whichever conclusion the ending takes. `epic-target` saves the branch the
 Run's worktree stood on when it began, and `restore-worktree` puts the worktree back on it once
 the checks and both reviews have read the joined tree, before `record-verdict` and
 `tell-project-manager`: left detached on the joined commit, Archon's completed-Run cleanup
 counts that commit as unpushed work and keeps the worktree, and `bin/finish` drops its removal
 line for a detached HEAD, so every review would leak its worktree. It runs with
 `trigger_rule: all_done` after `approve-epic` and the withheld nodes, so it runs on every ending
-that reached the reviews. `record-verdict` then comments one verdict
+that reached the reviews, and with `always_run: true`, so Archon reruns it on every resumed pass
+too instead of counting it done from the pass that failed or stopped. Before it leaves
+the commit the reviews stood on, it calls `bin/epic-review-save-fix`, the one saver the
+`git-config` node also calls, so a fix a failed or stopped standards review committed
+stays saved. `record-verdict` then comments the pass's verdict
 on the Epic, naming the Run, the base branch and commit, the Epic head, the joined tree, the check
 result and both reviews' verdicts. It runs with `trigger_rule: all_done` after `restore-worktree`,
 `approve-epic` and the withheld nodes, so Archon runs it on every ending that approved in both reviews: the approval
 itself, `approve-epic`'s moved-head failure, a check that failed after the reviews, and a
-git-config node that failed so the recheck never ran. It has no `when` of its own, because on the
+git-config node that failed so the recheck never ran. It also runs with `always_run: true`, so Archon
+reruns it on every resumed pass instead of counting it done from an earlier pass, and a resumed pass
+reports its own ending rather than the silence an earlier pass left. It saves the last comment it
+wrote in this Run as `verdict-comment` in the Run's artifacts and writes a pass's comment only when
+it differs from that saved one, so a resume that ends the same way adds no second copy and one that
+ends differently is reported. Once the saved comment says the Epic is approved it stands down first,
+before it reads any branch, because a landing may already have deleted the Epic branch on origin.
+A head `bin/epic-review-moved-head` reckons moved whose current head is this Run's saved fix
+commit is told apart before the moved branch: only when this pass's `recheck-result` is `PASSED`
+and the fix commit stands on origin's Epic branch (on the local Epic branch when there is no
+origin) does `record-verdict` record that ending — `approve-epic` pushed the fix after the
+recheck passed on it and before its labelling failed, so the fix passed the check and is on the
+Epic branch, the approval was not fully recorded, nothing was landed, and resuming this Run
+completes the approval, with the exact resume command. When the branch stands at this Run's own
+fix commit but the recheck did not pass, or origin does not have the fix — an Epic Manager who
+ran the named bring-onto command after a failed recheck and then resumed a still-failing check
+leaves the branch exactly there — the stopped, failed, passed or never-ran sentence for this
+pass's check result stands instead, never the moved one, and the recheck clears any earlier
+`recheck-result` when it starts so no pass reads an old result as its own. The moved sentence
+stands for any other head.
+It has no `when` of its own, because on the
 spec-withheld ending the standards review is skipped and Archon refuses to read a skipped node's
 output; instead it stands down when a `withheld` note is present (the withheld nodes already
-commented that ending, and depending on them makes the note reliable) or when the git-config
-node's `standards-finished` note is missing (no standards verdict exists to record). That note is
+commented that ending, and depending on them makes the note reliable). When the git-config node's
+`standards-finished` note is missing it stands down only when no saved fix commit names a kept fix
+either: a standards review that committed a fix and then did not finish left a saved fix
+`restore-worktree` kept, and this node comments that ending — the standards review did not finish,
+with the same fix note the other endings use, and a verdict prefix naming the standards verdict
+"did not finish" rather than approved — while with no saved fix and no standards verdict it still
+writes nothing, because no verdict was reached to record. That note is
 written before the restore, so it stands beside a git-config failure. It reads only the saved
 artifacts and the `approved` note `approve-epic` wrote in this Run, never the approval labels
 an earlier Run on the same head and base may have left standing, and never a failed node's
-output, which Archon refuses to splice, so no ending comments twice. `land-epic` first asks
+output, which Archon refuses to splice. `land-epic` first asks
 `bin/protected-target`, the one owner of the Profile's `PROTECTED_TARGETS` rule, whether
 the Profile protects `epic-target`'s base for this repo. The owner reads the Profile the way
 `bin/land` sources it, so the last `PROTECTED_TARGETS` assignment wins; a bare repo name
@@ -653,34 +723,81 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
       printf '%s\n' "$epic_head" >"$ARTIFACTS_DIR/epic-head"
       printf '%s\n' "$base_commit" >"$ARTIFACTS_DIR/epic-base-commit"
       printf '%s\n' "$joined_tree" >"$ARTIFACTS_DIR/epic-joined-tree"
+      printf '%s\n' "$joined_commit" >"$ARTIFACTS_DIR/epic-joined-commit"
       printf 'Epic: %s\nEpic branch: %s\nBase branch: %s\nBase commit: %s\nEpic branch head: %s\nJoined tree: %s\n' "$epic_id" "$epic_branch" "$base_branch" "$base_commit" "$epic_head" "$joined_tree"
 ```
+
+```yaml
+  - id: stand-on-joined
+    depends_on: [epic-target]
+    always_run: true
+    bash: |
+      joined_commit=$("$HOME/.local/share/factory/bin/epic-review-artifact" epic-joined-commit)
+      saved_fix=$("$HOME/.local/share/factory/bin/epic-review-artifact" fix-commit)
+      head_commit=$(git rev-parse HEAD)
+      if [ -n "$joined_commit" ] && git merge-base --is-ancestor "$joined_commit" "$head_commit" 2>/dev/null && { [ -z "$saved_fix" ] || git merge-base --is-ancestor "$saved_fix" "$head_commit" 2>/dev/null; }; then exit 0; fi
+      target_commit=${saved_fix:-$joined_commit}
+      if [ -z "$target_commit" ] || ! git checkout -q "$target_commit" 2>/dev/null; then
+        echo "factory-epic-review: this Run's worktree could not stand on the joined commit or a commit built on it, so no review ran here and nothing was pushed, labelled or landed" >&2
+        exit 1
+      fi
+```
+
 
 ```yaml
   - id: approve-epic
     depends_on: [recheck]
     bash: |
+      rm -f "$ARTIFACTS_DIR/refused"
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       [ -n "$reviewed_head" ] || { echo "factory-epic-review: no Epic branch head was saved for the reviews to approve, so nothing is labelled" >&2; exit 1; }
-      moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
-      moved=$(printf '%s\n' "$moved_info" | sed -n 's/^moved=//p')
-      [ "$moved" != moved ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
+      approved_head=$reviewed_head
+      # refuse <sentence>: leave the reason for record-verdict and fail this node.
+      refuse() {
+        printf '%s\n' "$1" >"$ARTIFACTS_DIR/refused"
+        echo "factory-epic-review: $1" >&2
+        exit 1
+      }
+      # passed_on <tree>: whether this Run's pass record names that tree and its recheck passed.
+      passed_on() {
+        record_file=$("$HOME/.local/share/factory/bin/full-check-record" path "$ARTIFACTS_DIR")
+        [ -n "$1" ] && [ -f "$record_file" ] && [ "$(sed -n '1p' "$record_file")" = "$1" ] && [ "$("$artifact" recheck-result)" = PASSED ]
+      }
+      fix_commit=$("$artifact" fix-commit)
+      if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then
+        joined_commit=$("$artifact" epic-joined-commit)
+        if [ -z "$joined_commit" ] || ! git merge-base --is-ancestor "$joined_commit" "$fix_commit" 2>/dev/null; then
+          refuse "Fix commit $fix_commit does not descend from the joined commit $joined_commit, so it was not pushed to Epic branch $epic_branch and nothing was labelled or landed."
+        fi
+        fix_tree=$(git rev-parse "$fix_commit^{tree}" 2>/dev/null || true)
+        passed_on "$fix_tree" || refuse "The check has not passed on fix commit $fix_commit in this Run, so it was not pushed to Epic branch $epic_branch and nothing was labelled or landed."
+        refusal=$("$HOME/.local/share/factory/bin/epic-branch-move" "$epic_branch" "$reviewed_head" "$fix_commit") || refuse "$refusal"
+        approved_head=$fix_commit
+      else
+        moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
+        moved=$(printf '%s\n' "$moved_info" | sed -n 's/^moved=//p')
+        [ "$moved" != moved ] || { echo "factory-epic-review: Epic branch $epic_branch moved since the reviews approved head $reviewed_head, so that approval does not label it; a fresh epic review must approve the new head" >&2; exit 1; }
+        joined_tree=$("$artifact" epic-joined-tree)
+        passed_on "$joined_tree" || refuse "The check has not passed on the joined tree in this Run, so nothing was labelled or landed."
+      fi
       base_branch=$("$artifact" epic-target)
       bd label remove "$epic_id" landing-used || true
-      bd label add "$epic_id" "epic-review-approved:$reviewed_head" || exit $?
-      bd label add "$epic_id" "epic-review-approved-on:$base_branch:$reviewed_head" || exit $?
-      printf '%s\n' "$reviewed_head" >"$ARTIFACTS_DIR/approved"
-      printf 'epic-review-approved:%s\n' "$reviewed_head"
+      bd label add "$epic_id" "epic-review-approved:$approved_head" || exit $?
+      bd label add "$epic_id" "epic-review-approved-on:$base_branch:$approved_head" || exit $?
+      printf '%s\n' "$approved_head" >"$ARTIFACTS_DIR/approved"
+      printf 'epic-review-approved:%s\n' "$approved_head"
 ```
 
 ```yaml
   - id: restore-worktree
     depends_on: [approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
+    always_run: true
     bash: |
+      "$HOME/.local/share/factory/bin/epic-review-save-fix" || exit $?
       run_branch=$("$HOME/.local/share/factory/bin/epic-review-artifact" run-branch)
       [ -n "$run_branch" ] || exit 0
       git checkout -q "$run_branch"
@@ -690,30 +807,80 @@ Run ended without a landing. No landing Ask is put to the Human for an Epic (fac
   - id: record-verdict
     depends_on: [restore-worktree, approve-epic, spec-withheld, standards-withheld]
     trigger_rule: all_done
+    always_run: true
     bash: |
+      if [ -s "$ARTIFACTS_DIR/verdict-comment" ] && grep -q "the Epic is approved" "$ARTIFACTS_DIR/verdict-comment"; then exit 0; fi
       if [ -s "$ARTIFACTS_DIR/withheld" ]; then exit 0; fi
-      if [ ! -s "$ARTIFACTS_DIR/standards-finished" ]; then exit 0; fi
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       artifact=$HOME/.local/share/factory/bin/epic-review-artifact
       epic_branch=$("$artifact" epic-branch)
       reviewed_head=$("$artifact" epic-head)
       recheck_result=$("$artifact" recheck-result)
+      fix_commit=$("$artifact" fix-commit)
+      refused=$("$artifact" refused)
+      # The one place every non-approval ending below names a kept fix commit: whenever a
+      # fix commit exists and is not already on origin's Epic branch (or, with no origin,
+      # on the local Epic branch), its sentence and the command that brings it onto the
+      # Epic branch are appended to whichever conclusion this ending takes — refused,
+      # moved, failed or stopped recheck and the rest alike — never per ending.
+      # fix_on_branch records that same reckoning for the pushed-fix ending below.
+      kept_fix=
+      if [ -n "$fix_commit" ] && [ "$fix_commit" != "$reviewed_head" ]; then kept_fix=$fix_commit; fi
+      fix_note=
+      fix_on_branch=
+      if [ -n "$kept_fix" ]; then
+        branch_head=
+        if git remote get-url origin >/dev/null 2>&1; then
+          "$HOME/.local/share/factory/bin/epic-branch-fetch" "$epic_branch" >/dev/null 2>&1 || true
+          branch_head=$(git rev-parse --verify -q "refs/remotes/origin/$epic_branch" 2>/dev/null || true)
+        else
+          branch_head=$(git rev-parse --verify -q "refs/heads/$epic_branch" 2>/dev/null || true)
+        fi
+        if [ -n "$branch_head" ] && git merge-base --is-ancestor "$fix_commit" "$branch_head" 2>/dev/null; then
+          fix_on_branch=1
+        else
+          fix_note=" The fix commit $fix_commit stays in this repo's shared git store; bring it onto Epic branch $epic_branch by running 'git merge --ff-only $fix_commit' in the Epic Manager's worktree."
+        fi
+      fi
+      if [ ! -s "$ARTIFACTS_DIR/standards-finished" ] && [ -z "$fix_note" ]; then exit 0; fi
       moved_info=$("$HOME/.local/share/factory/bin/epic-review-moved-head" "$epic_branch" "$reviewed_head")
       moved=$(printf '%s\n' "$moved_info" | sed -n 's/^moved=//p')
       current_head=$(printf '%s\n' "$moved_info" | sed -n 's/^current=//p')
-      if [ -s "$ARTIFACTS_DIR/approved" ]; then
-        conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
-      elif [ "$moved" = moved ]; then
+      own_fix_head=
+      if [ -n "$kept_fix" ] && [ "$current_head" = "$kept_fix" ]; then own_fix_head=1; fi
+      if [ ! -s "$ARTIFACTS_DIR/standards-finished" ]; then
+        conclusion="The standards review did not finish, so the Epic is not approved at this head against this base and nothing was pushed, labelled or landed."
+      elif [ -s "$ARTIFACTS_DIR/approved" ]; then
+        if [ -n "$kept_fix" ]; then
+          conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at fix commit $fix_commit against this base; the reviewed head was $reviewed_head."
+        else
+          conclusion="Both reviews approved the joined tree and the check passed, so the Epic is approved at this head against this base."
+        fi
+      elif [ -n "$refused" ]; then
+        conclusion="$refused"
+      elif [ -n "$own_fix_head" ] && [ "$recheck_result" = "PASSED" ] && [ -n "$fix_on_branch" ]; then
+        conclusion="Both reviews approved the joined tree, and fix commit $fix_commit passed the check after the reviews and is on Epic branch $epic_branch, but the approval was not fully recorded, so the Epic is not approved at fix commit $fix_commit against this base and nothing was landed; resuming this Run completes the approval: run 'archon workflow resume $WORKFLOW_ID --detach'."
+      elif [ "$moved" = moved ] && [ -z "$own_fix_head" ]; then
         conclusion="Both reviews approved the joined tree, but the Epic branch moved since the reviews approved head $reviewed_head (it now stands at ${current_head:-no commit git can name}), so that approval labels nothing; a fresh epic review must approve the new head."
+      elif [ "$recheck_result" = "STOPPED" ]; then
+        conclusion="Both reviews approved the joined tree, but the check after the reviews was stopped before it finished, so the check never ran to a result and the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "FAILED" ]; then
-        conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed."
+        conclusion="Both reviews approved the joined tree, but the check after the reviews failed, so the Epic is not approved at this head against this base and nothing was landed. The whole output of the check after the reviews is saved at $ARTIFACTS_DIR/recheck-output."
       elif [ "$recheck_result" = "PASSED" ]; then
-        conclusion="Both reviews approved the joined tree and the check after the reviews passed, but the approval was not recorded, so the Epic is not approved at this head against this base and nothing was landed."
+        conclusion="Both reviews approved the joined tree and the check after the reviews passed, but the approval was not fully recorded, so the Epic is not approved at this head against this base and nothing was landed."
       else
         conclusion="Both reviews approved the joined tree, but the git-config node failed, so the check after the reviews never ran and the Epic is not approved at this head against this base and nothing was landed."
       fi
-      prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved approved)
-      bd comments add "$epic_id" "$prefix $conclusion" || exit $?
+      if [ ! -s "$ARTIFACTS_DIR/approved" ]; then conclusion="$conclusion$fix_note"; fi
+      if [ ! -s "$ARTIFACTS_DIR/standards-finished" ]; then
+        prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved "did not finish")
+      else
+        prefix=$("$HOME/.local/share/factory/bin/epic-review-verdict-prefix" approved approved)
+      fi
+      comment="$prefix $conclusion"
+      if [ -f "$ARTIFACTS_DIR/verdict-comment" ] && [ "$(cat "$ARTIFACTS_DIR/verdict-comment")" = "$comment" ]; then exit 0; fi
+      bd comments add "$epic_id" "$comment" || exit $?
+      printf '%s\n' "$comment" >"$ARTIFACTS_DIR/verdict-comment"
 ```
 
 ```yaml
