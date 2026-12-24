@@ -2412,23 +2412,30 @@ void test("factory asks --project whose Beads bd cannot read at all exits nonzer
 	}
 });
 
+/** One project with a question on fac-1 and a second on fac-2, carrying the label given, whose comments bd refuses. */
+const projectWithRefusedComments = (mac: Mac, secondLabel: string): string => {
+	const repo = mac.project("calc");
+	mac.projects([repo]);
+	mac.beads({
+		[repo]: {
+			list: [{ id: "fac-1" }, { id: "fac-2" }],
+			comments: {
+				"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
+				"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
+			},
+			labels: { "fac-1": ["waiting-on-human"], "fac-2": [secondLabel] },
+			commentsRefused: ["fac-2"],
+		},
+	});
+
+	return repo;
+};
+
 void test("factory asks --project prints the open Ask it did read and exits nonzero when bd refuses one open question's comments", () => {
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
-					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
-				},
-				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["waiting-on-human"] },
-				commentsRefused: ["fac-2"],
-			},
-		});
+		const calc = projectWithRefusedComments(mac, "waiting-on-human");
 
 		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
 
@@ -2445,19 +2452,7 @@ void test("factory asks over every project exits 0 when bd refuses one open ques
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
-					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
-				},
-				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["waiting-on-human"] },
-				commentsRefused: ["fac-2"],
-			},
-		});
+		projectWithRefusedComments(mac, "waiting-on-human");
 
 		const result = mac.run(["asks", "--json", "--open"]);
 
@@ -2473,19 +2468,7 @@ void test("factory asks --project exits 0 when bd refuses an answered question's
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }, { id: "fac-2" }],
-				comments: {
-					"fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }],
-					"fac-2": [{ text: askComment("decision", "fac-2", "Which feeds?", "2026-11-18 09:05") }],
-				},
-				labels: { "fac-1": ["waiting-on-human"], "fac-2": ["answered"] },
-				commentsRefused: ["fac-2"],
-			},
-		});
+		const calc = projectWithRefusedComments(mac, "answered");
 
 		const result = mac.run(["asks", "--json", "--project", calc]);
 
@@ -2668,22 +2651,32 @@ const projectWithPausedGate = (mac: Mac): string => {
 	return demos;
 };
 
+/** The one paused Human gate the lookup tests below put in Archon's queue. */
+const widgetGate = gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z");
+
+/** One project with one open question, on fac-1; a test sets what Archon answers beside it. */
+const projectWithOpenAsk = (mac: Mac): string => {
+	const repo = mac.project("calc");
+	mac.projects([repo]);
+	mac.beads({
+		[repo]: {
+			list: [{ id: "fac-1" }],
+			comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
+			labels: { "fac-1": ["waiting-on-human"] },
+		},
+	});
+
+	return repo;
+};
+
 void test("factory asks --project prints the Ask it did read and exits nonzero when Archon's queue of gates is refused", () => {
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
 			[calc]: {
-				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				items: [widgetGate],
 				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
 				queueRefused: true,
 			},
@@ -2704,18 +2697,10 @@ void test("factory asks over every project exits 0 when Archon's queue of gates 
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
 			[calc]: {
-				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				items: [widgetGate],
 				runs: { f0a1: { user_message: "pm-calc · fac-1" } },
 				queueRefused: true,
 			},
@@ -2735,17 +2720,9 @@ void test("factory asks --project prints the Ask it did read and exits nonzero w
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
-			[calc]: { items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")] },
+			[calc]: { items: [widgetGate] },
 		});
 
 		const result = mac.run(["asks", "--json", "--open", "--project", calc]);
@@ -2762,18 +2739,10 @@ void test("factory asks --project prints the Ask it did read and exits nonzero w
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
 			[calc]: {
-				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				items: [widgetGate],
 				getRefused: { f0a1: "database is locked" },
 			},
 		});
@@ -2792,17 +2761,9 @@ void test("factory asks over every project exits 0 when Archon cannot answer for
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
-			[calc]: { items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")] },
+			[calc]: { items: [widgetGate] },
 		});
 
 		const result = mac.run(["asks", "--json", "--open"]);
@@ -2822,18 +2783,10 @@ void test("factory asks --project exits 0 for a paused Run whose message names n
 	const mac = makeMac();
 
 	try {
-		const calc = mac.project("calc");
-		mac.projects([calc]);
-		mac.beads({
-			[calc]: {
-				list: [{ id: "fac-1" }],
-				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
-				labels: { "fac-1": ["waiting-on-human"] },
-			},
-		});
+		const calc = projectWithOpenAsk(mac);
 		mac.archon({
 			[calc]: {
-				items: [gate("f0a1", "Taste and fit: does the total widget look right?", "2026-11-18T18:51:09.649Z")],
+				items: [widgetGate],
 				runs: { f0a1: { user_message: "" } },
 			},
 		});

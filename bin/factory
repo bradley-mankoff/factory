@@ -66,9 +66,9 @@ seconds can be shortened for tests through FACTORY_ASKS_READ_TIMEOUT_SECONDS,
 FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS and FACTORY_ASKS_TIMEOUT_SECONDS (fac-as77.141).
 A listed folder that is gone, or a project with no Asks, contributes nothing and does
 not fail the command; a project whose Beads or Archon cannot be read is reported and
-skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder with no Beads is
-named in one plain sentence, `<folder> is not a Factory project yet (it has no Beads)`, instead of bd's
-error, and `factory asks --project <folder>` pointed at such a folder prints nothing
+skipped in a Mac-wide list, so one broken project never hides the rest. A listed folder
+with no Beads is named in one plain sentence,
+`<folder> is not a Factory project yet (it has no Beads)`, instead of bd's error, and `factory asks --project <folder>` pointed at such a folder prints nothing
 and ends well, because a folder outside any project has no Asks (fac-as77.78).
 
 `factory ask` writes the comment first and the label second. When bd refuses the Bead (a
@@ -1129,8 +1129,11 @@ def run_details(repo, run, hard_deadline=None, limits=None):
     a Run it cannot answer for with an object whose `ok` is false and whose `error` names
     why, exiting nonzero, and `archon_json` passes that object through as the answer: it is
     Archon not answering, whatever the error says. A successful `workflow get` carries no
-    `ok` key, so the check below is for `ok` being false, not for it being absent.
+    `ok` key, so the check below is for `ok` being false, not for it being absent. A gate
+    naming no Run has nothing to ask Archon, so it answers (None, None, True) too.
     """
+    if not run:
+        return None, None, True
     run_row = archon_json(repo, "workflow", "get", run, "--json", hard_deadline=hard_deadline, limits=limits)
     if not isinstance(run_row, dict) or run_row.get("ok") is False:
         return None, None, False
@@ -1838,9 +1841,7 @@ def project_gates(repo, limits=None):
         if not is_human_gate(item):
             continue
         run = attention_run(item)
-        bead, started_pane, archon_answered = (
-            run_details(repo, run, limits=limits) if run else (None, None, True)
-        )
+        bead, started_pane, archon_answered = run_details(repo, run, limits=limits)
         if not archon_answered:
             gates_unreadable = True
         if not bead:
@@ -2174,9 +2175,7 @@ def gate_ask_keys(repo, manager_pane, recorded, budget, remember_entry=None):
         # that cannot be read needs no second guard here, whether Archon answered for it
         # or not: either way the gate stays unread this turn and the read is incomplete.
         key, run = waiting
-        bead, started_pane, _answered = (
-            run_details(repo, run, hard_deadline=read_deadline) if run else (None, None, True)
-        )
+        bead, started_pane, _answered = run_details(repo, run, hard_deadline=read_deadline)
         return key, bead, started_pane
 
     pending_at = 0
