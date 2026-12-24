@@ -521,7 +521,14 @@ SKILL
 		# it was asked for, so a waiting resume reads the Bead from the message the Run
 		# was started with (fac-as77.105.1); unset, the stand-in knows no Run. A test
 		# setting ARCHON_STUB_STATUS_FILE makes the record say running while that file
-		# exists and completed once it is gone, for a holder retrying its wait.
+		# exists and completed once it is gone, for a holder retrying its wait. A test
+		# naming a marker file in ARCHON_STUB_GET_FAIL_FIRST makes the first get fail
+		# and later ones answer, as a slow Archon lookup recovering does.
+		if [ -n "\${ARCHON_STUB_GET_FAIL_FIRST-}" ] && [ ! -e "$ARCHON_STUB_GET_FAIL_FIRST" ]; then
+			: > "$ARCHON_STUB_GET_FAIL_FIRST"
+			echo "archon: cannot answer yet" >&2
+			exit 1
+		fi
 		if [ -n "\${ARCHON_STUB_STATUS_FILE-}" ]; then
 			if [ -e "$ARCHON_STUB_STATUS_FILE" ]; then status=running; else status=completed; fi
 			printf '{"id":"%s","status":"%s","user_message":""}\n' "$3" "$status"
